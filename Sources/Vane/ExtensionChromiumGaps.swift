@@ -316,6 +316,82 @@ import WebKit
                 define(api.offscreen, 'hasDocument', callback => answer(ask('offscreenHas'), callback));
                 define(api.offscreen, 'closeDocument', callback => answer(ask('offscreenClose').then(() => {}), callback));
               }
+              // A devtools_page runs in Vane's Web Inspector, where WebKit gives it panels.create,
+              // themeName, onThemeChanged, inspectedWindow (eval, reload, tabId) and
+              // network.onNavigated. Chrome's other members, as stand-ins: React DevTools
+              // subscribes to elements.onSelectionChanged as it starts. Methods (sidebar panes,
+              // getHAR, openResource) stay undefined.
+              const devtools = api.devtools;
+              if (devtools?.panels) {
+                owners.push(devtools.panels);
+                // Chrome takes an empty icon and React DevTools passes one; WebKit throws.
+                // The extension's own icon stands in.
+                const create = devtools.panels.create, icons = manifest.icons ?? {};
+                const icon = icons[Object.keys(icons).sort((a, b) => b - a)[0]] ?? 'icon.png';
+                // WebKit fires onShown with the panel's window before its page loads, while
+                // the frame is still cross-origin (then about:blank); Chrome waits for the page.
+                // React and Vue DevTools render into that window at once, so their listeners
+                // wait for it, for up to ten seconds; a page that never
+                // loads never shows, as in Chrome. WebKit's panel object keeps its native
+                // onShown over an own property, so callers get a proxy of it.
+                const ready = panelWindow => { try { return panelWindow.location.origin === location.origin && panelWindow.document.readyState === 'complete'; } catch { return false; } };
+                const loaded = (panelWindow, run, deadline = Date.now() + 10000) =>
+                  ready(panelWindow) ? run() : Date.now() > deadline ? undefined : setTimeout(() => loaded(panelWindow, run, deadline), 20);
+                const panels = new WeakMap();
+                const settle = panel => {
+                  if (!panel?.onShown) return panel;
+                  if (panels.has(panel)) return panels.get(panel);
+                  const shown = panel.onShown, held = new Map();
+                  owners.push(panel, shown);
+                  const onShown = Object.freeze({
+                    addListener(listener) {
+                      if (held.has(listener)) return;
+                      held.set(listener, panelWindow => loaded(panelWindow, () => held.has(listener) && listener(panelWindow)));
+                      shown.addListener(held.get(listener));
+                    },
+                    removeListener(listener) { if (held.has(listener)) shown.removeListener(held.get(listener)); held.delete(listener); },
+                    hasListener: listener => held.has(listener),
+                    hasListeners: () => held.size > 0
+                  });
+                  const proxy = new Proxy(panel, {get: (target, key) => {
+                    if (key === 'onShown') return onShown;
+                    const value = Reflect.get(target, key);
+                    return typeof value === 'function' ? value.bind(target) : value;
+                  }});
+                  panels.set(panel, proxy);
+                  return proxy;
+                };
+                if (create) Object.defineProperty(devtools.panels, 'create', {configurable: true, value: function (...args) {
+                  if (!args[1]) args[1] = icon;
+                  if (typeof args[3] === 'function') { const callback = args[3]; args[3] = panel => callback(settle(panel)); }
+                  const result = create.apply(this, args);
+                  return typeof result?.then === 'function' ? result.then(settle) : result;
+                }});
+                for (const key of ['elements', 'sources']) define(devtools.panels, key, Object.freeze({onSelectionChanged: event()}));
+              }
+              // Chrome calls back with (result, exceptionInfo); WebKit passes one [result,
+              // exceptionInfo] array, and nothing when it refuses. React DevTools reads both.
+              const inspected = devtools?.inspectedWindow, evaluate = inspected?.eval;
+              if (evaluate) {
+                owners.push(inspected);
+                Object.defineProperty(inspected, 'eval', {configurable: true, value: function (expression, options, callback) {
+                  if (typeof options === 'function') [options, callback] = [undefined, options];
+                  const result = options == null ? evaluate.call(this, expression) : evaluate.call(this, expression, options);
+                  if (typeof callback !== 'function') return result;
+                  const fail = error => callback(undefined, {isError: true, code: 'E_FAILED', description: String(error?.message ?? error), details: []});
+                  // WebKit's exception info carries its internal key names.
+                  Promise.resolve(result).then(answer => {
+                    if (!Array.isArray(answer)) return fail('Vane could not inspect this page.');
+                    const [value, exception] = answer;
+                    callback(value, exception && (({isExceptionKey, valueKey, ...rest}) =>
+                      ({...rest, isException: rest.isException ?? isExceptionKey, value: rest.value ?? valueKey}))(exception));
+                  }, fail);
+                }});
+              }
+              if (devtools?.network) {
+                owners.push(devtools.network);
+                define(devtools.network, 'onRequestFinished', event());
+              }
               // Vane lists every extension with an action in its toolbar menu.
               if (api.action) define(api.action, 'getUserSettings', callback => reply(callback, {isOnToolbar: true}));
               // Workers, side panels, offscreen documents, popups and extension tabs. Tab and
