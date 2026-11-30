@@ -10,7 +10,7 @@ import WebKit
         let isCurrent: @MainActor () -> Bool
         let completion: @MainActor ([URL]?) -> Void
         var closeObserver: NSObjectProtocol?
-        var explanation: NSAlert?
+        var explanation: StyledAlert?
 
         init(window: NSWindow, isCurrent: @escaping @MainActor () -> Bool,
              completion: @escaping @MainActor ([URL]?) -> Void) {
@@ -68,7 +68,8 @@ import WebKit
                 }
             }
         if parameters.allowsDirectories && directoryUploadsUnavailable() {
-            let alert = NSAlert()
+            let alert = StyledAlert()
+            alert.symbol = "folder.badge.minus"
             alert.messageText = "Folder uploads unavailable"
             alert.informativeText = "This version of macOS WebKit can stop the page before a folder upload reaches the website. Vane has cancelled this folder selection. Use the website’s individual-file upload option, or try a different browser."
             alert.addButton(withTitle: "OK")

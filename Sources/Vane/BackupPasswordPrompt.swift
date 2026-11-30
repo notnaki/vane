@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Passwords live only in the modal controls and the in-flight backup operation;
 /// they are never written to preferences, Keychain, or a recovery point.
@@ -6,10 +7,11 @@ import AppKit
     enum ExportChoice { case encrypted(String), unencrypted, cancelled }
 
     static func export() -> ExportChoice {
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "lock.doc"
+        alert.width = 520  // three buttons side by side, none wrapping
         alert.messageText = "Protect your backup"
-        let explanation = "Use a long, unique password to protect your browsing data. Keep it somewhere safe; Vane cannot recover it. Local recovery points are not encrypted."
-        alert.informativeText = explanation
+        alert.informativeText = "Use a long, unique password to protect your browsing data."
         alert.addButton(withTitle: "Export Encrypted")
         alert.addButton(withTitle: "Export Without Password")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
@@ -17,32 +19,43 @@ import AppKit
         let stack = NSStackView(views: [password, confirmation])
         stack.orientation = .vertical; stack.spacing = 8
         stack.frame = NSRect(x: 0, y: 0, width: 320, height: 56)
-        password.widthAnchor.constraint(equalToConstant: 320).isActive = true
-        confirmation.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        for field in [password, confirmation] { field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         alert.accessoryView = stack
+        let error = InlineError()
+        alert.accessory = AnyView(VStack(alignment: .leading, spacing: 8) {
+            InlineErrorText(error: error)
+            StyledAlertRows(rows: [
+                .init("exclamationmark.triangle", "Keep it somewhere safe; Vane cannot recover it", tint: .orange),
+                .init("info.circle", "Local recovery points are not encrypted"),
+            ])
+        })
         alert.window.initialFirstResponder = password
-        defer { password.stringValue = ""; confirmation.stringValue = "" }
-        while true {
-            switch alert.runModal() {
-            case .alertFirstButtonReturn:
-                guard !password.stringValue.isEmpty else {
-                    alert.informativeText = "Enter a password, or choose Export Without Password.\n\n" + explanation
-                    continue
-                }
-                guard password.stringValue == confirmation.stringValue else {
-                    alert.informativeText = "The passwords do not match. Try again.\n\n" + explanation
-                    confirmation.stringValue = ""
-                    continue
-                }
-                return .encrypted(password.stringValue)
-            case .alertSecondButtonReturn: return .unencrypted
-            default: return .cancelled
+        // A bad password keeps the card open and says why under the fields.
+        alert.shouldClose = { response in
+            guard response == .alertFirstButtonReturn else { return true }
+            if password.stringValue.isEmpty {
+                error.text = "Enter a password, or choose Export Without Password."
+                return false
             }
+            if password.stringValue != confirmation.stringValue {
+                error.text = "The passwords do not match. Try again."
+                confirmation.stringValue = ""
+                alert.window.makeFirstResponder(confirmation)
+                return false
+            }
+            return true
+        }
+        defer { password.stringValue = ""; confirmation.stringValue = "" }
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .encrypted(password.stringValue)
+        case .alertSecondButtonReturn: return .unencrypted
+        default: return .cancelled
         }
     }
 
     static func unlock(message: String?) -> String? {
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "lock"
         alert.messageText = "Unlock backup"
         alert.informativeText = message ?? "Enter the password used when this backup was exported."
         alert.addButton(withTitle: "Unlock")
@@ -53,6 +66,22 @@ import AppKit
         defer { password.stringValue = "" }
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         return password.stringValue
+    }
+
+    /// The export card's error line. It holds its height while empty, so the card does not
+    /// grow under the pointer when a mistake appears.
+    @MainActor final class InlineError: ObservableObject {
+        @Published var text = ""
+    }
+
+    private struct InlineErrorText: View {
+        @ObservedObject var error: InlineError
+        var body: some View {
+            Text(error.text.isEmpty ? " " : error.text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.red)
+                .accessibilityHidden(error.text.isEmpty)
+        }
     }
 
     private static func field(_ label: String) -> NSSecureTextField {

@@ -338,8 +338,9 @@ import WebKit
     static func confirmAndRemember(_ url: URL,
                                    profileID: UUID = ProfileManager.activeProfileID) -> Bool {
         guard let host = url.host else { return false }
-        let alert = NSAlert()
+        let alert = StyledAlert()
         alert.alertStyle = .critical
+        alert.symbol = "lock.open.trianglebadge.exclamationmark.fill"
         alert.messageText = "Load “\(host)” without encryption?"
         alert.informativeText = """
             This site does not answer over https, so everything between you and it travels in \
