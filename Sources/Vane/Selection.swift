@@ -389,7 +389,7 @@ struct BulkMenu: View {
         Button("Add to Split View") { store.splitSelection() }
             .disabled(!store.selectionFitsSplit)
         Divider()
-        if kind != .favourite {
+        if kind != .favourite, !store.isPrivate {
             // ponytail: no capacity test. Vane's grid has no cap — `favouriteColumns` grows
             // the rows instead — so "if there is space" is always true. The day the grid
             // gets a ceiling, this is where it is checked.

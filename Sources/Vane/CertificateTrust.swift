@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Security
+import SwiftUI
 import WebKit
 
 /// The one place a bad certificate can be got past, and the HTTP auth prompt that lives in
@@ -59,7 +60,7 @@ import WebKit
         var exceptions: Set<String> = []
         var generation = UUID()
         var clientChallenge: UUID?
-        var prompt: NSAlert?
+        var prompt: StyledAlert?
         weak var window: NSWindow?
     }
     private static let memories = NSMapTable<Tab, Memory>.weakToStrongObjects()
@@ -316,7 +317,8 @@ import WebKit
             previousFailureCount: challenge.previousFailureCount,
             load: { await identities(space.distinguishedNames) },
             prompt: { candidates in
-                let alert = NSAlert()
+                let alert = StyledAlert()
+                alert.symbol = "person.text.rectangle"
                 alert.messageText = "Choose a certificate for “\(scope.display)”"
                 alert.informativeText = "This site wants to verify your identity with a client certificate."
                     + (tab.isPrivate ? " Your choice won’t be remembered by Vane." : " Vane will remember your choice for this site during this session.")
@@ -329,7 +331,6 @@ import WebKit
                 alert.addButton(withTitle: "Continue").keyEquivalent = ""
                 let cancel = alert.addButton(withTitle: "Cancel")
                 cancel.keyEquivalent = "\r"
-                alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
                 guard current(), await present(alert, tab: tab, web: web, memory: memory) == .alertFirstButtonReturn,
                       candidates.indices.contains(picker.indexOfSelectedItem) else { return nil }
                 return candidates[picker.indexOfSelectedItem].id
@@ -389,8 +390,9 @@ import WebKit
     /// neither Return nor Escape can reach the button that proceeds.
     private static func ask(host: String, fault: Fault, hints: Hints, fingerprint: String,
                             tab: Tab, web: WKWebView, memory: Memory) async -> Bool {
-        let first = NSAlert()
+        let first = StyledAlert()
         first.alertStyle = .critical
+        first.symbol = "lock.trianglebadge.exclamationmark.fill"
         first.messageText = "Vane can’t verify that this is “\(host)”"
         var detailText = detail(fault)
         if fault == .expired, let after = hints.notAfter {
@@ -403,8 +405,9 @@ import WebKit
         guard await present(first, tab: tab, web: web, memory: memory) == .alertSecondButtonReturn
         else { return false }
 
-        let second = NSAlert()
+        let second = StyledAlert()
         second.alertStyle = .critical
+        second.symbol = "exclamationmark.shield.fill"
         second.messageText = "Visit “\(host)” anyway?"
         second.informativeText = """
             Everything you type on this site — passwords included — will go over a \
@@ -443,21 +446,29 @@ import WebKit
         guard shouldOfferLogin(space, navigationURL: tab.certificateNavigationURL ?? web.url) else {
             return (.cancelAuthenticationChallenge, nil)
         }
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "person.badge.key"
         let defaultPort = space.protocol?.lowercased() == "http" ? 80 : 443
         let site = space.port > 0 && space.port != defaultPort
             ? "\(space.host):\(space.port)" : space.host
         alert.messageText = "“\(site)” requires a username and password"
         var info = space.realm.map { $0.isEmpty ? "" : "Realm: \($0)\n" } ?? ""
         if space.protocol == "http" {
-            info += "This connection is not encrypted, so the password is sent in the clear.\n"
+            alert.accessory = AnyView(
+                Label("This connection is not encrypted, so the password is sent in the clear.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true))
         }
         if challenge.previousFailureCount > 0 { info += "The last attempt was rejected.\n" }
         alert.informativeText = info.trimmingCharacters(in: .newlines)
 
         let user = NSTextField(frame: NSRect(x: 0, y: 28, width: 260, height: 22))
+        user.autoresizingMask = [.width, .minYMargin]
         user.placeholderString = "Username"
         let password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 22))
+        password.autoresizingMask = [.width, .maxYMargin]
         password.placeholderString = "Password"
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 50))
         box.addSubview(user)
@@ -485,7 +496,7 @@ import WebKit
         generation == currentGeneration && sameWeb && sameWindow && visible
     }
 
-    private static func present(_ alert: NSAlert, tab: Tab, web: WKWebView,
+    private static func present(_ alert: StyledAlert, tab: Tab, web: WKWebView,
                                 memory: Memory) async -> NSApplication.ModalResponse {
         guard memory.prompt == nil, let window = web.window,
               !web.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil else { return .abort }

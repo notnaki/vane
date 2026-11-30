@@ -75,6 +75,8 @@ import XCTest
 
     private static func text(in view: NSView?) -> String {
         guard let view else { return "" }
+        // A styled card draws its text in SwiftUI; its panel reports it.
+        if let panel = view.window as? StyledAlert.Panel, view === panel.contentView { return panel.text }
         let own = (view as? NSTextField)?.stringValue ?? (view as? NSTextView)?.string ?? ""
         return ([own] + view.subviews.map { text(in: $0) }).joined(separator: "\n")
     }

@@ -111,6 +111,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     func profileName(_ id: UUID) -> String? {
         all(.profiles).first { $0.profileID == id }.flatMap { value($0, "name", String.self) }
     }
+    /// The Spaces a profile's favourites are shared by.
+    func spaceIDs(profile: UUID) -> [UUID] { spaces.filter { $0.profileID == profile }.map(\.id) }
     func favourites(profile: UUID) -> [LinkRow] {
         all(.favourites).filter { $0.profileID == profile }.compactMap { item in
             guard let raw = value(item, "url", String.self), let url = URL(string: raw) else { return nil }

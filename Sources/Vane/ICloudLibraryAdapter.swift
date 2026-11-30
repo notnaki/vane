@@ -778,15 +778,19 @@ private extension TabStore {
         var updated = tabs
         if let favourites {
             let current = updated.filter { $0.kind == .favourite }
+            var unused = current
             let replacement = favourites.map { url in
-                if let old = current.first(where: { $0.pinnedURL == url }) { return old }
+                if let i = unused.firstIndex(where: { $0.pinnedURL == url }) { return unused.remove(at: i) }
                 let tab = makeBlankTab(as: .favourite)
                 tab.restore(url: url, home: url, parked: Parked())
                 return tab
             }
             let kept = Set(replacement.map(\.id))
             for tab in current where !kept.contains(tab.id) { tab.kind = .today }
-            updated = replacement + updated.filter { $0.kind != .favourite }
+            // A demoted tile is Today's now: keep the strip in section order (stable).
+            updated = replacement + TabKind.allCases.dropFirst().flatMap { kind in
+                updated.filter { $0.kind == kind }
+            }
         }
         if folders, let layout = space?.layout {
             // A folder transfer also reclassifies its existing local pages when

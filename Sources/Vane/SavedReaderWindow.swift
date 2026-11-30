@@ -217,16 +217,15 @@ enum SavedReaderNavigation {
 private struct SavedReaderView: View {
     @ObservedObject var session: SavedReaderSession
     @ObservedObject var repository: ReadingQueueStore
+    private var subtitle: String {
+        guard let article = session.article else { return "" }
+        return article.hasQueueMetadata == false ? "Article details not synced"
+            : "\(URL(string: article.sourceURL)?.host ?? "") · \(article.capturedAt.formatted(date: .abbreviated, time: .shortened))"
+    }
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Saved copy").font(.headline)
-                    if let article = session.article {
-                        Text(article.hasQueueMetadata == false ? "Article details not synced" : "\(URL(string: article.sourceURL)?.host ?? "") · \(article.capturedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
+            HStack(alignment: .top, spacing: 12) {
+                SecondaryWindowHeader(title: "Saved copy", subtitle: subtitle, icon: "doc.richtext")
                 if let article = session.article {
                     Button(article.isRead ? "Mark Unread" : "Mark Read") {
                         Task { do { try await repository.setRead(!article.isRead, id: article.id) } catch { session.message = error.localizedDescription } }
@@ -237,7 +236,7 @@ private struct SavedReaderView: View {
                         if article.hasQueueMetadata != false, let url = ReadingArticleCodec.webURL(article.sourceURL) { session.open(url) }
                     }.disabled(article.hasQueueMetadata == false)
                 }
-            }.padding(14)
+            }.padding(Look.cardInset)
             if let message = session.message { Text(message).font(.caption).foregroundStyle(.secondary).padding(8).accessibilityLabel(message) }
             if (session.article?.missingImages ?? 0) > 0 { Text("Some images were unavailable when this article was saved.").font(.caption).foregroundStyle(.secondary).padding(6) }
             Divider()

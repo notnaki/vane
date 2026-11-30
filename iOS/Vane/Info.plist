@@ -42,6 +42,14 @@
 				<string>https</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Vane</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>vane</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
@@ -52,7 +60,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>A website you're visiting wants to use your camera.</string>
+	<string>Vane uses the camera to scan QR codes, and when a website you're visiting asks to use it.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Websites can use Face ID to sign you in with a passkey.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
@@ -61,11 +69,21 @@
 	<string>A website you're visiting wants to use your microphone.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Vane saves images you choose to your photo library.</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>NSUserActivityTypeBrowsingWeb</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

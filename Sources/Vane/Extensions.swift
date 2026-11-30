@@ -1890,7 +1890,8 @@ import WebKit
 
     func chooseStoreInstall() {
         guard profileID != Profile.incognito.id, !invalidated else { return }
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "puzzlepiece.extension"
         alert.messageText = "Add a Chrome extension"
         alert.informativeText = "Paste its Chrome Web Store link or extension ID. Vane verifies the download, then asks you to review its access. Compatibility depends on the APIs available in WebKit and Vane."
         let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 440, height: 28))
@@ -1961,13 +1962,15 @@ import WebKit
                     let candidate: SafariExtensionSource.Candidate
                     if candidates.count == 1 { candidate = candidates[0] }
                     else {
-                        let alert = NSAlert(); alert.messageText = "Choose a Safari extension"
-                        let choice = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 420, height: 28))
-                        choice.addItems(withTitles: candidates.map { $0.source.extensionBundleID })
-                        alert.accessoryView = choice
+                        let alert = StyledAlert(); alert.messageText = "Choose a Safari extension"
+                        alert.symbol = "puzzlepiece.extension"
+                        alert.width = 420
+                        let choice = StyledAlertPicker.Selection()
+                        alert.accessory = AnyView(StyledAlertPicker(
+                            rows: candidates.map { .init(title: $0.source.extensionBundleID) }, selection: choice))
                         alert.addButton(withTitle: "Review Extension"); alert.addButton(withTitle: "Cancel")
                         guard alert.runModal() == .alertFirstButtonReturn else { return }
-                        candidate = candidates[choice.indexOfSelectedItem]
+                        candidate = candidates[choice.index]
                     }
                     let key = candidate.source.key
                     try checkLifetime(key)
@@ -1984,8 +1987,8 @@ import WebKit
     }
 
     private func warn(_ title: String, _ detail: String) {
-        let a = NSAlert()
-        a.alertStyle = .warning
+        let a = StyledAlert()
+        a.symbol = "puzzlepiece.extension"
         a.messageText = title
         a.informativeText = detail
         a.runModal()
@@ -1999,14 +2002,28 @@ import WebKit
     }
 
     /// Deny first, so it is the default button: Return never grants access.
-    static func accessAlert(_ name: String?, _ what: [String]) -> NSAlert {
-        let a = NSAlert()
+    static func accessAlert(_ name: String?, _ what: [String]) -> StyledAlert {
+        let a = StyledAlert()
+        a.symbol = "puzzlepiece.extension"
         a.messageText = "“\(name ?? "An extension")” wants more access."
-        a.informativeText = what.sorted().joined(separator: "\n")
-            + "\n\nAllowed access lasts until the extension is reloaded, disabled, or Vane quits. Manage Extensions can revoke additional access."
+        a.informativeText = "Allowed access lasts until the extension is reloaded, disabled, or Vane quits. Manage Extensions can revoke additional access."
+        a.accessory = AnyView(ExtensionReviewList(warning: nil, sections: [
+            ExtensionReviewSection(title: "Requested access", rows: accessRows(what))]))
+        a.accessoryText = what.sorted().joined(separator: "\n")
         a.addButton(withTitle: "Deny")
         a.addButton(withTitle: "Allow")
         return a
+    }
+
+    /// The runtime request's permissions, URLs and match patterns as review rows.
+    static func accessRows(_ what: [String]) -> [ExtensionReviewRow] {
+        what.sorted().map { item in
+            if item == "<all_urls>" || item == "*://*/*" {
+                ExtensionReviewRow(symbol: "globe", title: "All websites", detail: item)
+            } else if item.contains("://") {
+                ExtensionReviewRow(symbol: "link", title: item)
+            } else { ExtensionAccess.row(item) }
+        }
     }
 
     // MARK: Adapters

@@ -177,7 +177,7 @@ enum Spaces {
             .compactMap(URL.init(string:))
         let spaces = ProfileManager.shared.spaces(for: profileID)
         guard spaces.contains(where: { !$0.pinnedURLs.isEmpty }) else {
-            return Array(existing.prefix(favouritesCap))
+            return existing
         }
         let merged = mergedFavourites(existing: existing, perSpace: spaces.map(\.pinnedURLs))
         UserDefaults.vane.set(merged.map(\.absoluteString), forKey: key)

@@ -13,7 +13,8 @@ final class ChatGPTSignInResponseTests: XCTestCase {
         let end = try XCTUnwrap(body.range(of: "</script>"))
         let script = String(body[start.upperBound..<end.lowerBound])
         let hash = Data(SHA256.hash(data: Data(script.utf8))).base64EncodedString()
-        XCTAssertTrue(headers.contains("default-src 'none'; script-src 'sha256-\(hash)'"))
+        XCTAssertTrue(headers.contains("; script-src 'sha256-\(hash)'"))
+        XCTAssertTrue(headers.contains("default-src 'none'; style-src 'sha256-\(styleHash(body))'"))
         XCTAssertFalse(headers.contains("'unsafe-inline'"))
         let context = try XCTUnwrap(JSContext())
         context.evaluateScript("var closeCalls = 0; var window = {close: function() {closeCalls++;}};")
@@ -26,9 +27,14 @@ final class ChatGPTSignInResponseTests: XCTestCase {
     func testRejectedCallbackDoesNotCloseOrAllowScripts() throws {
         let (headers, body) = try response(success: false)
         XCTAssertTrue(headers.hasPrefix("HTTP/1.1 400 Bad Request\r\n"))
-        XCTAssertTrue(headers.contains("Content-Security-Policy: default-src 'none'\r\n"))
+        XCTAssertTrue(headers.contains("Content-Security-Policy: default-src 'none'; style-src 'sha256-\(styleHash(body))'\r\n"))
         XCTAssertFalse(body.contains("<script>"))
         XCTAssertTrue(body.contains("could not be accepted"))
+    }
+
+    private func styleHash(_ body: String) -> String {
+        let style = body.components(separatedBy: "<style>")[1].components(separatedBy: "</style>")[0]
+        return Data(SHA256.hash(data: Data(style.utf8))).base64EncodedString()
     }
 
     private func response(success: Bool) throws -> (String, String) {

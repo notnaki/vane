@@ -30,6 +30,13 @@ Distributed builds require matching provisioning and a production schema. Signed
 
 The iOS app keeps its tabs, history, Spaces, favourites and pinned tabs on the device. It has no account, analytics, advertising or tracking, and the developer collects no data from it. Searches go to the search engine you choose in Settings; pages you open load directly from their websites through Apple's WebKit. Settings → Clear History and Website Data removes history, cookies and website storage from the device.
 
+- **Blocking ads and trackers:** on by default. The block lists ship inside the app and are applied by WebKit on the device; nothing about the pages you visit is sent anywhere to decide what to block. Turn it off in Settings → Browsing.
+- **Translate Page:** uses Apple's on-device Translation framework. Page text is translated on the device; iOS may download language packs from Apple the first time you use a language.
+- **Downloads** are saved to Vane's own folder in the Files app (On My iPhone › Vane › Downloads) and stay there until you delete them.
+- **Camera:** used only while you scan a QR code, or when a website you're visiting asks for it and you allow it. Vane doesn't record or keep camera images. Microphone and location are likewise only passed to a website you allow.
+- **Importing a Mac backup** reads the `.vanebackup` file you pick, on the device. The phone never signs in to GitHub; Live Folders arrive as a read-only copy.
+- **Widgets and shortcuts** only open Vane; they show no browsing data.
+
 Optional iCloud sync starts off. When you turn it on, profiles, Spaces, favourites, pinned tabs and a list of this device's open tabs (URLs and titles) are exchanged with Vane on your other devices through your Apple Account's private CloudKit database, with the same encrypted fields described above. Passwords, cookies, history and website data from the iOS app do not enter sync. Turning sync off keeps local and cloud copies.
 
 ## Browsing, searches, and website requests

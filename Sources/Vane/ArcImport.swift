@@ -3,6 +3,7 @@ import CommonCrypto
 import CryptoKit
 import Foundation
 import SQLite3
+import SwiftUI
 import WebKit
 
 // MARK: - What Arc writes down
@@ -1142,21 +1143,22 @@ enum ArcImport {
         // actor: the summary alert is only worth putting up once the counts in it are real.
         Task { @MainActor in
             guard let scan = await scan(root) else {
-                let a = NSAlert()
-                a.alertStyle = .warning
+                let a = StyledAlert()
+                a.symbol = "lock.shield"
                 a.messageText = "Arc data isn’t available to import."
                 a.informativeText = "Vane checks Arc’s data automatically. If macOS protects it, allow access in Privacy & Security and try again."
                 a.runModal()
                 return
             }
 
-            let alert = NSAlert()
+            let alert = StyledAlert()
+            alert.symbol = "square.and.arrow.down"
             alert.messageText = "Import from Arc"
-            alert.informativeText = summary(scan) + "\n\n"
-                + "Nothing in Arc is changed, and Arc can stay open. macOS will ask once to let "
-                + "Vane read Arc's key from your keychain — that is what saved passwords and "
-                + "staying signed in need. Spaces you already have with the same name are left "
-                + "alone."
+            alert.informativeText = "Vane found this in Arc:"
+            alert.accessory = AnyView(VStack(alignment: .leading, spacing: 10) {
+                StyledAlertRows(rows: summaryRows(scan))
+                StyledAlertRows(rows: reassurance)
+            })
             alert.addButton(withTitle: "Import")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -1177,23 +1179,41 @@ enum ArcImport {
 
     /// What the summary alert says it found. Pure, over the scan, so the sentence can be
     /// read without running an import.
+    /// The alert's text, for checks: every row of `summaryRows`, in order.
     static func summary(_ scan: Scan) -> String {
-        func plural(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
-        let found = "Found " + [
+        summaryRows(scan).map(\.text).joined(separator: " ")
+    }
+
+    /// What the scan found, one count per row, then anything the import will not carry.
+    static func summaryRows(_ scan: Scan) -> [StyledAlertRows.Row] {
+        func plural(_ n: Int, _ one: String, _ many: String) -> String { "\(n.formatted()) \(n == 1 ? one : many)" }
+        var rows: [StyledAlertRows.Row] = [
             // `directories`, not `vaults`: a profile whose folder Arc has lost still gets a
             // Vane profile and still brings its spaces, and the alert has to advertise what
             // the import will actually do.
-            plural(scan.directories.count, "profile", "profiles"),
-            plural(scan.sidebar.spaces.count, "space", "spaces"),
-            plural(scan.pinnedCount, "pinned tab", "pinned tabs"),
-            plural(scan.passwordCount, "password", "passwords"),
-            plural(scan.cookieCount, "cookie", "cookies"),
-        ].joined(separator: ", ") + "."
-        var notes = scan.sidebar.warnings.messages
-        if let routing = scan.routing { notes.append(routing.consent) }
-        if scan.routingUnavailable { notes.append("Arc's link routing file could not be read; existing link settings will be kept.") }
-        return ([found] + notes).joined(separator: " ")
+            .init("person.2", plural(scan.directories.count, "profile", "profiles")),
+            .init("square.stack", plural(scan.sidebar.spaces.count, "space", "spaces")),
+            .init("pin", plural(scan.pinnedCount, "pinned tab", "pinned tabs")),
+            .init("key", plural(scan.passwordCount, "password", "passwords")),
+            .init("person.badge.key", plural(scan.cookieCount, "cookie", "cookies")),
+        ]
+        rows += scan.sidebar.warnings.messages.map { .init("exclamationmark.triangle", $0, tint: .orange) }
+        if let routing = scan.routing { rows.append(.init("arrow.triangle.branch", routing.consent)) }
+        if scan.routingUnavailable {
+            rows.append(.init("exclamationmark.triangle",
+                              "Arc's link routing file could not be read; existing link settings will be kept.",
+                              tint: .orange))
+        }
+        return rows
     }
+
+    /// What the import leaves alone, and the one keychain prompt and why it appears.
+    static let reassurance: [StyledAlertRows.Row] = [
+        .init("checkmark", "Nothing in Arc is changed, and Arc can stay open"),
+        .init("key.viewfinder", "macOS asks once to let Vane read Arc's key from your keychain — "
+            + "saved passwords and staying signed in need it"),
+        .init("rectangle.stack", "Spaces you already have with the same name are left alone"),
+    ]
 
     /// The toast: what happened, and then what did not.
     ///
@@ -1539,7 +1559,7 @@ enum ArcImport {
                         vaults: ["Default": Vault(directory: "Default",
                                                   path: URL(fileURLWithPath: "/tmp/Arc"))])
         assert("arc summary: the counts are the ones the parse actually found",
-               summary(scan) == "Found 1 profile, 3 spaces, 3 pinned tabs, 0 passwords, 0 cookies.")
+               summary(scan) == "1 profile 3 spaces 3 pinned tabs 0 passwords 0 cookies")
         var counts = Counts()
         counts.spaces = 3; counts.passwords = 235; counts.cookies = 1
         assert("arc report: only what happened is named, and one of a thing is singular",
