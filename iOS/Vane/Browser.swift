@@ -31,7 +31,8 @@ import WebKit
     var pull: Pull?
     var onPull: (PullChoice) -> Void = { _ in }
     private var pullTracker: PullTracker?
-    /// The finger's travel down when the page reached its top, and the page's sideways scroll then.
+    /// Set when a drag starts at the top of the page: travel down counts from 0 and the page's
+    /// sideways scroll, held while choosing an action.
     private var pullStart: (down: CGFloat, x: CGFloat)?
     /// Where the finger was when the pull armed: sideways choice counts from here, so a thumb
     /// drifting during the long pull down can't pick Close on its own.
@@ -101,26 +102,28 @@ import WebKit
         let top = -scroll.adjustedContentInset.top
         switch pan.state {
         case .began, .changed:
-            if pan.state == .began { sampleEdges() }
-            // At the top of the page. Below the top the page is just scrolling.
-            guard scroll.contentOffset.y - top < 1 || pull != nil, reading == nil else {
-                if pull != nil { pull = nil }; pullStart = nil; pullAnchor = nil; return
+            let atTop = scroll.contentOffset.y - top < 1
+            // As in Chrome, only a drag that starts at the top pulls: a long scroll up that reaches
+            // the top and keeps going doesn't. One finger only, so a pinch never pulls.
+            if pan.state == .began { sampleEdges(); pullStart = atTop ? (0, scroll.contentOffset.x) : nil }
+            guard let start = pullStart, atTop || pull != nil, pan.numberOfTouches <= 1, !scroll.isZooming, reading == nil else {
+                if pull != nil { pull = nil }; pullAnchor = nil; return
             }
             // A finger moves the touch point; a trackpad or mouse wheel (the Simulator, iPad)
             // moves only the pan's travel. Count whichever went further sideways.
             let finger = pan.location(in: nil).x, travel = pan.translation(in: nil)
-            let start = pullStart ?? (travel.y, scroll.contentOffset.x)
-            pullStart = start
             // Counted from the finger, not the page's bounce: pages that switch the bounce off
             // (overscroll-behavior: none, as Wikipedia does) pull the same as any other.
             // ponytail: a web app scrolling an inner element (document pinned at the top) also counts;
             // if that misfires, count travel only when the page's own scroll has nowhere to go.
             let depth = (travel.y - start.down) * 0.6
             guard depth > 0 else { if pull != nil { pull = nil }; pullAnchor = nil; return }
-            // As in Chrome, the page holds still and the whole tab slides down under the actions.
-            scroll.contentOffset = CGPoint(x: start.x, y: top)
             // Once armed it stays armed until pulled well back up, so moving sideways can't drop it.
             let armed = depth >= Self.pullArm || (pull?.progress == 1 && depth >= Self.pullArm * 0.6)
+            // As in Chrome, the page holds still and the whole tab slides down under the actions.
+            // Sideways it holds only once armed, while choosing; before that a wide page still pans.
+            scroll.contentOffset = CGPoint(x: armed ? start.x : scroll.contentOffset.x, y: top)
+            if !armed { pullStart = (start.down, scroll.contentOffset.x) }
             if !armed { pullAnchor = nil } else if pullAnchor == nil { pullAnchor = (finger, travel.x) }
             var dx: CGFloat = 0
             if let a = pullAnchor {
