@@ -154,8 +154,10 @@ import XCTest
             if !animated {
                 // This is an endpoint geometry check. Admit the completed native
                 // paint transaction; animated samples above remain unawaited.
+                // A bridge still settled at the previous step's target is pending too: run
+                // 46395679293 asserted step 0.5 while the bridge still held target 1.0.
                 func pending(_ view: NSView) -> Bool {
-                    if let bridge = view as? LibraryPaintView { return !bridge.isSettled }
+                    if let bridge = view as? LibraryPaintView { return !bridge.isSettled || bridge.target != progress }
                     return view.subviews.contains(where: pending)
                 }
                 try await compatibilityWait { !pending(host) }
