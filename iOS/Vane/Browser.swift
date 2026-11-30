@@ -100,7 +100,11 @@ import WebKit
                 }
                 self.url = u; self.onChange()
             } },
-            web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated { self?.progress = web.estimatedProgress } },
+            web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated {
+                self?.progress = web.estimatedProgress
+                // Half loaded, the page has usually drawn its top: the status bar takes its colour now, not at the end.
+                if web.estimatedProgress >= 0.5 { self?.sampleEdges() }
+            } },
             web.observe(\.canGoBack) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoBack = web.canGoBack } },
             web.observe(\.canGoForward) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoForward = web.canGoForward } },
             web.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in MainActor.assumeIsolated { self?.scrolled(scroll) } },

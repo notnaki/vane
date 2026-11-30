@@ -38,6 +38,8 @@ struct RootView: View {
                 // The page is a card on the Space's colours, as on the Mac: it ends above the bar with
                 // rounded corners (so its own fixed bars stay in view), and runs to the foot while reading.
                 WebContainer(tab: tab).id(tab.id)
+                    // Under the status bar while a page loads: the page's colour (or a plain one), never the Space's grain.
+                    .background(Color(uiColor: tab.pageColor ?? .systemBackground))
                     .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: tab.collapsed ? 0 : Look.pageRadius,
                                                       bottomTrailingRadius: tab.collapsed ? 0 : Look.pageRadius, style: .continuous))
                     .padding(.bottom, tab.collapsed ? 0 : Look.barRoom)
@@ -45,7 +47,8 @@ struct RootView: View {
                     .animation(.smooth(duration: 0.3), value: tab.collapsed)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 // Loading: a short rounded pill at the top of the screen, filling as the page loads.
-                if tab.progress > 0, tab.progress < 1 {
+                // Fades in and out; on the way out it keeps its last fill instead of shrinking to nothing.
+                if tab.progress > 0 {
                     LoadPill(progress: tab.progress, colors: space?.palette.compactMap { Color(hex: $0) } ?? [])
                         .frame(maxHeight: .infinity, alignment: .top)
                         .transition(.opacity)
@@ -118,6 +121,7 @@ struct RootView: View {
         }
         .animation(.smooth(duration: 0.3), value: browser.selectedID)
         .animation(.smooth(duration: 0.25), value: menu)
+        .animation(.smooth(duration: 0.3), value: browser.selected?.progress ?? 0 > 0)
         .animation(.easeInOut(duration: 0.25), value: browser.selected?.reading)
         .onChange(of: browser.selectedID) { menu = false }
         .onChange(of: browser.editing) {
