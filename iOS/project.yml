@@ -25,6 +25,10 @@ targets:
       # The backup format, to import a Mac backup (MacBackup.swift).
       - path: ../Sources/Vane/BackupArchive.swift
       - path: ../Sources/Vane/BackupEncryption.swift
+      # The Mac's ad and tracker blocker: its EasyList converter and built-in list (ContentBlocker.swift).
+      - path: ../Sources/Vane/BlockerRules.swift
+      - path: ../Sources/Vane/BlockerReport.swift
+      - path: ../Sources/Vane/Scriptlets.swift
       - path: ../AppIcons/AppIcon.icon
         buildPhase: resources
       - path: ../AppIcons/AppIcon-Candy.icon

@@ -1296,6 +1296,7 @@ struct SettingsView: View {
                 Section("Browsing") {
                     Picker(selection: $browser.engine) { ForEach(SearchEngine.allCases) { Text($0.name).tag($0) } } label: { Self.row("Search Engine", "magnifyingglass", .green) }
                     ArchivePicker(value: $browser.archiveAfter, glyph: .brown)
+                    Toggle(isOn: $browser.blocksAds) { Self.row("Block Ads and Trackers", "shield.lefthalf.filled", .mint) }
                     if Look.canBeDefaultBrowser {
                         Button {
                             if let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString) { UIApplication.shared.open(url) }

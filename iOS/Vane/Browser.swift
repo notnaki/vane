@@ -61,6 +61,7 @@ import WebKit
         // As in Safari: muted videos may start themselves (a site's looping demo); ones with sound wait for a tap.
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
         if isPrivate { configuration.websiteDataStore = Browser.privateStore }
+        Blocker.apply(to: configuration.userContentController)
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.allowsBackForwardNavigationGestures = true
         web.isFindInteractionEnabled = true
@@ -283,6 +284,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     /// Seconds a tab can sit unopened before it's archived; 0 keeps tabs open.
     var archiveAfter: Double { didSet { UserDefaults.standard.set(archiveAfter, forKey: "archiveAfter"); archiveIdle() } }
     var engine: SearchEngine { didSet { UserDefaults.standard.set(engine.rawValue, forKey: "engine") } }
+    var blocksAds = Blocker.enabled { didSet { Blocker.enabled = blocksAds } }
     enum Editing { case current, newTab }
     /// The address field is open: for the page on screen, or for a new tab.
     var editing: Editing?
@@ -319,6 +321,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         selectedID = UserDefaults.standard.string(forKey: "tab").flatMap(UUID.init(uuidString:))
         if selected?.spaceID != spaceID { selectedID = nil }
         archiveIdle()
+        Blocker.start()
     }
 
     var selected: Tab? { tabs.first { $0.id == selectedID } }
