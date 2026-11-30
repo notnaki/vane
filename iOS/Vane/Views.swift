@@ -1011,12 +1011,13 @@ struct ArchivePicker: View {
 /// The Settings app's look: a white glyph on a small coloured tile.
 struct Glyph: LabelStyle {
     let color: Color
+    @ScaledMetric(relativeTo: .body) private var size = 28
     func makeBody(configuration: Configuration) -> some View {
         Label {
             configuration.title
         } icon: {
-            configuration.icon.font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 28, height: 28).background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            configuration.icon.font(.system(size: size / 2, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: size, height: size).background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
     }
 }
@@ -1161,7 +1162,8 @@ struct SettingsView: View {
                     Toggle(isOn: $library.syncHistory) { Self.row("Include History", "clock.fill", .indigo) }.disabled(!sync.enabled)
                     Button { Task { await sync.run() } } label: {
                         LabeledContent {
-                            Text(sync.busy ? "Syncing…" : sync.lastSuccess.map { "Synced \($0.formatted(date: .omitted, time: .shortened))" } ?? sync.status)
+                            // Problems always show; "Up to date" becomes when.
+                            Text(sync.busy ? "Syncing…" : sync.status == "Up to date" ? sync.lastSuccess.map { "Synced \($0.formatted(date: .omitted, time: .shortened))" } ?? sync.status : sync.status)
                         } label: { Self.row("Sync Now", "arrow.triangle.2.circlepath", .teal).opacity(sync.enabled ? 1 : 0.45) }
                     }
                     .disabled(!sync.enabled || sync.busy)
@@ -1170,7 +1172,7 @@ struct SettingsView: View {
                 }
                 Section {
                     NavigationLink {
-                        Form { AppIconPicker() }.navigationTitle("App Icon").navigationBarTitleDisplayMode(.inline)
+                        Form { AppIconPicker(current: $appIcon) }.navigationTitle("App Icon").navigationBarTitleDisplayMode(.inline)
                     } label: {
                         LabeledContent {
                             Text(AppIconPicker.icons.first { $0.name == appIcon }?.title ?? "Vane")
@@ -1209,7 +1211,6 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity).padding(.top, 8)
                 }
             }
-            .onAppear { appIcon = UIApplication.shared.alternateIconName }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
             .confirmationDialog("Clear history, cookies and website data on this device?", isPresented: $confirmClear, titleVisibility: .visible) {
