@@ -69,7 +69,7 @@ import XCTest
         switch action {
         case .choose:
             picker.selectItem(at: 1)
-            try XCTUnwrap(views(NSButton.self, in: content).first { $0.title == "Continue" }).performClick(nil)
+            XCTAssertTrue(try XCTUnwrap((sheet as? StyledAlert.Panel)?.alert).press("Continue"))
         case .returnKey, .returnAfterSelection:
             if case .returnAfterSelection = action { picker.selectItem(at: 1) }
             // Key equivalents are only delivered to the key window of the active app.
@@ -84,7 +84,7 @@ import XCTest
                 characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
             XCTAssertTrue(sheet.performKeyEquivalent(with: event))
         case .cancel:
-            try XCTUnwrap(views(NSButton.self, in: content).first { $0.title == "Cancel" }).performClick(nil)
+            XCTAssertTrue(try XCTUnwrap((sheet as? StyledAlert.Panel)?.alert).press("Cancel"))
         case .navigate:
             tab.allowCertificateNavigation(to: URL(string: "https://other.fixture.test/"))
         case .close:

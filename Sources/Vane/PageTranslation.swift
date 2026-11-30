@@ -15,7 +15,7 @@ import WebKit
 /// ponytail: text the page adds after the walk stays as it came (a long feed keeps its new
 /// items in the original language) — upgrade path is a MutationObserver feeding the same
 /// batches.
-@MainActor final class PageTranslation: ObservableObject {
+@MainActor final class PageTranslation: ObservableObject, PageTranslating {
     static let shared = PageTranslation()
     /// Tabs showing a translation, each with the job filling it in. Cleared when a new
     /// document commits (`forget`), so a link that turns into a download leaves it alone.
@@ -64,10 +64,6 @@ import WebKit
     /// its texts came from.
     struct Job: Sendable { let tab: Tab; let id: UUID; let texts: [String] }
     struct Offer: Equatable { let id = UUID(); let host: String; let language: String }
-
-    /// Page scripts can replace builtins in their own world; the walk lives in another.
-    static let world = WKContentWorld.world(name: "vane-translate")
-    nonisolated static let batchSize = 50
 
     static func isOn(_ tab: Tab?) -> Bool { tab.map { shared.tabs[$0.id] != nil } ?? false }
     static func title(for tab: Tab?) -> String { isOn(tab) ? "Show Original" : "Translate Page" }
@@ -153,25 +149,12 @@ import WebKit
         return shared.tabs.contains { $0.key != tab.id && $0.value == id }
     }
 
-    /// Runs inside `.translationTask` for `window`. Batches go back to the page as they
-    /// come, so a long page fills in from the top rather than all at once at the end. The
-    /// session never leaves this function: it is not `Sendable`, so only plain strings
-    /// cross to the main actor.
+    /// Runs inside `.translationTask` for `window`; `translate` sends batches back to the
+    /// page as they come.
     fileprivate nonisolated static func run(_ session: TranslationSession, window: ObjectIdentifier) async {
         guard let job = await begin(window) else { return }
-        let texts = job.texts
         do {
-            for start in stride(from: 0, to: texts.count, by: batchSize) {
-                try Task.checkCancellation()
-                let requests = texts[start..<min(start + batchSize, texts.count)].enumerated().map {
-                    TranslationSession.Request(sourceText: $1, clientIdentifier: String(start + $0))
-                }
-                var out: [String: String] = [:]
-                for r in try await session.translations(from: requests) {
-                    if let id = r.clientIdentifier { out[id] = r.targetText }
-                }
-                guard await apply(out, job) else { break }
-            }
+            try await translate(job.texts, in: session) { await apply($0, job) }
         } catch {
             await stopped(job, window: window, cancelled: Task.isCancelled)
         }
@@ -319,132 +302,6 @@ import WebKit
         else { UserDefaults.vane.set(list.sorted(), forKey: neverKey(profileID)) }
         SiteChanges.shared.bump()
     }
-
-    // MARK: - Languages
-
-    static func preferredLanguage() -> Locale.Language {
-        Locale.Language(identifier: Locale.preferredLanguages.first ?? "en")
-    }
-
-    /// The text decides, and the page's `lang` only breaks a tie: plenty of templates ship
-    /// `lang="en"` over pages in another language.
-    nonisolated static func sourceLanguage(lang: String?, sample: [String]) -> Locale.Language? {
-        let recognizer = NLLanguageRecognizer()
-        recognizer.processString(languageSample(sample))
-        if let detected = recognizer.dominantLanguage, detected != .undetermined {
-            return Locale.Language(identifier: detected.rawValue)
-        }
-        guard let lang = lang?.trimmingCharacters(in: .whitespaces), !lang.isEmpty else { return nil }
-        return Locale.Language(identifier: lang)
-    }
-
-    /// The first 4,000 characters of `texts`, one per line, without joining the rest. Pure.
-    nonisolated static func languageSample(_ texts: [String], limit: Int = 4000) -> String {
-        var out = "", left = limit
-        for text in texts where left > 0 {
-            let piece = text.prefix(left)
-            out += piece
-            left -= piece.count
-            if left > 0 { out += "\n"; left -= 1 }
-        }
-        return out
-    }
-
-    /// Same language and, where both say, the same script: Simplified and Traditional
-    /// Chinese are a translation apart; en-GB and en-US are not.
-    nonisolated static func sameLanguage(_ a: Locale.Language, _ b: Locale.Language) -> Bool {
-        guard let x = a.languageCode, x == b.languageCode else { return false }
-        guard let s = a.script, let t = b.script else { return true }
-        return s == t
-    }
-
-    static func name(of language: Locale.Language) -> String {
-        Locale.current.localizedString(forIdentifier: language.minimalIdentifier) ?? language.minimalIdentifier
-    }
-
-    // MARK: - Page scripts
-
-    /// The first ~1,000 characters of the page's visible text, for the offer's detector.
-    /// Walks visible text nodes and stops there, rather than laying out the whole page for
-    /// `innerText`. Empty for a page that asks not to be translated.
-    static let sampleJS = """
-    const d = document, h = d.documentElement, b = d.body;
-    const optOut = e => e && (e.getAttribute('translate')?.toLowerCase() === 'no' || e.classList.contains('notranslate'));
-    if (optOut(h) || optOut(b) || [...d.querySelectorAll('meta[name="google" i]')]
-        .some(m => /notranslate/i.test(m.content || ''))) return { lang: '', text: '' };
-    const skip = 'script,style,noscript,textarea,code,pre,svg,math,template,[translate="no" i],.notranslate';
-    const walker = d.createTreeWalker(b || h, NodeFilter.SHOW_TEXT, { acceptNode(n) {
-      const p = n.parentElement;
-      if (!p || !/\\p{L}/u.test(n.data) || p.closest(skip)) return NodeFilter.FILTER_REJECT;
-      if (p.checkVisibility && !p.checkVisibility()) return NodeFilter.FILTER_REJECT;
-      return NodeFilter.FILTER_ACCEPT;
-    }});
-    let text = '';
-    for (let n; text.length < 1000 && (n = walker.nextNode());) text += n.data.trim() + ' ';
-    return { lang: h.lang || '', text: text.slice(0, 1000) };
-    """
-
-    /// Collects every rendered text node worth translating and remembers it in this world,
-    /// tagged with the job's `id`, with its original text and surrounding whitespace, for
-    /// `applyJS` and `restoreJS`. A node over 20,000 characters keeps its own text, and the
-    /// walk stops at 5,000 nodes or 100,000 characters.
-    /// Also puts the page's text back as it is hidden, so a back-forward-cache return (which
-    /// commits, and so is untranslated as far as Vane knows) shows the page as it came.
-    static let collectJS = """
-    if (!globalThis.__vaneTranslationHide) {
-      globalThis.__vaneTranslationHide = true;
-      addEventListener('pagehide', () => {
-        const t = globalThis.__vaneTranslation;
-        if (!t) return;
-        t.nodes.forEach((n, i) => { if (n.data === t.done[i]) n.data = t.originals[i]; });
-        delete globalThis.__vaneTranslation;
-      });
-    }
-    const prior = globalThis.__vaneTranslation;
-    if (prior) prior.nodes.forEach((n, i) => { if (n.data === prior.done[i]) n.data = prior.originals[i]; });
-    const skip = 'script,style,noscript,textarea,input,select,option,code,pre,kbd,samp,var,svg,math,template,' +
-      '[contenteditable]:not([contenteditable="false"]),[translate="no" i],.notranslate';
-    const nodes = [], originals = [], lead = [], trail = [], texts = [];
-    const root = document.body || document.documentElement;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode(n) {
-      const p = n.parentElement;
-      if (!p || !/\\p{L}/u.test(n.data) || p.closest(skip) || p.isContentEditable) return NodeFilter.FILTER_REJECT;
-      if (p.checkVisibility && !p.checkVisibility()) return NodeFilter.FILTER_REJECT;
-      return NodeFilter.FILTER_ACCEPT;
-    }});
-    let total = 0;
-    for (let n; (n = walker.nextNode()) && nodes.length < 5000;) {
-      const d = n.data, start = d.trimStart(), core = start.trimEnd();
-      if (core.length > 20000) continue; // ponytail: long paragraphs still translate; only giant blobs are skipped
-      if ((total += core.length) > 100000) break;
-      nodes.push(n); originals.push(d); lead.push(d.slice(0, d.length - start.length));
-      trail.push(start.slice(core.length)); texts.push(core);
-    }
-    globalThis.__vaneTranslation = { id, nodes, originals, lead, trail, done: originals.slice() };
-    return { lang: document.documentElement.lang || '', texts };
-    """
-
-    /// `batch` maps a node's index to its translation. A node the page rewrote meanwhile
-    /// keeps the page's text.
-    static let applyJS = """
-    const t = globalThis.__vaneTranslation;
-    if (!t || t.id !== id) return;
-    for (const [k, text] of Object.entries(batch)) {
-      const i = Number(k), n = t.nodes[i];
-      if (!n || !n.isConnected || n.data !== t.originals[i]) continue;
-      n.data = t.lead[i] + text + t.trail[i];
-      t.done[i] = n.data;
-    }
-    """
-
-    static let restoreJS = """
-    (() => {
-      const t = globalThis.__vaneTranslation;
-      if (!t) return;
-      t.nodes.forEach((n, i) => { if (n.data === t.done[i]) n.data = t.originals[i]; });
-      delete globalThis.__vaneTranslation;
-    })();
-    """
 
     // MARK: - check
 

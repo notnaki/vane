@@ -1,5 +1,6 @@
 import AppKit
 import SQLite3
+import SwiftUI
 
 /// One detected profile directory. `path` is the directory that holds the data files, so
 /// callers never have to know a vendor's layout.
@@ -46,6 +47,16 @@ enum BrowserImport {
         ("Comet",    "Comet"),
         ("Thorium",  "Thorium"),
         ("Helium",   "net.imput.helium"),
+        // Arc replacements on Chromium or CEF. Their Spaces come from `IndieImport`; these
+        // entries bring the Chromium history and bookmarks beside them.
+        ("Cra",       "Cra/Chromium"),
+        ("Magnetite", "Magnetite/cef"),
+        ("Crest",     "Crest/Chromium"),
+        ("Compass",   "Compass"),
+        ("ilo",       "ilo"),
+        ("Bay",       "in.krishkalaria.bay/Chromium"),
+        ("Circa",     "Orbit/Chromium"),
+        ("Art",       "ArtBrowser/User Data"),
     ]
 
     static func detect() -> [BrowserProfile] { detect(home: sourceHome) }
@@ -90,6 +101,26 @@ enum BrowserImport {
                                       path: dir, hasHistory: true, hasBookmarks: true))
             }
         }
+        // Arc replacements that keep everything in their own files (Search, Zigzag, Airc, …).
+        let chromiumNames = Set(chromiumVendors.map(\.0))
+        for indie in IndieImport.browsers
+        where !(chromiumNames.contains(indie.name) && discovery.profiles.contains { $0.browser == indie.name }) {
+            // A Chromium-based one with no Chromium profile yet (Crest used only on WebKit)
+            // still gets its Spaces through its library folder.
+            let root = appSupport.appendingPathComponent(indie.folder)
+            guard fm.fileExists(atPath: root.appendingPathComponent(indie.marker).path),
+                  readable(root, browser: indie.name) else { continue }
+            discovery.profiles.append(BrowserProfile(browser: indie.name, profile: "Library", path: root,
+                                                     hasHistory: true, hasBookmarks: true))
+        }
+
+        // Every named root, so the shape scan never lists a browser twice (Opera's profile
+        // *is* its root; Airc keeps a Chromium folder inside its library).
+        let named = chromiumVendors.map(\.1) + IndieImport.browsers.map(\.folder)
+            + ["Firefox", "zen", "Floorp", "librewolf", "Waterfox"]
+        discovery.profiles += otherBrowsers(in: appSupport, known: Set(named.map {
+            appSupport.appendingPathComponent($0).standardizedFileURL.path }))
+
         let orion = appSupport.appendingPathComponent("Orion")
         if readable(orion, browser: "Orion") {
             for dir in (try? fm.contentsOfDirectory(at: orion, includingPropertiesForKeys: nil)) ?? [] {
@@ -112,6 +143,81 @@ enum BrowserImport {
                                       hasHistory: hasHistory, hasBookmarks: hasMarks))
         }
         return discovery
+    }
+
+    /// Every other Chromium- or Gecko-based browser in Application Support, found by shape
+    /// rather than by name: most Arc replacements are a Chromium or Firefox fork under their
+    /// own folder. A Chromium profile counts only with both `History` and a `Sessions` folder,
+    /// which Electron apps and embedded web views (VS Code, Slack, Notion) don't keep; a Gecko
+    /// one needs `places.sqlite` beside a `profiles.ini`.
+    /// ponytail: three levels deep, about 2,000 folders on a busy Mac (off the main actor). A browser nesting its user data deeper needs a named entry above.
+    static func otherBrowsers(in appSupport: URL, known: Set<String>) -> [BrowserProfile] {
+        let fm = FileManager.default
+        guard let walk = fm.enumerator(at: appSupport, includingPropertiesForKeys: [.isDirectoryKey],
+                                       options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+        var out: [BrowserProfile] = []
+        var seen = known
+        for case let url as URL in walk {
+            if walk.level >= 3 { walk.skipDescendants() }
+            let file = url.lastPathComponent
+            guard file == "Local State" || file == "profiles.ini" else { continue }
+            let root = url.deletingLastPathComponent()
+            let relative = root.standardizedFileURL.path.dropFirst(appSupport.standardizedFileURL.path.count + 1)
+            // Vane's own data, and CEF hosts that embed a page rather than being a browser.
+            let rootPath = root.standardizedFileURL.path
+            guard !relative.isEmpty, !relative.hasPrefix("Vane"), !relative.hasPrefix("CEF"),
+                  !known.contains(where: { rootPath == $0 || rootPath.hasPrefix($0 + "/") }),
+                  seen.insert(rootPath).inserted else { continue }
+            let name = displayName(String(relative))
+            if file == "Local State" {
+                out += chromiumProfiles(browser: name, root: root).filter {
+                    fm.fileExists(atPath: $0.path.appendingPathComponent("History").path)
+                        && fm.fileExists(atPath: $0.path.appendingPathComponent("Sessions").path)
+                }
+            } else {
+                out += geckoProfiles(browser: name, ini: url, known: known)
+            }
+        }
+        return out
+    }
+
+    /// `profiles.ini`'s `Path=` entries, relative to it unless `IsRelative=0`.
+    static func geckoProfiles(browser: String, ini: URL, known: Set<String> = []) -> [BrowserProfile] {
+        guard let text = try? String(contentsOf: ini, encoding: .utf8) else { return [] }
+        let base = ini.deletingLastPathComponent()
+        var out: [BrowserProfile] = []
+        var relative = true, path: String?
+        func flush() {
+            defer { relative = true; path = nil }
+            guard let path, !path.isEmpty else { return }
+            let dir = relative ? base.appendingPathComponent(path) : URL(fileURLWithPath: path)
+            let dirPath = dir.standardizedFileURL.path
+            guard !known.contains(where: { dirPath.hasPrefix($0 + "/") }),
+                  FileManager.default.fileExists(atPath: dir.appendingPathComponent("places.sqlite").path) else { return }
+            out.append(BrowserProfile(browser: browser, profile: dir.lastPathComponent, path: dir,
+                                      hasHistory: true, hasBookmarks: true))
+        }
+        for line in text.split(whereSeparator: \.isNewline) {
+            if line.hasPrefix("[") { flush() }
+            else if line.hasPrefix("Path=") { path = String(line.dropFirst(5)) }
+            else if line.hasPrefix("IsRelative=") { relative = line.hasSuffix("1") }
+        }
+        flush()
+        return out
+    }
+
+    /// "com.example.atlas/User Data" → "Atlas"; "Google/Chrome Beta" → "Chrome Beta";
+    /// "BraveSoftware/Brave-Browser-Nightly" → "Brave Browser Nightly".
+    static func displayName(_ relative: String) -> String {
+        var parts = relative.split(separator: "/").map(String.init)
+        let generic: Set<String> = ["user data", "chromium", "cef", "browser", "browser-data", "profiles"]
+        while parts.count > 1, let last = parts.last, generic.contains(last.lowercased()) { parts.removeLast() }
+        var word = parts.last ?? relative
+        let reverseDNS = ["com.", "net.", "org.", "io.", "app.", "dev.", "co.", "ai.", "me.", "in.", "it."]
+            .contains { word.lowercased().hasPrefix($0) }
+        if reverseDNS { word = word.split(separator: ".").last.map(String.init) ?? word }
+        word = word.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+        return word.prefix(1).uppercased() + word.dropFirst()
     }
 
     nonisolated static func accessDenied(_ error: any Error) -> Bool {
@@ -159,6 +265,9 @@ enum BrowserImport {
         var marks: [NativeBookmark] = []
 
         switch family(of: p) {
+        case .indie(let indie):
+            let library = try indie.read(p.path)
+            return Source(visits: library.history, bookmarks: library.bookmarks)
         case .orion:
             if p.hasHistory {
                 let file = p.path.appendingPathComponent("history")
@@ -216,6 +325,18 @@ enum BrowserImport {
             }
         }
 
+        // Arc replacements on Chromium keep some of their own too (Crest's per-Space history,
+        // Magnetite's per-Space bookmarks) beside the Chromium profile.
+        // Only into the browser's first profile, so a browser with one Chromium profile per
+        // Space (Crest) doesn't copy the whole library into every destination.
+        // ponytail: best effort. A busy or half-written library must not block the Chromium
+        // history beside it; its Spaces' own read reports errors through the tabs import.
+        var extra = IndieImport.Library()
+        if let indie = indie(p), ["Crest", "Magnetite"].contains(indie.name),
+           let folder = libraryFolder(indie, for: p.path), isFirstChromiumProfile(p),
+           FileManager.default.fileExists(atPath: folder.appendingPathComponent(indie.marker).path) {
+            extra = (try? indie.read(folder)) ?? IndieImport.Library()
+        }
         let history = visits.compactMap { visit -> (url: URL, title: String, at: Date)? in
             guard let url = URL(string: visit.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                   url.host?.isEmpty == false else { return nil }
@@ -226,7 +347,7 @@ enum BrowserImport {
                   url.host?.isEmpty == false else { return nil }
             return BookmarkImportItem(url: url, title: mark.title, folder: mark.folder, at: mark.at)
         }
-        return Source(visits: history, bookmarks: bookmarks)
+        return Source(visits: history + extra.history, bookmarks: bookmarks + extra.bookmarks)
     }
 
     @MainActor static func importAll(from p: BrowserProfile,
@@ -368,9 +489,15 @@ enum BrowserImport {
         let path = p.path
         // Firefox folders are `<salt>.<name>`; its own default profile keeps the plain name.
         let firefoxName = p.profile.split(separator: ".", maxSplits: 1).last.map(String.init) ?? p.profile
-        let name = family(of: p) == .firefox
+        let name = family(of: p).isFirefox
             ? (["default-release", "default", "Default (release)"].contains(firefoxName) ? p.browser : "\(p.browser) (\(firefoxName))")
             : (p.profile == "Default" ? p.browser : "\(p.browser) (\(p.profile))")
+        // An Arc replacement's Spaces live in its own files, not in Chromium's session.
+        // Falls through to the Chromium session when the library isn't there.
+        if let indie = indie(p), let folder = p.profile == "Library" ? path : libraryFolder(indie, for: path),
+           FileManager.default.fileExists(atPath: folder.appendingPathComponent(indie.marker).path) {
+            return { try indie.read(folder).sidebar }
+        }
         switch family(of: p) {
         case .firefox: return { try ZenImport.read(path, name: name) }
         case .chromium where p.browser != "Arc": return { try ChromiumSessions.read(path, name: name) }
@@ -394,8 +521,8 @@ enum BrowserImport {
         let marks = fm.fileExists(atPath: folder.appendingPathComponent("Bookmarks").path)
         let cookies = ChromiumCookies.file(at: folder) != nil
         guard history || places || marks || cookies else {
-            let a = NSAlert()
-            a.alertStyle = .warning
+            let a = StyledAlert()
+            a.symbol = "folder.badge.questionmark"
             a.messageText = "That folder doesn't look like a browser profile."
             a.informativeText = "Vane looked for a History, Bookmarks or places.sqlite file "
                 + "or Cookies file in \(folder.lastPathComponent) and found none."
@@ -408,25 +535,54 @@ enum BrowserImport {
         if !places && cookies {
             // A powerbox-selected folder says nothing about its vendor. The user must
             // explicitly choose the matching identity before any foreign Keychain read.
-            let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 25))
-            popup.addItems(withTitles: ["History and bookmarks only"] + ChromiumCookies.browsers)
-            let identity = NSAlert()
+            let picked = StyledAlertPicker.Selection()
+            let identity = StyledAlert()
+            identity.symbol = "questionmark.folder"
             identity.messageText = "Which browser wrote this profile?"
             identity.informativeText = "Choose the source browser to make optional session import available. "
                 + "Vane will use only that browser's Safe Storage identity."
-            identity.accessoryView = popup
+            identity.accessory = AnyView(StyledAlertPicker(
+                rows: [.init(title: "History and bookmarks only")]
+                    + ChromiumCookies.browsers.map { .init(title: $0) },
+                selection: picked))
             identity.addButton(withTitle: "Use Profile")
             identity.addButton(withTitle: "Cancel")
             guard identity.runModal() == .alertFirstButtonReturn else { return nil }
-            if popup.indexOfSelectedItem > 0 { browser = ChromiumCookies.browsers[popup.indexOfSelectedItem - 1] }
+            if picked.index > 0 { browser = ChromiumCookies.browsers[picked.index - 1] }
         }
         return BrowserProfile(browser: browser, profile: folder.lastPathComponent, path: folder,
                               hasHistory: history || places, hasBookmarks: marks || places)
     }
 
-    private enum Family { case chromium, firefox, safari, orion }
+    private enum Family {
+        case chromium, firefox, safari, orion, indie(IndieImport.Browser)
+        var isFirefox: Bool { if case .firefox = self { true } else { false } }
+    }
+
+    /// The indie library folder a Chromium profile sits inside (`Crest/Chromium/Crest-1` →
+    /// `Crest`), found from the profile itself so a test home never reads the real one.
+    static func libraryFolder(_ indie: IndieImport.Browser, for profile: URL) -> URL? {
+        var url = profile
+        for _ in 0..<4 {
+            if url.lastPathComponent == indie.folder { return url }
+            url.deleteLastPathComponent()
+        }
+        return nil
+    }
+
+    /// The first profile `chromiumProfiles` lists for this browser (a bare root is its only one).
+    static func isFirstChromiumProfile(_ p: BrowserProfile) -> Bool {
+        FileManager.default.fileExists(atPath: p.path.appendingPathComponent("Local State").path)
+            || chromiumProfiles(browser: p.browser, root: p.path.deletingLastPathComponent()).first?.path == p.path
+    }
+
+    /// An Arc replacement's own reader, for a profile that is its library folder.
+    private static func indie(_ p: BrowserProfile) -> IndieImport.Browser? {
+        IndieImport.browsers.first { $0.name == p.browser }
+    }
 
     private static func family(of p: BrowserProfile) -> Family {
+        if let indie = indie(p), p.profile == "Library" { return .indie(indie) }
         if p.browser == "Safari" { return .safari }
         if p.browser == "Orion" { return .orion }
         if FileManager.default.fileExists(atPath: p.path.appendingPathComponent("places.sqlite").path) {
@@ -793,7 +949,8 @@ enum BrowserImport {
 
     @MainActor private static func chooseAndImport(found: [BrowserProfile]) {
         guard !found.isEmpty else {
-            let a = NSAlert()
+            let a = StyledAlert()
+            a.symbol = "tray"
             a.messageText = "No browser data is available to import."
             a.informativeText = "Vane checks supported browsers automatically. If macOS protects a browser’s data, allow access in Privacy & Security and try again. "
                 + "For another browser, choose its profile folder."
@@ -803,30 +960,40 @@ enum BrowserImport {
             return
         }
 
-        // ponytail: NSAlert plus a popup, not a SwiftUI sheet. This runs once per machine.
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 25))
-        for p in found {
+        // ponytail: a sequence of StyledAlert cards, not a dedicated window. This runs once
+        // per machine.
+        let picked = StyledAlertPicker.Selection()
+        let rows = found.map { p -> StyledAlertPicker.Row in
             var parts: [String] = []
-            if p.hasHistory { parts.append("history") }
-            if p.hasBookmarks { parts.append("bookmarks") }
+            if p.hasHistory { parts.append("History") }
+            if p.hasBookmarks { parts.append(parts.isEmpty ? "Bookmarks" : "bookmarks") }
             if ChromiumCookies.file(at: p.path) != nil { parts.append("optional sessions") }
-            popup.addItem(withTitle: "\(p.browser) — \(p.profile) (\(parts.joined(separator: " + ")))")
+            return .init(title: "\(p.browser) — \(p.profile)", detail: parts.joined(separator: " · "))
         }
 
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "square.and.arrow.down"
         alert.messageText = "Import from another browser"
         alert.informativeText = "History and bookmarks are copied into Vane. "
             + "Nothing in the other browser is changed."
-        alert.accessoryView = popup
+        alert.accessory = AnyView(StyledAlertPicker(rows: rows, selection: picked))
         alert.addButton(withTitle: "Import")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Choose Profile Folder…")
         switch alert.runModal() {
-        case .alertFirstButtonReturn: report(importing: found[max(0, popup.indexOfSelectedItem)])
+        case .alertFirstButtonReturn: report(importing: found[min(max(0, picked.index), found.count - 1)])
         case .alertThirdButtonReturn: if let picked = pickProfileFolder() { report(importing: picked) }
         default: return
         }
     }
+
+    /// What the review card says is and is not copied, as rows.
+    static let reviewFacts: [StyledAlertRows.Row] = [
+        .init("checkmark", "History and bookmarks are copied together"),
+        .init("checkmark", "Existing Vane cookies are kept"),
+        .init("minus", "Site storage, passkeys and device-bound credentials are not copied"),
+        .init("minus", "Unsupported encryption, expired and partitioned cookies are skipped"),
+    ]
 
     /// Shared by detected and explicitly identified folder imports. The checkbox starts
     /// off on every review; only this reviewed choice can authorize Safe Storage access.
@@ -835,29 +1002,29 @@ enum BrowserImport {
         let profileID = owner?.profileID ?? ProfileManager.activeProfileID
         guard owner?.isPrivate != true, profileID != Profile.incognito.id,
               let profile = ProfileManager.shared.profiles.first(where: { $0.id == profileID }) else {
-            let refused = NSAlert()
+            let refused = StyledAlert()
+            refused.symbol = "person.crop.circle.badge.exclamationmark"
             refused.messageText = "Choose a regular browsing profile before importing."
             refused.runModal()
             return
         }
         let scoped = chosen.path.startAccessingSecurityScopedResource()
         let review = SessionReview(source: chosen)
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "square.and.arrow.down"
         alert.messageText = "Import from \(chosen.browser) — \(chosen.profile)"
-        alert.informativeText = "Destination: \(profile.name). History and bookmarks are copied together. "
-            + "Existing Vane cookies are kept. Optional cookies may carry sessions, but do not guarantee a completed sign-in; "
-            + "site storage, passkeys and device-bound credentials are not copied. "
-            + "Unsupported encryption, expired and partitioned cookies are skipped."
         let tabs = NSButton(checkboxWithTitle: chosen.browser == "Zen"
             ? "Also bring Spaces, pinned and open tabs, and Essentials" : "Also bring open and pinned tabs as a Space",
             target: nil, action: nil)
         tabs.isEnabled = tabReader(for: chosen) != nil
         tabs.state = tabs.isEnabled ? .on : .off
-        let options = NSStackView(views: [tabs, review.option])
-        options.orientation = .vertical
-        options.alignment = .leading
-        options.frame = NSRect(x: 0, y: 0, width: 380, height: 44)
-        alert.accessoryView = options
+        alert.informativeText = "Destination: \(profile.name)"
+        alert.accessory = AnyView(VStack(alignment: .leading, spacing: 10) {
+            StyledAlertRows(rows: reviewFacts)
+            OptionToggle(option: tabs)
+            OptionToggle(option: review.option,
+                         caption: "Cookies may carry sessions, but do not guarantee a completed sign-in.")
+        })
         alert.addButton(withTitle: "Import")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else {
@@ -876,33 +1043,22 @@ enum BrowserImport {
         let progress = ImportProgress()
         progress.task = Task {
             defer { if scoped { chosen.path.stopAccessingSecurityScopedResource() } }
-            let done = NSAlert()
+            let done = StyledAlert()
             do {
                 let result = try await importReviewed(from: chosen, profileID: profileID,
                     includeSessions: includeSessions, includeTabs: includeTabs, validateDestination: validate)
-                done.messageText = "Imported \(result.history) history entries and \(result.bookmarks) bookmarks from \(chosen.browser)."
-                var details: [String] = []
-                if let sessions = result.sessions {
-                    details.append("Cookies: \(sessions.imported) imported, \(sessions.skipped) skipped, \(sessions.failed) failed.")
-                    if sessions.unsupportedEncryption > 0 {
-                        details.append("\(sessions.unsupportedEncryption) cookies used unsupported encryption (only macOS v10 is supported).")
-                    }
-                    if sessions.stopped { details.append("Session import stopped. Completed writes were kept; remaining cookies were skipped.") }
-                    if sessions.failed > 0 { done.alertStyle = .warning }
+                done.symbol = "checkmark.circle"
+                done.messageText = "Imported from \(chosen.browser)"
+                done.accessory = AnyView(StyledAlertRows(rows: resultRows(result, includeSessions: includeSessions)))
+                if result.sessionsIssue != nil || result.layoutIssue != nil || (result.sessions?.failed ?? 0) > 0 {
+                    done.symbol = "exclamationmark.triangle"
                 }
-                if let layout = result.layout {
-                    details.append("Tabs: \(layout.spaces) Space\(layout.spaces == 1 ? "" : "s") and \(layout.favourites) favourite\(layout.favourites == 1 ? "" : "s") imported"
-                        + (layout.spacesSkipped > 0 ? "; \(layout.spacesSkipped) Spaces already existed by name and were kept as they were." : "."))
-                }
-                if let issue = result.layoutIssue { details.append(issue); done.alertStyle = .warning }
-                if let issue = result.sessionsIssue { details.append(issue); done.alertStyle = .warning }
-                if includeSessions { details.append("Cookies do not guarantee sign-in. Some sites require signing in again.") }
-                done.informativeText = details.joined(separator: "\n\n")
             } catch is CancellationError {
+                done.symbol = "stop.circle"
                 done.messageText = "Import stopped."
                 done.informativeText = "The destination changed or the import was cancelled. Completed changes were kept."
             } catch {
-                done.alertStyle = .warning
+                done.symbol = "exclamationmark.triangle"
                 done.messageText = "Could not import from \(chosen.browser)."
                 done.informativeText = error.localizedDescription
             }
@@ -914,14 +1070,74 @@ enum BrowserImport {
         progress.show(in: owner?.window)
     }
 
+    /// The result card's rows: counts first, then what went wrong, then the sign-in caveat.
+    static func resultRows(_ result: ReviewedResult, includeSessions: Bool) -> [StyledAlertRows.Row] {
+        var rows: [StyledAlertRows.Row] = [
+            .init("clock.arrow.circlepath", "\(result.history.formatted()) history \(result.history == 1 ? "entry" : "entries")"),
+            .init("bookmark", "\(result.bookmarks.formatted()) bookmark\(result.bookmarks == 1 ? "" : "s")"),
+        ]
+        if let sessions = result.sessions {
+            rows.append(.init("checkmark", "\(sessions.imported.formatted()) cookies imported"))
+            if sessions.skipped > 0 { rows.append(.init("minus", "\(sessions.skipped.formatted()) cookies skipped")) }
+            if sessions.failed > 0 {
+                rows.append(.init("exclamationmark.triangle", "\(sessions.failed.formatted()) cookies failed", tint: .orange))
+            }
+            if sessions.unsupportedEncryption > 0 {
+                rows.append(.init("lock.slash", "\(sessions.unsupportedEncryption.formatted()) cookies used unsupported encryption (only macOS v10 is supported)"))
+            }
+            if sessions.stopped {
+                rows.append(.init("stop.circle", "Session import stopped. Completed writes were kept; remaining cookies were skipped."))
+            }
+        }
+        if let layout = result.layout {
+            rows.append(.init("square.stack", "\(layout.spaces.formatted()) Space\(layout.spaces == 1 ? "" : "s") and "
+                + "\(layout.favourites.formatted()) favourite\(layout.favourites == 1 ? "" : "s") imported"))
+            if layout.spacesSkipped > 0 {
+                rows.append(.init("minus", "\(layout.spacesSkipped.formatted()) Spaces already existed by name and were kept as they were"))
+            }
+        }
+        if let issue = result.layoutIssue { rows.append(.init("exclamationmark.triangle", issue, tint: .orange)) }
+        if let issue = result.sessionsIssue { rows.append(.init("exclamationmark.triangle", issue, tint: .orange)) }
+        if includeSessions { rows.append(.init("info.circle", "Cookies do not guarantee sign-in. Some sites require signing in again.")) }
+        return rows
+    }
+
+    /// A review checkbox. The `NSButton` stays the source of truth (tests drive it); this
+    /// draws it as a SwiftUI checkbox under the rows, with its tooltip and optional caption.
+    private struct OptionToggle: View {
+        let option: NSButton
+        var caption: String?
+        @State private var on = false
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(option.title, isOn: $on)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+                    .disabled(!option.isEnabled)
+                    .help(option.toolTip ?? "")
+                    .onChange(of: on) { option.state = on ? .on : .off }
+                if let caption {
+                    Text(caption)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.primary.opacity(0.55))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .onAppear { on = option.state == .on }
+        }
+    }
+
     @MainActor private final class ImportProgress {
-        let alert = NSAlert()
+        let alert = StyledAlert()
         var task: Task<Void, Never>?
         var finishing = false
         func show(in window: NSWindow?) {
             guard let window else { return }
+            alert.symbol = "square.and.arrow.down"
             alert.messageText = "Importing browser data…"
             alert.informativeText = "Cancel keeps completed history/bookmark batches and verified cookies."
+            alert.accessory = AnyView(ProgressView().progressViewStyle(.linear).controlSize(.small))
             alert.addButton(withTitle: "Cancel Import")
             alert.beginSheetModal(for: window) { [self] _ in
                 if !finishing { task?.cancel() }
@@ -954,6 +1170,33 @@ enum BrowserImport {
                     firefoxTime(0).timeIntervalSince(chromiumTime(0)) == 11_644_473_600))
         out.append(("safari: seconds count from the 2001 reference date",
                     safariTime(0) == Date(timeIntervalSince1970: 978_307_200)))
+
+        // Discovery by shape: two Chromium forks (one reverse-DNS, one nested in User Data),
+        // an Electron app that keeps History but no Sessions, and a Gecko fork.
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent("vane-shape-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: support) }
+        func touch(_ path: String) {
+            let url = support.appendingPathComponent(path)
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: url.path, contents: Data())
+        }
+        for root in ["Cra", "com.example.atlas/User Data", "Code"] {
+            touch("\(root)/Local State"); touch("\(root)/Default/History")
+            if root != "Code" { touch("\(root)/Default/Sessions/Session_1") }
+        }
+        touch("Sval/profiles.ini"); touch("Sval/Profiles/ab.default/places.sqlite")
+        try? Data("[Profile0]\nIsRelative=1\nPath=Profiles/ab.default\n".utf8)
+            .write(to: support.appendingPathComponent("Sval/profiles.ini"))
+        let found = otherBrowsers(in: support, known: []).map(\.browser).sorted()
+        out.append(("discovery: Chromium and Gecko forks are found by shape; Electron apps are not",
+                    found == ["Atlas", "Cra", "Sval"]))
+        out.append(("discovery: names come from the browser's own folder, not its vendor",
+                    displayName("Google/Chrome Beta") == "Chrome Beta"
+                    && displayName("BraveSoftware/Brave-Browser-Nightly") == "Brave Browser Nightly"
+                    && displayName("com.example.atlas/User Data") == "Atlas"))
+        out.append(("discovery: a root inside a named browser's folder is not listed again",
+                    otherBrowsers(in: support, known: [support.appendingPathComponent("Cra").standardizedFileURL.path])
+                        .map(\.browser).sorted() == ["Atlas", "Sval"]))
 
         let json = """
         {"roots": {

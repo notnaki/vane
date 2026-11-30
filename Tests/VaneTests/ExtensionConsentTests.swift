@@ -387,31 +387,35 @@ import XCTest
         let review = ExtensionConsent.Review(name: "Fixture", requested: ExtensionAccess(permissions: ["tabs", "cookies"], sites: ["<all_urls>"]),
                                              previous: old, installing: false)
         let alert = ExtensionConsent.makePrompt(review)
-        let scroll = try XCTUnwrap(alert.accessoryView as? NSScrollView)
-        let text = try XCTUnwrap(scroll.documentView as? NSTextView)
-        XCTAssertTrue(text.string.contains("New access"))
-        XCTAssertTrue(text.string.contains("All websites (<all_urls>)"))
-        XCTAssertTrue(text.string.contains("All requested access"))
-        XCTAssertTrue(text.string.contains("tabs"))
+        XCTAssertNotNil(alert.accessory)
+        let sections = ExtensionConsent.sections(for: review)
+        XCTAssertEqual(sections.map(\.title), ["New capabilities", "New website access",
+                                                "All requested capabilities", "All requested website access"])
+        XCTAssertEqual(sections[0].rows.map(\.detail), ["cookies"], "New access lists only the additions")
+        XCTAssertEqual(sections[1].rows, [ExtensionReviewRow(symbol: "globe", title: "All websites", detail: "<all_urls>")])
+        XCTAssertEqual(sections[2].rows.map(\.detail), ["cookies", "tabs"])
         XCTAssertEqual(alert.buttons.map(\.title), ["Allow and Enable", "Don’t Allow"])
         XCTAssertEqual(alert.buttons.last?.keyEquivalent, "\u{1b}")
-        XCTAssertTrue(ExtensionAccess(permissions: [], sites: []).description.contains("None requested"))
+        XCTAssertEqual(ExtensionAccess(permissions: [], sites: []).sections().flatMap(\.rows).map(\.title),
+                       ["None requested", "None requested"])
     }
 
     func testUnsupportedCapabilitiesShowOneWarningAboveTheList() throws {
         var review = ExtensionConsent.Review(name: "Fixture", requested: .init(permissions: ["tabs"], sites: []),
                                              previous: nil, installing: true)
-        XCTAssertFalse(ExtensionConsent.makePrompt(review).informativeText.contains(ExtensionConsent.unsupportedWarning))
+        XCTAssertNil(ExtensionConsent.warning(for: review))
         review.limitations = ["webRequestBlocking: system WebKit cannot cancel or redirect requests."]
         XCTAssertFalse(review.hasUnsupportedCapabilities, "Partial support is not an unsupported capability")
         for limitation in ["tabCapture: this WebKit version does not recognize this capability.",
                            "nativeMessaging: Vane does not provide connections to native messaging hosts."] {
             review.limitations = [limitation, "identity: this WebKit version does not recognize this capability."]
-            let alert = ExtensionConsent.makePrompt(review)
-            XCTAssertTrue(alert.informativeText.hasPrefix(ExtensionConsent.unsupportedWarning))
-            XCTAssertEqual(alert.informativeText.components(separatedBy: ExtensionConsent.unsupportedWarning).count, 2, "One warning, not one per capability")
-            let text = try XCTUnwrap((alert.accessoryView as? NSScrollView)?.documentView as? NSTextView)
-            XCTAssertTrue(text.string.contains(limitation), "The existing list stays")
+            XCTAssertEqual(ExtensionConsent.warning(for: review), ExtensionConsent.unsupportedWarning, "One warning above the list, not one per capability")
+            XCTAssertFalse(ExtensionConsent.makePrompt(review).informativeText.contains(ExtensionConsent.unsupportedWarning))
+            let limitations = try XCTUnwrap(ExtensionConsent.sections(for: review).last)
+            XCTAssertEqual(limitations.title, "Compatibility limitations")
+            XCTAssertTrue(limitations.warning)
+            let (name, reason) = (String(limitation.prefix { $0 != ":" }), String(limitation.drop { $0 != ":" }.dropFirst(2)))
+            XCTAssertTrue(limitations.rows.contains { $0.title == name && $0.detail == reason && $0.warning }, "The existing list stays")
         }
         review.limitations = ["contextMenus: Vane does not provide extension items in page menus."]
         review.newlySupportedCapabilities = ["contextMenus"]

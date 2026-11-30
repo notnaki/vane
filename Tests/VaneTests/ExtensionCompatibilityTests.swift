@@ -230,5 +230,7 @@ import XCTest
         XCTAssertEqual(buttons.map(\.title), ["Deny", "Allow"])
         XCTAssertEqual(buttons[0].keyEquivalent, "\r")
         XCTAssertNotEqual(buttons[1].keyEquivalent, "\r")
+        XCTAssertEqual(ExtensionHost.accessRows(["tabs", "https://example.com/", "<all_urls>"]).map(\.title),
+                       ["All websites", "https://example.com/", "Read tab titles and URLs"])
     }
 }

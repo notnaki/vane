@@ -126,7 +126,8 @@ import AppKit
         case "ask": break
         default: return Session.restore()
         }
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "arrow.counterclockwise"
         alert.messageText = "Vane quit unexpectedly the last time it was open."
         alert.informativeText = "Reopen the saved windows and tabs? Pages load when shown, without resubmitting saved forms. Unsaved form input may be lost."
         alert.addButton(withTitle: "Reopen Tabs")   // default: the user's work is the safe choice here
