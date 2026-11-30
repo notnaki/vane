@@ -154,15 +154,16 @@ import XCTest
             if !animated {
                 // This is an endpoint geometry check. Admit the completed native
                 // paint transaction; animated samples above remain unawaited.
+                // A bridge still settled at the previous step is not done: SwiftUI may
+                // not have handed it this step's target yet (CI runs 44905716207, 46395679293).
                 func pending(_ view: NSView) -> Bool {
-                    if let bridge = view as? LibraryPaintView { return !bridge.isSettled }
+                    if let bridge = view as? LibraryPaintView { return bridge.target != progress || !bridge.isSettled }
                     return view.subviews.contains(where: pending)
                 }
                 try await compatibilityWait { !pending(host) }
             }
             let bounds = card.convert(card.bounds, to: host)
-            // ponytail: state dump for a once-seen CI miss (card left at the previous
-            // step, run 44905716207) that does not reproduce locally; drop it once explained.
+            // State dump kept for diagnosing any further miss in these endpoint checks.
             func bridges(_ view: NSView) -> [LibraryPaintView] {
                 (view as? LibraryPaintView).map { [$0] } ?? view.subviews.flatMap(bridges)
             }
