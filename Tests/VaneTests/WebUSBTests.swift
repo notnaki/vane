@@ -66,13 +66,13 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
         case configure(UInt8), claim(UInt8), release(UInt8), alternate(UInt8, UInt8)
         case control(USBSetup, [UInt8]?, Int), transfer(UInt8, [UInt8]?, Int), clearHalt(UInt8), reset
     }
-    private let state = OSAllocatedUnfairLock(initialState: (calls: [Call](), closed: false, releases: 0))
+    private let state = OSAllocatedUnfairLock(initialState: (calls: [Call](), closed: false, claims: 0, releases: 0))
     var calls: [Call] { state.withLock { $0.calls } }
     var closed: Bool { state.withLock { $0.closed } }
     private func record(_ call: Call) -> Bool { state.withLock { $0.calls.append(call); return !$0.closed } }
 
     func selectConfiguration(_ value: UInt8) async -> Bool { record(.configure(value)) }
-    func claim(_ interface: UInt8) async -> Bool { await pause(); return record(.claim(interface)) }
+    func claim(_ interface: UInt8) async -> Bool { await pause(); state.withLock { $0.claims += 1 }; return record(.claim(interface)) }
     func release(_ interface: UInt8) async -> Bool { state.withLock { $0.releases += 1 }; return record(.release(interface)) }
     func selectAlternate(_ interface: UInt8, setting: UInt8) async -> Bool { record(.alternate(interface, setting)) }
     func control(_ setup: USBSetup, data: Data?, length: Int) async -> USBTransfer {
@@ -81,6 +81,8 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
     }
     func transfer(endpoint: UInt8, data: Data?, length: Int) async -> USBTransfer {
         guard record(.transfer(endpoint, data.map(Array.init), length)) else { return .failed }
+        // As USBConnection does: no claimed interface, no pipe to transfer on.
+        guard state.withLock({ $0.claims > $0.releases }) else { return .failed }
         // As IOUSBLib does: releasing an interface or closing aborts what is waiting on it.
         let releases = state.withLock { $0.releases }
         await pause()
@@ -488,7 +490,11 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
         XCTAssertEqual(ended, "NetworkError NotFoundError NetworkError",
                        "A released interface takes no new transfer; closing fails the one in flight")
         let transport = try XCTUnwrap(transports.first)
-        XCTAssertEqual(transport.calls, [.claim(0), .transfer(0x85, nil, 64), .release(0), .claim(0), .transfer(0x85, nil, 64)])
+        // Each message is its own task, so the release may reach the device before the transfer
+        // it follows; either way that transfer fails.
+        XCTAssertTrue([[.claim(0), .transfer(0x85, nil, 64), .release(0), .claim(0), .transfer(0x85, nil, 64)],
+                       [.claim(0), .release(0), .transfer(0x85, nil, 64), .claim(0), .transfer(0x85, nil, 64)]]
+                       .contains(transport.calls), "\(transport.calls)")
         XCTAssertTrue(transport.closed)
     }
 
