@@ -1227,7 +1227,7 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
         for (label, block) in [("window chrome", Look.check), ("sidebar motion", Motion.check),
                                ("interaction sounds", InteractionSounds.check), ("tab archive", Archive.check),
                                ("content blocker", Blocker.check), ("browser import", BrowserImport.check),
-                               ("import from arc", ArcImport.check), ("import from zen", ZenImport.check), ("chromium open tabs", ChromiumSessions.check),
+                               ("import from arc", ArcImport.check), ("import from zen", ZenImport.check), ("chromium open tabs", ChromiumSessions.check), ("import from arc replacements", IndieImport.check),
                                ("bookmark manager", BookmarkManager.check),
                                ("favicons + tabs", Favicons.check), ("url handling", URLHandling.check),
                                ("error pages", ErrorPage.check), ("site permissions", SitePermissions.check),
