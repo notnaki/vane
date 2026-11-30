@@ -113,7 +113,7 @@ keeps its sidebar in its own files, read directly from its folder in
 | ilo | Chromium | ✓ pinned tabs only | — | ✓ | ✓ Chromium profile | ✓ Chromium profile |
 | Circa | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ Chromium profile |
 | Bay | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ Chromium profile |
-| Airc | WebKit | ✓ | ✓ | ✓ | ✓ | — |
+| Airc | WebKit (Chromium optional) | ✓ | ✓ | ✓ | ✓ | — |
 | Art | Arc's own build | — | ✓ as one Space | — | ✓ Chromium profile | ✓ Chromium profile |
 
 Colours come across where the browser stores a real colour; named palette colours (Zigzag,

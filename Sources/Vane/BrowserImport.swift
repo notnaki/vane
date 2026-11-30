@@ -102,7 +102,10 @@ enum BrowserImport {
         }
         // Arc replacements that keep everything in their own files (Search, Zigzag, Airc, …).
         let chromiumNames = Set(chromiumVendors.map(\.0))
-        for indie in IndieImport.browsers where !chromiumNames.contains(indie.name) {
+        for indie in IndieImport.browsers
+        where !(chromiumNames.contains(indie.name) && discovery.profiles.contains { $0.browser == indie.name }) {
+            // A Chromium-based one with no Chromium profile yet (Crest used only on WebKit)
+            // still gets its Spaces through its library folder.
             let root = appSupport.appendingPathComponent(indie.folder)
             guard fm.fileExists(atPath: root.appendingPathComponent(indie.marker).path),
                   readable(root, browser: indie.name) else { continue }
@@ -110,8 +113,12 @@ enum BrowserImport {
                                                      hasHistory: true, hasBookmarks: true))
         }
 
-        discovery.profiles += otherBrowsers(in: appSupport, known: Set(discovery.profiles.map {
-            $0.path.deletingLastPathComponent().standardizedFileURL.path }))
+        // Every named root, so the shape scan never lists a browser twice (Opera's profile
+        // *is* its root; Airc keeps a Chromium folder inside its library).
+        let named = chromiumVendors.map(\.1) + IndieImport.browsers.map(\.folder)
+            + ["Firefox", "zen", "Floorp", "librewolf", "Waterfox"]
+        discovery.profiles += otherBrowsers(in: appSupport, known: Set(named.map {
+            appSupport.appendingPathComponent($0).standardizedFileURL.path }))
 
         let orion = appSupport.appendingPathComponent("Orion")
         if readable(orion, browser: "Orion") {
@@ -156,8 +163,10 @@ enum BrowserImport {
             let root = url.deletingLastPathComponent()
             let relative = root.standardizedFileURL.path.dropFirst(appSupport.standardizedFileURL.path.count + 1)
             // Vane's own data, and CEF hosts that embed a page rather than being a browser.
+            let rootPath = root.standardizedFileURL.path
             guard !relative.isEmpty, !relative.hasPrefix("Vane"), !relative.hasPrefix("CEF"),
-                  seen.insert(root.standardizedFileURL.path).inserted else { continue }
+                  !known.contains(where: { rootPath == $0 || rootPath.hasPrefix($0 + "/") }),
+                  seen.insert(rootPath).inserted else { continue }
             let name = displayName(String(relative))
             if file == "Local State" {
                 out += chromiumProfiles(browser: name, root: root).filter {
@@ -195,12 +204,17 @@ enum BrowserImport {
         return out
     }
 
-    /// "com.example.Atlas/User Data" → "Atlas"; "BrowserName/User Data" → "BrowserName".
+    /// "com.example.atlas/User Data" → "Atlas"; "Google/Chrome Beta" → "Chrome Beta";
+    /// "BraveSoftware/Brave-Browser-Nightly" → "Brave Browser Nightly".
     static func displayName(_ relative: String) -> String {
-        let first = relative.split(separator: "/").first.map(String.init) ?? relative
-        let reverseDNS = ["com.", "net.", "org.", "io.", "app.", "dev.", "co.", "ai.", "me."]
-            .contains { first.lowercased().hasPrefix($0) }
-        let word = reverseDNS ? (first.split(separator: ".").last.map(String.init) ?? first) : first
+        var parts = relative.split(separator: "/").map(String.init)
+        let generic: Set<String> = ["user data", "chromium", "cef", "browser", "browser-data", "profiles"]
+        while parts.count > 1, let last = parts.last, generic.contains(last.lowercased()) { parts.removeLast() }
+        var word = parts.last ?? relative
+        let reverseDNS = ["com.", "net.", "org.", "io.", "app.", "dev.", "co.", "ai.", "me.", "in.", "it."]
+            .contains { word.lowercased().hasPrefix($0) }
+        if reverseDNS { word = word.split(separator: ".").last.map(String.init) ?? word }
+        word = word.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
         return word.prefix(1).uppercased() + word.dropFirst()
     }
 
@@ -309,6 +323,13 @@ enum BrowserImport {
             }
         }
 
+        // Arc replacements on Chromium keep some of their own too (Crest's per-Space history,
+        // Magnetite's per-Space bookmarks) beside the Chromium profile.
+        var extra = IndieImport.Library()
+        if let indie = indie(p) {
+            extra = (try? indie.read(sourceHome.appendingPathComponent("Library/Application Support")
+                .appendingPathComponent(indie.folder))) ?? IndieImport.Library()
+        }
         let history = visits.compactMap { visit -> (url: URL, title: String, at: Date)? in
             guard let url = URL(string: visit.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                   url.host?.isEmpty == false else { return nil }
@@ -319,7 +340,7 @@ enum BrowserImport {
                   url.host?.isEmpty == false else { return nil }
             return BookmarkImportItem(url: url, title: mark.title, folder: mark.folder, at: mark.at)
         }
-        return Source(visits: history, bookmarks: bookmarks)
+        return Source(visits: history + extra.history, bookmarks: bookmarks + extra.bookmarks)
     }
 
     @MainActor static func importAll(from p: BrowserProfile,
@@ -534,8 +555,7 @@ enum BrowserImport {
     }
 
     private static func family(of p: BrowserProfile) -> Family {
-        if let indie = indie(p), p.profile == "Library",
-           !chromiumVendors.contains(where: { $0.0 == p.browser }) { return .indie(indie) }
+        if let indie = indie(p), p.profile == "Library" { return .indie(indie) }
         if p.browser == "Safari" { return .safari }
         if p.browser == "Orion" { return .orion }
         if FileManager.default.fileExists(atPath: p.path.appendingPathComponent("places.sqlite").path) {
@@ -1083,6 +1103,13 @@ enum BrowserImport {
         let found = otherBrowsers(in: support, known: []).map(\.browser).sorted()
         out.append(("discovery: Chromium and Gecko forks are found by shape; Electron apps are not",
                     found == ["Atlas", "Cra", "Sval"]))
+        out.append(("discovery: names come from the browser's own folder, not its vendor",
+                    displayName("Google/Chrome Beta") == "Chrome Beta"
+                    && displayName("BraveSoftware/Brave-Browser-Nightly") == "Brave Browser Nightly"
+                    && displayName("com.example.atlas/User Data") == "Atlas"))
+        out.append(("discovery: a root inside a named browser's folder is not listed again",
+                    otherBrowsers(in: support, known: [support.appendingPathComponent("Cra").standardizedFileURL.path])
+                        .map(\.browser).sorted() == ["Atlas", "Sval"]))
 
         let json = """
         {"roots": {

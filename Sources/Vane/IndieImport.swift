@@ -647,6 +647,9 @@ enum IndieImport {
         let doc = any as? Dict ?? [:]
         var items: [String: Dict] = [:]
         for i in dicts(doc["items"]) { if let id = ident(i["id"]), items[id] == nil { items[id] = i } }
+        // Each folder or split opens once: a folder listing itself twice would otherwise
+        // branch 2^depth times before the depth cap stops it.
+        var opened = Set<String>()
         func rows(_ children: Any?, pinned: Bool, depth: Int) -> [ArcRow] {
             guard depth < 32 else { return [] }
             return (children as? [Any] ?? []).compactMap { ident($0).flatMap { items[$0] } }.flatMap { i -> [ArcRow] in
@@ -656,6 +659,7 @@ enum IndieImport {
                                   (pinned ? text(t["homeTitle"]) : nil) ?? text(t["savedTitle"]), custom: i["title"])
                     return row.map { [$0] } ?? []
                 }
+                guard let id = ident(i["id"]), opened.insert(id).inserted else { return [] }
                 if data["split"] != nil { return rows(i["children"], pinned: pinned, depth: depth + 1) }
                 guard data["folder"] != nil, i["liveFolder"] == nil, i["pluginFolder"] == nil else { return [] }
                 let inner = rows(i["children"], pinned: pinned, depth: depth + 1)
@@ -701,6 +705,7 @@ enum IndieImport {
             return out
         }
         let tabs = index("tabs"), folders = index("folders"), splits = index("splits")
+        var opened = Set<String>()   // as in `cra`: each folder or split opens once
         func rows(_ nodes: [Any], pinned: Bool, depth: Int) -> [ArcRow] {
             guard depth < 32 else { return [] }
             return nodes.compactMap { $0 as? Dict }.flatMap { n -> [ArcRow] in
@@ -710,9 +715,11 @@ enum IndieImport {
                     return row.map { [$0] } ?? []
                 }
                 if let id = ident(n["split"]) {
+                    guard opened.insert("split:" + id).inserted else { return [] }
                     return rows((splits[id]?["tabIDs"] as? [Any] ?? []).map { ["tab": $0] }, pinned: pinned, depth: depth + 1)
                 }
-                guard let id = ident(n["folder"]), let f = folders[id], f["liveFolder"] == nil else { return [] }
+                guard let id = ident(n["folder"]), let f = folders[id], f["liveFolder"] == nil,
+                      opened.insert("folder:" + id).inserted else { return [] }
                 let inner = rows(f["children"] as? [Any] ?? [], pinned: pinned, depth: depth + 1)
                 return inner.isEmpty ? [] : [.folder(name: text(f["title"]) ?? "Folder", rows: inner)]
             }
@@ -1005,6 +1012,12 @@ enum IndieImport {
         assert("circa: rawValue ids, pinned home pages, split panes in folders, Today, favourites",
                ci.spaces.first?.pinned == [t("https://gh.com/", "GH", "Code"), .folder(name: "Docs", rows: [t("https://l.com/"), t("https://r.com/")])]
                    && ci.spaces.first?.today == [t("https://news.com/", "N")] && fav(ci) == [u("https://fav.com/")])
+
+        // A folder listing itself (twice) opens once instead of branching 2^32 times.
+        let craLoop = cra(j(#"{"spaces":[{"id":"A","title":"L","pinnedContainerID":"C"}],"items":[{"id":"C","children":["X"],"data":{"container":{"_0":{"pinned":{"spaceID":"A"}}}}},{"id":"X","title":"Loop","children":["X","X","T"],"data":{"folder":{}}},{"id":"T","children":[],"data":{"tab":{"_0":{"url":"https://a.com/","savedURL":"https://a.com/"}}}}]}"#))
+        assert("cra: a self-listing folder finishes", craLoop.spaces.first?.pinned.count == 1)
+        let circaLoop = circa(j(#"{"organization":{"tabs":[{"id":{"rawValue":"T"},"url":"https://a.com/"}],"folders":[{"id":{"rawValue":"F"},"title":"Loop","children":[{"folder":{"rawValue":"F"}},{"folder":{"rawValue":"F"}},{"tab":{"rawValue":"T"}}]}],"spaces":[{"spaceID":{"rawValue":"S"},"pinned":[{"folder":{"rawValue":"F"}}]}]},"spaces":[{"id":{"rawValue":"S"},"name":"L"}]}"#))
+        assert("circa: a self-listing folder finishes", circaLoop.spaces.first?.pinned.count == 1)
 
         // Yalqen
         let y = yalqen(workspaces: j(#"[{"id":"w1","name":"Work","icon":"💼","savedAt":2,"window":{"activeTabId":null,"tabs":[]}}]"#),
