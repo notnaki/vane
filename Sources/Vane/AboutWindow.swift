@@ -24,6 +24,9 @@ import SwiftUI
         window.title = "About Vane"
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
+        // Like the stock panel: not a document window, so not in the Window menu or the
+        // Dock-reopen count.
+        window.isExcludedFromWindowsMenu = true
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.contentView = host
