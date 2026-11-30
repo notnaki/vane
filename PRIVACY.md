@@ -30,7 +30,7 @@ Distributed builds require matching provisioning and a production schema. Signed
 
 The iOS app keeps its tabs, history, Spaces, favourites and pinned tabs on the device. It has no account, analytics, advertising or tracking, and the developer collects no data from it. Searches go to the search engine you choose in Settings; pages you open load directly from their websites through Apple's WebKit. Settings → Clear History and Website Data removes history, cookies and website storage from the device.
 
-Optional iCloud sync starts off. When you turn it on, profiles, Spaces, favourites, pinned tabs and a list of this device's open tabs (URLs and titles) are exchanged with Vane on your other devices through your Apple Account's private CloudKit database, with the same encrypted fields described above. Passwords, cookies, history and website data from the iOS app do not enter sync. Turning sync off keeps local and cloud copies.
+Optional iCloud sync starts off. When you turn it on, profiles, Spaces, favourites, pinned tabs and folders, bookmarks and a list of this device's open tabs (URLs and titles) are exchanged with Vane on your other devices through your Apple Account's private CloudKit database, with the same encrypted fields described above. History joins sync only if you also turn on Include History, which starts off. While it is on, clearing history also clears synced history on your other devices; turning it off leaves history already synced in iCloud. Passwords, cookies and website data from the iOS app do not enter sync. Turning sync off keeps local and cloud copies.
 
 ## Browsing, searches, and website requests
 
