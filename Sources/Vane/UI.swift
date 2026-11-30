@@ -2554,13 +2554,13 @@ private struct FavoriteTile: View {
             .lifted(tab.id)
             .contentShape(.rect)
             .onHover { hovering = $0 }
-            .onTapGesture { InteractionSounds.play(.press); store.current = tab.id }
+            .onTapGesture { InteractionSounds.play(.press); store.selection.clear(); store.current = tab.id }
             .vaneKeyboardAction(enabled: store.renamingTab != tab.id, requestFocus: $previewFocusRequested,
                 previewAction: {
                     guard let url = tab.homeURL ?? tab.currentURL, let service = FavouritePreviewService.resolve(url),
                           FavouritePreviews.enabled(service), store.renamingTab != tab.id, !Dragging.shared.active else { return }
                     favouriteHover.openForKeyboard()
-                }) { store.current = tab.id }
+                }) { store.selection.clear(); store.current = tab.id }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .tabTooltip(TidyTitles.title(for: tab), enabled: store.renamingTab == nil &&
                 !((tab.homeURL ?? tab.currentURL).flatMap(FavouritePreviewService.resolve).map(FavouritePreviews.enabled) ?? false))
@@ -5658,11 +5658,11 @@ struct TabMenu: View {
             }
             Button("Unpin Tab") { store.togglePinned(tab.id) }
         case .today:
-            Button("Favourite Tab") { store.move(tab.id, to: .favourite) }
+            if !store.isPrivate { Button("Favourite Tab") { store.move(tab.id, to: .favourite) } }
             Button("Pin Tab") { store.togglePinned(tab.id) }
         }
         Menu("Move To") {
-            ForEach(TabKind.allCases.filter { $0 != tab.kind }, id: \.self) { kind in
+            ForEach(TabKind.allCases.filter { $0 != tab.kind && !(store.isPrivate && $0 == .favourite) }, id: \.self) { kind in
                 Button(TabMenu.name(kind)) { store.move(tab.id, to: kind) }
             }
         }

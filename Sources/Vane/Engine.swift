@@ -3706,12 +3706,15 @@ struct Stash {
     func restore(_ urls: [URL], as kind: TabKind, parked: [String: Parked]) -> [Tab] {
         guard !urls.isEmpty else { return [] }
         if sharingReady { SharedTabs.flush() }
-        let favourites = kind == .favourite && sharesTabs
-            ? tabs.filter { $0.kind == .favourite } + SharedTabs.favourites(for: self) : []
+        var seen = Set<Tab.ID>()
+        var favourites = (kind == .favourite && sharesTabs
+            ? tabs.filter { $0.kind == .favourite } + SharedTabs.favourites(for: self) : [])
+            .filter { seen.insert($0.id).inserted }  // peers share tile objects: each once
         // Restore off-strip, then publish the finished collection. Interactive insertion
         // rescans shapes and invalidates every browser observer once per saved row.
         let restored = urls.map { url -> Tab in
-            if let existing = favourites.first(where: { $0.pinnedURL == url }) { return existing }
+            // Each live tile answers for one entry, so two favourites on the same url stay two.
+            if let i = favourites.firstIndex(where: { $0.pinnedURL == url }) { return favourites.remove(at: i) }
             let tab = makeBlankTab(as: kind)
             let saved = parked[url.absoluteString] ?? Parked()
             tab.restore(url: saved.page ?? url, home: kind == .today ? nil : url, parked: saved)
@@ -4168,7 +4171,11 @@ struct Stash {
             // Not for a pane — a pane's × closes the pane — and it still falls through, so
             // the window hands over to a Today tab and the tile stops showing, which is
             // what closing a favourite has always done.
-            if tab.stays, !asPaneClose { sendHome(tab) }
+            // One already at home has nowhere to be sent, but closing still unloads it —
+            // otherwise its audio or video keeps playing behind the tab you moved to.
+            // Not while another window is showing it: favourite tiles are shared objects.
+            if tab.stays, !asPaneClose, !sendHome(tab),
+               !TabStore.all.contains(where: { $0 !== self && $0.onScreenTabs.contains { $0.id == id } }) { tab.suspend() }
         case .unload:
             // Both parking in place and sending home close the page being shown. Leave
             // the content column bare without selecting (and waking) another tab.

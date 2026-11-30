@@ -330,7 +330,7 @@ extension TabActions {
     /// different feature.
     @MainActor static func duplicate(_ tab: Tab, in store: TabStore) {
         guard let url = tab.currentURL else { return }
-        store.newTabBeside(store.current, focus: true).goFromApp(url)
+        store.newTabBeside(tab.id, focus: true).goFromApp(url)
     }
 }
 
