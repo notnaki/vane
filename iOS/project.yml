@@ -29,6 +29,8 @@ targets:
       - path: ../Sources/Vane/BlockerRules.swift
       - path: ../Sources/Vane/BlockerReport.swift
       - path: ../Sources/Vane/Scriptlets.swift
+      # Translate Page's page scripts, language guesses and batching (Translate.swift).
+      - path: ../Sources/Vane/PageTranslationScripts.swift
       - path: ../AppIcons/AppIcon.icon
         buildPhase: resources
       - path: ../AppIcons/AppIcon-Candy.icon

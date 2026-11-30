@@ -146,6 +146,7 @@ struct RootView: View {
         .sheet(isPresented: $themeDemo) { if let space { ThemeEditor(space: space) } }
         .sheet(isPresented: $switcherDemo) { SpaceSwitcher() }
         .alert("Reader isn't available for this page", isPresented: $noArticle) {}
+        .modifier(PageTranslationHost())
         .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { onboarded = !$0 })) { Onboarding { onboarded = true } }
         .preferredColorScheme(space?.appearance == "dark" ? .dark : space?.appearance == "light" ? .light : nil)
         .tint(.primary)
@@ -204,9 +205,10 @@ struct RootView: View {
         if defaults.bool(forKey: "demoCollapsed") {
             Task { try? await Task.sleep(for: .seconds(5)); withAnimation { browser.selected?.collapsed = true } }
         }
-        if defaults.string(forKey: "demoPanel").map({ ["settings", "archive", "switcher", "theme", "reader"].contains($0) }) == true { browser.editing = nil }
+        if defaults.string(forKey: "demoPanel").map({ ["settings", "archive", "switcher", "theme", "reader", "translate"].contains($0) }) == true { browser.editing = nil }
         switch defaults.string(forKey: "demoPanel") {
         case "reader": Task { try? await Task.sleep(for: .seconds(4)); if let tab = browser.selected { tab.reading = await tab.article() } }
+        case "translate": Task { try? await Task.sleep(for: .seconds(4)); if let tab = browser.selected { PageTranslator.shared.toggle(tab) } }
         case "spaces": browser.editing = nil; browser.select(nil)
         case "tabs": browser.editing = nil; Task { try? await Task.sleep(for: .seconds(8)); browser.select(nil) }
         case "settings": settings = true
@@ -448,6 +450,7 @@ struct PageMenu: View {
                 item(tab.reading == nil ? "Reader" : "Close Reader", tab.reading == nil ? "doc.plaintext" : "doc.plaintext.fill") {
                     if tab.reading != nil { tab.reading = nil } else { Task { tab.reading = await tab.article(); noArticle = tab.reading == nil } }
                 }
+                item(tab.translation == nil ? "Translate Page" : "Show Original", "translate") { PageTranslator.shared.toggle(tab) }
                 textSize
                 item(SitePrefs.desktop(tab.url) ? "Request Mobile Site" : "Request Desktop Site", SitePrefs.desktop(tab.url) ? "iphone" : "desktopcomputer") {
                     SitePrefs.setDesktop(!SitePrefs.desktop(tab.url), for: tab.url)

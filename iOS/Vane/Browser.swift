@@ -24,6 +24,8 @@ import WebKit
     var snapshot: UIImage?
     /// Reader is on: the article shown in place of the page.
     var reading: Article?
+    /// Translate Page is on: the job whose translation the page shows (`PageTranslator`).
+    var translation: UUID?
     /// Pulling down past the top of the page, Chrome-style: how far (0…1, armed at 1) and which
     /// action the finger is over: new tab on the left, reload in the middle, close on the right.
     struct Pull: Equatable { var progress: CGFloat; var choice: PullChoice; var dx: CGFloat; var depth: CGFloat = 100 }
@@ -81,8 +83,16 @@ import WebKit
         observations = [
             web.observe(\.title) { [weak self] web, _ in MainActor.assumeIsolated { if let t = web.title, !t.isEmpty { self?.title = t; self?.onChange() } } },
             web.observe(\.url) { [weak self] web, _ in MainActor.assumeIsolated {
-                // Going to another page leaves Reader.
-                if let u = web.url { if u != self?.url { self?.reading = nil }; self?.url = u; self?.onChange() }
+                // Going to another page leaves Reader and Translate Page; a same-document one gets its own text back.
+                guard let self, let u = web.url else { return }
+                if u != self.url {
+                    self.reading = nil
+                    if self.translation != nil {
+                        self.translation = nil
+                        web.evaluateJavaScript(PageTranslator.restoreJS, in: nil, in: PageTranslator.world) { _ in }
+                    }
+                }
+                self.url = u; self.onChange()
             } },
             web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated { self?.progress = web.estimatedProgress } },
             web.observe(\.canGoBack) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoBack = web.canGoBack } },
