@@ -61,7 +61,8 @@ jobs:
 
   source:
     needs: [changes]
-    if: needs.changes.outputs.app_required == 'true'
+    # Main skips what the identical PR tree already passed; macOS runners are the bottleneck.
+    if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.native_reused != 'true'
     name: Source fixtures
     runs-on: macos-26
     steps:
@@ -167,14 +168,14 @@ jobs:
 
   native:
     # Share compiled products; each shard still owns its own isolated desktop.
-    name: Native regressions (${{ matrix.shard }}/4)
+    name: Native regressions (${{ matrix.shard }}/2)
     needs: [changes, build]
     if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.native_reused != 'true'
     runs-on: macos-26
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
     env:
       NATIVE_SHARD: ${{ matrix.shard }}
     steps:
@@ -201,7 +202,7 @@ jobs:
           python3 scripts/native-test-shards.py plan \
             --inventory "$RUNNER_TEMP/vane-native-tests.txt" \
             --suite required \
-            --index "$NATIVE_SHARD" --count 4 \
+            --index "$NATIVE_SHARD" --count 2 \
             --manifest "$RUNNER_TEMP/vane-native-shard.json" \
             --filter-output "$RUNNER_TEMP/vane-native-shard.filter"
 
@@ -243,7 +244,7 @@ jobs:
     # Common runtime/fixture checks run once, away from the native test desktops.
     name: Packaging and integrations
     needs: [changes, build]
-    if: needs.changes.outputs.app_required == 'true'
+    if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.native_reused != 'true'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -362,9 +363,10 @@ jobs:
             *) echo '::error::Missing or invalid native reuse decision.'; exit 1 ;;
           esac
           [ "$NATIVE_RESULT" = "$native_expected" ] || { echo '::error::Native validation did not match the verified plan.'; exit 1; }
-          for result in "$SOURCE_RESULT" "$BUILD_RESULT" "$PACKAGING_RESULT"; do
-            if [ "$result" != "$expected" ]; then
-              echo "::error::A selected check did not succeed or an app job skipped unexpectedly (result=$result, expected=$expected)."
+          [ "$BUILD_RESULT" = "$expected" ] || { echo "::error::The shared build did not succeed or skipped unexpectedly (result=$BUILD_RESULT, expected=$expected)."; exit 1; }
+          for result in "$SOURCE_RESULT" "$PACKAGING_RESULT"; do
+            if [ "$result" != "$native_expected" ]; then
+              echo "::error::A selected check did not succeed or an app job skipped unexpectedly (result=$result, expected=$native_expected)."
               exit 1
             fi
           done
