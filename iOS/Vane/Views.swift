@@ -191,7 +191,9 @@ struct RootView: View {
         if defaults.bool(forKey: "demoCollapsed") {
             Task { try? await Task.sleep(for: .seconds(5)); withAnimation { browser.selected?.collapsed = true } }
         }
+        if defaults.string(forKey: "demoPanel").map({ ["settings", "archive", "switcher", "theme", "reader"].contains($0) }) == true { browser.editing = nil }
         switch defaults.string(forKey: "demoPanel") {
+        case "reader": Task { try? await Task.sleep(for: .seconds(4)); if let tab = browser.selected { tab.reading = await tab.article() } }
         case "spaces": browser.editing = nil; browser.select(nil)
         case "tabs": browser.editing = nil; Task { try? await Task.sleep(for: .seconds(8)); browser.select(nil) }
         case "settings": settings = true
@@ -991,13 +993,30 @@ struct ArchiveView: View {
 
 struct ArchivePicker: View {
     @Binding var value: Double
+    /// In Settings, the row's tile colour; elsewhere just the title.
+    var glyph: Color?
     var body: some View {
-        Picker("Archive tabs", selection: $value) {
+        Picker(selection: $value) {
             Text("After 12 hours").tag(43_200.0)
             Text("After 1 day").tag(86_400.0)
             Text("After 7 days").tag(604_800.0)
             Text("After 30 days").tag(2_592_000.0)
             Text("Never").tag(0.0)
+        } label: {
+            if let glyph { Label("Archive Tabs", systemImage: "archivebox.fill").labelStyle(Glyph(color: glyph)) } else { Text("Archive tabs") }
+        }
+    }
+}
+
+/// The Settings app's look: a white glyph on a small coloured tile.
+struct Glyph: LabelStyle {
+    let color: Color
+    func makeBody(configuration: Configuration) -> some View {
+        Label {
+            configuration.title
+        } icon: {
+            configuration.icon.font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 28, height: 28).background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
     }
 }
@@ -1126,6 +1145,11 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClear = false
     @State private var styleChanged = false
+    @State private var appIcon = UIApplication.shared.alternateIconName
+    /// A row with its glyph on a coloured tile, as in the Settings app.
+    private static func row(_ title: String, _ symbol: String, _ color: Color) -> some View {
+        Label(title, systemImage: symbol).labelStyle(Glyph(color: color))
+    }
     var body: some View {
         @Bindable var sync = sync
         @Bindable var browser = browser
@@ -1133,45 +1157,59 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("Sync with iCloud", isOn: $sync.enabled).disabled(!sync.available)
-                    LabeledContent("Status", value: sync.busy ? "Syncing…" : sync.status)
-                    if let last = sync.lastSuccess { LabeledContent("Last synced", value: last.formatted(date: .omitted, time: .shortened)) }
-                    Toggle("Include browsing history", isOn: $library.syncHistory).disabled(!sync.enabled)
-                    Button("Sync Now") { Task { await sync.run() } }.disabled(!sync.enabled || sync.busy)
+                    Toggle(isOn: $sync.enabled) { Self.row("Sync with iCloud", "icloud.fill", .blue) }.disabled(!sync.available)
+                    Toggle(isOn: $library.syncHistory) { Self.row("Include History", "clock.fill", .indigo) }.disabled(!sync.enabled)
+                    Button { Task { await sync.run() } } label: {
+                        LabeledContent {
+                            Text(sync.busy ? "Syncing…" : sync.lastSuccess.map { "Synced \($0.formatted(date: .omitted, time: .shortened))" } ?? sync.status)
+                        } label: { Self.row("Sync Now", "arrow.triangle.2.circlepath", .teal).opacity(sync.enabled ? 1 : 0.45) }
+                    }
+                    .disabled(!sync.enabled || sync.busy)
                 } header: { Text("iCloud") } footer: {
                     Text("Spaces, favourites, pinned tabs and folders, bookmarks and open tabs sync with Vane on your Mac through your private iCloud database. Nothing is sent to Vane.")
                 }
                 Section {
-                    AppIconPicker()
-                    Toggle("Streamlined", isOn: Binding(
-                        get: { UserDefaults.standard.string(forKey: "interfaceStyle") == "streamlined" },
-                        set: { UserDefaults.standard.set($0 ? "streamlined" : nil, forKey: "interfaceStyle"); styleChanged = true }))
-                } header: { Text("Look") } footer: {
-                    Text(styleChanged ? "Streamlined applies the next time Vane opens." : "Streamlined uses denser rows and tiles, as on the Mac. Each Space's colours and icon are set from its ••• menu.")
-                }
-                if Look.canBeDefaultBrowser {
-                    Section {
-                        Button("Make Vane Your Default Browser") {
-                            if let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString) { UIApplication.shared.open(url) }
+                    NavigationLink {
+                        Form { AppIconPicker() }.navigationTitle("App Icon").navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        LabeledContent {
+                            Text(AppIconPicker.icons.first { $0.name == appIcon }?.title ?? "Vane")
+                        } label: {
+                            Label { Text("App Icon") } icon: {
+                                Image("Preview-" + (appIcon ?? "AppIcon")).resizable().frame(width: 28, height: 28)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
                         }
+                    }
+                    Toggle(isOn: Binding(
+                        get: { UserDefaults.standard.string(forKey: "interfaceStyle") == "streamlined" },
+                        set: { UserDefaults.standard.set($0 ? "streamlined" : nil, forKey: "interfaceStyle"); styleChanged = true })) {
+                        Self.row("Streamlined", "rectangle.compress.vertical", .orange)
+                    }
+                } header: { Text("Look") } footer: {
+                    Text(styleChanged ? "Streamlined applies the next time Vane opens." : "Denser rows and tiles, as on the Mac. Each Space's colours and icon are set from its ••• menu.")
+                }
+                Section("Browsing") {
+                    Picker(selection: $browser.engine) { ForEach(SearchEngine.allCases) { Text($0.name).tag($0) } } label: { Self.row("Search Engine", "magnifyingglass", .green) }
+                    ArchivePicker(value: $browser.archiveAfter, glyph: .brown)
+                    if Look.canBeDefaultBrowser {
+                        Button {
+                            if let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString) { UIApplication.shared.open(url) }
+                        } label: { Self.row("Default Browser", "globe", .blue) }
                     }
                 }
                 Section {
-                    ArchivePicker(value: $browser.archiveAfter)
-                } header: { Text("Tabs") } footer: { Text("Like Arc, tabs you haven't opened in a while move to the archive at the start of the tab view.") }
-                Section("Search") {
-                    Picker("Search engine", selection: $browser.engine) { ForEach(SearchEngine.allCases) { Text($0.name).tag($0) } }
-                }
-                Section("History") {
-                    NavigationLink("History") { HistoryView() }
-                    Button("Clear History and Website Data", role: .destructive) { confirmClear = true }
+                    NavigationLink { HistoryView() } label: { Self.row("History", "clock.arrow.circlepath", .purple) }
+                    Button(role: .destructive) { confirmClear = true } label: { Self.row("Clear History and Website Data", "trash.fill", .red) }
                 }
                 Section {
-                    Link("Privacy Policy", destination: URL(string: "https://github.com/notnaki/vane/blob/main/PRIVACY.md")!)
-                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                    Link(destination: URL(string: "https://github.com/notnaki/vane/blob/main/PRIVACY.md")!) { Self.row("Privacy Policy", "hand.raised.fill", .gray) }
+                } footer: {
+                    Text("Vane \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                        .frame(maxWidth: .infinity).padding(.top, 8)
                 }
             }
-
+            .onAppear { appIcon = UIApplication.shared.alternateIconName }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
             .confirmationDialog("Clear history, cookies and website data on this device?", isPresented: $confirmClear, titleVisibility: .visible) {
