@@ -779,24 +779,24 @@ struct SearchSheet: View {
                 }
                 .padding(.horizontal, 12).frame(height: 44)
                 .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                if text.isEmpty, browser.editing == .newTab {
-                    // Arc Search's Incognito switch, beside the field.
+                if browser.editing == .newTab {
+                    // Arc Search's Incognito switch, beside the field; just its glasses once you type.
                     let on = space?.isIncognito == true
                     Button {
                         let back = browser.beforeIncognito.flatMap { id in library.spaces.first { $0.id == id }?.id }
                         browser.switchSpace(on ? back ?? library.spaces.first?.id ?? Local.space : SpaceRow.incognito.id)
                     } label: {
                         HStack(spacing: 5) {
-                            Text("Incognito").font(.subheadline.weight(.medium))
+                            if text.isEmpty { Text("Incognito").font(.subheadline.weight(.medium)).transition(.opacity) }
                             Image(systemName: on ? "eyeglasses.slash" : "eyeglasses")
                         }
-                        .padding(.horizontal, 12).frame(height: 44)
+                        .padding(.horizontal, text.isEmpty ? 12 : 0).frame(minWidth: 44).frame(height: 44)
                         .background(on ? AnyShapeStyle(Color.primary.opacity(0.85)) : AnyShapeStyle(Color(.systemBackground)),
                                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .foregroundStyle(on ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(.primary))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityLabel("Incognito").accessibilityAddTraits(on ? .isSelected : [])
                     .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
                 }
             }
