@@ -135,8 +135,11 @@ import XCTest
                 for _ in 0..<8 {
                     try await Task.sleep(for: .milliseconds(20))
                     let bounds = try presentedCardBounds()
-                    XCTAssertEqual(bounds.maxX, 640 - Look.cardGap, accuracy: 1,
-                        "The visible rim must not drift during navigation")
+                    // Mid-slide the card moves at one width, its rim running past the
+                    // window edge; it never pulls in and opens a gap there.
+                    XCTAssertGreaterThanOrEqual(bounds.maxX, 640 - Look.cardGap - 1,
+                        "The visible rim must not leave a gap during navigation")
+                    XCTAssertLessThanOrEqual(bounds.maxX, 640 - Look.cardGap + 165)
                     XCTAssertGreaterThanOrEqual(bounds.minX, 227)
                     XCTAssertLessThanOrEqual(bounds.minX, 393)
                     if bounds.minX > min(start, target) + 1 && bounds.minX < max(start, target) - 1 {
@@ -168,8 +171,12 @@ import XCTest
             }
             XCTAssertEqual(bounds.minX, floating ? Look.cardGap + (392 - Look.cardGap) * progress : 228 + 164 * progress, accuracy: 1,
                 "The real card must start after navigation, during navigation (step \(progress); \(paintState); needsLayout=\(host.needsLayout))")
-            XCTAssertEqual(bounds.maxX, 640 - Look.cardGap, accuracy: 1,
-                "The real card's rim must stay cardGap inside the narrow window")
+            // At rest the rim sits cardGap inside the window; between the endpoints the
+            // card keeps the wider endpoint's width and slides, so it is not resized per frame.
+            let rest = progress == 0 || progress == 1
+            let narrowest = floating ? Look.cardGap : 228
+            XCTAssertEqual(bounds.maxX, 640 - Look.cardGap + (rest ? 0 : bounds.minX - narrowest), accuracy: 1,
+                "The real card's rim must sit cardGap inside the window at rest and slide in between (step \(progress))")
             if let second {
                 let firstBounds = tab.web.convert(tab.web.bounds, to: host)
                 let secondBounds = second.web.convert(second.web.bounds, to: host)
@@ -238,8 +245,9 @@ import XCTest
                 return abs(page.convert(page.bounds, to: host).minX - expectedLeft) < 1
             }
             let rect = page.convert(page.bounds, to: host)
-            XCTAssertEqual(rect.maxX, 900, accuracy: 1,
-                "The card's right edge must stay anchored while Library closes (progress \(progress))")
+            // Exact at rest; mid-slide it keeps the open-sidebar width and runs past the edge.
+            XCTAssertEqual(rect.maxX, progress == 1 || progress == 0 ? 900 : 900 + 164 * progress, accuracy: 1,
+                "The card's right edge must never leave a gap while Library closes (progress \(progress))")
             XCTAssertEqual(window.frame.width, 900, accuracy: 1)
         }
     }

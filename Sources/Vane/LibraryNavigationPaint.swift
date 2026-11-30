@@ -20,7 +20,11 @@ extension EnvironmentValues {
 @MainActor final class LibraryNavigationPaint: ObservableObject {
     let owner = UUID()
     @Published private(set) var progress: CGFloat {
-        didSet { if progress != oldValue { didPublishPhase() } }
+        didSet {
+            guard progress != oldValue else { return }
+            (marker?.window as? VaneWindow)?.noteChromeMotion(through: 0.12)
+            didPublishPhase()
+        }
     }
     /// While a slide animates, accept at most one phase per display frame. Each
     /// accepted phase renders, and that render advances the animation and requests
