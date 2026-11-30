@@ -76,7 +76,46 @@ final class VaneWindow: NSWindow {
         return true
     }
 
-    var isPreparingPageResize: Bool { resizePreparation?.isPreparing == true || livePageResizeBuffer?.isPreparing == true }
+    private var toolbarResizePreparation: SidebarPageResizePreparation?
+
+    /// Hiding View › Show Toolbar raises the page's top edge by `MainToolbar.height`. Paint the
+    /// page at its new height under the card's clip first, exactly as a sidebar close does,
+    /// then flip the setting; the slide then moves a page that has already reflowed once.
+    /// Showing is not buffered, as a sidebar open is not: a shorter page would leave the
+    /// card's foot bare. A second toggle while the first is still waiting for paint cancels
+    /// it; anything else that ends the wait still flips the setting.
+    func prepareToolbarToggle(_ store: TabStore, commit: @escaping @MainActor () -> Void) -> Bool {
+        if toolbarResizePreparation?.awaitingPaint == true {
+            toolbarResizePreparation?.commitsOnCancel = false
+            toolbarResizePreparation?.cancel()
+            toolbarResizePreparation = nil
+            return true
+        }
+        toolbarResizePreparation?.cancel()
+        toolbarResizePreparation = nil
+        // Mid-slide the host is between heights, so no prepared height would match it.
+        guard MainToolbar.shown, !MainToolbar.sliding, isVisible, !isPreparingPageResize,
+              !inLiveResize, let root = contentView, !store.isLittle, !store.libraryOpen
+        else { return false }
+        let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size,
+                                                    heightExpansion: MainToolbar.height)
+        guard !pages.isEmpty else { return false }
+        pages.forEach { $0.topAnchored = true }
+        let preparation = SidebarPageResizePreparation(window: self, pages: pages,
+            isCurrent: { [weak self, weak store] in
+                guard let self, let store else { return false }
+                return store.window === self && store.profileVisible && !store.libraryOpen && MainToolbar.shown
+            }, commit: { if MainToolbar.shown { commit() } })
+        preparation.commitsOnCancel = true
+        toolbarResizePreparation = preparation
+        preparation.start()
+        return true
+    }
+
+    var isPreparingPageResize: Bool {
+        resizePreparation?.isPreparing == true || livePageResizeBuffer?.isPreparing == true
+            || toolbarResizePreparation?.awaitingPaint == true
+    }
 
     /// A covered native commit already runs AppKit's window layout lifecycle.
     /// Its prepared WebKit viewport does not need another eager hosting render
@@ -173,6 +212,7 @@ final class VaneWindow: NSWindow {
         livePageResizeBuffer = LivePageResizeBuffer(window: self,
             axes: NSSize(width: nearHorizontal ? 1 : 0, height: nearVertical ? 1 : 0),
             frameDriver: SidebarResizePublication.displayFrames(for: self),
+            trailing: resizeAnchor?.fixedRight == true,
             apply: { [weak self] frame, _ in self?.commitPreparedResize(frame, display: true) },
             completion: { [weak self] in
                 guard let self, self.liveResizeOwner == owner else { return }
@@ -234,6 +274,30 @@ final class VaneWindow: NSWindow {
         held.forEach { $0.applyHeldFrame() }
     }
 
+    /// A Library slide or sidebar toggle in progress: repeated calls extend it, so a
+    /// held shortcut is one motion. `BrowserHostingView` reuses its focus answer meanwhile.
+    private var chromeMotionEnd = DispatchTime.now()
+    private(set) var isChromeMoving = false
+    /// Which motion a cached answer belongs to.
+    private(set) var chromeMotion = 0
+
+    func noteChromeMotion(through duration: TimeInterval) {
+        let end = DispatchTime.now() + duration
+        if end > chromeMotionEnd { chromeMotionEnd = end }
+        guard !isChromeMoving else { return }
+        isChromeMoving = true
+        chromeMotion &+= 1
+        endChromeMotionWhenStill()
+    }
+
+    private func endChromeMotionWhenStill() {
+        DispatchQueue.main.asyncAfter(deadline: chromeMotionEnd) { [weak self] in
+            guard let self, self.isChromeMoving else { return }
+            guard DispatchTime.now() >= self.chromeMotionEnd else { return self.endChromeMotionWhenStill() }
+            self.isChromeMoving = false
+        }
+    }
+
     /// The chrome moves and returns within one turn. Every `WebHost` sits it out
     /// and then takes the last frame it was given, which is the one it has, so no
     /// page sees a viewport it was never shown at.
@@ -263,6 +327,9 @@ final class VaneWindow: NSWindow {
         resizePreparation?.cancel()
         super.toggleFullScreen(sender)
     }
+
+    /// Posted with the window when a full-screen transition fails; AppKit tells only the delegate.
+    static let fullScreenFailed = Notification.Name("VaneWindowFullScreenFailed")
 
     /// In full screen AppKit lifts the titlebar out into a window of its own, laid over the
     /// top of this one. A toolbar keeps that window on screen for good, and there the
@@ -1076,7 +1143,7 @@ extension VaneWindow {
         // Do not claim their SharedTabs presentation lease or move an existing
         // page out of another window, and preserve recovery/authentication gates.
         for tab in arriving.onScreenTabs where !tab.tornDown && !tab.needsRecovery
-            && tab.easelSession == nil && !arriving.isTabLocked(tab.id) {
+            && tab.easelSession == nil && tab.vanePage == nil && !arriving.isTabLocked(tab.id) {
             tab.resume()
             if !tab.suspended { _ = tab.web }
         }
@@ -1128,6 +1195,14 @@ extension VaneWindow {
         }
         func windowDidEnterFullScreen(_ n: Notification) { recentre() }
         func windowDidExitFullScreen(_ n: Notification) { recentre() }
+        /// AppKit reports a failed transition only to the delegate; the sidebar's top row
+        /// listens for it to undo the corner it moved its toggle into.
+        func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+            NotificationCenter.default.post(name: VaneWindow.fullScreenFailed, object: window)
+        }
+        func windowDidFailToExitFullScreen(_ window: NSWindow) {
+            NotificationCenter.default.post(name: VaneWindow.fullScreenFailed, object: window)
+        }
         /// Arc's auto picture-in-picture, the other way out of a page: minimising the window
         /// pops the playing video out, and bringing the window back puts it home. *Will*, not
         /// did: the page has to still be on screen when it is asked, the same reason
@@ -1243,6 +1318,22 @@ extension VaneWindow {
         set { if !newValue || !BufferedResizeLayout.hold(self) { super.needsLayout = newValue } }
     }
     override func layout() { if !BufferedResizeLayout.hold(self) { super.layout() } }
+
+    /// AppKit's drag-region pass asks this on every frame that moves a view under the
+    /// titlebar, and SwiftUI answers by walking the whole window's focus tree — about a
+    /// third of each Library or sidebar slide frame. Nothing gains or loses
+    /// focusability mid-slide, so answer as the motion began.
+    private var focusAnswerDuringMotion: (motion: Int, answer: Bool)?
+    override var acceptsFirstResponder: Bool {
+        guard let window = window as? VaneWindow, window.isChromeMoving else {
+            focusAnswerDuringMotion = nil
+            return super.acceptsFirstResponder
+        }
+        if let cached = focusAnswerDuringMotion, cached.motion == window.chromeMotion { return cached.answer }
+        let answer = super.acceptsFirstResponder
+        focusAnswerDuringMotion = (window.chromeMotion, answer)
+        return answer
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         let previous = frame.size
@@ -2186,7 +2277,8 @@ extension TabStore {
             window.makeFirstResponder(page)
             return
         }
-        if libraryOpen || !sidebarShown {
+        // With the toolbar up the pill is already on screen; no sidebar to open for it.
+        if libraryOpen || !(sidebarShown || MainToolbar.shown) {
             Motion.list {
                 libraryOpen = false
                 sidebarShown = true
@@ -2703,6 +2795,8 @@ extension TabStore {
         @MainActor @discardableResult
         func reopen(in store: TabStore) -> Tab? {
             guard !AppLifecycle.shared.persistenceExitInProgress else { return nil }
+            // Private windows and Little Vane can't hold one; VanePages.open picks a window that can.
+            if let page = VanePage(url) { return VanePages.open(page, profileID: profileID, from: store) }
             let destination = store.isLittle ? LittleArc.open(nil, isPrivate: store.isPrivate) : store
             let tab = destination.newBlankTab(focus: false)
             let parked = !destination.isPrivate && destination.profileID == profileID ? snapshot : Parked()

@@ -490,7 +490,7 @@ enum Export {
     /// friction for that, so the word has to be typed: no muscle-memory Return, no
     /// mis-click, and the alert says the dangerous thing out loud instead of hinting at it.
     @MainActor private static func confirmPlaintext() -> Bool {
-        let alert = NSAlert()
+        let alert = StyledAlert()
         alert.alertStyle = .critical
         alert.messageText = "Export every saved password in plain text?"
         alert.informativeText = "The file Vane writes contains your passwords as readable "
@@ -511,7 +511,7 @@ enum Export {
     @MainActor static func chooseAndExport(_ kind: Kind,
                                 profileID: UUID = ProfileManager.activeProfileID,
                                 authenticate: @MainActor (String, @escaping @MainActor (Bool) -> Void) -> Void
-                                    = Passwords.authenticate) {
+                                    = { Passwords.authenticate($0, $1) }) {
         // Every password in the clear asks the Mac who you are first, like revealing one does.
         guard kind == .passwords else { return save(kind, profileID: profileID) }
         authenticate("export your saved passwords") { ok in
@@ -533,7 +533,8 @@ enum Export {
         guard panel.runModal() == .OK, let file = panel.url else { return }
 
         Task {
-            let alert = NSAlert()
+            let alert = StyledAlert()
+            alert.symbol = "square.and.arrow.up"
             do {
                 let count = try await exportFile(kind, profileID: profileID, to: file)
                 alert.messageText = "Exported \(countDescription(kind, count)) to \(file.lastPathComponent)."
@@ -541,7 +542,7 @@ enum Export {
                     ? "That file is plain text. Delete it as soon as you have imported it elsewhere."
                     : (kind == .bookmarks ? "Chrome, Safari, Firefox and Edge can all import this file." : "")
             } catch {
-                alert.alertStyle = .warning
+                alert.symbol = "exclamationmark.triangle"
                 alert.messageText = "Could not export that data."
                 alert.informativeText = error.localizedDescription
             }

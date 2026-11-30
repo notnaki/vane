@@ -16,6 +16,25 @@ final class ExtensionCodeStoreTests: XCTestCase {
     }
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
 
+    /// Review, icon and load all read a Safari extension's manifest from where staging froze it.
+    func testResourcesFolderIsWhereStagingPutTheManifest() throws {
+        let resources = source.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try Data(#"{"manifest_version":3}"#.utf8).write(to: resources.appendingPathComponent("manifest.json"))
+        let stage = try store.stage(source, appExtension: true)
+        var record = ExtensionCodeStore.Record(identity: UUID().uuidString, revision: stage.revision, sourcePath: source.path,
+            name: "Safari", version: "1", summary: "", required: .init(permissions: [], sites: []),
+            optional: .init(permissions: [], sites: []), compatibility: [],
+            safari: SafariExtensionSource(appBundleID: "com.example.app", extensionBundleID: "com.example.app.ext",
+                                          teamID: "ABCDE12345", appPath: "/Applications/Example.app",
+                                          signatureHash: String(repeating: "a", count: 40)))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.resources(for: record).appendingPathComponent("manifest.json").path))
+        XCTAssertEqual(store.bundle(for: record)?.appendingPathComponent("Contents/Resources", isDirectory: true), store.resources(for: record))
+        record.safari = nil
+        XCTAssertNil(store.bundle(for: record))
+        XCTAssertEqual(store.resources(for: record), store.code(for: record))
+    }
+
     func testNativeErrorApprovalMetadataRoundTripsOnlyInItsProfile() throws {
         let data = try JSONSerialization.data(withJSONObject: [
             "identity": UUID().uuidString, "revision": UUID().uuidString,
@@ -37,26 +56,25 @@ final class ExtensionCodeStoreTests: XCTestCase {
     func testNativeErrorModeRequiresKnownApprovalAndDeclaredPermission() {
         let native = ExtensionAccess(permissions: ["nativeMessaging"], sites: [])
         let empty = ExtensionAccess(permissions: [], sites: [])
-        for version: Int? in [nil, -1, 0, 2] {
+        for version: Int? in [-1, 0, 2] {
             XCTAssertFalse(ExtensionNativeMessagingErrors.isApproved(version: version, required: native, optional: empty))
         }
+        XCTAssertTrue(ExtensionNativeMessagingErrors.isApproved(version: nil, required: native, optional: empty), "On by default, as in Chrome")
+        XCTAssertFalse(ExtensionNativeMessagingErrors.isApproved(version: nil, required: empty, optional: empty))
         XCTAssertTrue(ExtensionNativeMessagingErrors.isApproved(version: 1, required: native, optional: empty))
         XCTAssertTrue(ExtensionNativeMessagingErrors.isApproved(version: 1, required: empty, optional: native))
         XCTAssertFalse(ExtensionNativeMessagingErrors.isApproved(version: 1, required: empty, optional: empty))
     }
 
-    func testRemovingThenReaddingNativeDeclarationRequiresNewApproval() {
+    func testOnlyTheOffChoiceCarriesAcrossUpdates() {
         let native = ExtensionAccess(permissions: ["nativeMessaging"], sites: [])
         let empty = ExtensionAccess(permissions: [], sites: [])
         var old = ExtensionCodeStore.Record(identity: UUID().uuidString, revision: UUID().uuidString,
             sourcePath: source.path, name: "Native fixture", version: "1", summary: "", required: native,
             optional: empty, compatibility: [], nativeMessagingErrorCompatibilityVersion: 1)
-        XCTAssertEqual(ExtensionNativeMessagingErrors.retainedVersion(from: old, for: native, optional: empty), 1)
-        old.nativeMessagingErrorCompatibilityVersion = ExtensionNativeMessagingErrors.retainedVersion(from: old, for: empty, optional: empty)
-        old.required = empty
-        XCTAssertNil(old.nativeMessagingErrorCompatibilityVersion)
-        XCTAssertNil(ExtensionNativeMessagingErrors.retainedVersion(from: old, for: native, optional: empty))
-        old.required = native
+        XCTAssertNil(ExtensionNativeMessagingErrors.retainedVersion(from: old, for: native, optional: empty), "On is the default; nothing to keep")
+        old.nativeMessagingErrorCompatibilityVersion = ExtensionNativeMessagingErrors.disabledVersion
+        XCTAssertEqual(ExtensionNativeMessagingErrors.retainedVersion(from: old, for: native, optional: empty), ExtensionNativeMessagingErrors.disabledVersion)
         old.nativeMessagingErrorCompatibilityVersion = 2
         XCTAssertNil(ExtensionNativeMessagingErrors.retainedVersion(from: old, for: native, optional: empty))
         XCTAssertNil(ExtensionNativeMessagingErrors.retainedVersion(from: nil, for: native, optional: empty))

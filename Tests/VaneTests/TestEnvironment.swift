@@ -28,8 +28,20 @@ import XCTest
         _ = appNapOptOut
         _ = cleanup
         NativeFixtureRetirement.registerHostIfEnabled()
+        // Deny by default: mounting the Passwords pane prompts, and no fixture may show a
+        // real Touch ID sheet. Tests that need a grant install their own.
+        #if DEBUG
+        if Passwords.authenticator == nil { Passwords.authenticator = { _, done in done(false) } }
+        #endif
         _ = resourceBaseline
+        _ = approvedPasswordFills
     }
+
+    /// Fixtures that fill a saved password have nobody to answer a system prompt. Cases
+    /// about the prompt itself give their tab a gate of its own.
+    private static let approvedPasswordFills: Void = {
+        PasswordFillGate.shared.authenticate = { _, done in done(true); return nil }
+    }()
 
     static func supportsPiPMotion(in frames: [NSRect]) -> Bool {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

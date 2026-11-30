@@ -6,7 +6,6 @@ import LocalAuthenticationEmbeddedUI
 /// Only a frozen, heavily obscured image is drawn behind the unlock control. The live
 /// WebView has already been released, so it cannot receive clicks, focus, or accessibility.
 struct LockedFolderPage: View {
-    @Environment(\.spaceChromeTheme) private var chromeTheme
     @EnvironmentObject var store: TabStore
     let folder: Folder
     @StateObject private var control = FolderUnlockControl()
@@ -42,41 +41,16 @@ struct LockedFolderPage: View {
                     .foregroundStyle(Look.inkSecondary)
                     .padding(.top, 6)
                     .padding(.bottom, 24)
-                Button { unlock(password: !usesInline) } label: {
-                    HStack(spacing: 10) {
-                        if usesInline {
-                            ZStack {
-                                EmbeddedFolderAuthentication(context: control.context)
-                                    .id(ObjectIdentifier(control.context))
-                                    .task {
-                                        guard !Task.isCancelled else { return }
-                                        if control.beginAutomaticUnlock(for: folder.id, usingInline: usesInline) {
-                                            unlock(password: false)
-                                        }
-                                    }
-                                Image(systemName: "touchid")
-                                    .font(.system(size: 25, weight: .light))
-                                    .foregroundStyle(Look.inkSecondary)
-                                    .opacity(control.authenticating ? 0 : 1)
-                            }
-                            .frame(width: 28, height: 28)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                        } else {
-                            Image(systemName: "key.fill").font(.system(size: 13))
+                InlineUnlockButton(
+                    context: control.context, inline: usesInline, authenticating: control.authenticating,
+                    title: control.authenticating ? (usingPassword ? "Unlocking…" : "Touch the Touch ID sensor")
+                        : (usesInline ? "Unlock with Touch ID" : "Unlock folder…"),
+                    attached: {
+                        if control.beginAutomaticUnlock(for: folder.id, usingInline: usesInline) {
+                            unlock(password: false)
                         }
-                        Text(control.authenticating ? (usingPassword ? "Unlocking…" : "Touch the Touch ID sensor") : (usesInline ? "Unlock with Touch ID" : "Unlock folder…"))
-                            .font(.system(size: 12, weight: .medium))
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(chromeTheme.pillFill, in: .rect(cornerRadius: 10))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10).strokeBorder(Look.inkTertiary.opacity(0.15))
-                    }
-                }
-                .buttonStyle(.plain)
-                .disabled(control.authenticating)
-                .animation(Motion.reduced ? nil : Look.quick, value: control.authenticating)
+                ) { unlock(password: !usesInline) }
                 HStack(spacing: 16) {
                     if usesInline {
                         Button("More unlock options…") {
@@ -194,18 +168,95 @@ struct LockedFolderPage: View {
     }
 }
 
-/// The context is attached before the appearance task evaluates it, keeping biometric UI inline.
+/// The unlock pill shared by locked folders and Settings → Passwords. With `inline`, the
+/// embedded LocalAuthentication view sits under a fingerprint glyph inside it, so the scan
+/// runs in the page rather than in a system sheet; `attached` runs once that view (for each
+/// context) is attached, which is the earliest an embedded evaluation stays inline.
+struct InlineUnlockButton: View {
+    @Environment(\.spaceChromeTheme) private var chromeTheme
+    let context: LAContext
+    let inline: Bool
+    let authenticating: Bool
+    let title: String
+    var attached: () -> Void = {}
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                if inline {
+                    ZStack {
+                        EmbeddedFolderAuthentication(context: context, attached: attached)
+                            .id(ObjectIdentifier(context))
+                        // Apple's Touch ID red, as in the system's own prompt.
+                        Image(systemName: "touchid")
+                            .font(.system(size: 25, weight: .light))
+                            .foregroundStyle(Color(nsColor: .systemRed))
+                            .opacity(authenticating ? 0 : 1)
+                    }
+                    .frame(width: 28, height: 28)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "key.fill").font(.system(size: 13))
+                        .task { attached() }
+                }
+                Text(title).font(.system(size: 12, weight: .medium))
+            }
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(chromeTheme.pillFill, in: .rect(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(Look.inkTertiary.opacity(0.15))
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(authenticating)
+        .animation(Motion.reduced ? nil : Look.quick, value: authenticating)
+    }
+}
+
+/// The context is attached before `attached` evaluates it, keeping biometric UI inline.
+/// The LAAuthenticationView is only made while the control is in a window: a copy SwiftUI
+/// keeps alive off screen would otherwise take the shared context, and LocalAuthentication
+/// pauses a scan whose view is not visible — Touch ID then never answers.
 private struct EmbeddedFolderAuthentication: NSViewRepresentable {
     let context: LAContext
-    func makeNSView(context: Context) -> LAAuthenticationView {
-        let view = LAAuthenticationView(context: self.context, controlSize: .small)
-        view.wantsLayer = true
-        let neutral = CIFilter.colorControls()
-        neutral.saturation = 0
-        view.layer?.filters = [neutral]
-        return view
+    let attached: () -> Void
+    func makeNSView(context: Context) -> Host { Host(context: self.context, attached: attached) }
+    func updateNSView(_ view: Host, context: Context) { view.attached = attached }
+
+    final class Host: NSView {
+        let laContext: LAContext
+        var attached: () -> Void
+        private var auth: LAAuthenticationView?
+        private var didAttach = false
+        init(context: LAContext, attached: @escaping () -> Void) {
+            laContext = context
+            self.attached = attached
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, !didAttach else { return }
+            if auth == nil {
+                let view = LAAuthenticationView(context: laContext, controlSize: .small)
+                view.frame = bounds
+                view.autoresizingMask = [.width, .height]
+                addSubview(view)
+                auth = view
+            }
+            // After the view holds the context, as the old appearance task did; a turn later
+            // so SwiftUI is not mid-update when the evaluation publishes.
+            DispatchQueue.main.async { [weak self] in
+                // Detached before this turn: the next window attach tries again.
+                guard let self, self.window != nil, !self.didAttach else { return }
+                self.didAttach = true
+                self.attached()
+            }
+        }
     }
-    func updateNSView(_ view: LAAuthenticationView, context: Context) {}
 }
 
 @MainActor enum LockedFolderBackdrop {

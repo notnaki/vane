@@ -83,7 +83,7 @@ def main():
             results = dict(zip(bindings.values(), states))
             reuse_allowed = reused == 'false' or (app == 'true' and event == 'push')
             wanted = reuse_allowed and results['changes'] == results['routing'] == 'success' and all(
-                value == ('skipped' if app == 'false' or name == 'native' and reused == 'true' else 'success')
+                value == ('skipped' if app == 'false' or name in ('native', 'source', 'packaging') and reused == 'true' else 'success')
                 for name, value in results.items() if name not in ('changes', 'routing'))
             env = {**dict(zip(bindings, states)), 'APP_REQUIRED': app, 'NATIVE_REUSED': reused,
                    'EVENT_NAME': event, 'EVENT_REF': 'refs/heads/main' if event == 'push' else 'refs/pull/7/merge'}
@@ -100,6 +100,7 @@ def main():
     for event, ref in (('pull_request', 'refs/pull/7/merge'), ('pull_request', 'refs/heads/main'),
                        ('push', 'refs/heads/other'), ('workflow_dispatch', 'refs/heads/main')):
         cases.append(({**baseline, 'NATIVE_REUSED': 'true', 'NATIVE_RESULT': 'skipped',
+                       'SOURCE_RESULT': 'skipped', 'PACKAGING_RESULT': 'skipped',
                        'EVENT_NAME': event, 'EVENT_REF': ref}, False))
     cases.append(({**baseline, 'APP_REQUIRED': 'false', 'NATIVE_REUSED': 'true',
                    'SOURCE_RESULT': 'skipped', 'BUILD_RESULT': 'skipped',
@@ -120,10 +121,9 @@ def main():
     for name in ('source', 'build', 'native', 'packaging'):
         section = sections[name]
         assert "if: needs.changes.outputs.app_required == 'true'" in section
+        assert ("needs.changes.outputs.native_reused != 'true'" in section) == (name != 'build'), name
         assert dependencies(section) == ({'changes', 'build'} if name in ('native', 'packaging') else {'changes'})
     build, native, packaging = (sections[name] for name in ('build', 'native', 'packaging'))
-    assert "needs.changes.outputs.native_reused != 'true'" in native
-    assert all('native_reused' not in sections[name] for name in ('build', 'source', 'packaging'))
     header = text.split('\njobs:\n', 1)[0]
     assert "group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}" in header
     assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in header
@@ -152,8 +152,8 @@ def main():
         assert './make-app.sh' not in section
     assert 'secrets.' not in build + native + packaging
     assert "fail-fast: ${{ github.event_name == 'pull_request' }}" in native
-    assert 'shard: [1, 2, 3, 4]' in native
-    assert '--index "$NATIVE_SHARD" --count 4' in native
+    assert 'shard: [1, 2]' in native
+    assert '--index "$NATIVE_SHARD" --count 2' in native
     assert 'NATIVE_SHARD: ${{ matrix.shard }}' in native
     assert 'swift test list --skip-build' in native
     assert 'scripts/native-test-shards.py plan' in native

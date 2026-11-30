@@ -260,6 +260,23 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     return name.isEmpty ? nil : name
 }
 
+@MainActor private func toolbarItem() -> NSMenuItem {
+    let entry = item(.toggleToolbar) { MainToolbar.toggle() }
+    entry.state = MainToolbar.shown ? .on : .off
+    return entry
+}
+
+/// Translate Page reads as Show Original while the page is translated, asked each time the
+/// View menu opens rather than rebuilt on every tab switch.
+@MainActor private func translatePageItem() -> NSMenuItem {
+    let entry = item(.translatePage) { PageTranslation.toggle(Windows.current?.active) }
+    return validated(entry) { [weak entry] in
+        let tab = Windows.current?.active
+        entry?.title = PageTranslation.title(for: tab)
+        return tab?.existingWeb != nil && tab?.easelID == nil
+    }
+}
+
 @MainActor private func readerTypefaceItem() -> NSMenuItem {
     let entry = item(.readerSerif) {
         Reader.setSerif(!Reader.serif, in: Windows.current?.active)
@@ -295,7 +312,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         item(.importPasswords) { PasswordImport.chooseAndImport() },
         .separator(),
         item("Export Passwords…", "") { Export.chooseAndExport(.passwords) },
-        item(.manageSavedPasswords) { SettingsWindow.show(tab: "passwords") },
+        item(.manageSavedPasswords) {
+            VanePages.open(.settings(.passwords), profileID: Windows.current?.profileID, from: Windows.current)
+        },
     ]
 }
 
@@ -336,9 +355,13 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         },
         item(.resetMediaPermissions) {
             let a = NSAlert()
-            a.messageText = "Forget camera and microphone permissions for every site?"
+            a.messageText = "Forget camera, microphone, location, notification, serial port, HID, USB and Bluetooth device permissions for every site?"
             a.addButton(withTitle: "Reset"); a.addButton(withTitle: "Cancel")
-            if a.runModal() == .alertFirstButtonReturn { SitePermissions.resetAll() }
+            if a.runModal() == .alertFirstButtonReturn {
+                SitePermissions.resetAll()
+                DeviceAccess.forgetAll()
+                SiteChanges.shared.bump()
+            }
         },
     ]
 }
@@ -481,7 +504,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         favourite.title = t.kind == .favourite ? "Unfavourite Tab" : "Favourite Tab"
         pin.title = t.kind == .pinned ? "Unpin Tab" : "Pin Tab"
     }
-    favourite.isEnabled = store?.active != nil
+    favourite.isEnabled = store?.active != nil && store?.isPrivate == false  // no grid in a private window
     pin.isEnabled = store?.active != nil
     // Arc walks the sidebar with ⌥⌘↑/↓ and holds ⌃⇥ for the switcher: the MRU row in
     // TabSwitcher.swift, which every further ⌃⇥ steps through until ⌃ comes up.
@@ -839,6 +862,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         item(.reload) { Windows.current?.active?.reload() },
         item(.hardReload) { Windows.current?.active?.hardReload() },
         item(.toggleSidebar) { Windows.current?.toggleSidebar() },
+        toolbarItem(),
         item(.toggleTabStrip) { TabStrip.toggle() },
         item(.toggleTabStripFocus) { TabStrip.toggleFocus() },
         item(.nextFocusArea) {
@@ -854,6 +878,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         item(.fullScreen) { NSApp.keyWindow?.toggleFullScreen(nil) },
         .separator(),
         item(.showReader) { Windows.current?.active.map(Reader.toggle) },
+        translatePageItem(),
         validated(item(.saveForOffline) {
             if let store = Windows.current, let tab = store.active { Task { await ReadingQueueCapture.shared.save(tab: tab, in: store) } }
         }) { ReadingQueueCapture.canSave(tab: Windows.current?.active, in: Windows.current) },
@@ -945,7 +970,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     ]))
     let extensionHost = Windows.main?.extensions ?? ExtensionHost.shared
     root.addItem(menu("Extensions", [
-        item("Manage Extensions…", "") { ExtensionManagement.show(for: extensionHost) },
+        item("Manage Extensions…", "") {
+            VanePages.open(.extensions, profileID: extensionHost.profileID, from: Windows.main)
+        },
         validated(item("Install from Chrome Web Store…", "") { extensionHost.chooseStoreInstall(); rebuild() }) {
             extensionHost.profileID != Profile.incognito.id
         },

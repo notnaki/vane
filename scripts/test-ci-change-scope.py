@@ -44,6 +44,20 @@ class ChangeScopeTests(unittest.TestCase):
         self.commit()
         self.scope(False)
 
+    def test_deleting_any_docs_file_skips_app_work(self):
+        (self.root / "docs/assets").mkdir(parents=True)
+        (self.root / "docs/assets/trace.json").write_text("{}\n")
+        (self.root / "docs/assets/clip.mov").write_text("movie\n")
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD")
+        (self.root / "docs/assets/trace.json").unlink()
+        (self.root / "docs/assets/clip.mov").unlink()
+        self.commit()
+        self.scope(False)
+        (self.root / "docs/assets/new.json").write_text("{}\n")
+        self.commit()
+        self.scope(True)
+
     def test_source_mixed_with_documentation_requires_app_work(self):
         (self.root / "README.md").write_text("Updated\n")
         (self.root / "App.swift").write_text("changed\n")
@@ -88,6 +102,23 @@ class ChangeScopeTests(unittest.TestCase):
                 p.write_text("fixture\n")
                 self.commit()
                 self.scope(True)
+
+    def test_ios_app_and_its_workflow_skip_mac_app_work(self):
+        for name in ("iOS/Vane/Views.swift", "iOS/project.yml", ".github/workflows/ios.yml"):
+            with self.subTest(name=name):
+                base = self.git("rev-parse", "HEAD")
+                p = self.root / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("fixture " + name + "\n")
+                self.commit()
+                self.scope(False, base)
+
+    def test_ios_mixed_with_shared_sources_requires_app_work(self):
+        (self.root / "iOS").mkdir()
+        (self.root / "iOS/App.swift").write_text("ios\n")
+        (self.root / "App.swift").write_text("shared change\n")
+        self.commit()
+        self.scope(True)
 
     def test_website_assets_and_routing_tools_skip_app_work(self):
         for name in ("docs/index.html", "docs/styles.css", "docs/space.js", "docs/tests/galaxy.test.cjs",

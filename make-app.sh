@@ -41,6 +41,7 @@ VERSION="${VANE_VERSION:-}"
 [ -z "$VERSION" ] && VERSION="$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)"
 case "$VERSION" in [0-9]*) ;; *) VERSION="0.1.0" ;; esac
 BUILD="${VANE_BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
+COMMIT="${VANE_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || true)}"
 
 # Local and prerelease bundles must never ask to take over the user's browser.
 DEFAULT_BROWSER_PROMPT=false
@@ -144,7 +145,21 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key>        <string>APPL</string>
   <key>CFBundleShortVersionString</key> <string>$VERSION</string>
   <key>CFBundleVersion</key>            <string>$BUILD</string>
+  <key>VaneGitCommit</key>              <string>$COMMIT</string>
   <key>VaneDefaultBrowserPromptEnabled</key> <$DEFAULT_BROWSER_PROMPT/>
+  <!-- The Manage Spaces card drag uses this private type, and it has to be declared. SwiftUI
+       builds a drop's item providers from the pasteboard types it can resolve, and an
+       undeclared identifier resolves to nothing ("Failed to instantiate a content type"),
+       so the card's onDrop gets a provider with no types and the reorder never runs.
+       SpaceCardDragging.swift defines the same identifier; a test keeps the two in step. -->
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key>          <string>app.vane.space-card</string>
+      <key>UTTypeDescription</key>         <string>Vane space card</string>
+      <key>UTTypeConformsTo</key>          <array><string>public.data</string></array>
+    </dict>
+  </array>
   <key>LSMinimumSystemVersion</key>     <string>26.0</string>
   <key>NSHighResolutionCapable</key>    <true/>
   <key>NSPrincipalClass</key>           <string>NSApplication</string>
@@ -197,6 +212,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key> <string>Websites you visit can ask to use your microphone.</string>
   <key>NSLocationUsageDescription</key> <string>Websites you visit can ask for your location.</string>
   <key>NSLocationWhenInUseUsageDescription</key> <string>Websites you visit can ask for your location.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key> <string>Websites you visit can ask to connect to Bluetooth devices.</string>
 </dict>
 </plist>
 PLIST

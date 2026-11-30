@@ -15,9 +15,25 @@ import WebKit
               event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
               event.charactersIgnoringModifiers?.lowercased() == "f",
               let window = event.window, window.attachedSheet == nil,
-              let profileID = windows.first(where: { $0.value === window })?.key else { return false }
+              let profileID = windows.first(where: { $0.value === window })?.key
+                ?? extensionsTabProfile(in: window) else { return false }
         NotificationCenter.default.post(name: searchRequest, object: profileID)
         return true
+    }
+
+    /// ⌘F over a vane://settings/extensions tab searches its list, as it does in this window.
+    private static func extensionsTabProfile(in window: NSWindow) -> UUID? {
+        guard let store = TabStore.all.first(where: { $0.window === window && $0.palette == nil && !$0.findOpen }),
+              let page = store.active?.vanePage, page.section == .extensions else { return nil }
+        return VanePages.profile(page.selection.profileID, fallback: store.profileID).id
+    }
+
+    /// "Manage Extension(s)…": the Extensions section of vane://settings, with one extension
+    /// selected when given — in the tab this opens, and a list left on another search or
+    /// filter is cleared for it.
+    static func openPage(for host: ExtensionHost, selecting path: String? = nil, from store: TabStore? = nil) {
+        let tab = VanePages.open(.extensions, profileID: host.profileID, from: store)
+        if let path { tab?.vanePage?.pendingExtension = path }
     }
 
     static func show(for host: ExtensionHost = .shared) {
@@ -51,27 +67,35 @@ import WebKit
     }
 
     static func showDetails(_ detail: String, title: String) {
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "puzzlepiece.extension"
         alert.messageText = title
-        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
-        text.isEditable = false
-        text.font = .systemFont(ofSize: NSFont.systemFontSize)
-        text.textContainerInset = NSSize(width: 8, height: 8)
-        text.isHorizontallyResizable = false
-        text.autoresizingMask = [.width]
-        text.textContainer?.widthTracksTextView = true
-        text.string = detail
-        let scroll = NSScrollView(frame: text.frame)
-        scroll.hasVerticalScroller = true
-        scroll.documentView = text
-        alert.accessoryView = scroll
+        alert.width = 460
+        // Selectable and scrolling: install errors can carry long diagnostics.
+        alert.accessory = AnyView(StyledAlertScroll(maxHeight: 300) {
+            Text(detail)
+                .font(.system(size: 12.5))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(8)
+        }
+        .styledAlertRow())
         alert.addButton(withTitle: "Done")
         alert.runModal()
     }
 }
 
-private struct ExtensionManagementView: View {
-    @ObservedObject var host: ExtensionHost
+struct ExtensionManagementView: View {
+    /// Not observed: the host publishes for every badge, pin and popup, and what this view
+    /// draws of it is the two snapshots `refreshCatalog` takes.
+    let host: ExtensionHost
+    /// The Extensions section of a vane://settings tab rather than this file's window. The
+    /// tab draws the page around it, with the section's heading and profile menu.
+    var inTab = false
+    /// The tab's Chrome Web Store line: opens the store itself, like arc://extensions.
+    var openStore: (() -> Void)? = nil
+    /// The tab's request to show one extension; taken and cleared on arrival.
+    var pending: Binding<String?>? = nil
     @State private var query = ""
     @State private var filter = ExtensionManagerModel.Filter.all
     @State private var selected: String?
@@ -80,6 +104,7 @@ private struct ExtensionManagementView: View {
     // after host mutations, rather than repeating that work on search/focus redraws.
     @State private var catalog: [ExtensionHost.Entry] = []
     @State private var catalogRefresh: Task<Void, Never>?
+    @State private var hostBusy = false
     @State private var presentation = Feel06PresentationCache<PresentationKey, Presentation>()
     private struct PresentationKey: Equatable {
         let items: [ExtensionManagerModel.Item]
@@ -100,7 +125,7 @@ private struct ExtensionManagementView: View {
             ?? (host.profileID == Profile.incognito.id ? "Private" : "Profile")
     }
     private var isPrivate: Bool { host.profileID == Profile.incognito.id }
-    private var busy: Bool { importBusy || host.isBusy }
+    private var busy: Bool { importBusy || hostBusy }
     private var items: [ExtensionManagerModel.Item] {
         catalog.map { entry in
             .init(id: entry.path, name: entry.name, version: entry.version, summary: entry.summary,
@@ -126,8 +151,33 @@ private struct ExtensionManagementView: View {
     private var selectedEntry: ExtensionHost.Entry? { entries.first { $0.path == selected } }
 
     var body: some View {
+        Group {
+            if inTab { tabPage } else { windowPage }
+        }
+        .onAppear { refreshCatalog(); takePending() }
+        .onChange(of: pending?.wrappedValue) { _, _ in takePending() }
+        .onDisappear { catalogRefresh?.cancel(); catalogRefresh = nil }
+        .onReceive(host.objectWillChange) { _ in refreshCatalog() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshCatalog()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ExtensionManagement.presentationRequest)) { note in
+            if note.object as? UUID == host.profileID { refreshCatalog() }
+        }
+        .onChange(of: visible.map(\.id)) { _, _ in
+            selected = ExtensionManagerModel.selection(selected, in: visible)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ExtensionManagement.searchRequest)) { note in
+            if note.object as? UUID == host.profileID {
+                selected = nil
+                Task { await Task.yield(); searchFocused = true }
+            }
+        }
+    }
+
+    private var windowPage: some View {
         GeometryReader { geometry in
-            VStack(spacing: 0) {
+            installDrop(VStack(spacing: 0) {
                 header
                 Divider()
                 if isPrivate {
@@ -149,7 +199,17 @@ private struct ExtensionManagementView: View {
                     }.padding(14).background(.quaternary.opacity(0.4))
                     .accessibilityElement(children: .contain)
                 }
-            }
+            })
+            .animation(Motion.reduced ? nil : Look.list, value: selected)
+            .animation(Motion.reduced ? nil : Look.list, value: filter)
+            .animation(Motion.reduced ? nil : Look.list, value: busy)
+            .vaneMotionPolicy()
+        }
+    }
+
+    /// A dropped extension folder installs, in the window and in the tab alike.
+    private func installDrop(_ content: some View) -> some View {
+        content
             .overlay {
                 if dropTargeted && !isPrivate {
                     RoundedRectangle(cornerRadius: 10).strokeBorder(.tint, lineWidth: 3)
@@ -166,29 +226,121 @@ private struct ExtensionManagementView: View {
                 importFolder(folder)
                 return true
             } isTargeted: { dropTargeted = $0 }
-            .animation(Motion.reduced ? nil : Look.list, value: selected)
-            .animation(Motion.reduced ? nil : Look.list, value: filter)
-            .animation(Motion.reduced ? nil : Look.list, value: busy)
-            .vaneMotionPolicy()
+    }
+
+    // MARK: vane://settings/extensions
+
+    /// arc://extensions' grid of extension cards, each with Details, Remove and its switch,
+    /// under a search field. Details opens the same detail view the window shows, in place
+    /// of the grid.
+    private var tabPage: some View {
+        installDrop(VStack(alignment: .leading, spacing: 0) {
+            if !isPrivate {
+                HStack(spacing: Look.inset) {
+                    if !catalog.isEmpty {
+                        VanePageSearchField(prompt: "Search extensions", text: $query, focus: $searchFocused,
+                                            identifier: "extension-manager.search")
+                    }
+                    Feel06ActivityLine(busy: busy, text: "Checking…").frame(width: 90)
+                }
+                .vanePageColumn()
+                .padding(.top, Look.inset)
+            }
+            if let importError {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(importError).font(.callout).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button { self.importError = nil } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain).accessibilityLabel("Dismiss installation error")
+                }
+                .padding(VanePageLayout.cardPadding)
+                .background(Color.orange.opacity(0.08), in: .rect(cornerRadius: Look.pageRadius - 2))
+                .accessibilityElement(children: .contain)
+                .vanePageColumn()
+                .padding(.top, Look.inset)
+            }
+            tabContent.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        })
+        .animation(Motion.reduced ? nil : Look.list, value: selected)
+        .animation(Motion.reduced ? nil : Look.list, value: busy)
+        .animation(Motion.reduced ? nil : Look.list, value: importError)
+        .vaneMotionPolicy()
+    }
+
+    @ViewBuilder private var tabContent: some View {
+        if isPrivate {
+            emptyState(icon: "eyeglasses", title: "Extensions stay out of private browsing",
+                       detail: "Extensions cannot be installed in the Private profile. Open a regular profile to manage its extensions.")
+        } else if let entry = selectedEntry {
+            VStack(alignment: .leading, spacing: 0) {
+                Button { Motion.list { selected = nil }; searchFocused = true } label: {
+                    Label("All extensions", systemImage: "chevron.left")
+                }
+                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                .accessibilityLabel("Back to extension list")
+                .keyboardShortcut(.escape, modifiers: [])
+                .vanePageColumn()
+                .padding(.vertical, 10)
+                ExtensionDetailView(host: host, entry: entry, inColumn: true).id(entry.path)
+            }
+            .transition(.opacity)
+        } else {
+            ScrollView { cards }.transition(.opacity)
         }
-        .onAppear { refreshCatalog() }
-        .onDisappear { catalogRefresh?.cancel(); catalogRefresh = nil }
-        .onReceive(host.objectWillChange) { _ in refreshCatalog() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshCatalog()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ExtensionManagement.presentationRequest)) { note in
-            if note.object as? UUID == host.profileID { refreshCatalog() }
-        }
-        .onChange(of: visible.map(\.id)) { _, _ in
-            selected = ExtensionManagerModel.selection(selected, in: visible)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ExtensionManagement.searchRequest)) { note in
-            if note.object as? UUID == host.profileID {
-                selected = nil
-                Task { await Task.yield(); searchFocused = true }
+    }
+
+    private var cards: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if catalog.isEmpty {
+                VanePageCard { firstInstall }
+            } else if entries.isEmpty {
+                VanePageCard {
+                    VStack(spacing: 10) {
+                        Text("No matching extensions").font(Look.heading).foregroundStyle(Look.inkPrimary)
+                        Button("Clear Search") { query = ""; searchFocused = true }
+                    }
+                    .padding(24).frame(maxWidth: .infinity)
+                }
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 12, alignment: .top)],
+                          alignment: .leading, spacing: 12) {
+                    ForEach(entries) { entry in
+                        ExtensionCard(host: host, entry: entry) { Motion.list { selected = entry.path } }
+                            .equatable()
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Installed extensions")
+                .accessibilityIdentifier("extension-manager.list")
+                installLine
             }
         }
+        .vanePageColumn()
+        .padding(.top, Look.inset)
+        .padding(.bottom, 24)
+    }
+
+    /// arc://extensions' Chrome Web Store line, and installing from disk.
+    private var installLine: some View {
+        HStack(spacing: Look.inset * 2) {
+            Button { if let openStore { openStore() } else { host.chooseStoreInstall() } } label: {
+                (Text("Discover more extensions on the ").foregroundStyle(Look.inkSecondary)
+                    + Text("Chrome Web Store").foregroundStyle(Color.accentColor).underline())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open the Chrome Web Store")
+            .accessibilityIdentifier("extension-manager.install")
+            Button("Install from a folder or Safari app…") { host.chooseAndInstall() }
+                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                .help("An unpacked extension folder, or a signed Safari extension app.")
+            Spacer(minLength: 0)
+        }
+        .font(Look.small)
+        .disabled(busy)
+        .padding(.top, 4)
     }
 
     private var header: some View {
@@ -319,15 +471,29 @@ private struct ExtensionManagementView: View {
         }.padding(30).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// Show the extension "Manage Extension…" asked for, clearing a leftover search or
+    /// filter that would hide it.
+    private func takePending() {
+        guard let pending, let path = pending.wrappedValue else { return }
+        pending.wrappedValue = nil
+        query = ""
+        filter = .all
+        selected = path
+    }
+
     private func refreshCatalog() {
-        guard ExtensionManagement.isVisible(for: host.profileID) else { return }
+        guard inTab || ExtensionManagement.isVisible(for: host.profileID) else { return }
         catalogRefresh?.cancel()
         catalogRefresh = Task { @MainActor in
             // objectWillChange arrives before the new host values. Coalesce a burst
             // and read after the mutation without doing work from a hover callback.
             await Task.yield()
-            guard !Task.isCancelled, ExtensionManagement.isVisible(for: host.profileID) else { return }
-            catalog = host.entries
+            guard !Task.isCancelled, inTab || ExtensionManagement.isVisible(for: host.profileID) else { return }
+            // Most host changes are not about this list (a badge, a pin, a popup). Keeping
+            // the value it has spares the page a pass over every card.
+            let entries = host.entries
+            if entries != catalog { catalog = entries }
+            if host.isBusy != hostBusy { hostBusy = host.isBusy }
             catalogRefresh = nil
         }
     }
@@ -408,9 +574,82 @@ private struct ExtensionListRow: View {
     }
 }
 
+/// One extension on vane://settings/extensions, as Chromium draws it: icon, name and description,
+/// Details and Remove, and its switch.
+/// Drawn from its entry alone: it only sends the host commands, so it neither observes the
+/// host nor redraws for a page pass that left its entry as it was.
+private struct ExtensionCard: View, Equatable {
+    let host: ExtensionHost
+    let entry: ExtensionHost.Entry
+    let details: () -> Void
+    nonisolated static func == (a: ExtensionCard, b: ExtensionCard) -> Bool { a.host === b.host && a.entry == b.entry }
+    @State private var error: String?
+    @State private var confirmingRemoval = false
+
+    private var attention: Bool { entry.failure != nil || !entry.sourceAvailable }
+
+    var body: some View {
+        VanePageCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
+                    ExtensionIcon(image: entry.icon, size: 34)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(entry.name).font(Look.heading).foregroundStyle(Look.inkPrimary).lineLimit(1)
+                        if !entry.summary.isEmpty {
+                            Text(entry.summary).font(Look.small).foregroundStyle(Look.inkSecondary).lineLimit(2)
+                        }
+                        if attention {
+                            Label(entry.status, systemImage: "exclamationmark.circle")
+                                .font(Look.caption).foregroundStyle(.orange).lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if entry.busy { ProgressView().controlSize(.small).accessibilityLabel("Checking " + entry.name) }
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Button("Details", action: details).buttonStyle(VanePageOutlineButtonStyle())
+                        .accessibilityLabel("Details for " + entry.name)
+                    Button("Remove") { confirmingRemoval = true }.buttonStyle(VanePageOutlineButtonStyle())
+                        .disabled(entry.busy)
+                        .accessibilityLabel("Remove " + entry.name)
+                    Spacer(minLength: 0)
+                    Toggle("Enable " + entry.name, isOn: Binding(get: { entry.enabled }, set: { value in
+                        Task {
+                            do { try await host.setEnabled(value, for: entry.path) }
+                            catch is CancellationError { }
+                            catch { self.error = error.localizedDescription }
+                        }
+                    })).labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(entry.busy)
+                        .accessibilityLabel("Enable " + entry.name)
+                }
+            }
+            .padding(VanePageLayout.cardPadding)
+            .frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(entry.name)
+        .animation(Motion.reduced ? nil : Look.list, value: entry.enabled)
+        .alert("Could not change extension", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) { error = nil }
+        } message: { Text(error ?? "") }
+        .alert("Remove “\(entry.name)” from this profile?", isPresented: $confirmingRemoval) {
+            Button("Remove Extension", role: .destructive) {
+                do { try host.remove(folder: entry.path) }
+                catch { self.error = error.localizedDescription }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("This removes the installation, its approval, and toolbar pin. Your original source folder is kept. Reinstalling creates a new extension identity and cannot restore its old settings.")
+        }
+    }
+}
+
 private struct ExtensionDetailView: View {
     @ObservedObject var host: ExtensionHost
     let entry: ExtensionHost.Entry
+    /// In vane://settings/extensions: in the page's content column rather than centred.
+    var inColumn = false
     @State private var error: String?
     @State private var confirmingRemoval = false
     @State private var confirmingRevocation = false
@@ -439,6 +678,7 @@ private struct ExtensionDetailView: View {
                 accessSection("Optional capabilities", access: entry.optionalAccess,
                               explanation: "Declared by the extension, but not automatically approved. It must request additional access when needed.")
                 runtimeAccess
+                if let context = entry.context { ExtensionTabOptions(context: context, name: entry.name) }
                 if let context = entry.context { commands(context) }
                 compatibility
                 if let diagnostics = entry.runtimeDiagnostics {
@@ -464,7 +704,9 @@ private struct ExtensionDetailView: View {
                 }.controlSize(.small)
                 Text("Copied diagnostics exclude website targets, personal paths, browsing content, credentials, and extension storage.")
                     .font(.caption).foregroundStyle(.secondary)
-            }.padding(24).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity)
+            }.padding(24).frame(maxWidth: 720, alignment: .leading)
+                .padding(.leading, inColumn ? VanePageLayout.contentInset - 24 : 0)
+                .frame(maxWidth: .infinity, alignment: inColumn ? .leading : .center)
         }
         .accessibilityLabel(entry.name + " details")
         .animation(Motion.reduced ? nil : Look.list, value: entry.runtimeDiagnostics != nil)
@@ -709,6 +951,53 @@ private struct ExtensionDetailView: View {
             do { try await host.retry(entry.path) }
             catch is CancellationError { }
             catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+/// The two choices about tabs Vane leaves to the user, for an extension that can use them.
+private struct ExtensionTabOptions: View {
+    let context: WKWebExtensionContext
+    let name: String
+    /// Bumped to redraw: the choices live in `UserDefaults.vane` under keys per extension.
+    @State private var changed = 0
+
+    private var owner: String { context.baseURL.host ?? "" }
+    private var groups: Bool { ExtensionTabGroupsAPI.declared(context.webExtension.manifest) }
+    /// Any extension that asks for `debugger`, now or later: it is the only way in that
+    /// Vane keeps to the tab on screen.
+    private var debugger: Bool {
+        let manifest = context.webExtension.manifest
+        return ExtensionDebuggerAPI.declared(manifest)
+            || (manifest["optional_permissions"] as? [String])?.contains(ExtensionDebuggerAPI.permission) == true
+    }
+
+    var body: some View {
+        if groups || debugger {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Tabs").font(.headline)
+                if groups {
+                    Toggle("Keep its tab groups in one folder", isOn: Binding(
+                        get: { _ = changed; return ExtensionTabGroups.gathers(owner) },
+                        set: { ExtensionTabGroups.setGathers($0, owner: owner, name: name); changed += 1 }))
+                    Text("Each group stays a folder of its own, inside one folder named \(name).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if debugger {
+                    Toggle("Let it run scripts in background tabs", isOn: Binding(
+                        get: { _ = changed; return ExtensionDebuggerAPI.reachesBackground(context) },
+                        set: { UserDefaults.vane.set($0, forKey: ExtensionDebuggerAPI.backgroundKey + "." + owner); changed += 1 }))
+                    Text("It can read and change a tab you are not looking at, with no notice on that tab. Clicks, typing and screenshots still need the tab on screen.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if groups {
+                        Toggle("Dissolve its groups when it is done", isOn: Binding(
+                            get: { _ = changed; return ExtensionTabGroups.dissolves(owner) },
+                            set: { UserDefaults.vane.set($0, forKey: ExtensionTabGroups.dissolvesKey + "." + owner); changed += 1 }))
+                        Text("A group whose tabs it has not controlled for 10 minutes goes; its tabs stay as ordinary tabs.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
     }
 }

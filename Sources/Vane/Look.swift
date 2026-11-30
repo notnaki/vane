@@ -49,8 +49,9 @@ enum Look {
     static let tileHeight: CGFloat = 46
     /// The sidebar's side padding, and the gap between a pill's edge and the card.
     static let inset: CGFloat = 8
-    /// Clearance around the page card on its top, trailing and bottom edges.
-    static let cardGap: CGFloat = 11
+    /// Clearance around the page card on its top, trailing and bottom edges. Arc's, measured
+    /// at 2x beside it: 20px from page to window edge.
+    static let cardGap: CGFloat = 10
     /// Inside a row: from its fill to the favicon, and from the favicon to the title.
     static let rowInset: CGFloat = 10
     static let rowSpacing: CGFloat = streamlined ? 9 : 11
@@ -304,9 +305,14 @@ enum Look {
     /// look at a screenshot of them stacked into a column.
     static let buttonPadding: CGFloat = 26
 
-    /// The Site Control Center popover. Wide enough for "Picture in Picture" and its switch
-    /// on one line, and no wider — it hangs off the address pill, not off the window.
-    static let siteWidth: CGFloat = 300
+    /// The Site Control Center popover: Arc's width. It grows taller when Permissions opens,
+    /// never wider — it hangs off the address pill, not off the window.
+    static let siteWidth: CGFloat = 240
+    /// One tile in its action and extension grids, four to a row like Arc's.
+    static let siteTile: CGFloat = 36
+    /// The disc a Settings entry wears, Arc's size.
+    static let siteDisc: CGFloat = 32
+    static let siteTileGap: CGFloat = 6
     /// The mark on the pill's site glyph when the site holds a permission, and how far
     /// outside the glyph's box it sits: a badge on the lock, not a second glyph beside it.
     static let badge: CGFloat = 5
@@ -486,19 +492,18 @@ enum Look {
     /// on the space's own wash, quieter than a hovered row so it is never mistaken for one.
     static let emptyPaneFillAlpha = 0.05
     static let emptyPaneFill = ink(emptyPaneFillAlpha)
-    /// The loading pill: a small capsule near the top of the page card, not a rule across
-    /// the whole of it. A proportion needs a beginning and an end to be read as one, and a
-    /// bar the width of the window has neither — it reads as the edge of the page rather
-    /// than as a thing filling up. Wide enough to show a quarter apart from a half, short
-    /// enough to sit on the page without dividing it, and inset from the corner so it clears
-    /// the card's own radius.
-    static let loadingPill = CGSize(width: 160, height: 5)
+    /// The loading pill, as Arc draws it: 48×4 in the 10pt margin above the card, 3pt from
+    /// the window's top so it sits in the middle of that margin. A long load stretches it
+    /// to `loadingWide`.
+    static let loadingPill = CGSize(width: 48, height: 4)
+    static let loadingWide: CGFloat = 128
     /// The plus that fills at the sidebar's edge during a pull past the last Space.
     static let pullPlus: CGFloat = 32
-    static let loadingInset: CGFloat = 8
-    /// The unfilled part of it. A shade under a hovered row, so the pill is visible on the
-    /// page for the whole of a load without being something you look at.
-    static let loadingTrack = ink(0.10)
+    static let loadingInset: CGFloat = 3
+    /// The pill and the sweep, and the wide phase's unlit track — Arc's strengths over its
+    /// chrome on a dark Space. The sweep is drawn over the track, as Arc's is.
+    static let loadingFill = ink(0.74)
+    static let loadingTrack = ink(0.23)
 
     /// What the page area is before a page has painted anything of its own. A WKWebView
     /// shows white until its first paint, so on a dark Space every switch and every load
@@ -889,16 +894,17 @@ enum Look {
     /// that holding does not feel like waiting for something broken.
     static let holdDelay: Double = 0.4
 
-    // The mini audio player: a pill above the sidebar's footer, a shade taller than a row
-    // so the artwork and the transport glyphs sit in it without crowding.
-    static let trayHeight: CGFloat = 40
-    /// Its transport glyphs — a step under a row's, because there are three of them in a
-    /// strip the width of a sidebar.
-    static let trayGlyph = Font.system(size: 12, weight: .semibold)
-    /// A title too long for the tray scrolls: points per second, and how long it rests at
-    /// each end before turning round.
-    static let marqueeSpeed: Double = 22
-    static let marqueePause: Double = 1.2
+    // The mini audio player: Arc's black 210×32 pill above the sidebar's footer, measured
+    // off Arc's own screenshots — five equal columns, 15pt glyphs, no stroke or shadow.
+    static let trayHeight: CGFloat = 32
+    /// The hover row holding the title, picture-in-picture and close; a point taller than
+    /// the transport row in Arc.
+    static let trayTitleHeight: CGFloat = 33
+    static let trayRadius: CGFloat = 7.5
+    static let trayGlyph = Font.system(size: 15)
+    static let trayTitle = Font.system(size: 14)
+    /// A hovered button's square: Arc's is 24pt, white at 8% on the black pill.
+    static let trayHover = Color.white.opacity(0.08)
     /// Smaller than this on screen and a video is a thumbnail, a hero loop or an ad, not
     /// what the user was watching: auto picture-in-picture leaves those alone rather than
     /// filling the corner of the screen with junk on every tab switch. Arc's rule by eye.
@@ -1034,9 +1040,8 @@ extension Look {
                     sourceBadge > badge))
         out.append(("…and hangs off the glyph's corner rather than floating clear of it",
                     sourceBadgeOffset > 0 && sourceBadgeOffset < sourceBadge))
-        out.append(("the live folder callout is narrower than the Site Control Center and "
-                    + "stays up longer than a toast",
-                    calloutWidth < siteWidth && calloutDuration > toastDuration))
+        out.append(("the live folder callout stays up longer than a toast",
+                    calloutDuration > toastDuration))
         out.append(("a button that cannot be pressed fades without disappearing",
                     dimmed > 0 && dimmed < 1))
         out.append(("a pane's pill has room for a favicon and a corner of its own",
@@ -1120,12 +1125,9 @@ extension Look {
         out.append(("the command bar's rows keep Arc's 50pt pitch", barRowHeight + barRowGap == (streamlined ? 40 : 50)))
         // The mini audio player. It sits above the footer inside the sidebar's own padding,
         // so its height is what decides whether the list is ever covered by it.
-        out.append(("the media tray is taller than a row but shorter than a tile",
-                    trayHeight > rowHeight && trayHeight < tileHeight))
+        out.append(("the media tray is shorter than a tile", trayHeight < tileHeight))
         out.append(("the tray and the footer both fit above the window's bottom edge",
                     trayHeight + footer + footerInset * 2 + inset < 120))
-        out.append(("a title scrolls at a readable pace and rests at each end",
-                    marqueeSpeed > 10 && marqueeSpeed < 60 && marqueePause >= 1))
         out.append(("a thumbnail video is below the auto picture-in-picture floor",
                     minAutoPiP.width >= 200 && minAutoPiP.height >= 120))
         out.append(("the bar's icon column is centred at 30",

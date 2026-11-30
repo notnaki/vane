@@ -98,23 +98,40 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
         return (leading * displayScale).rounded() / displayScale
     }
 
+    /// The page's laid-out edge: exact at rest, and between the endpoints the smaller
+    /// one, so the card keeps a single native width for the whole slide and moves by
+    /// `offset` instead. Resizing it every frame re-laid out the window and the web
+    /// view each frame (about 20 ms of main thread), dropping most of a 120 Hz slide.
+    /// The width changes once, at an edge: as a slide leaves the narrow end, or as it
+    /// lands there, the overhang beyond the window's trailing edge being invisible.
+    private func layoutLeading(at progress: CGFloat) -> CGFloat {
+        if progress <= 0 { return pageLeading(at: 0) }
+        if progress >= 1 { return pageLeading(at: 1) }
+        return min(pageLeading(at: 0), pageLeading(at: 1))
+    }
+
     var body: some View {
         let progress = min(1, max(0, paint.progress))
         let leading = pageLeading(at: progress)
+        let laidOut = layoutLeading(at: progress)
         ZStack(alignment: .leading) {
             HStack(spacing: 0) {
-                Color.clear.frame(width: leading)
+                Color.clear.frame(width: laidOut)
                 // Resolve navigation geometry once per surface, rather than per leaf.
                 page.environment(\.libraryNavigationPaintOwner, paint.owner)
                     .environment(\.libraryPageLeadingInset, 0)
                     .geometryGroup()
+                    // Inside the frame, so the bridge below stays on the laid-out edge.
+                    .offset(x: leading - laidOut)
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                     .background(alignment: .topLeading) {
                         // Its native origin acknowledges which page phase AppKit
                         // installed, including split panes rounded to whole pixels.
+                        // Phases that share a laid-out edge are accepted at once; only
+                        // the one resize at an endpoint waits for the page's paint.
                         LibraryPaintBridge(paint: paint, target: targetProgress,
                             startLeading: pageLeading(at: 0), endLeading: pageLeading(at: 1),
-                            targetLeading: pageLeading(at: targetProgress), currentLeading: leading,
+                            targetLeading: layoutLeading(at: targetProgress), currentLeading: laidOut,
                             animating: targetProgress != (gesture.progress ?? (libraryOpen ? 1 : 0)))
                             .frame(width: 0, height: 0)
                     }

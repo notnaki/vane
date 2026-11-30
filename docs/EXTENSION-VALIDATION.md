@@ -4,6 +4,246 @@
 
 This record separates implementation, automated regressions, metadata parsing, and assembled-app observations. A successful manifest parse does not establish that background code, website injection, blocking, autofill, or every declared API works. No Chrome Web Store installation or full Chromium compatibility is claimed.
 
+## Chrome Web Store Bitwarden and Chrome's API shape — 2026-11-26
+
+The unmodified **Bitwarden** from the Chrome Web Store (`nngceckbapebfimnlniiiahkandclblb`, **2026.11.0**, MV3), the package a store user installs, signs in to a vault, unlocks it again after a restart and fills a login form in Vane. No setting was changed by hand. Before this change its popup stopped after the server sign-in.
+
+**Build.** macOS **27.0.1 (26A434)**, Vane **0.2.5-nightly.20261126.1 (790)**, debug configuration from this change, assembled by `./make-app.sh debug` and re-signed ad hoc with Vane's sandbox entitlements under its own bundle identifier (executable SHA-256 `73360b754bfc6bceffeb577c394a0313cd4a1885a0eeb1cf391009558415292e`). Each run had a new `VANE_DATA_DIR`. The package came through Vane's own store installer: Google's update endpoint, CRX signature check, review, activation.
+
+**Account.** As on 2026-11-21: a disposable Vaultwarden 1.37.5 on loopback with the public `*.local-ip.sh` certificate, and a throwaway account seeded by `scripts/seed-extensioncheck-vault.mjs`. No real account or credential.
+
+**Run.** `extensioncheck --bitwarden-store`, new here, installs the store package in place of the Firefox fixture and runs the same sign-in, restart-unlock and fill checks. It also checks that native messaging is on without any setting.
+
+| Workflow | Observed |
+| --- | --- |
+| Install | Store download, signature check, review and activation. |
+| Desktop requests | Answered with Chrome's “Specified native messaging host not found.” by default (see below). No desktop app was contacted. |
+| Sign-in | Server URL, email and master password in Bitwarden's own popup; the server logged the token grant and the vault sync, and the popup showed the vault. |
+| Unlock after restart | A new process restored the installation with its vault locked; the master password opened it. |
+| Autofill | **Fill** in the popup set the loopback form's username and password exactly, in both processes. |
+| Dark Reader 4.9.135, uBO Lite 2026.1116.1650 | Unchanged from 2026-11-21: page restyled and option kept across the restart; controlled request blocked. |
+
+Both full runs (install, then restart) passed with no failed finding, on the final build and on an earlier one.
+
+**What was wrong, and the fixes.**
+
+- **`Symbol.dispose`.** JavaScriptCore on macOS 27.0.1 has no explicit resource management: the system `jsc` answers `undefined` for `Symbol.dispose`, `Symbol.asyncDispose` and `DisposableStack`. Chrome has had them since version 134. Bitwarden's Chrome build compiles `using` with TypeScript's helper, which throws “Symbol.dispose is not defined.” In the popup that throw came after the token grant and before the vault sync, so sign-in never finished. Vane now defines both symbols in a Chrome package's worker and pages, and in the content scripts its manifest declares.
+- **Native messaging on by default.** On WebKit Bitwarden runs its Safari code, which retries a missing desktop API at once and never yields. A store user would have had to find **Review Error-Only Mode…** first. Chrome exposes the API and fails each call when no desktop app is installed; Vane now does the same for web extensions from installation. **Disable Error-Only Mode** still turns it off. Safari app extensions keep the explicit opt-in (see [Extensions and integrations](INTEGRATIONS.md#compatibility-and-validation)).
+- **Binary WebSocket frames.** Vane's worker `WebSocket` carried text only. It now carries binary frames both ways (`ArrayBuffer`, typed arrays and `Blob`, received per `binaryType`). The first version of this change treated an incoming binary frame as a close; the new regression caught it.
+- **A crash.** Foundation called a WebSocket ping's handler twice when the server dropped the connection while it waited, and the bridge resumed its continuation twice. Vane crashed at the end of the first run. Only the first call counts now.
+
+**Not working or not tested.** Bitwarden's live sync socket is closed by the server 30 seconds after it opens, so sync notifications do not arrive; the vault still syncs on unlock. Two-step login, the inline autofill menu, save prompts, passkeys and cloud accounts were not tested. Biometric unlock needs the desktop app.
+
+### Chrome's API shape
+
+A probe extension (made for this audit, not committed) requests every stable MV3 permission and records `typeof` for each member of Chrome's stable API surface: 610 members in 60 namespaces, from Chromium **159.0.8154.34**'s schemas. It ran through `extensioncheck --store` in both builds; worker and pages gave the same counts.
+
+| Build | Present | Missing |
+| --- | --- | --- |
+| `main` at `67d08db7` | 214 | 396 |
+| This change | 270 | 340 |
+
+The gain is Chrome's enums, scalar constants and events, filled into every namespace an extension already has. `scripts/chromium-api-shape/` generates the table from Chromium's schemas. What remains is almost all methods: 278 members in 35 namespaces WebKit lacks entirely (`contentSettings`, `bookmarks`, `fontSettings`, `system.display`, `browsingData`, `history`, `tts`, `userScripts`, `omnibox`, `offscreen` and others), and 55 functions in namespaces that exist, among them `downloads.*`, `notifications.create`, `management.getAll` and `tabs.discard`. Each needs a real host feature, not a stand-in. Vane invents no namespace: extensions test `chrome.offscreen` or `chrome.userScripts` to choose what to call.
+
+**Safari app extensions are left alone.** A signed Safari fixture (`SafariAppExtensionTests`) declaring `notifications`, `tabGroups` and `nativeMessaging` sees no stand-in namespace, no added `Symbol.dispose` and native messaging off, in its worker and its page, after this change.
+
+**Regression sweep of earlier store packages.** Each in a new data directory, unmodified, on the final build:
+
+| Extension | Result |
+| --- | --- |
+| Claude 1.0.109 | Installs and starts. Its worker now logs its own failed attempt to reach the Claude desktop app (“Specified native messaging host not found.”), as Chrome without Claude Desktop does. |
+| Copyleaks 5.1.0 | No context errors; content script injected on example.com. |
+| Revision History 1.14.1 | Popup shows its Log in / Sign up page; only the known partly unsupported `externally_connectable` note. |
+| GPTZero 2026.11.6 | Popup “Log in to start scanning”; only the known `cookies.onChanged` error. |
+| uBlock 25.5.1 | No context errors; `/88/tag.min.js` not requested on `/ad-check` (120-second settle). |
+| AdBlock 6.55.0 | Popup works; `/88/tag.min.js` not requested (120-second settle); only the known “No remote configuration” message. |
+
+Automated coverage: `ExtensionSidePanelTests.testWorkerAndPageHaveDisposeSymbolsAndWorkerSocketsCarryBinaryFrames` (symbols in worker and page, TypeScript's downlevel `using`, Chrome's enums and constants read at a worker's top level, no invented `offscreen` or `userScripts`, text, `ArrayBuffer` and `Blob` echoes through a loopback WebSocket server); `ExtensionNativeMessagingErrorTests.testNativeMessagingFailsLikeChromeByDefault` and the updated mode tests; `SafariAppExtensionTests.testSafariAppExtensionGetsNoChromiumStandInsOrChromeNativeMessagingDefault`. Logs and the probe's results are kept locally under `~/.cache/vane-bw-check-2026-11-26/`.
+
+## Tab groups as Today folders (`chrome.tabGroups`) — 2026-11-23
+
+Vane now provides `chrome.tabGroups` and `tabs.group`/`tabs.ungroup`, mapped onto folders in Today. The rules are in [Tab groups](INTEGRATIONS.md#compatibility-and-validation). The user approved that extensions, notably Claude, may create and delete sidebar folders this way, limited to folders an extension made.
+
+**What Claude's code calls** (read from version **1.0.109** of the package): `tabs.group` (with `createProperties.windowId` set to the tab's own window, or with a `groupId`), `tabs.ungroup`, `tabs.get(…).groupId`, `tabs.query({groupId})` including `TAB_GROUP_ID_NONE`, `tabGroups.get`, `tabGroups.update` (title, `Color.ORANGE`/`YELLOW`, `collapsed`), `tabGroups.query({})` for colours in use, and the `Color` constants. It adds no `tabGroups.on*` listeners.
+
+**Automated regression** (`ExtensionTabGroupsTests`, CI): a synthetic MV3 extension with `tabGroups` groups two Today tabs into a new folder it owns; updates title, colour and collapsed state and reads them back with the window id; queries by `groupId`, `TAB_GROUP_ID_NONE`, title pattern and colour; is refused on the user's folder (update, group into, group out of, ungroup) and on a pinned tab; adds a tab, moves the group to the end of Today and ungroups every tab, after which its folder is gone and the user's folder remains; receives `onCreated`, `onUpdated`, `onMoved` and `onRemoved` in order. A private tab is refused. An extension listing `tabGroups` only as optional gets no namespace and its bridge call fails.
+
+**Not tested:** Claude itself creating its group (no account was used), and groups across several windows of one Space.
+
+## Page control for Claude in Chrome (`chrome.debugger`) — 2026-11-23
+
+Vane now answers the part of `chrome.debugger` that the official **Claude** extension uses to act on pages, and `runtime.getContexts`. With the unmodified extension installed and signed out, calls made through its own side panel's `chrome.debugger` attached to a page, evaluated script, took a screenshot, clicked a button and typed into a field. **No Claude account was used, so Claude itself never drove a page:** its agent loop, permission prompts and tools past the Log in screen are untested.
+
+**Build and package.** macOS 27.0.1 (26A434), debug test host built from this change on the side-panel branch at `d7a17c8d`, isolated temporary `VANE_DATA_DIR`, fresh profile. CRX from Google's public update endpoint, now version **1.0.109** (SHA-256 `036df34f2afb9647f42903300a381d1004b00b5a0c4db1350d5e8e8b8297a190`), unpacked without changes.
+
+**What Claude's code calls** (read from the package): `debugger.attach`, `detach`, `sendCommand`, `getTargets`, `onEvent`, `onDetach`, with these protocol methods and events.
+
+| Used by Claude | In Vane |
+| --- | --- |
+| `Runtime.evaluate` (its `javascript_tool`: `replMode`, `awaitPromise`, `returnByValue`, `timeout`) | Emulated. |
+| `Page.captureScreenshot` (`jpeg`, `quality`, optional `clip` with `scale`) | Emulated. |
+| `Input.dispatchMouseEvent` (move, press, release, wheel), `Input.dispatchKeyEvent`, `Input.insertText` | Emulated with trusted events, for the tab on screen. |
+| `Page.getFrameTree`, `Page.bringToFront` | Emulated (main frame). |
+| `Page.enable`, `Runtime.enable`, `Network.enable`/`disable`, `Network.setBypassServiceWorker`, `Emulation.setFocusEmulationEnabled`, `Page.startScreencast`/`stopScreencast`, `Input.cancelDragging` | Accepted and ignored. |
+| `Runtime.consoleAPICalled`, `Runtime.exceptionThrown`, `Network.requestWillBeSent`/`responseReceived`/`loadingFailed` | **Not sent.** Claude's console and network readers will be empty. |
+| `Page.javascriptDialogOpening`/`Closed`, `Page.handleJavaScriptDialog` | **Not sent; the command fails.** Vane shows its own dialog and Claude cannot answer it. |
+| `Page.frameNavigated`, `Page.frameStartedNavigating` | **Not sent.** Claude also follows navigation through `webNavigation`, which WebKit has. |
+| `runtime.getContexts` | Lists the background and open side panels. Claude's own check (`documentUrls: [location.href]`, every result a `SIDE_PANEL`) passes. |
+| `tabGroups`, `tabs.group`/`ungroup` | Absent at the time; since provided over Today's folders (see the tab groups section). |
+| `identity` | See the identity section below. |
+| `notifications`, `offscreen`, `downloads`, `favicon`, `runtime.connectNative` | Unchanged from the sections below. |
+
+**Observed** in the signed-out run, each call made from Claude's side panel page in Chrome's callback style:
+
+| Step | Result |
+| --- | --- |
+| Install | The review lists the debugger capability. Installed and loaded; panel shows **Log in**. |
+| `getContexts` | `[["SIDE_PANEL", -1, true]]`: one side panel whose `documentUrl` is the panel's address. |
+| `attach`, `getTargets` | Attached; the tab reports `attached: true`; the pill “Claude is controlling this tab · Stop” appears. |
+| Claude's attach sequence | `Page.enable`, `Runtime.enable`, `Network.enable`, `Emulation.setFocusEmulationEnabled`, `Page.stopScreencast`, `Network.setBypassServiceWorker`, `Input.cancelDragging` each returned `{}`. `Accessibility.getFullAXTree` failed with `-32601`. |
+| `Runtime.evaluate` | Claude's wrapper shape (origin guard, labelled block, top-level `await`) returned `"Driven page / 9"`. |
+| `Page.captureScreenshot` | JPEG, 1180×1404 pixels for a 590×702-point page at 2×. |
+| Click and type | The button's `click` and the field's `keydown` events were trusted; the field read “Hi from Claude’s API ✓”. |
+| Stop | Session ended; the next command failed with “Debugger is not attached to the tab with id: 90.”, the message Claude re-attaches on. |
+
+One new error appeared in this version's worker and is not caused by this change: `TypeError: undefined is not an object (evaluating 'chrome.alarms.create(…).catch')`. WebKit's `alarms.create` returns nothing where Chrome returns a promise. The extension still starts and opens its panel. Vane cannot replace a method WebKit defines.
+
+**Not tested:** signing in; Claude's own tool calls; real sites; strict-CSP sites; background tabs (input is refused there, which Claude's flows for hidden tabs will meet); the ⌘E toggle end to end; an assembled signed app. The window snapshots show the page area blank because `screencapture` does not composite WebKit's content for the accessory test host; `captureScreenshot.jpg` is the page as the protocol returned it.
+
+Automated coverage: `ExtensionDebuggerTests` loads a synthetic MV3 extension with `debugger` and host access to `127.0.0.1` only, and no `tabs` permission. From an extension page and from its worker it attaches, evaluates (values, promises, top-level `await`, errors, a syntax error, a timeout), captures a PNG and a clipped scaled JPEG and checks their pixel sizes, clicks a button, types, edits with arrow, Backspace and ⌘A, scrolls with the wheel, and checks that every event was trusted. It also covers protocol errors for unsupported commands, `runtime.lastError` in callback style, refusal on a host without access, the pill's Stop and tab close reaching `onDetach` in both contexts, `getContexts`, an extension that lists `debugger` only as optional, and the bridge URL of another origin. No test moves the pointer. Evidence: `~/.cache/vane-task-evidence/chrome-debugger-2026-11-23/` (`probe.txt`, `indicator-light.png`, `indicator-dark.png`, `captureScreenshot.jpg`, the probe's source and the CRX). Since the review round it also checks that code closing the evaluation wrapper is refused as a `SyntaxError` and runs nothing, that nothing runs in a document of another origin, that `Page.navigate` to a host without access fails, that a synthesized ⌘ key and a plain key the page ignores come back through `NSApp.sendEvent` and reach no menu item when dropped as Vane's key monitor drops them (with a control showing the menu item fires otherwise), that dragging a link is cancelled, that a ninth held event call is answered late rather than at once, and that an unread reply object is reused. `ExtensionManagedCodeTests` covers the “Review new support” prompt for an extension recorded before `debugger` existed. Since the second review round it also checks that a tab shown without the pill cannot be attached, that a hidden page takes no input or evaluation and is handed no keyboard, that a click and keys land in the page showing while a text field elsewhere in the window keeps first responder, that synthesized keys are dropped in `NSApp.sendEvent` before the newest key monitor sees them (the control: the same chord, not synthesized, reaches the monitor and the menu item), that the drag guard holds against a page's own capturing `dragstart` listener and only between a press and its release, that a command pending when Stop is pressed never runs, that evaluation is refused at another address of the same origin, that `scrollWheel` and other unlisted selectors are not editing commands, and that an IPv6 origin keeps its brackets. The screenshot re-check after capture is not covered: the race it closes could not be produced deterministically. Indicator snapshots (split view, background tab, light and dark) are local evidence only.
+
+## Chrome identity web sign-in and Copyleaks — 2026-11-23
+
+Vane now supplies `chrome.identity.getRedirectURL()` and `identity.launchWebAuthFlow()` for extensions that request the `identity` permission. The unmodified **AI Content Detector - Copyleaks** 5.1.0 (`gplcmncpklkdjiccbknjjkoidpgkcakd`) now installs and its background starts. Signing in was not tested: no Copyleaks, Google or other account was used.
+
+**Build and package.** macOS 27.0.1, debug app assembled from this change (stacked on PR #775 at `e59bbd69`), run as `extensioncheck --store gplcmncpklkdjiccbknjjkoidpgkcakd,https://example.com/` with a fresh isolated `VANE_DATA_DIR`. The store package was downloaded and verified by Vane and not modified.
+
+| Step | Before (PR #775) | With this change |
+| --- | --- | --- |
+| Background | Failed (`WKWebExtensionContextErrorDomain:6`): the worker's top level throws `chrome.identity.getRedirectURL is not a function`. | Activated; “No context errors after startup”. |
+| Content script on example.com | Injected. | Injected; no errors after the page. |
+| Popup | — | Not applicable: the store build has no popup. Its button opens its side panel (`setPanelBehavior`), which extensioncheck does not press. |
+
+**How it works.** `getRedirectURL(path)` is synchronous and returns `https://<id>.chromiumapp.org/<path>`. The ID is Chrome's for that extension, so the redirect URL is the one its OAuth provider has registered: the Web Store ID for store installs, else the ID derived from the manifest's `key`, else WebKit's runtime ID. This holds for every extension kind (worker, background page, popup only). The host derives the ID itself and matches redirects against its own copy; a manifest key starting with `__vane` is refused at install. A folder whose `key` derives another installed extension's ID cannot start flows. `launchWebAuthFlow({url, interactive})` reaches the host as a `tabs.create` for a reserved URL, like `sidePanel`. With `interactive: true` the page opens in a Vane window (480 × 640 points) whose title names the extension and the page's current host. Its web view uses the profile's own website data store, so cookies are the profile's. The first navigation to the redirect URL, including a server redirect, is cancelled and its URL is the result. Closing the window rejects with “The user did not approve access.” Without `interactive` there is no window; a page that loads without redirecting rejects with “User interaction required.” (Chrome's default, `abortOnLoadForNonInteractive`), as does one still running after `timeoutMsForNonInteractive` (at most, and by default, one minute). A page that cannot load, fails after it commits, or whose web process ends rejects with “Authorization page could not be loaded.” Only the top frame's navigations count, and only `https` to the exact redirect host. An extension may run several flows at once, as in Chrome; uninstalling it rejects them all.
+
+**Not provided.** `getAuthToken`, `getProfileUserInfo`, `getAccounts`, `removeCachedAuthToken` and the manifest's `oauth2` stay undefined: they are Chrome's Google-account sign-in, and Vane has no Google account. Callback-style calls get the result, but a failure cannot set `runtime.lastError` (WebKit owns it); the callback receives no argument and the error is logged. `abortOnLoadForNonInteractive: false` is ignored. A sign-in page's `window.open` opens a second sign-in window with its opener; non-interactive flows get no popups. `identity` listed only in `optional_permissions` gets no API: WebKit cannot grant a permission it does not recognise. `onSignInChanged` never fires.
+
+**`cookies.onChanged` (GPTZero) is unchanged.** WebKit fires the event without the change details. Rebuilding them would mean diffing whole cookie jars on each event, which races with concurrent changes and needs host access to every domain, so it was not done.
+
+**Automated coverage.** `ExtensionIdentityTests` checks the Chrome ID (store ID, manifest key), the bridge URL's owner and that only `http`/`https` pages load. Its native test loads a synthetic MV3 worker that calls `getRedirectURL()` at its top level and runs flows against a loopback server: a non-interactive server redirect resolves, a non-interactive page that stays rejects, an interactive page's own navigation to the redirect URL resolves and closes the window, and closing the window rejects. It also checks the window's host subtitle and the profile data store. Round 2 adds: a reserved `__vane_chrome_id` manifest key is refused; a popup-only extension with a `key` gets that key's ID in its page and its flows; look-alike redirect hosts (`<id>.chromiumapp.org.evil.com`, `<id>.chromiumapp.org@evil.com`, `http:`, other ports) do not end a flow; a subframe navigating to the redirect URL is ignored; two concurrent flows both resolve; a page that fails after committing and a page that never answers (timeout) reject; uninstalling mid-flow rejects and closes the window; a key colliding with another installed extension's ID is refused; and a sign-in popup opens its own window.
+
+Evidence: `~/.cache/vane-task-evidence/chrome-identity-2026-11-23/` (Copyleaks run log and result file, native test logs, light and dark screenshots of the sign-in window on the loopback fixture page).
+
+## AdBlock, uBlock and GPTZero on Vane's stand-ins — 2026-11-23
+
+Three unmodified Chrome Web Store packages, checked with `extensioncheck --store` as in the section below. No account was used anywhere. Nothing was signed in to.
+
+**Build.** macOS **27.0.1 (26A434)**. This change ([#782](https://github.com/notnaki/vane/pull/782)), stacked on [#775](https://github.com/notnaki/vane/pull/775) at `e59bbd69`, debug configuration, assembled by `./make-app.sh debug` and re-signed ad hoc with Vane's sandbox entitlements under its own bundle identifier. Each run used its own new `VANE_DATA_DIR`. `VANE_EXTENSIONCHECK_SETTLE=<seconds>`, new here, waits that long before the content page loads (see AdBlock below).
+
+| Extension | Store ID | Version | CRX SHA-256 |
+| --- | --- | --- | --- |
+| AdBlock — block ads across the web | `gighmmpiobklfepjocnamgkkbiglidom` | 6.54.0 | `01a03a8d78c16c2fabf7640fae8b06fe22789b41e0d901cf9bbe326673ef109a` |
+| uBlock | `epcnnfbjfcgphgdmggkamkmgojdagdnn` | 25.5.1 | `38e96acbf15ec022a6cf5a43c7cb12fff128e22c6d55889d20fa8c8f80325709` |
+| GPTZero: AI Detection & Writing Replay | `kgobeoibakoahbfnlficpmibdbkdchap` | 2026.11.6 | `3aad788684fb14d49a8c61783d93cc70b6e780d84cac2a9644a1169bdcf028f2` |
+
+**Added in Vane** (MV3 workers and extension pages; details in [Extensions and integrations](INTEGRATIONS.md#compatibility-and-validation)): `webRequest.ResourceType` with only WebKit's accepted types, `scripting.ExecutionWorld`, `idle` (always `active`), `management.getSelf()` from the manifest, `declarativeNetRequest.getAvailableStaticRuleCount()`, `webNavigation.onCreatedNavigationTarget` derived from a new tab's opener, never-firing `onHistoryStateUpdated`/`onReferenceFragmentUpdated`/`onTabReplaced`, and `webRequest` listener filters with `ws://`/`wss://` patterns, which WebKit refused as a whole, registered without them. `idle` and `management` are no longer listed as unrecognized.
+
+**Results.**
+
+| Extension | Verdict | Observed |
+| --- | --- | --- |
+| AdBlock 6.54.0 | **Works** for request blocking | Background starts; the popup shows its page (“Block Ads 0 on this page 0 in total … Pause on this site”). Its ledger enabled its defaults, EasyList, Acceptable Ads and ABP anti-circumvention, and it downloaded list updates as 2,130 dynamic rules. With a 120-second settle `/88/tag.min.js` was not requested on `/ad-check` (twice). Without one (page about 16 seconds after install) it was still requested and ran. Remaining errors: “[ipm]: No remote configuration” (AdBlock's own messaging service) and one `updateEnabledRulesets` call that disables all three rulesets before its defaults are recorded. WebKit answers it with “Failed to apply rules” and keeps them enabled, which is the state AdBlock settles on anyway. Its popup blocker hears `onCreatedNavigationTarget` only for tabs Vane knows the opener of. |
+| uBlock 25.5.1 | **Works** for request blocking | Before the `ws://` fix its engine (eyeo's, the same as AdBlock's) stopped at startup on “'ws://*/*' is an invalid match pattern” and the missing `webNavigation.onHistoryStateUpdated`, so `/88/tag.min.js` was requested. After it: no context errors, popup “Pause uBlock / Allow ads on this site”, the same three rulesets enabled by uBlock itself, and `/88/tag.min.js` not requested (twice, 120-second settle). |
+| GPTZero 2026.11.6 | **Works partly** | On the public view-only Doc its content scripts now run: 20 elements matched its IDs and classes, 19 visible, among them `g0-docs-widget-host#g0-widget`, `g0-revision-count-host#g0-revision-count`, `g0-ratings-popup-host#g0-ratings-popup` and `g0-textarea-recorder-host#g0-textarea-recorder`. #775's runtime constants in content scripts did this; no `OnInstalledReason` error remains. The popup shows “Log in to start scanning”. Remaining: its sign-in cookie listener throws on `e.cookie` (WebKit's `cookies.onChanged` passes no details, handled on a separate branch), and “Failed to get Google Docs token”, expected signed out. Scanning needs an account and was not tested. |
+
+**Why AdBlock seemed not to block.** Bisection with diagnostic copies (worker replaced by an empty one) showed EasyList alone blocking at once, and EasyList with Acceptable Ads not. No single Acceptable Ads rule was at fault: each half of a failing 1,027-rule slice blocked on its own. The same three rulesets blocked after a 120-second settle. WebKit compiles every enabled rule of an extension into one content-blocker list in the background. Its translation emits one entry per `requestDomains` value, which by a count of its rule shapes takes Acceptable Ads' 8,223 rules to about 50,000 entries. For AdBlock the first compile finished 54 to 90 seconds after activation (the 152 MB compiled list's file times); pages load unfiltered until then. WebKit reuses the compiled list on later launches. Nothing in Vane can shorten this.
+
+**WebKit behaviour noted on the way.** Disabling a ruleset that is already disabled fails with “The number of enabled static rulesets exceeds the limit. Only 50 rulesets can be enabled at once.” (a synthetic probe). AdBlock already avoids this. WebKit limits enabled rulesets to 50 and does not limit static rules.
+
+Automated coverage: `ExtensionSidePanelTests.testWorkerReadsChromiumOnlyMembersAdBlockUsesAtItsTopLevel` loads a synthetic MV3 worker that uses each new member at its top level (including a `ws://` listener filter), then checks the answers, the derived navigation-target event for a tab opened with a parent, and that the context has no errors. Logs, result files, diagnostic copies and the bisection script are kept locally under `~/.cache/vane-task-evidence/adblock-gaps-2026-11-23/`.
+
+## Arc extensions from the Chrome Web Store — 2026-11-23
+
+Five Chrome Web Store extensions one user relied on in Arc, checked through Vane's own store installer: download from Google's update endpoint, CRX signature check, review, and activation. No account was used anywhere. Nothing was signed in to.
+
+**Build.** macOS **27.0.1 (26A434)**. Vane `main` at `fe03b5f4` plus this change, debug configuration, assembled by `./make-app.sh debug`, re-signed ad hoc with Vane's sandbox entitlements under its own bundle identifier. Each extension ran in its own new `VANE_DATA_DIR` under Downloads. A second build of PR [#775](https://github.com/notnaki/vane/pull/775) at `3dca144d` plus this change measured what #775 adds.
+
+**Harness.** `extensioncheck --store <ID>[,URL[,CSS selector]]` installs a store package (or a folder under `fixtures/`) instead of the bundled fixtures. It records the context errors, opens the real action popup and reports its text, then loads the URL (a path starting with `/` is the loopback server) and reports WebKit's injected-content answer, page references to the extension's origin, and how many elements match the selector. `/ad-check` loads `/88/tag.min.js`, a generic path rule in AdBlock's enabled EasyList ruleset. Content scripts run in an isolated world, so the selector (the extension's own element IDs or classes) is the evidence that their UI appeared. The Google Docs page was the public, view-only [Chromium design doc template](https://docs.google.com/document/d/14YBYKgk-uSfjfwpKFlp_omgUq5hwMVazy_M965s_1KA/edit).
+
+| Extension | Store ID | Version | CRX SHA-256 |
+| --- | --- | --- | --- |
+| GPTZero: AI Detection & Writing Replay | `kgobeoibakoahbfnlficpmibdbkdchap` | 2026.11.6 | `3aad788684fb14d49a8c61783d93cc70b6e780d84cac2a9644a1169bdcf028f2` |
+| Revision History: Writing Process Visibility for Google Docs & Slides | `dlepebghjlnddgihakmnpoiifjjpmomh` | 1.14.1 | `9759915508ad2466bc40578dbd28002792ef88d2b6ec8cfbf8b90f4e57ce605e` |
+| AI Content Detector - Copyleaks | `gplcmncpklkdjiccbknjjkoidpgkcakd` | 5.1.0 | `34e9fbd34fd8447a5d40694b7f1b567c64973422e9f4028658f4868ebec19668` |
+| AdBlock — block ads across the web | `gighmmpiobklfepjocnamgkkbiglidom` | 6.54.0 | `01a03a8d78c16c2fabf7640fae8b06fe22789b41e0d901cf9bbe326673ef109a` |
+| Humanizer Helper | not found | — | — |
+
+**Fixed in Vane.**
+
+- **Partly unsupported `externally_connectable` no longer blocks installation.** Revision History was refused with “Empty or invalid `externally_connectable` manifest entry”. WebKit [skips each pattern it does not support and keeps the rest](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/Extensions/WebExtension.cpp) (here `https://*.vercel.app/*` or `https://localhost:3000/*`), then reports this error; Chrome ignores such patterns too. Vane now treats it as a limitation shown in the review: only pages matching the skipped patterns cannot message the extension.
+- **Large extensions fit.** AdBlock unpacks to 330 MB, over the old 256 MB limit, and failed with an unreadable `vane.UpdateArchive.Failure error 1`. The limit is now 512 MB, which matches the 128 MB CRX limit at typical ruleset compression. Resources of 1 MB or more are memory-mapped from the accepted copy instead of read into memory, because MV3 workers keep the whole snapshot for the extension's lifetime. Archive failures now say what went wrong.
+
+**Results.**
+
+| Extension | Verdict | Observed |
+| --- | --- | --- |
+| Revision History 1.14.1 | **Works partly** | Installs (with this change). The popup shows its Log in / Sign up page. On the view-only Doc its content script added `div#revision-history-root.revision-history-component`, visible. The background and content pages reported no script errors. Sign-in and the writing replay need an account and were not tested. Its manifest's `oauth2` (Chrome identity) is unavailable; whether its “Sign up with Google” relies on it was not established. |
+| GPTZero 2026.11.6 | **Doesn't work on `main`**; works partly with #775 | On `main` its background fails to load (`WKWebExtensionContextErrorDomain:6`). Its shared chunk reads `runtime.OnInstalledReason.INSTALL` at module top level, and system WebKit has no `runtime.OnInstalledReason` (a probe extension read `undefined` in an extension page). With #775, which adds that enum to workers and extension pages, it installs, its background loads and its popup shows “Log in to start scanning”. Its content scripts still fail: every one throws `undefined is not an object (evaluating '….runtime.OnInstalledReason.INSTALL')`. WebKit exposes this enum only in the main world ([`MainWorldOnly`](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIRuntime.idl)) and #775 does not reach content scripts, so no GPTZero element appeared in the Doc. WebKit's `cookies.onChanged` also passes no change details, so GPTZero's sign-in cookie listener throws on `e.cookie`. |
+| Copyleaks 5.1.0 | **Doesn't work** | The background fails to load on `main` and with #775. Its worker calls `chrome.identity.getRedirectURL()` and `chrome.sidePanel.setPanelBehavior()` at top level. WebKit has neither namespace. With #775 a diagnostic copy (worker wrapped in `importScripts` to catch the exception) still threw `chrome.identity.getRedirectURL is not a function`, so #775's `identity` stand-in does not cover this call. Chrome's `getRedirectURL` is synchronous and returns `https://<id>.chromiumapp.org/`. Sign-in uses `identity.launchWebAuthFlow`, which Vane does not provide, so scans would stay unavailable even after the background loads. The content script loads on example.com (it attached one shadow root). |
+| AdBlock 6.54.0 | **Doesn't work** | Installs with this change; the background then fails to load on `main` and with #775. Diagnostic copies found a chain of Chromium-only members that its worker uses at top level: `webRequest.ResourceType` (only the DNR enum is in #775; WebKit refuses `webtransport` and `webbundle` in listener filters, so the values must match WebKit), `scripting.ExecutionWorld`, the `idle` and `management` namespaces (declared; WebKit does not recognize them), and `webNavigation.onCreatedNavigationTarget`. With stand-ins for all but the last its worker ran to the end, but the rule path on `/ad-check` was still requested and executed, so blocking is unverified. [uBO Lite](#password-manager-unlock-and-autofill--2026-11-21) blocks requests in Vane and is the working alternative. |
+| Humanizer Helper | **Not identified** | No Chrome Web Store listing has this name (store search and web search, 2026-11-23). The closest match is “Humanize Helper”, a GitHub project loaded unpacked beside a Windows desktop helper. Its store ID is needed to check it. |
+
+The diagnostic copies changed only the worker entry and popup; every verdict above comes from the unmodified store package.
+
+### Belongs in PR #775, not duplicated here
+
+- `chrome.identity.getRedirectURL()` as a synchronous function (Copyleaks).
+- `webRequest.ResourceType` with WebKit's accepted values, `scripting.ExecutionWorld`, and `idle`/`management` stand-ins (AdBlock). Done since: see [AdBlock, uBlock and GPTZero](#adblock-ublock-and-gptzero-on-vanes-stand-ins--2026-11-23), where AdBlock blocks.
+
+### Not fixable in Vane today
+
+- ~~**Runtime enums in content scripts** (GPTZero).~~ Fixed since by #775, which runs the `chrome.runtime` constants ahead of each declared isolated-world content script group. GPTZero's Doc widget now appears; see [AdBlock, uBlock and GPTZero](#adblock-ublock-and-gptzero-on-vanes-stand-ins--2026-11-23).
+- **`cookies.onChanged` details.** WebKit fires the event without the changed cookie.
+- **`identity.launchWebAuthFlow` and `oauth2`.** There is no Chrome identity integration in Vane; it would need its own web-authentication window.
+
+Run logs and the result files are kept locally under `~/.cache/vane-task-evidence/arc-extensions-2026-11-23/`.
+
+## Side panels and Claude in Chrome — 2026-11-22
+
+Vane now supplies `chrome.sidePanel`, and stand-ins for Chromium-only namespaces that carry their events and constants and no methods. The unmodified official **Claude** extension (“Claude in Chrome”, Web Store ID `fcoeoabgfenejglbffodgkkbkcdhcgfn`, version **1.0.107**, MV3) installs, and its button opens its side panel docked beside the page, showing Claude's signed-out **Log in** screen. Nothing past that screen was tested, and Claude's page actions cannot work on WebKit.
+
+**Build and package.** macOS 27.0, debug test host built from this change on `main` at `fe03b5f4`, with an isolated temporary `VANE_DATA_DIR` and a fresh profile. The CRX came from Google's public update endpoint (SHA-256 `be64eb4dd905ed7ff50a421d9fd423293e4ce8b56c0fdee24fa4eaf17987a434`) and was unpacked without changes. No Claude account was used.
+
+**How it works.** A script defines `chrome.sidePanel` in the extension's worker (through the existing worker bootstrap) and in its pages. Calls reach the host as a `tabs.create` for a reserved URL inside the extension's own origin, which the host consumes before any tab exists. WebKit resolves `tabId` and `windowId`. The same bootstrap defines the missing namespaces listed in [Extensions and integrations](INTEGRATIONS.md#compatibility-and-validation).
+
+| Step | Before this change | With this change |
+| --- | --- | --- |
+| Install and background start | Failed: “The background content failed to load due to an error” (`WKWebExtensionContextErrorDomain:6`). The worker's top level calls `chrome.notifications.onClicked.addListener` and other absent namespaces. | Installed and started; no context errors reported in the run. |
+| Button | Not reachable. | `action.onClicked` ran Claude's own `sidePanel.setOptions({tabId, path})` and `sidePanel.open({tabId})`. No tab was created. |
+| Panel | None. | `sidepanel.html?tabId=…` loaded in the extension context, 360 points wide beside a 590-point page in a 1200-point window. Text: “Log in — Claude in Chrome is available to all paid plan subscribers”. |
+| Second press | None. | The panel stays open, as in Chrome: Claude does not set `openPanelOnActionClick`, so the press reaches its `onClicked`, which opens the panel that is already open. |
+| Narrow window | None. | At 960 points the panel narrows so the page keeps 420; at 700 it is hidden, still open, and returns when the window widens. |
+
+One crash was found and fixed on the way: an extension page hosted by Vane (options window or side panel) that navigated a subframe raised `WKWebpagePreferences._customUserAgent must be nil for subframe navigations`. Claude's panel does this.
+
+**API availability measured in WebKit** with Claude's exact permission list, in both the worker and a page (134 `chrome.*` paths that Claude's code references were probed):
+
+| Claude needs | WebKit | Consequence |
+| --- | --- | --- |
+| `sidePanel` | Absent; supplied by Vane | Panel opens. |
+| `debugger` (`attach`, `sendCommand`, `onEvent`) | Absent; events only in Vane, methods undefined (since emulated in part: see the section above) | **Page actions do not work.** Claude clicks, types and takes screenshots through the DevTools protocol (`Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`, `Input.insertText`, `Page.captureScreenshot`, `Runtime.evaluate`, `Network.*`). WebKit offers extensions no equivalent. |
+| `tabGroups`, `tabs.group`/`ungroup` | Absent; constants and events only | Claude's tab group is not created. |
+| `identity.launchWebAuthFlow` | Absent; undefined | Claude's silent OAuth refresh path fails. Whether interactive sign-in completes was not tested. |
+| `notifications`, `offscreen`, `downloads` | Absent; events only, methods undefined | No notifications, no offscreen audio/GIF document, no downloads from the extension. |
+| `runtime.connectNative` | Hidden by Vane | Claude reports the desktop app and Claude Code connection as absent. |
+| `runtime.getContexts` | Absent | Claude's ⌘E command cannot tell that its panel is open, so it does not toggle. |
+| `action.getUserSettings`, `action.setBadgeTextColor`, `favicon` | Absent | Cosmetic. |
+| `scripting`, `tabs`, `storage` (local and session), `alarms`, `webNavigation`, `declarativeNetRequest`, `permissions`, `commands`, `windows`, `runtime.onMessageExternal`, `tabs.captureVisibleTab` | Present | Not exercised beyond start-up. |
+
+**Not tested:** signing in, chatting, reading a page, any tool call, the options page, the `claude.ai` content scripts, shortcuts, and an assembled signed app. Presence of an API in the table is not evidence that Claude's use of it works.
+
+Automated coverage: `ExtensionSidePanelTests` loads a synthetic MV3 worker that registers listeners on absent namespaces at its top level and opens a per-tab panel from `action.onClicked`. It checks the panel page, tab scoping, `window.close()`, `openPanelOnActionClick` and its toggle, the shared panel, a per-tab `enabled: false`, `open()` refused without a user gesture, that the stand-ins expose events and constants and leave methods undefined, and the panel's width limits. A second test covers a tab kept in a swiped-away Space, a tab moved to another window, tab close, window close, a private window, a store parked behind another profile's, and an extension without the permission. A third covers `setPanelBehavior` at a worker's top level, the `_execute_action` shortcut toggling the panel, and the `chrome.runtime` constants in a manifest content script. The first test also covers the close button's path, an open after a click in the key window, and a page-reported gesture (simulated: tests cannot click). The Claude runs were local probes and are not in the suite; their logs and snapshots are under `~/.cache/vane-task-evidence/claude-side-panel-2026-11-22/` (first run) and `~/.cache/vane-task-evidence/claude-side-panel-2026-11-23-review-fixes/` (repeated after the stand-ins lost their methods).
+
 ## Password-manager unlock and autofill — 2026-11-21
 
 The unmodified official Bitwarden **2026.11.0** Firefox (Manifest V2) package signs in to a vault, unlocks it again after a restart, and fills a login form in Vane. The same runs repeat the ad-blocker and page-changer checks with current packages. This is the first authenticated password-manager result; the earlier sections keep their original verdicts.
@@ -54,8 +294,8 @@ Without `fixtures/bitwarden-account.json` the harness keeps its earlier signed-o
 
 ### What does not work, and what was not tested
 
-- **Error-only mode is required.** On WebKit Bitwarden runs its Safari code, which asks a desktop app to `sleep` between vault-timeout checks. Vane hides the native-messaging functions by default, so the call throws, Bitwarden retries at once, and its background page never yields: the popup did not reply and the earlier harness ran into its 240-second deadline. With **Review Error-Only Mode…** accepted in the extension manager, those requests receive paced errors and the popup works. The mode stays off after installation until it is turned on in Manage Extensions → Compatibility.
-- **The Chrome (MV3) package still fails.** `bit-dist-chrome-2026.11.0.zip` (SHA-256 `07cf19b8f79e649005fdeee67c85d3cf31c735449a01a37a5b9f0287732605a5`) installs, shows its popup in error-only mode, and completes the server sign-in. The popup then stops answering. A sample of the extension's web process shows its main thread parked in `WebCore::WorkerThreadableWebSocketChannel`'s constructor, called from the service worker's `new WebSocket` on the worker's main-thread run loop, in every sample of that capture. Bitwarden opens a notifications socket after sign-in. The capture comes from one run; the popup also stopped answering after sign-in or restart in two other processes. No synthetic extension was used to confirm it, so this is an observation about this package on this WebKit, not an established general rule.
+- **Error-only mode is required.** (Since 2026-11-26 it is on by default for web extensions; see [the store Bitwarden section](#chrome-web-store-bitwarden-and-chromes-api-shape--2026-11-26).) On WebKit Bitwarden runs its Safari code, which asks a desktop app to `sleep` between vault-timeout checks. Vane hides the native-messaging functions by default, so the call throws, Bitwarden retries at once, and its background page never yields: the popup did not reply and the earlier harness ran into its 240-second deadline. With **Review Error-Only Mode…** accepted in the extension manager, those requests receive paced errors and the popup works. The mode stays off after installation until it is turned on in Manage Extensions → Compatibility.
+- **The Chrome (MV3) package still fails.** (Fixed since: it signs in, unlocks and fills; see [the store Bitwarden section](#chrome-web-store-bitwarden-and-chromes-api-shape--2026-11-26). The cause was the missing `Symbol.dispose`, not the socket.) `bit-dist-chrome-2026.11.0.zip` (SHA-256 `07cf19b8f79e649005fdeee67c85d3cf31c735449a01a37a5b9f0287732605a5`) installs, shows its popup in error-only mode, and completes the server sign-in. The popup then stops answering. A sample of the extension's web process shows its main thread parked in `WebCore::WorkerThreadableWebSocketChannel`'s constructor, called from the service worker's `new WebSocket` on the worker's main-thread run loop, in every sample of that capture. Bitwarden opens a notifications socket after sign-in. The capture comes from one run; the popup also stopped answering after sign-in or restart in two other processes. No synthetic extension was used to confirm it, so this is an observation about this package on this WebKit, not an established general rule.
 - **A tab that was open before the install can miss the extension's messages.** In several exploratory runs in the same session as the install, Bitwarden's `tabs.sendMessage` got no answer from its form reader in the tab that predated the install, and **Fill** reported “Unable to autofill the selected item on this page”. In two instrumented runs reloading that tab did not help while a new tab answered at once; two later runs did not reproduce it. It was not seen in three runs after a restart. A synthetic extension installed without a later reload answered in the old tab. The cause is not established, so the verified path opens the form in a new tab.
 - **The fill shortcut is taken.** Bitwarden's ⇧⌘L “autofill login” command collides with Vane's Show Library shortcut, which takes precedence. Filling from the popup is the verified path.
 - **Desktop integration is unavailable**: biometric unlock and anything else that needs the Bitwarden desktop app, because Vane has no native-messaging hosts.
@@ -63,6 +303,18 @@ Without `fixtures/bitwarden-account.json` the harness keeps its earlier signed-o
 - A first install opens Bitwarden's own welcome page at `bitwarden.com` in a new tab.
 
 Run logs, result files, the renderer sample and the instrumented traces are kept locally under `~/.cache/vane-task-evidence/byearc-extensions-2026-11-21/`. Instrumented copies of the package were used only to diagnose failures; every verified result above used the unmodified archive contents.
+
+## iCloud Passwords investigation — 2026-11-22
+
+Checked on macOS 27.0.1 against Apple’s helper 27.0.1 and the installed Developer ID build of Vane. No credential was requested or read; macOS killed the helper at launch, before it could reply.
+
+**Extension route: blocked by macOS.** `/Library/Google/Chrome/NativeMessagingHosts/com.apple.passwordmanager.json` points at `/System/Cryptexes/App/System/Library/CoreServices/PasswordManagerBrowserExtensionHelper.app` and allows only `chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/` and `chrome-extension://mfbcdcnpokpoajjciilocoachedjkima/`. `codesign -dvvvv` shows the helper carries a parent launch constraint. The process that spawns it must either hold the Apple-managed `com.apple.developer.web-browser.public-key-credential` entitlement or match one of Apple’s hard-coded signing-identifier and team pairs (Chrome, Edge, Firefox, Arc, Brave, Vivaldi, Opera and others). Vane has neither. Spawning the helper from an unlisted process with a `{"cmd":14}` capabilities frame ended in `SIGKILL` before any reply; the kernel logged `AMFI: Launch Constraint Violation (enforcing) … (Constraint not matched)` and the crash report gives `CODESIGNING` / `Launch Constraint Violation`. The kernel enforces this, so no bridge, wrapper or origin string in Vane can work around it.
+
+That entitlement is the one already pending for passkeys (see [Real-site compatibility](REAL-SITE-COMPATIBILITY.md)). If Apple grants it, the constraint’s entitlement branch would be satisfied, but three things remain unverified: the helper is itself App Sandboxed and Vane is too, so a direct child launch may fail and need a separate unsandboxed launcher holding the entitlement; Vane would need the native-messaging bridge described in [Native messaging investigation](#native-messaging-investigation); and unpacked extensions get a Vane UUID origin, not the Chrome Web Store ID the host manifest lists.
+
+**Native route: none found.** Per Apple’s documented model (not tested here), `ASAuthorizationPasswordProvider` and shared web credentials return items only for an app’s own associated domains, and Passwords items sit in Keychain access groups that need Apple-private entitlements. Credential provider extensions supply credentials; they do not read Apple’s. AppKit adds **Edit → AutoFill → Passwords…** to an app’s Edit menu, but a standalone probe (active app, key window) found it enabled for `NSTextView` and `NSSecureTextField` and disabled when a `WKWebView` password input had focus.
+
+**Other desktop password managers.** A generic bridge was not built or validated. A host launched from the sandboxed browser is expected to inherit its sandbox (untested).
 
 ## MV3 navigator repair — 2026-10-31
 

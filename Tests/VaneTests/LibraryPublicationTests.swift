@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Observation
 import XCTest
 @testable import vane
 
@@ -14,7 +15,7 @@ import XCTest
                     self?.values[key, default: 0] += 1
                 })
             }
-            observe(store.$libraryOpen, "open")
+            observe(store.libraryOpenPublisher, "open")
             observe(store.$findOpen, "find")
             observe(library.$section, "section")
             observe(library.$query, "query")
@@ -54,6 +55,24 @@ import XCTest
             }
         }
         return store
+    }
+
+    func testTogglingTheLibraryRedrawsOnlyItsReadersNotTheWholeWindow() {
+        let store = fixture()
+        var windowPublications = 0
+        var sent: [Bool] = []
+        let readerInvalidated = Flag()
+        let window = store.objectWillChange.sink { windowPublications += 1 }
+        let sink = store.libraryOpenPublisher.dropFirst().sink { sent.append($0) }
+        defer { window.cancel(); sink.cancel() }
+        withObservationTracking { _ = store.libraryOpen } onChange: { readerInvalidated.set() }
+
+        store.libraryOpen = false
+        store.libraryOpen = true
+
+        XCTAssertTrue(readerInvalidated.value, "A view reading libraryOpen must still redraw")
+        XCTAssertEqual(sent, [false, true], "Subscribers still hear every set, as they did from $libraryOpen")
+        XCTAssertEqual(windowPublications, 0, "A Library toggle must not re-evaluate every view observing the window")
     }
 
     func testSectionChangePublishesOnlyChangedStateAndAlwaysRequestsFocus() {
@@ -124,4 +143,10 @@ import XCTest
         Library.focusSearch()
         XCTAssertEqual(publications.values, ["focus": 2], "Repeated keyboard focus requests must never be deduplicated")
     }
+}
+
+/// Observation's onChange is @Sendable; it fires synchronously on the setting thread here.
+private final class Flag: @unchecked Sendable {
+    private(set) var value = false
+    func set() { value = true }
 }

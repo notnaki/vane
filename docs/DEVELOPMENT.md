@@ -140,8 +140,7 @@ helpers only when their contents, flags, packaging policy and toolchain match; r
 and normal local packaging always compile them. Successful aggregate checks retain the two newest
 Swift debug caches. Superseded runs on the same branch or PR are cancelled. The release
 workflow builds and smoke-tests the optimized app separately; its products are never
-cached because they can contain the OAuth secret. The [November CI analysis](CI-PERFORMANCE.md)
-records measured bottlenecks, shard rebalancing and cache migration limits.
+cached because they can contain the OAuth secret.
 
 ### Native fixture execution
 
@@ -194,11 +193,16 @@ injected provider of generated in-memory identities.
 
 ### Extension desktop error compatibility
 
-Extensions that declare `nativeMessaging` can offer **Review Error-Only Mode…**
-in Manage Extensions → Compatibility. Installation approval leaves this mode off.
-The separate review persists only for that accepted installation in its profile;
-**Disable Error-Only Mode** revokes it. Removing the permission declaration clears
-approval, and adding it back requires a fresh review. A disabled extension stays disabled.
+Web extensions (Chrome Web Store or folder packages) that declare `nativeMessaging` have
+this mode on from installation, as Chrome answers when no desktop app is installed.
+**Disable Error-Only Mode** in Manage Extensions → Compatibility turns it off; that choice
+is stored (`nativeMessagingErrorCompatibilityVersion` 0) and survives updates while the
+declaration remains. A record with no stored choice follows the default.
+
+A Safari app extension keeps the explicit opt-in: **Review Error-Only Mode…** turns it on
+for that accepted installation in its profile and **Disable Error-Only Mode** revokes it.
+Removing the permission declaration clears approval, and adding it back requires a fresh
+review. A disabled extension stays disabled.
 
 This mode exposes WebKit’s real `runtime.sendNativeMessage` and `runtime.connectNative`
 APIs by granting the SDK permission before context loading. Both public native-message
@@ -283,18 +287,21 @@ text-entry shortcuts. They do not establish Google or Reddit service acceptance.
 
 ### Specialist reliability fixtures
 
-For opt-in cold/warm startup, large-session restoration and parked/sleeping tab
-measurements, see [Startup performance](STARTUP-PERFORMANCE.md). Build first and
-reserve a quiet profiling window before collecting timings.
+Opt-in performance measurements and their scripts:
+
+- [Startup and session restoration](STARTUP-PERFORMANCE.md) (`scripts/profile-startup.py`).
+  Build first and use a quiet profiling window.
+- [Sidebar presentation](SIDEBAR_PERFORMANCE.md) (`scripts/profile-sidebar-presentation.py`).
+- [UI responsiveness](UI-RESPONSIVENESS.md) (`scripts/ui-responsiveness-fixture.py`).
+- [Injected page scripts](PAGE-SCRIPT-PERFORMANCE.md) (`VANE_PAGE_SCRIPT_PROFILE`).
+- [CI performance](CI-PERFORMANCE.md): shard balancing and native build reuse
+  (`scripts/ci-native-reuse.py`).
 
 For site-permission lifecycle fixtures and a fake display-capture check, see
 [Site permissions on macOS 26 and later](SITE-PERMISSIONS.md#validation-and-remaining-platform-coverage).
 
 For download interruption, resume, destination and process-restart fixtures, see
 [Download reliability on macOS 27](DOWNLOAD-RELIABILITY.md).
-
-For navigation identity, history, cancellation, form resubmission and local WebKit
-fixtures, see [Navigation correctness on macOS 27](NAVIGATION-RELIABILITY.md).
 
 `swift test` covers search typing and cancellation, link gestures and previews, Space
 switching and deletion, tab ordering, Battery Saver, media permission popups and grant
@@ -561,9 +568,7 @@ and packaging support.
 
 The public website is maintained at the root of the separate
 [`website` branch](https://github.com/notnaki/vane/tree/website) in this repository.
-Markdown topic guides, [audit evidence](README.md#reliability-and-validation), and
-historical [plans](superpowers/plans/) / [specifications](superpowers/specs/) stay
-on `main`. App [screenshot provenance](https://github.com/notnaki/vane/blob/website/media/README.md)
+Markdown guides and [reference records](README.md#reference) stay on `main`. App [screenshot provenance](https://github.com/notnaki/vane/blob/website/media/README.md)
 and public media live with the website source.
 
 ### Website rendering checks

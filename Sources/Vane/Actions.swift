@@ -92,7 +92,7 @@ extension PaletteCommand {
 
         // The page in front of you. Everything here needs somewhere to act, and a window
         // showing nothing has nowhere.
-        if let tab = active, tab.easelID == nil {
+        if let tab = active, tab.easelID == nil, tab.vanePage == nil {
             out += [
                 PaletteCommand(.copyPageURL, icon: "link", title: "Copy URL"),
                 PaletteCommand("Copy URL as Markdown", icon: "doc.on.clipboard") {
@@ -101,6 +101,7 @@ extension PaletteCommand {
                 PaletteCommand(.reload, icon: "arrow.clockwise"),
                 PaletteCommand(.hardReload, icon: "arrow.clockwise.circle"),
                 PaletteCommand(.find, icon: "magnifyingglass", title: "Find in Page"),
+                PaletteCommand("Ask on Page", icon: "sparkles") { store.openAsk() },
                 PaletteCommand(.closeTab, icon: "archivebox"),
             ]
             if PageCapture.available(tab) {
@@ -113,6 +114,7 @@ extension PaletteCommand {
             if tab.canGoForward { out.append(PaletteCommand(.forward, icon: "chevron.right")) }
             out += [
                 PaletteCommand(.showReader, icon: "doc.plaintext", title: "Reader Mode"),
+                PaletteCommand(.translatePage, icon: "translate", title: PageTranslation.title(for: tab)),
                 PaletteCommand(.pictureInPicture, icon: "pip"),
                 PaletteCommand(.muteTab, icon: TabAudio.isMuted(tab) ? "speaker.wave.2" : "speaker.slash",
                                title: TabAudio.isMuted(tab) ? "Unmute Tab" : "Mute Tab"),
@@ -155,6 +157,12 @@ extension PaletteCommand {
                 })
             }
         }
+        if let tab = active, tab.vanePage != nil {
+            out += [
+                PaletteCommand(.copyPageURL, icon: "link", title: "Copy URL"),
+                PaletteCommand(.closeTab, icon: "archivebox"),
+            ]
+        }
         if let tab = active, tab.easelID != nil {
             out += [
                 PaletteCommand(.closeTab, icon: "archivebox"),
@@ -173,6 +181,8 @@ extension PaletteCommand {
         // and a private window has no Spaces — neither has anything for these to act on.
         if !store.isLittle {
             out.append(PaletteCommand(.toggleSidebar, icon: "sidebar.left"))
+            out.append(PaletteCommand(MainToolbar.shown ? "Hide Toolbar" : "Show Toolbar",
+                                      icon: "menubar.rectangle", command: .toggleToolbar))
             out.append(PaletteCommand(.toggleTabStrip, icon: "rectangle.topthird.inset.filled"))
             out.append(PaletteCommand(.toggleTabStripFocus, icon: "rectangle.dashed"))
             if active != nil {
@@ -180,10 +190,14 @@ extension PaletteCommand {
                     PaletteCommand(active?.kind == .pinned ? "Unpin Tab" : "Pin Tab",
                                    icon: active?.kind == .pinned ? "pin.slash" : "pin",
                                    command: .pinTab),
-                    PaletteCommand(active?.kind == .favourite
+                ]
+                if !store.isPrivate {
+                    out.append(PaletteCommand(active?.kind == .favourite
                                        ? "Unfavourite Tab" : "Favourite Tab",
                                    icon: active?.kind == .favourite ? "star.slash" : "star",
-                                   command: .favouriteTab),
+                                   command: .favouriteTab))
+                }
+                out += [
                     PaletteCommand(.addSplit, icon: "rectangle.split.2x1"),
                 ]
             }
@@ -244,7 +258,7 @@ extension PaletteCommand {
             PaletteCommand(.showDownloads, icon: "arrow.down.circle"),
             PaletteCommand(.settings, icon: "gearshape"),
             PaletteCommand("Manage Extensions", icon: "puzzlepiece.extension", id: "manageExtensions") {
-                ExtensionManagement.show(for: store.extensions)
+                VanePages.open(.extensions, profileID: store.profileID, from: store)
             },
             PaletteCommand(.keyboardShortcutsHelp, icon: "keyboard", title: "Shortcuts Settings"),
             PaletteCommand("Link Preferences", icon: "link.circle") {
@@ -304,9 +318,9 @@ extension PaletteCommand {
         .newEasel, .showEasels, .captureToEasel,
         .newTab, .newLittleArc, .reopenClosedTab, .newWindow, .newPrivateWindow,
         .copyPageURL, .reload, .hardReload, .find, .closeTab, .back, .forward,
-        .showReader, .pictureInPicture, .muteTab, .pauseAllMedia, .zoomIn, .zoomOut, .actualSize,
+        .showReader, .translatePage, .pictureInPicture, .muteTab, .pauseAllMedia, .zoomIn, .zoomOut, .actualSize,
         .sharePage, .savePageAs, .capturePage, .captureFullPage, .showWebInspector,
-        .toggleSidebar, .toggleTabStrip, .toggleTabStripFocus, .pinTab, .favouriteTab, .addSplit, .removeSplit, .nextPane,
+        .toggleSidebar, .toggleToolbar, .toggleTabStrip, .toggleTabStripFocus, .pinTab, .favouriteTab, .addSplit, .removeSplit, .nextPane,
         .tidyTabs, .clearTabs, .newSpace, .nextSpace, .previousSpace,
         .showLibrary, .viewArchive, .viewHistory, .showDownloads,
         .settings, .keyboardShortcutsHelp, .vaneHelp,

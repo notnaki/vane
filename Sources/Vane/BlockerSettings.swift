@@ -59,8 +59,11 @@ struct BlockerSettingsSection: View {
                 if let failure = localSources.storageError { Footnote(failure) }
                 Footnote("Disk imports are local snapshots and never update over the network. Existing file references are retained (\((UserDefaults.vane.array(forKey: "blockerLists") ?? []).count) legacy references). URL subscriptions below update daily while Vane is running, including after startup and wake.")
                 SettingsRow("Subscribe by URL") {
+                    // Bounded: with layoutPriority the field would squeeze the row's title to
+                    // nothing, and the title then wraps a letter per line into a tall row.
                     TextField("https://example.com/filters.txt", text: $url)
                         .textFieldStyle(.roundedBorder)
+                        .frame(minWidth: 160, maxWidth: 320)
                     Button(adding ? "Adding…" : "Add") { add() }
                         .disabled(adding || url.isEmpty)
                 }
@@ -163,21 +166,70 @@ struct BlockerSettingsSection: View {
     }
 
     static func showReport(_ report: BlockerReport, title: String) {
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "shield.lefthalf.filled"
         alert.messageText = title
-        // A selectable scrolling report keeps real lists with many reasons readable.
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 320))
-        scroll.hasVerticalScroller = true
-        let text = NSTextView(frame: scroll.bounds)
-        text.isEditable = false; text.isSelectable = true
-        text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        text.string = report.details
-        text.isVerticallyResizable = true
-        text.autoresizingMask = [.width]
-        text.textContainer?.widthTracksTextView = true
-        scroll.documentView = text
-        alert.accessoryView = scroll
+        alert.informativeText = report.summary
+        alert.width = 480
+        alert.accessory = AnyView(BlockerReportList(report: report))
         alert.addButton(withTitle: "Done")
         alert.runModal()
+    }
+}
+
+/// The unsupported rules: reason counts, then each sampled rule with its source line, in a
+/// selectable scrolling list so real lists with many reasons stay readable.
+private struct BlockerReportList: View {
+    let report: BlockerReport
+
+    var body: some View {
+        StyledAlertScroll(maxHeight: 320) {
+            VStack(alignment: .leading, spacing: 12) {
+                if !report.reasonCounts.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        StyledAlertHeading(title: "Reasons")
+                        VStack(spacing: 2) {
+                            ForEach(report.reasonCounts.keys.sorted(), id: \.self) { reason in
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(reason).frame(maxWidth: .infinity, alignment: .leading)
+                                    Text("\(report.reasonCounts[reason] ?? 0)")
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
+                                .font(.system(size: 13))
+                                .padding(.horizontal, 8).padding(.vertical, 6)
+                                .styledAlertRow()
+                            }
+                        }
+                    }
+                }
+                if !report.diagnostics.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        StyledAlertHeading(title: "Rules")
+                        VStack(spacing: 2) {
+                            ForEach(Array(report.diagnostics.enumerated()), id: \.offset) { _, rule in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Source \(rule.source), line \(rule.line): \(rule.reason)")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                    Text(rule.sample)
+                                        .font(.system(size: 12, design: .monospaced))
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8).padding(.vertical, 6)
+                                .styledAlertRow()
+                            }
+                        }
+                    }
+                }
+                if report.skipped > report.diagnostics.count {
+                    Text("Showing the first \(report.diagnostics.count) unsupported rules.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .textSelection(.enabled)
+        }
     }
 }

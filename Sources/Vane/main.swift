@@ -42,6 +42,7 @@ if args.first == "import" {
 // remains ordered behind it. Slow bundle verification cannot monopolize AppKit.
 @MainActor func launchBrowser() async {
     DiagnosticLog.shared.record(.launched)
+    PerformanceLog.start()
     defer { AppLifecycle.shared.completeBootstrap() }
     // A replacement that failed before its first healthy launch restores the prior app and
     // relaunches it. This must happen before any browser window or storage migration begins.
@@ -77,6 +78,7 @@ if args.first == "import" {
     // Remove private overrides written by earlier versions before opening any window.
     TidyTitles.forget(Profile.incognito.id)
     DeveloperMode.clearPrivateState()
+    WebNotifications.clearAtLaunch()
     FirstLaunch.prepare()
     await Suspension.SpaceState.prepare(profiles: ProfileManager.shared.profiles.map(\.id), in: Store.directory)
     await SiteBoosts.prepare(profiles: ProfileManager.shared.profiles.map(\.id))
@@ -127,6 +129,7 @@ if args.first == "import" {
     Updater.shared.begin() // a first look five seconds in, then a conditional one on a tick
     if backupLaunchResult == .restored { ICloudController.shared.pauseAfterRestore() }
     ICloudController.shared.start()
+    Screenshots.watch()
     app.mainMenu = buildMenu()
     // Rebound keys are resolved here, before AppKit dispatches menu key equivalents. Commands
     // with no registered action fall through untouched. A Little Arc gets first refusal: three
@@ -141,6 +144,9 @@ if args.first == "import" {
             || Keybindings.handle($0) || ExtensionCommands.handle($0) ? nil : $0
     }
     app.activate(ignoringOtherApps: true)
+    // Before the default-browser prompt, which waits on the user. A launch that recovered from
+    // a crash or a backup may already have; it is not a timing.
+    if !Crash.didCrashLastLaunch, backupLaunchResult != .restored { PerformanceLog.recordLaunch() }
     if !FirstLaunch.presentIfNeeded() { URLHandling.promptIfNotDefaultOnce() }
 
 }

@@ -1,8 +1,8 @@
 # Vane Privacy Policy
 
-Effective and last updated: **10 November 2026**
+Effective and last updated: **26 November 2026**
 
-This policy covers the Vane macOS browser and its [project website](https://vane.so/), maintained by [notnaki](https://github.com/notnaki). It describes the current implementation in this repository. Older releases and third-party builds may behave differently.
+This policy covers the Vane macOS browser, the Vane iOS app, and its [project website](https://vane.so/), maintained by [notnaki](https://github.com/notnaki). It describes the current implementation in this repository. Older releases and third-party builds may behave differently.
 
 Vane stores your browser library on your Mac. It has no Vane account or Vane-hosted browsing-history service. Explicitly provisioned builds offer optional iCloud sync through Apple's services; sync starts off. Ordinary local builds keep sync unavailable. Vane does not include app analytics or automatic crash-report uploads. Browsing and the features below still make network requests; local storage does not mean that nothing leaves your device.
 
@@ -26,6 +26,19 @@ Disabling sync keeps existing local and cloud copies. Removing selected iCloud d
 
 Distributed builds require matching provisioning and a production schema. Signed one-Mac development checks cover account access, encrypted data, assets, queries and local synchronizable Keychain operations. Cross-Mac convergence and Keychain propagation remain unverified. See [provisioning and validation requirements](docs/ICLOUD-PROVISIONING.md).
 
+## Vane for iPhone and iPad
+
+The iOS app keeps its tabs, history, Spaces, favourites and pinned tabs on the device. It has no account, analytics, advertising or tracking, and the developer collects no data from it. Searches go to the search engine you choose in Settings; pages you open load directly from their websites through Apple's WebKit. Settings → Clear History and Website Data removes history, cookies and website storage from the device.
+
+- **Blocking ads and trackers:** on by default. The block lists ship inside the app and are applied by WebKit on the device; nothing about the pages you visit is sent anywhere to decide what to block. Turn it off in Settings → Browsing.
+- **Translate Page:** uses Apple's on-device Translation framework. Page text is translated on the device; iOS may download language packs from Apple the first time you use a language.
+- **Downloads** are saved to Vane's own folder in the Files app (On My iPhone › Vane › Downloads) and stay there until you delete them.
+- **Camera:** used only while you scan a QR code, or when a website you're visiting asks for it and you allow it. Vane doesn't record or keep camera images. Microphone and location are likewise only passed to a website you allow.
+- **Importing a Mac backup** reads the `.vanebackup` file you pick, on the device. The phone never signs in to GitHub; Live Folders arrive as a read-only copy.
+- **Widgets and shortcuts** only open Vane; they show no browsing data.
+
+Optional iCloud sync starts off. When you turn it on, profiles, Spaces, favourites, pinned tabs and a list of this device's open tabs (URLs and titles) are exchanged with Vane on your other devices through your Apple Account's private CloudKit database, with the same encrypted fields described above. Passwords, cookies, history and website data from the iOS app do not enter sync. Turning sync off keeps local and cloud copies.
+
 ## Browsing, searches, and website requests
 
 Opening a page contacts that website and the services it loads. They can receive your IP address, request headers, URLs, cookies, submitted forms, and other information according to your actions and their own practices. An ordinary submitted search goes to the search engine you choose; Instant Links uses DuckDuckGo as described below. Installed extensions and enabled Boost scripts can access or transmit data according to their permissions and code.
@@ -43,7 +56,7 @@ Network recipients may keep their own logs. Vane cannot delete information alrea
 
 ## AI features
 
-**AI features are off by default.** Enable them during onboarding or in Settings → Max; existing explicit choices are preserved. Apple's on-device model is the default provider. Settings → Max lets you save multiple AI connections and choose one separately for tab titles, tab grouping, download names, and page summaries. Cloud connections use your own Groq, OpenAI, OpenRouter, or custom HTTPS API key, or **Continue with ChatGPT** to authorize eligible ChatGPT plan usage. Page summaries remain on-device until you explicitly select a cloud connection for them. Requests go directly to the selected provider, without a Vane server in between.
+**AI features are off by default.** Enable them during onboarding or in Settings → Max; existing explicit choices are preserved. Apple's on-device model is the default provider. Settings → Max lets you save multiple AI connections and choose one separately for tab titles, tab grouping, download names, page summaries, and Ask on Page. Cloud connections use your own Groq, OpenAI, OpenRouter, or custom HTTPS API key, or **Continue with ChatGPT** to authorize eligible ChatGPT plan usage. Page summaries and Ask on Page remain on-device until you explicitly select a cloud connection for them. Requests go directly to the selected provider, without a Vane server in between.
 
 Cloud requests include the selected connection’s API key or ChatGPT OAuth access token, configured model, task instructions, and the data needed for the task:
 
@@ -51,6 +64,7 @@ Cloud requests include the selected connection’s API key or ChatGPT OAuth acce
 - Tab grouping sends tab titles and hostnames when you use Tidy Tabs.
 - Download naming sends the suggested filename, page title, and source hostname and path. Tidy Downloads is off by default; enabling it can trigger requests as downloads complete. These naming requests do not upload downloaded file contents.
 - Page summaries send a bounded extract of the page title and article text when a link preview requests a summary, only if you explicitly route summaries to a cloud connection. This text may contain private page content.
+- Ask on Page sends your question, your earlier questions and answers about the same page, and a bounded extract of the page title and text, only if you explicitly route Ask on Page to a cloud connection. This text may contain private page content.
 
 Source URL query strings and fragments are omitted from this metadata, but titles, filenames, and paths may still contain personal or confidential information. **Test Connection** also sends a request to the configured provider. Private windows do not use these cloud API features. Route each feature to Apple, disable AI features, or remove the relevant connection to stop its cloud AI use; this cannot retract earlier requests.
 
@@ -68,7 +82,7 @@ These services receive requests directly and apply their own privacy policies an
 
 ## Private browsing
 
-Private windows use temporary browsing identities and nonpersistent website stores. Vane does not restore their history, tabs, or download records after quitting, or use your saved profile passwords and extensions there. They disable search suggestions, Instant Links, and cloud AI naming, grouping, and summaries.
+Private windows use temporary browsing identities and nonpersistent website stores. Vane does not restore their history, tabs, or download records after quitting, or use your saved profile passwords and extensions there. They disable search suggestions, Instant Links, and cloud AI naming, grouping, summaries, and Ask on Page.
 
 Private browsing does not hide your IP address or activity from websites, services you contact, or your network. Assistant websites, website icons, link previews, and app-wide updates or filter fetches can still make requests as described above. Downloaded files and captures you explicitly save remain on disk.
 
@@ -84,7 +98,7 @@ AI credentials must be removed separately. **Before erasing**, select each saved
 
 The project website uses same-site assets and has no added analytics, advertising trackers, or tracking cookies. It is hosted on GitHub Pages. GitHub receives visitor requests and handles hosting and GitHub account information under its [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Following external links contacts the destination service.
 
-Vane keeps local recovery information and can write diagnostic messages to macOS logs. macOS may separately collect or share system diagnostics according to your Apple settings. Diagnostics or screenshots you choose to share can contain sensitive information; review them first.
+Vane keeps local recovery information and can write diagnostic messages to macOS logs. It also records local performance timings (launch time, main-thread hangs, Space switch time) and Apple's MetricKit hang and crash reports for this app. Vane removes exception messages, termination reasons, memory maps and region format from Apple's reports before saving them, so what it keeps is durations, counts, call stacks and the Vane version, never sites, tabs, Spaces or names. It all stays on your Mac unless you export it from Settings › Advanced › Performance › Diagnostics. Exports cut times to the day and leave out your Mac model, macOS version, memory, core count and binary identifiers unless you turn on Include Mac details. Clear removes them. macOS may separately collect or share system diagnostics according to your Apple settings. Diagnostics or screenshots you choose to share can contain sensitive information; review them first.
 
 ## Security, changes, and contact
 

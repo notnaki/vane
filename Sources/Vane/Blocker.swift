@@ -2,46 +2,6 @@ import AppKit
 import WebKit
 import Combine
 
-// MARK: - The rule shape WebKit compiles
-
-/// One content-blocker rule, in WebKit's own vocabulary. Encodable so the JSON is
-/// generated rather than string-built — a hand-built rule with a stray comma fails the
-/// whole compile, and a failed compile means no blocking at all.
-///
-/// Declaration order is the encoding order, so the same filter text always produces the
-/// same bytes. That matters: the JSON's hash is the compile-cache identifier.
-private struct BlockRule: Codable, Equatable {
-    struct Trigger: Codable, Equatable {
-        var urlFilter: String
-        var urlFilterIsCaseSensitive: Bool?
-        var ifDomain: [String]?
-        var unlessDomain: [String]?
-        var resourceType: [String]?
-        var loadType: [String]?
-        var unlessTopURL: [String]?
-
-        enum CodingKeys: String, CodingKey {
-            case urlFilter     = "url-filter"
-            case urlFilterIsCaseSensitive = "url-filter-is-case-sensitive"
-            case ifDomain      = "if-domain"
-            case unlessDomain  = "unless-domain"
-            case resourceType  = "resource-type"
-            case loadType      = "load-type"
-            case unlessTopURL = "unless-top-url"
-        }
-    }
-
-    struct Action: Codable, Equatable {
-        var type: String
-        var selector: String?
-    }
-
-    var trigger: Trigger
-    var action: Action
-
-    var isException: Bool { action.type == "ignore-previous-rules" }
-}
-
 /// Ad and tracker blocking through `WKContentRuleListStore` — WebKit's own declarative
 /// blocker. The rules are compiled to bytecode once and evaluated inside the network
 /// process, so there is no injected JavaScript, nothing to run per page, and a blocked
@@ -127,9 +87,20 @@ private struct BlockRule: Codable, Equatable {
     static func apply(to controller: WKUserContentController,
                       profileID: UUID = ProfileManager.shared.active.id) {
         if let attached = controllers.object(forKey: controller)?.list { controller.remove(attached) }
-        let next = enabled(for: profileID) ? list(for: profileID) : nil
+        let previous = controllers.object(forKey: controller)
+        let on = enabled(for: profileID)
+        let next = on ? list(for: profileID) : nil
         if let next { controller.add(next) }
-        controllers.setObject(Attachment(profileID: profileID, list: next), forKey: controller)
+        let script = on ? scriptletScript(for: profileID) : nil
+        if script !== previous?.script {
+            // No public API removes one user script. Keep the others and their order, and put
+            // the scriptlets last so Vane's own page-world scripts start with unpatched globals.
+            let others = controller.userScripts.filter { $0 !== previous?.script }
+            controller.removeAllUserScripts()
+            others.forEach(controller.addUserScript)
+            if let script { controller.addUserScript(script) }
+        }
+        controllers.setObject(Attachment(profileID: profileID, list: next, script: script), forKey: controller)
         ExtensionFilterBridge.apply(to: controller, profileID: profileID)
     }
 
@@ -151,10 +122,11 @@ private struct BlockRule: Codable, Equatable {
                     guard refreshState.isCurrent(generation) else { return }
                     // Keep accepted base rules available for site troubleshooting even
                     // when a legacy source disappears. No private host is in this snapshot.
-                    let snapshot = Snapshot(json: fresh.json, report: fresh.report)
+                    let snapshot = Snapshot(json: fresh.json, report: fresh.report, scriptlets: fresh.scriptlets)
                     try await writeSnapshot(snapshot, generation: generation)
                     guard refreshState.finish(.success(fresh.base), generation: generation) else { return }
                     profileLists = fresh.profiles
+                    setScriptletTable(fresh.scriptlets)
                     UserDefaults.vane.set(fresh.base.identifier, forKey: "blockerLastGoodList")
                     let saved = fresh.profiles.filter { !$0.key.hasPrefix(Profile.incognito.id.uuidString + ":") }
                     UserDefaults.vane.set(saved.mapValues { $0.identifier! }, forKey: "blockerLastGoodProfiles")
@@ -176,8 +148,12 @@ private struct BlockRule: Codable, Equatable {
                         for (key, identifier) in UserDefaults.vane.dictionary(forKey: "blockerLastGoodProfiles") as? [String: String] ?? [:] {
                             if let list = try? await store.contentRuleList(forIdentifier: identifier) { recovered[key] = list }
                         }
+                        let snapshot = try? await Task.detached(priority: .utility, operation: {
+                            try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: snapshotURL))
+                        }).value
                         guard refreshState.finish(.success(previous), generation: generation) else { return }
                         profileLists = recovered
+                        setScriptletTable(snapshot?.scriptlets ?? "")
                     }
                     guard refreshState.finish(.failure(error), generation: generation) else { return }
                     let detail = error.localizedDescription
@@ -216,7 +192,8 @@ private struct BlockRule: Codable, Equatable {
         panel.allowedContentTypes = [.plainText]
         guard panel.runModal() == .OK, let file = panel.url else { return }
 
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "shield.lefthalf.filled"
         Task {
             await compileGate.acquire()
             defer { compileGate.release() }
@@ -276,8 +253,9 @@ private struct BlockRule: Codable, Equatable {
         }.value
     }
 
-    static func makeImportSuccessAlert(_ report: BlockerReport) -> NSAlert {
-        let alert = NSAlert()
+    static func makeImportSuccessAlert(_ report: BlockerReport) -> StyledAlert {
+        let alert = StyledAlert()
+        alert.symbol = "shield.lefthalf.filled"
         alert.messageText = "Added \(report.rules) rule\(report.rules == 1 ? "" : "s")."
         alert.informativeText = report.summary
         alert.addButton(withTitle: "Done")
@@ -300,7 +278,29 @@ private struct BlockRule: Codable, Equatable {
     private final class Attachment {
         let profileID: UUID
         let list: WKContentRuleList?
-        init(profileID: UUID, list: WKContentRuleList?) { self.profileID = profileID; self.list = list }
+        let script: WKUserScript?
+        init(profileID: UUID, list: WKContentRuleList?, script: WKUserScript?) {
+            self.profileID = profileID; self.list = list; self.script = script
+        }
+    }
+
+    /// Scriptlet table from the last good compile, and one script per site-exception set.
+    private static var scriptletTable = ""
+    private static var scriptletScripts: [[String]: WKUserScript] = [:]
+    private static func setScriptletTable(_ table: String) {
+        if scriptletTable != table { scriptletTable = table; scriptletScripts = [:] }
+    }
+    private static func scriptletScript(for profileID: UUID) -> WKUserScript? {
+        let hosts = siteExceptions(for: profileID).sorted()
+        if let cached = scriptletScripts[hosts] { return cached }
+        // Drop sets no profile has any more, such as before a site exception was added.
+        let inUse = Set((ProfileManager.shared.profiles.map(\.id) + [Profile.incognito.id]).map { siteExceptions(for: $0).sorted() })
+        scriptletScripts = scriptletScripts.filter { inUse.contains($0.key) }
+        guard let source = Scriptlets.source(table: scriptletTable, siteExceptions: hosts) else { return nil }
+        // Page world, every frame, document start: before the page's own first script.
+        let script = WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
+        scriptletScripts[hosts] = script
+        return script
     }
     private static let controllers = NSMapTable<WKUserContentController, Attachment>(keyOptions: .weakMemory, valueOptions: .strongMemory)
 
@@ -309,6 +309,7 @@ private struct BlockRule: Codable, Equatable {
         var profiles: [String: WKContentRuleList]
         var report: BlockerReport
         var json: String
+        var scriptlets: String
         var sourceFailure: String?
     }
     private static let snapshotGate = BlockerAsyncGate()
@@ -324,6 +325,7 @@ private struct BlockRule: Codable, Equatable {
     private struct Snapshot: Codable, Sendable {
         var json: String
         var report: BlockerReport
+        var scriptlets: String? // Absent in snapshots written before scriptlet support.
     }
     private nonisolated static var snapshotURL: URL { Store.directory.appendingPathComponent("FilterLists/last-good-rules.json") }
     private static var protectedIdentifiers: Set<String> {
@@ -415,7 +417,8 @@ private struct BlockRule: Codable, Equatable {
             guard let snapshot = try? await Task.detached(priority: .utility, operation: {
                 try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: snapshotURL))
             }).value else { throw error }
-            var recovered = try await compile(base: BlockerConversion(json: snapshot.json, report: snapshot.report))
+            var recovered = try await compile(base: BlockerConversion(json: snapshot.json, report: snapshot.report,
+                                                                           scriptlets: snapshot.scriptlets ?? ""))
             recovered.sourceFailure = failure
             return recovered
         }
@@ -490,7 +493,7 @@ private struct BlockRule: Codable, Equatable {
             } else { variantStore = store }
             variants[exceptionKey(profile, hosts: hosts)] = try await compiledList(json, store: variantStore)
         }
-        return Compilation(base: compiledBase, profiles: variants, report: base.report, json: base.json)
+        return Compilation(base: compiledBase, profiles: variants, report: base.report, json: base.json, scriptlets: base.scriptlets)
     }
 
     private nonisolated static func excluding(_ hosts: [String], from json: String) throws -> String {
@@ -501,483 +504,6 @@ private struct BlockRule: Codable, Equatable {
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         return String(decoding: try encoder.encode(rules), as: UTF8.self)
     }
-
-    /// FNV-1a. `hashValue` is seeded per process, which would miss the cache every launch.
-    private nonisolated static func hash(_ s: String) -> String {
-        var h: UInt64 = 0xcbf2_9ce4_8422_2325
-        for b in s.utf8 { h = (h ^ UInt64(b)) &* 0x100_0000_01b3 }
-        return String(h, radix: 36)
-    }
-
-    // MARK: - EasyList → content-rule-list JSON
-
-    /// Supported: `||domain^` host anchors, `|` start/end anchors, `*` wildcards,
-    /// `@@` exceptions, `$third-party` / `$~third-party`, the resource-type options
-    /// (`script`, `image`, `stylesheet`, `document`, `subdocument`, `font`, `media`,
-    /// `xmlhttprequest`, `websocket`, `ping`, `popup`), positive-only or negative-only `$domain` restrictions, and
-    /// `domains##selector` cosmetic rules, `$match-case`, and exact resource exclusions
-    /// within an explicit positive resource set.
-    ///
-    /// Also supports a conservative ASCII regex subset and exact network `$badfilter`.
-    /// Skipped and counted: other regex constructs, `#@#` / `#?#` / `#$#` cosmetic variants,
-    /// scriptlets, procedural selectors, negative-only or aggregated resource exclusions, `$important`,
-    /// `$redirect`, `$csp`, `$removeparam`, non-ASCII patterns, and anything with an
-    /// option this does not know — an unknown option can invert a rule's meaning, so an
-    /// unrecognised one drops the whole line.
-    nonisolated static func convert(_ text: String, excludingHosts: [String] = []) -> BlockerConversion {
-        convertSources([text], excludingHosts: excludingHosts)
-    }
-
-    /// Admission before allocating line arrays/rules. Reject the whole candidate so a
-    /// limit never silently drops part of an installed blocking policy.
-    nonisolated static func convertBoundedSources(_ texts: [String]) throws -> BlockerConversion {
-        try validateSourceBounds(texts)
-        return convertSources(texts)
-    }
-
-    nonisolated static func validateSourceBounds(_ texts: [String]) throws {
-        var bytes = 0
-        var lines = 0
-        for text in texts {
-            bytes += text.utf8.count
-            guard bytes <= 64 * 1024 * 1024 else { throw BlockerFiles.Failure("Combined filter lists exceed the 64 MB limit. Previous rules remain active.") }
-            var lineLength = 0
-            var previousWasCR = false
-            for byte in text.utf8 {
-                if byte == 10 || byte == 13 {
-                    if byte != 10 || !previousWasCR { lines += 1 }
-                    previousWasCR = byte == 13
-                    lineLength = 0
-                    guard lines <= 1_000_000 else { throw BlockerFiles.Failure("Combined filter lists exceed the one million line limit. Previous rules remain active.") }
-                } else {
-                    previousWasCR = false
-                    lineLength += 1
-                    guard lineLength <= 64 * 1024 else { throw BlockerFiles.Failure("A filter rule exceeds the 64 KB line limit. Previous rules remain active.") }
-                }
-            }
-            lines += 1
-        }
-        guard lines <= 1_000_000 else { throw BlockerFiles.Failure("Combined filter lists exceed the one million line limit. Previous rules remain active.") }
-    }
-
-    nonisolated static func convertSources(_ texts: [String], excludingHosts: [String] = []) -> BlockerConversion {
-        // Preprocess across all sources, but never execute unsupported conditional
-        // branches. A badfilter removes one filter identity, not every rule matching
-        // that URL (which an ignore-previous-rules action would incorrectly do).
-        var disabled = Set<String>()
-        for text in texts {
-            var depth = 0
-            for raw in text.components(separatedBy: .newlines) {
-                let line = raw.trimmingCharacters(in: .whitespaces)
-                if line.hasPrefix("!#if") { depth += 1; continue }
-                if line.hasPrefix("!#endif") { depth = max(0, depth - 1); continue }
-                if depth == 0, let target = badfilterTarget(line) { disabled.insert(networkIdentity(target)) }
-            }
-        }
-        var rules: [BlockRule] = []
-        var report = BlockerReport()
-        for (source, text) in texts.enumerated() {
-            var conditionalDepth = 0
-            for (index, raw) in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines).enumerated() {
-                let line = raw.trimmingCharacters(in: .whitespaces)
-                if line.hasPrefix("!#if") { conditionalDepth += 1; continue }
-                if line.hasPrefix("!#endif") { conditionalDepth = max(0, conditionalDepth - 1); continue }
-                if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") { continue }
-                if conditionalDepth == 0, badfilterTarget(line) != nil { continue }
-                if conditionalDepth == 0, disabled.contains(networkIdentity(line)), !line.contains("#") { continue }
-                if conditionalDepth == 0, var rule = rule(for: line) {
-                    if !excludingHosts.isEmpty, !rule.isException {
-                        rule.trigger.unlessTopURL = excludingHosts.sorted().map {
-                            "^https?://" + NSRegularExpression.escapedPattern(for: $0.lowercased()) + "(:[0-9]+)?/"
-                        }
-                    }
-                    rules.append(rule)
-                } else {
-                    let reason = conditionalDepth > 0 ? "Conditional rule" : unsupportedReason(line)
-                    report.skipped += 1
-                    report.reasonCounts[reason, default: 0] += 1
-                    if report.diagnostics.count < 20 {
-                        report.diagnostics.append(.init(line: index + 1, reason: reason, sample: String(line.prefix(240)), source: source + 1))
-                    }
-                }
-            }
-        }
-        // Exceptions must follow blocks across all sources.
-        let ordered = rules.filter { !$0.isException } + rules.filter { $0.isException }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
-        let data = (try? encoder.encode(ordered)) ?? Data("[]".utf8)
-        report.rules = ordered.count
-        return BlockerConversion(json: String(decoding: data, as: UTF8.self), report: report)
-    }
-
-    private nonisolated static func unsupportedReason(_ line: String) -> String {
-        if line.contains("##+js(") || [":has-text(", ":-abp-", ":style(", ":remove(", ":matches-css", ":upward(", ":xpath(", ":nth-ancestor(", ":watch-attr("].contains(where: line.contains) {
-            return "Scriptlet or procedural selector"
-        }
-        if line.contains("#@#") || line.contains("#?#") || line.contains("#$#") { return "Cosmetic variant or exception" }
-        if !line.allSatisfy({ $0.isASCII }) { return "Non-ASCII rule" }
-        let body = line.hasPrefix("@@") ? String(line.dropFirst(2)) : line
-        if body.hasPrefix("/"), networkParts(body).pattern.hasSuffix("/") { return "Regular expression" }
-        if line.contains("domain=") || line.contains("##") { return "Invalid or mixed domain restriction / selector" }
-        if line.contains("$") { return "Unsupported or invalid option" }
-        return "Unsupported pattern"
-    }
-
-    /// One filter line to one rule, or nil if WebKit cannot express it.
-    fileprivate nonisolated static func rule(for line: String) -> BlockRule? {
-        // Cosmetic first: `##` lines start with `#`, which is also a comment marker.
-        if let hash = line.range(of: "##") { return cosmetic(line, at: hash) }
-        // Everything else with a `#` is either a hosts-file comment or one of the cosmetic
-        // variants this cannot express (`#@#` exceptions, `#?#`/`#$#` procedural rules).
-        // A network pattern never legitimately contains one — fragments are not sent.
-        if line.contains("#") { return nil }
-
-        var body = line
-        var exception = false
-        if body.hasPrefix("@@") {
-            exception = true
-            body = String(body.dropFirst(2))
-        }
-
-        var trigger = BlockRule.Trigger(urlFilter: "")
-        let parts = networkParts(body)
-        body = parts.pattern
-        if let options = parts.options {
-            guard applyOptions(options, to: &trigger) else { return nil }
-        }
-        guard let filter = urlFilter(body, matchCase: trigger.urlFilterIsCaseSensitive == true) else { return nil }
-        trigger.urlFilter = filter
-        return BlockRule(trigger: trigger,
-                         action: .init(type: exception ? "ignore-previous-rules" : "block"))
-    }
-
-    /// A terminal regex `$` is an anchor, not the start of filter options.
-    nonisolated static func networkParts(_ body: String) -> (pattern: String, options: String?) {
-        if body.hasPrefix("/"), let slash = body.lastIndex(of: "/"), slash != body.startIndex {
-            let suffix = body[body.index(after: slash)...]
-            if suffix.isEmpty { return (body, nil) }
-            if suffix.hasPrefix("$") { return (String(body[...slash]), String(suffix.dropFirst())) }
-        }
-        if let dollar = body.firstIndex(of: "$") {
-            return (String(body[..<dollar]), String(body[body.index(after: dollar)...]))
-        }
-        return (body, nil)
-    }
-
-    nonisolated static func networkOptions(_ options: String) -> [String] {
-        options.split(separator: ",", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-    }
-
-    private nonisolated static func networkIdentity(_ line: String) -> String {
-        let parts = networkParts(line.hasPrefix("@@") ? String(line.dropFirst(2)) : line)
-        let options = parts.options.map { $0.split(separator: ",", omittingEmptySubsequences: false)
-            .map { value -> String in
-                let option = value.trimmingCharacters(in: .whitespaces).lowercased()
-                switch option {
-                case "3p", "third-party": return "third-party"
-                case "1p", "first-party", "~third-party": return "first-party"
-                default:
-                    if option.hasPrefix("domain=") {
-                        return "domain=" + Set(option.dropFirst(7).split(separator: "|").map(String.init)).sorted().joined(separator: "|")
-                    }
-                    return option
-                }
-            }.sorted().joined(separator: ",") }
-        let matchCase = options?.split(separator: ",").contains("match-case") == true
-        let pattern = matchCase ? parts.pattern : parts.pattern.lowercased()
-        return (line.hasPrefix("@@") ? "@@" : "") + pattern + (options.map { "$" + $0 } ?? "")
-    }
-
-    private nonisolated static func badfilterTarget(_ line: String) -> String? {
-        guard !line.contains("#"), !line.hasPrefix("!"), !line.hasPrefix("[") else { return nil }
-        let parts = networkParts(line.hasPrefix("@@") ? String(line.dropFirst(2)) : line)
-        guard let options = parts.options else { return nil }
-        let values = options.split(separator: ",", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-        guard values.filter({ $0.lowercased() == "badfilter" }).count == 1 else { return nil }
-        let kept = values.filter { $0.lowercased() != "badfilter" }
-        // Repeated domain/party options are order-sensitive in the legacy parser.
-        // Sorting them would conflate different targets and remove the wrong rule.
-        let keys = kept.map { value -> String in
-            let option = value.lowercased()
-            if option.hasPrefix("domain=") { return "domain" }
-            if ["third-party", "3p", "~third-party", "first-party", "1p"].contains(option) { return "party" }
-            return option
-        }
-        guard Set(keys).count == keys.count else { return nil }
-        let target = (line.hasPrefix("@@") ? "@@" : "") + parts.pattern + (kept.isEmpty ? "" : "$" + kept.joined(separator: ","))
-        // uBlock decomposes these particular domain-scoped patterns. Until that
-        // decomposition is supported, report the modifier rather than accept a
-        // partial-domain disable that would have no effect here.
-        if ["*", "|http://", "|https://"].contains(parts.pattern),
-           kept.contains(where: { $0.lowercased().hasPrefix("domain=") }) { return nil }
-        guard rule(for: target) != nil else { return nil }
-        return target
-    }
-
-    /// Deliberately smaller than WebKit's grammar: no groups/alternation, special
-    /// escapes, counted/lazy quantifiers or assertions. Passing through an unknown
-    /// regex construct could change its meaning even if WebKit accepted it.
-    private nonisolated static func safeRegex(_ pattern: String, matchCase: Bool) -> String? {
-        let chars = Array(pattern)
-        guard !chars.isEmpty, chars.count <= 4096,
-              chars.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return nil }
-        var i = 0
-        var atom = false
-        func category(_ c: Character) -> Int {
-            if c >= "0" && c <= "9" { return 1 }
-            if c >= "a" && c <= "z" { return 2 }
-            if c >= "A" && c <= "Z" { return 3 }
-            return 0
-        }
-        while i < chars.count {
-            let c = chars[i]
-            switch c {
-            case "\\":
-                i += 1
-                guard i < chars.count, "\\.^$+?*[]{}()|/-".contains(chars[i]) else { return nil }
-                atom = true
-            case "[":
-                i += 1
-                if i < chars.count, chars[i] == "^" { i += 1 }
-                let start = i
-                while i < chars.count, chars[i] != "]" {
-                    guard category(chars[i]) != 0 || chars[i] == "_" || chars[i] == "-" else { return nil }
-                    if chars[i] == "-", i > start, i + 1 < chars.count, chars[i + 1] != "]" {
-                        guard category(chars[i - 1]) != 0,
-                              category(chars[i - 1]) == category(chars[i + 1]),
-                              chars[i - 1] <= chars[i + 1] else { return nil }
-                    }
-                    i += 1
-                }
-                guard i < chars.count, i > start else { return nil }
-                atom = true
-            case "*", "+", "?":
-                guard atom else { return nil }
-                atom = false // Reject repeated and lazy quantifiers.
-            case "^":
-                guard i == 0 else { return nil }
-                atom = false
-            case "$":
-                guard i == chars.count - 1 else { return nil }
-                atom = false
-            case "(", ")", "|", "{", "}", "]": return nil
-            default: atom = true
-            }
-            i += 1
-        }
-        return matchCase ? pattern : pattern.lowercased()
-    }
-
-    /// `example.com,~shop.example.com##.banner` → css-display-none.
-    private nonisolated static func cosmetic(_ line: String,
-                                             at hash: Range<String.Index>) -> BlockRule? {
-        let selector = line[hash.upperBound...].trimmingCharacters(in: .whitespaces)
-        guard !selector.isEmpty, selector.allSatisfy({ $0.isASCII }) else { return nil }
-        // Scriptlets and uBlock/AdGuard procedural selectors are not CSS; WebKit's
-        // stylesheet cannot host them and a truncated version would hide the wrong nodes.
-        for unsupported in ["+js(", ":has-text(", ":-abp-", ":style(", ":remove(",
-                            ":matches-css", ":upward(", ":xpath(", ":nth-ancestor(", ":watch-attr("] {
-            if selector.contains(unsupported) { return nil }
-        }
-        guard let domains = domainLists(line[..<hash.lowerBound].split(separator: ",", omittingEmptySubsequences: false)) else { return nil }
-        // `.*` because a cosmetic rule applies to every URL its domains allow.
-        return BlockRule(trigger: .init(urlFilter: ".*",
-                                        ifDomain: domains.yes,
-                                        unlessDomain: domains.no),
-                         action: .init(type: "css-display-none", selector: selector))
-    }
-
-    /// EasyList resource options → WebKit resource types. `subdocument` folds into
-    /// `document` because WebKit has no separate frame type; `xmlhttprequest`, `websocket`
-    /// and `ping` all fold into `raw`, which is what WebKit calls "not one of the above".
-    private nonisolated static let resourceTypes: [String: String] = [
-        "document": "document", "subdocument": "document",
-        "script": "script", "image": "image", "stylesheet": "style-sheet",
-        "font": "font", "media": "media", "popup": "popup",
-        "xmlhttprequest": "raw", "websocket": "raw", "ping": "raw", "other": "raw",
-    ]
-
-    /// Returns false when an option cannot be represented — the caller then drops the rule.
-    private nonisolated static func applyOptions(_ options: String,
-                                                 to trigger: inout BlockRule.Trigger) -> Bool {
-        var types: [String] = []
-        var excluded = Set<String>()
-        for option in networkOptions(options) {
-            switch option {
-            case "match-case":
-                trigger.urlFilterIsCaseSensitive = true
-            case "third-party", "3p":
-                trigger.loadType = ["third-party"]
-            case "~third-party", "first-party", "1p":
-                trigger.loadType = ["first-party"]
-            default:
-                if let type = resourceTypes[option] {
-                    if !types.contains(type) { types.append(type) }
-                } else if option.hasPrefix("~"),
-                          ["script", "image", "stylesheet", "font", "media", "popup"].contains(String(option.dropFirst())),
-                          let type = resourceTypes[String(option.dropFirst())] {
-                    excluded.insert(type)
-                } else if option.hasPrefix("domain=") {
-                    guard let list = domainLists(option.dropFirst(7).split(separator: "|", omittingEmptySubsequences: false)) else { return false }
-                    guard list.yes != nil || list.no != nil else { return false }
-                    trigger.ifDomain = list.yes
-                    trigger.unlessDomain = list.no
-                } else {
-                    return false
-                }
-            }
-        }
-        if !excluded.isEmpty {
-            // Narrow an explicit set only. WebKit's raw/document buckets combine
-            // several EasyList types; subtracting one of those would lose meaning.
-            guard !types.isEmpty else { return false }
-            types.removeAll { excluded.contains($0) }
-            guard !types.isEmpty else { return false }
-        }
-        if !types.isEmpty { trigger.resourceType = types }
-        return true
-    }
-
-    /// Mixed positive/negative restrictions cannot be represented with WebKit's domain
-    /// triggers. Reject the whole rule rather than silently discard an exclusion.
-    private nonisolated static func domainLists(_ parts: [Substring]) -> (yes: [String]?, no: [String]?)? {
-        if parts.isEmpty || parts == [""] { return (nil, nil) }
-        var yes: [String] = [], no: [String] = []
-        for part in parts {
-            let negated = part.hasPrefix("~")
-            let domain = String(negated ? part.dropFirst() : part).lowercased()
-            guard domain.contains("."), !domain.hasPrefix("."), !domain.hasSuffix("."),
-                  domain.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({
-                    !$0.isEmpty && !$0.hasPrefix("-") && !$0.hasSuffix("-") && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
-                  }) else { return nil }
-            if negated { no.append("*" + domain) } else { yes.append("*" + domain) }
-        }
-        guard yes.isEmpty || no.isEmpty else { return nil }
-        return (yes.isEmpty ? nil : yes, no.isEmpty ? nil : no)
-    }
-
-    /// Translate an EasyList pattern into WebKit's url-filter regex, or nil if it uses
-    /// something the regex subset has no answer for.
-    private nonisolated static func urlFilter(_ pattern: String, matchCase: Bool = false) -> String? {
-        // WebKit requires lowercase filter literals in its default insensitive mode;
-        // match-case opts into sensitive matching and keeps the original pattern.
-        var p = matchCase ? pattern : pattern.lowercased()
-        guard !p.isEmpty, p.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return nil }
-        if p.hasPrefix("/") && p.hasSuffix("/") && p.count > 2 {
-            return safeRegex(String(pattern.dropFirst().dropLast()), matchCase: matchCase)
-        }
-
-        var out = ""
-        if p.hasPrefix("||") {
-            p = String(p.dropFirst(2))
-            guard let first = p.first, first != "*", first != "|" else { return nil }
-            // Host anchors apply across URL schemes (including ws/wss). Keep optional
-            // userinfo separate from subdomains, and neither may cross the authority.
-            out = "^[a-z][a-z0-9+.-]*://([^/?#@]*@)?([^/?#:@]+\\.)?"
-        } else if p.hasPrefix("|") {
-            p = String(p.dropFirst())
-            out = "^"
-        }
-        var tail = ""
-        if p.hasSuffix("|") { p = String(p.dropLast()); tail = "$" }
-        // ponytail: `^` stays the cheap separator class. A stricter authority-end tail
-        // (`(:[0-9]+)?[/?#]`) made WebKit compile ~80x slower; its only gain was not
-        // over-blocking `host@other` userinfo URLs, which is not a bypass.
-        // A `|` left in the middle is alternation-ish syntax this does not handle.
-        guard !p.isEmpty, !p.contains("|") else { return nil }
-
-        for c in p {
-            switch c {
-            case "*": out += ".*"
-            // The separator `^`: anything that cannot appear in a hostname or path atom.
-            // A trailing one still matches because WebKit canonicalises URLs to have a
-            // path, so there is always at least a `/` to consume.
-            case "^": out += matchCase ? "[^a-zA-Z0-9_.%-]" : "[^a-z0-9_.%-]"
-            case ".", "?", "+", "$", "(", ")", "[", "]", "{", "}", "\\":
-                out += "\\" + String(c)
-            default: out.append(c)
-            }
-        }
-        return out + tail
-    }
-
-    // MARK: - Built-in list
-
-    /// A starter list, so blocking works on first launch with no subscription and no
-    /// network fetch. High-value ad exchanges, tag managers and session recorders only —
-    /// nothing that breaks logins or payments, and no generic cosmetic rules (those are
-    /// what break layouts, and they are the reason people turn blockers off).
-    /// ponytail: a static constant, not a downloaded-and-updated subscription. There is no
-    /// network dependency; URL subscriptions are separate opt-in sources.
-    private nonisolated static let builtin = """
-    ! Vane built-in starter list
-    ||doubleclick.net^
-    ||googlesyndication.com^
-    ||googleadservices.com^
-    ||googletagservices.com^
-    ||googletagmanager.com^
-    ||google-analytics.com^
-    ||analytics.google.com^
-    ||adservice.google.com^
-    ||2mdn.net^
-    ||adnxs.com^
-    ||adsrvr.org^
-    ||amazon-adsystem.com^
-    ||criteo.com^
-    ||criteo.net^
-    ||taboola.com^
-    ||outbrain.com^
-    ||scorecardresearch.com^
-    ||quantserve.com^
-    ||quantcount.com^
-    ||moatads.com^
-    ||rubiconproject.com^
-    ||pubmatic.com^
-    ||openx.net^
-    ||casalemedia.com^
-    ||indexww.com^
-    ||sharethrough.com^
-    ||smartadserver.com^
-    ||adform.net^
-    ||teads.tv^
-    ||zedo.com^
-    ||bidswitch.net^
-    ||mathtag.com^
-    ||yieldmo.com^
-    ||serving-sys.com^
-    ||flashtalking.com^
-    ||adsafeprotected.com^
-    ||doubleverify.com^
-    ||ads-twitter.com^
-    ||advertising.com^
-    ||adcolony.com^
-    ||applovin.com^
-    ||inmobi.com^
-    ||media.net^$third-party
-    ||hotjar.com^
-    ||hotjar.io^
-    ||mouseflow.com^
-    ||fullstory.com^
-    ||crazyegg.com^
-    ||mixpanel.com^
-    ||segment.io^
-    ||segment.com^$third-party
-    ||chartbeat.com^
-    ||chartbeat.net^
-    ||optimizely.com^
-    ||clarity.ms^
-    ||branch.io^$third-party
-    ||appsflyer.com^
-    ||adjust.com^
-    ||kissmetrics.com^
-    ||connect.facebook.net^$script,third-party
-    ||facebook.com/tr^$image,third-party
-    ||bat.bing.com^
-    ||static.ads-twitter.com^
-    """
 
     // MARK: - Self-check
 
@@ -1044,7 +570,7 @@ private struct BlockRule: Codable, Equatable {
         assert("$important is skipped", rule(for: "||ads.example.com^$important") == nil)
         assert("a negated resource type is skipped", rule(for: "||ads.example.com^$~script") == nil)
         assert("a cosmetic exception is skipped", rule(for: "example.com#@#.banner") == nil)
-        assert("a scriptlet is skipped", rule(for: "example.com##+js(aopr, ads)") == nil)
+        assert("a scriptlet is not a WebKit rule", rule(for: "example.com##+js(aopr, ads)") == nil)
         assert("a procedural selector is skipped",
                rule(for: "example.com##.item:has-text(Sponsored)") == nil)
         assert("a non-ASCII pattern is skipped", rule(for: "||рекламa.example^") == nil)
@@ -1216,92 +742,5 @@ extension BlockerRefreshState where Value == String {
         _ = state.finish(.failure(BlockerFiles.Failure("late failure")), generation: obsolete)
         return [("failed filter compilation retains working rules", retained),
                 ("out-of-order filter refresh cannot replace current rules", rejected && state.current == "newest")]
-    }
-}
-
-/// Files imported into Vane are owned snapshots, so moving the original cannot silently
-/// change protection. Source loading fails as a whole if any requested list is unreadable.
-enum BlockerFiles {
-    struct Failure: LocalizedError {
-        let message: String
-        init(_ message: String) { self.message = message }
-        var errorDescription: String? { message }
-    }
-
-    static let sourceByteLimit = 8 * 1024 * 1024
-
-    static func readText(_ file: URL) throws -> String {
-        // Read at most limit+1, even if the file grows after opening or its metadata lies.
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        var data = Data()
-        while data.count <= sourceByteLimit {
-            let chunk = try handle.read(upToCount: min(64 * 1024, sourceByteLimit + 1 - data.count)) ?? Data()
-            if chunk.isEmpty { break }
-            data.append(chunk)
-        }
-        guard data.count <= sourceByteLimit else { throw Failure("Filter list exceeds the 8 MB limit.") }
-        guard let text = String(data: data, encoding: .utf8) else { throw Failure("Filter list is not UTF-8 text.") }
-        return text
-    }
-
-    static func importList(_ text: String, into directory: URL) throws -> String {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let name = UUID().uuidString + ".txt"
-        try text.write(to: directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
-        return name
-    }
-
-    static func sources(builtin: String, files: [URL]) throws -> String {
-        try sourceTexts(builtin: builtin, files: files).joined(separator: "\n")
-    }
-
-    static func sourceTexts(builtin: String, files: [URL]) throws -> [String] {
-        var result = [builtin]
-        var bytes = builtin.utf8.count
-        for file in files {
-            do {
-                let text = try readText(file)
-                bytes += text.utf8.count
-                guard bytes <= 64 * 1024 * 1024 else { throw Failure("Combined filter lists exceed the 64 MB limit. Previous rules remain active.") }
-                result.append(text)
-            }
-            catch let failure as Failure { throw Failure("Couldn’t use filter list “\(file.lastPathComponent)”. " + failure.localizedDescription) }
-            catch { throw Failure("Couldn’t read filter list “\(file.lastPathComponent)”. Restore that file or reconnect its drive, then retry.") }
-        }
-        return result
-    }
-
-    static func check() -> [(String, Bool)] {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("Vane-filter-check-\(UUID().uuidString)")
-        defer { try? fm.removeItem(at: root) }
-        do {
-            try fm.createDirectory(at: root, withIntermediateDirectories: true)
-            let original = root.appendingPathComponent("original.txt")
-            let text = "||fixture.example^"
-            try text.write(to: original, atomically: true, encoding: .utf8)
-            let folder = root.appendingPathComponent("owned")
-            let name = try importList(try String(contentsOf: original, encoding: .utf8), into: folder)
-            try fm.removeItem(at: original)
-            let owned = folder.appendingPathComponent(name)
-            let loaded = try sources(builtin: "builtin", files: [owned])
-            var out = [("imported filter list survives removal of original", loaded == "builtin\n" + text)]
-            do {
-                _ = try sources(builtin: "builtin", files: [owned, original])
-                out.append(("missing filter input fails whole candidate instead of dropping protection", false))
-            } catch {
-                out.append(("missing filter input fails whole candidate instead of dropping protection", true))
-            }
-            let file = root.appendingPathComponent("not-a-directory")
-            try Data().write(to: file)
-            do {
-                _ = try importList(text, into: file)
-                out.append(("failed filter import reports persistence failure", false))
-            } catch {
-                out.append(("failed filter import reports persistence failure", true))
-            }
-            return out
-        } catch { return [("filter filesystem fixtures: \(error.localizedDescription)", false)] }
     }
 }

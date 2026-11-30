@@ -623,7 +623,7 @@ extension Library {
             target.current = tab.id
         } else {
             // Disclosure passed above; a pin that wandered off this page reopens it, as before.
-            target.newTab(url)
+            target.newTabFromApp(url)
         }
         close(store)
         if target !== store { close(target) }
@@ -744,8 +744,8 @@ extension Library {
         // The target is on screen: that window's strip is the truth, so the page has to open
         // there rather than only landing in a file the window is about to overwrite.
         if let into {
-            into.newTab(opens)
-            if pinned, let id = into.tabs.last?.id { into.move(id, to: .pinned) }
+            let opened = into.newTabFromApp(opens)
+            if pinned, let id = opened?.id { into.move(id, to: .pinned) }
         }
         // Every window of the profile draws these columns, and `spaces` is a file read.
         for store in TabStore.all where store.profileID == profile { store.spacesChanged() }
@@ -781,8 +781,8 @@ extension Library {
         let carried = parked[url.absoluteString]
         let into = owner(of: target)
         if let into {
-            into.newTab(url)
-            if pinned, let id = into.tabs.last?.id { into.move(id, to: .pinned) }
+            let opened = into.newTabFromApp(url)
+            if pinned, let id = opened?.id { into.move(id, to: .pinned) }
             guard into.saveCurrentSpace(), await SessionPersistence.shared.flush() else {
                 Toasts.show("Could not save Space", in: into); return
             }
@@ -1469,7 +1469,8 @@ private struct ArchivedTabsPane: View {
             LibraryList(groups: groups, id: \ArchiveLibrary.Entry.id) { row in
                 if let archive = archives.owner(of: row) {
                     ArchivedRow(store: store, entry: row.entry, profile: row.profile, archive: archive,
-                                canAct: { rowsAreCurrent })
+                                current: rowsAreCurrent)
+                        .equatable()
                         .disabled(!rowsAreCurrent)
                 }
             }
@@ -1517,12 +1518,24 @@ private struct ArchivedTabsPane: View {
 
 /// One archived tab. Its own view so the hover state belongs to the row: held in the pane,
 /// every pointer move redrew the whole list.
-private struct ArchivedRow: View {
+///
+/// Equatable, and handed a Bool rather than a closure: the pane redraws on every
+/// `Library.shared` publication (opening bumps `focusToken`), and rows SwiftUI cannot
+/// compare all rebuilt with it — most of the main thread on the frame the Library opens.
+private struct ArchivedRow: View, Equatable {
     let store: TabStore
     let entry: Archive.Entry
     let profile: Profile
     @ObservedObject var archive: Archive
-    let canAct: () -> Bool
+    let current: Bool
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        MainActor.assumeIsolated {
+            a.store === b.store && a.archive === b.archive && a.current == b.current
+                && a.entry == b.entry && a.profile == b.profile
+        }
+    }
+    private func canAct() -> Bool { current }
 
     /// The address, as much of it as a 246pt column shows: host and path, the way Arc's
     /// archive rows read. The time and the Little Vane flag are what the row is *sorted* and
@@ -1646,7 +1659,7 @@ private struct BoostsPane: View {
         guard let url = URL(string: entry.origin),
               let profile = profiles.profiles.first(where: { $0.id == entry.profileID }) else { return }
         let target = store.profileID == profile.id ? store : Windows.switchTo(profile: profile)
-        target.newTab(url)
+        target.newTabFromApp(url)
         Library.close(store)
         if target !== store { Library.close(target) }
     }
@@ -2272,7 +2285,7 @@ private struct SpaceCard: View {
                 .buttonStyle(.plain).font(Look.caption).foregroundStyle(Look.inkTertiary)
                 .vaneTooltip("Edit Space", hint: "Rename, icon, and colour")
                 .accessibilityLabel("Edit \(space.name)")
-                .disabled(catalog.entry(for: space, manager: profiles) == nil && editing?.isCurrent != true)
+                .disabled(catalog.editable(space, manager: profiles) == nil && editing?.isCurrent != true)
                 .popover(item: $editing, arrowEdge: .bottom) { session in
                     ThemeEditor(store: live ?? store, space: session.space, naming: true,
                                 canEdit: { session.isCurrent }, saveSpace: { copy in
@@ -2301,16 +2314,17 @@ private struct SpaceCard: View {
                 .frame(width: Look.rowTarget, height: Look.cardRow)
                 .contentShape(.rect)
                 .onDrag { SpaceCardDragging.provider(for: space) }
-                .vaneTooltip("Reorder \(space.name)", hint: "Drag to another Space in this profile")
+                .vaneTooltip("Reorder \(space.name)", hint: "Drag onto any Space to move it there")
                 .accessibilityLabel("Reorder \(space.name)")
             Spacer(minLength: 0)
-            // ponytail: no Delete here. The sidebar's Space menu already deletes one, with
-            // its own confirmation, and a second route to the same irreversible thing is a
-            // second place to keep that confirmation honest.
             Menu {
                 Button("Go to \(space.name)") { Library.show(space, from: store) }
                 Button("Rename…") { _ = beginEditing() }
-                    .disabled(catalog.entry(for: space, manager: profiles) == nil)
+                    .disabled(catalog.editable(space, manager: profiles) == nil)
+                Divider()
+                // The same confirmed delete the sidebar's Space menu runs, so the warning
+                // and the archive of its pages are identical from either place.
+                Button("Delete Space…", role: .destructive) { deleteSpace(space, in: store) }
             } label: {
                 Image(systemName: "ellipsis")
             }

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import WebKit
 
 /// The reviewed manifest access, independently of WebKit's session/runtime grants.
@@ -9,7 +10,9 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
     let sites: Set<String>
 
     @MainActor init(_ ext: WKWebExtension) {
+        // WebKit does not know `debugger`; Vane provides it, so the review must name it.
         permissions = Set(ext.requestedPermissions.map(\.rawValue))
+            .union(ExtensionDebuggerAPI.declared(ext.manifest) ? [ExtensionDebuggerAPI.permission] : [])
         sites = Set(ext.requestedPermissionMatchPatterns.union(ext.allRequestedMatchPatterns).map(\.string))
     }
 
@@ -25,13 +28,42 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
 
     var isEmpty: Bool { permissions.isEmpty && sites.isEmpty }
 
-    var description: String {
-        let capabilities = permissions.sorted().map { "• \(Self.phrase($0)) (\($0))" }.joined(separator: "\n")
-        let websites = sites.sorted().map {
-            $0 == "<all_urls>" || $0 == "*://*/*" ? "• All websites (\($0))" : "• \($0)"
-        }.joined(separator: "\n")
-        return "Capabilities\n" + (capabilities.isEmpty ? "None requested" : capabilities)
-            + "\n\nWebsite access\n" + (websites.isEmpty ? "None requested" : websites)
+    /// The access as review rows, one section for capabilities and one for websites.
+    func sections(capabilities: String = "Capabilities", websites: String = "Website access") -> [ExtensionReviewSection] {
+        let none = [ExtensionReviewRow(title: "None requested", muted: true)]
+        let capabilityRows = permissions.sorted().map(Self.row)
+        let siteRows = sites.sorted().map {
+            $0 == "<all_urls>" || $0 == "*://*/*" ? ExtensionReviewRow(symbol: "globe", title: "All websites", detail: $0)
+                : ExtensionReviewRow(symbol: "link", title: $0)
+        }
+        return [ExtensionReviewSection(title: capabilities, rows: capabilityRows.isEmpty ? none : capabilityRows),
+                ExtensionReviewSection(title: websites, rows: siteRows.isEmpty ? none : siteRows)]
+    }
+
+    /// A capability's row: its plain phrase, and the manifest name when the phrase differs.
+    static func row(_ permission: String) -> ExtensionReviewRow {
+        let phrase = phrase(permission)
+        return ExtensionReviewRow(symbol: symbol(permission), title: phrase, detail: phrase == permission ? nil : permission)
+    }
+
+    static func symbol(_ permission: String) -> String? {
+        switch permission {
+        case "activeTab": "cursorarrow.click"
+        case "alarms": "alarm"
+        case "clipboardWrite": "doc.on.clipboard"
+        case "contextMenus", "menus": "contextualmenu.and.cursorarrow"
+        case "debugger": "ladybug"
+        case "declarativeNetRequest", "declarativeNetRequestWithHostAccess": "hand.raised"
+        case "declarativeNetRequestFeedback": "list.bullet.rectangle"
+        case "nativeMessaging": "app.connected.to.app.below.fill"
+        case "scripting": "chevron.left.forwardslash.chevron.right"
+        case "storage": "internaldrive"
+        case "tabs": "square.on.square"
+        case "unlimitedStorage": "externaldrive"
+        case "webNavigation": "arrow.triangle.turn.up.right.circle"
+        case "webRequest": "network"
+        default: nil
+        }
     }
 
     static func phrase(_ permission: String) -> String {
@@ -41,6 +73,7 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
         case "clipboardWrite": "Write to your clipboard"
         case "contextMenus", "menus": "Add items to page and tab menus"
         case "cookies": "Read and change website cookies"
+        case "debugger": "Control pages you allow it on: read them, click, type and take screenshots"
         case "declarativeNetRequest", "declarativeNetRequestWithHostAccess": "Block or modify website requests"
         case "declarativeNetRequestFeedback": "Read information about filtered website requests"
         case "nativeMessaging": "Exchange messages with native apps"
@@ -60,8 +93,9 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
 
     struct NativeMessagingErrorReview { let name: String }
 
-    static func makeNativeMessagingErrorPrompt(_ review: NativeMessagingErrorReview) -> NSAlert {
-        let alert = NSAlert()
+    static func makeNativeMessagingErrorPrompt(_ review: NativeMessagingErrorReview) -> StyledAlert {
+        let alert = StyledAlert()
+        alert.symbol = "app.connected.to.app.below.fill"
         alert.messageText = "Enable error-only desktop compatibility for “\(review.name)”?"
         alert.informativeText = "The extension can receive errors when it requests desktop integration. Vane will not connect to desktop apps. Desktop-dependent features remain unavailable."
         alert.addButton(withTitle: "Enable Error-Only Mode")
@@ -91,11 +125,11 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
 
         /// A capability Vane or WebKit lacks can break the extension's core features (issue #746).
         /// A saved line for a capability Vane has since gained support for is stale, not missing.
-        var hasUnsupportedCapabilities: Bool {
-            limitations.contains {
-                ExtensionDiagnostics.isUnsupported($0)
-                    && !newlySupportedCapabilities.contains(String($0.prefix { $0 != ":" }))
-            }
+        var hasUnsupportedCapabilities: Bool { limitations.contains(where: isUnsupported) }
+
+        func isUnsupported(_ limitation: String) -> Bool {
+            ExtensionDiagnostics.isUnsupported(limitation)
+                && !newlySupportedCapabilities.contains(String(limitation.prefix { $0 != ":" }))
         }
     }
 
@@ -125,50 +159,59 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
 
     static let unsupportedWarning = "Some features of this extension may not work in Vane: it uses features Vane doesn’t support. See Compatibility limitations below."
 
-    static func makePrompt(_ review: Review) -> NSAlert {
-        let alert = NSAlert()
+    /// The orange note above the review list, once however many capabilities are missing.
+    static func warning(for review: Review) -> String? {
+        review.hasUnsupportedCapabilities ? unsupportedWarning : nil
+    }
+
+    /// Everything the review lists, in order, as plain rows (tests read these).
+    static func sections(for review: Review) -> [ExtensionReviewSection] {
+        var sections: [ExtensionReviewSection] = []
+        if !review.newlySupportedCapabilities.isEmpty {
+            sections.append(.init(title: "Newly available capabilities",
+                                  note: "Vane previously marked these capabilities unavailable. Approving lets this version use them.",
+                                  rows: review.newlySupportedCapabilities.sorted().map(ExtensionAccess.row)))
+        }
+        if review.updating {
+            sections.append(.init(title: "Update",
+                                  note: "Vane will replace its accepted copy. Source-folder edits apply only after a reviewed update. A disabled extension stays disabled.",
+                                  rows: [.init(symbol: "arrow.up.circle", title: "Version " + (review.currentVersion ?? "Unknown")
+                                               + " → " + (review.candidateVersion ?? "Unknown"))]))
+        }
+        if let previous = review.previous, !review.requested.additions(over: previous).isEmpty {
+            sections += review.requested.additions(over: previous).sections(capabilities: "New capabilities", websites: "New website access")
+            sections += review.requested.sections(capabilities: "All requested capabilities", websites: "All requested website access")
+        } else {
+            sections += review.requested.sections()
+        }
+        if !review.limitations.isEmpty {
+            sections.append(.init(title: "Compatibility limitations", rows: review.limitations.map { line in
+                let unsupported = review.isUnsupported(line)
+                let parts = line.split(separator: ":", maxSplits: 1)
+                let detail = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : nil
+                return ExtensionReviewRow(symbol: unsupported ? "exclamationmark.triangle.fill" : "minus.circle",
+                                          title: parts.count > 1 ? String(parts[0]) : line, detail: detail, warning: unsupported)
+            }, warning: review.hasUnsupportedCapabilities))
+        }
+        return sections
+    }
+
+    static func makePrompt(_ review: Review) -> StyledAlert {
+        let alert = StyledAlert()
+        alert.symbol = "puzzlepiece.extension"
+        alert.width = 420
         alert.messageText = review.installing ? "Install “\(review.name)”?"
             : !review.newlySupportedCapabilities.isEmpty ? "Review new support for “\(review.name)”"
             : review.updating ? "Update “\(review.name)”?"
             : review.previous == nil ? "Review access for “\(review.name)”"
             : "“\(review.name)” wants more access"
-        alert.informativeText = "Review the extension’s capabilities and the websites it can access. "
-            + "Allowing website access can let it read and change data on those pages. "
+        alert.informativeText = "Website access can let it read and change data on those pages. "
             + (review.installing ? "Cancel leaves it uninstalled."
                : "Don’t Allow keeps the previously accepted version, if available. No new access is granted.")
         if let signer = review.verifiedSigner {
             alert.informativeText = signer + "\n\n" + alert.informativeText
         }
-        if review.hasUnsupportedCapabilities {
-            alert.informativeText = Self.unsupportedWarning + "\n\n" + alert.informativeText
-        }
-        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 240))
-        text.isEditable = false
-        text.font = .systemFont(ofSize: NSFont.systemFontSize)
-        text.textContainerInset = NSSize(width: 8, height: 8)
-        text.isHorizontallyResizable = false
-        text.autoresizingMask = [.width]
-        text.textContainer?.widthTracksTextView = true
-        if let previous = review.previous, !review.requested.additions(over: previous).isEmpty {
-            text.string = "New access\n\n" + review.requested.additions(over: previous).description
-                + "\n\nAll requested access\n\n" + review.requested.description
-        } else { text.string = review.requested.description }
-        if review.updating {
-            text.string = "Version: " + (review.currentVersion ?? "Unknown") + " → " + (review.candidateVersion ?? "Unknown")
-                + "\n\nVane will replace its accepted copy. Source-folder edits apply only after a reviewed update. A disabled extension stays disabled.\n\n" + text.string
-        }
-        if !review.newlySupportedCapabilities.isEmpty {
-            text.string = "Newly available capabilities\n\nVane previously marked these capabilities unavailable. Approving lets this version use them:\n"
-                + review.newlySupportedCapabilities.sorted().map { "• " + ExtensionAccess.phrase($0) + " (" + $0 + ")" }.joined(separator: "\n")
-                + "\n\n" + text.string
-        }
-        if !review.limitations.isEmpty {
-            text.string += "\n\nCompatibility limitations\n\n" + review.limitations.joined(separator: "\n")
-        }
-        let scroll = NSScrollView(frame: text.frame)
-        scroll.hasVerticalScroller = true
-        scroll.documentView = text
-        alert.accessoryView = scroll
+        alert.accessory = AnyView(ExtensionReviewList(warning: warning(for: review), sections: sections(for: review)))
         alert.addButton(withTitle: review.installing ? "Install Extension" : review.updating ? "Update Extension" : "Allow and Enable").keyEquivalent = ""
         // A button holds one key equivalent: Escape denies, as macOS cancel buttons do.
         // Nothing answers Return, so the key can never grant access.
@@ -178,5 +221,93 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
 
     static func ask(_ review: Review) -> Bool {
         makePrompt(review).runModal() == .alertFirstButtonReturn
+    }
+}
+
+struct ExtensionReviewRow: Equatable, Sendable {
+    /// An SF Symbol; nil draws a dot.
+    var symbol: String? = nil
+    var title: String
+    /// The manifest name or the reason, under the title.
+    var detail: String? = nil
+    /// An unsupported capability: drawn in orange.
+    var warning = false
+    /// "None requested".
+    var muted = false
+}
+
+struct ExtensionReviewSection: Equatable, Sendable {
+    var title: String
+    var note: String? = nil
+    var rows: [ExtensionReviewRow]
+    var warning = false
+}
+
+/// The review's access and limitations as sectioned rows, scrolling past 260 points.
+struct ExtensionReviewList: View {
+    let warning: String?
+    let sections: [ExtensionReviewSection]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let warning {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+                    Text(warning).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .background(.orange.opacity(0.12), in: .rect(cornerRadius: 6))
+            }
+            StyledAlertScroll(maxHeight: 260) {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
+                        VStack(alignment: .leading, spacing: 4) {
+                            StyledAlertHeading(title: section.title, warning: section.warning)
+                            if let note = section.note {
+                                Text(note)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            VStack(spacing: 2) {
+                                ForEach(Array(section.rows.enumerated()), id: \.offset) { _, row in
+                                    Self.row(row)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func row(_ row: ExtensionReviewRow) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Group {
+                if let symbol = row.symbol { Image(systemName: symbol) } else { Text("•") }
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(row.warning ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.6)))
+            .frame(width: 16)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(row.muted ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                if let detail = row.detail {
+                    Text(detail)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .styledAlertRow(warning: row.warning)
+        .accessibilityElement(children: .combine)
     }
 }
