@@ -3292,6 +3292,8 @@ struct Stash {
     /// toggle opens ordinary tabs rather than restoring the Library panel.
     func toggleSidebar() {
         if (window as? VaneWindow)?.cancelSidebarResize() == true { return }
+        // See `BrowserHostingView.acceptsFirstResponder`.
+        (window as? VaneWindow)?.noteChromeMotion(through: 0.35)
         if libraryOpen || librarySwipeMonitor.intendsOpen(in: self) {
             sidebarShown = false
             sidebarPeeking = false

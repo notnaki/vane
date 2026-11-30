@@ -1469,7 +1469,8 @@ private struct ArchivedTabsPane: View {
             LibraryList(groups: groups, id: \ArchiveLibrary.Entry.id) { row in
                 if let archive = archives.owner(of: row) {
                     ArchivedRow(store: store, entry: row.entry, profile: row.profile, archive: archive,
-                                canAct: { rowsAreCurrent })
+                                current: rowsAreCurrent)
+                        .equatable()
                         .disabled(!rowsAreCurrent)
                 }
             }
@@ -1517,12 +1518,24 @@ private struct ArchivedTabsPane: View {
 
 /// One archived tab. Its own view so the hover state belongs to the row: held in the pane,
 /// every pointer move redrew the whole list.
-private struct ArchivedRow: View {
+///
+/// Equatable, and handed a Bool rather than a closure: the pane redraws on every
+/// `Library.shared` publication (opening bumps `focusToken`), and rows SwiftUI cannot
+/// compare all rebuilt with it — most of the main thread on the frame the Library opens.
+private struct ArchivedRow: View, Equatable {
     let store: TabStore
     let entry: Archive.Entry
     let profile: Profile
     @ObservedObject var archive: Archive
-    let canAct: () -> Bool
+    let current: Bool
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        MainActor.assumeIsolated {
+            a.store === b.store && a.archive === b.archive && a.current == b.current
+                && a.entry == b.entry && a.profile == b.profile
+        }
+    }
+    private func canAct() -> Bool { current }
 
     /// The address, as much of it as a 246pt column shows: host and path, the way Arc's
     /// archive rows read. The time and the Little Vane flag are what the row is *sorted* and
