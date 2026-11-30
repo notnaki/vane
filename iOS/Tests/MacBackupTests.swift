@@ -57,6 +57,13 @@ import XCTest
         records.forEach { library.remove($0.key) }
     }
 
+    func testLiveFolderFilterReadsMacEncoding() {
+        let live = Data(#"{"github":{"_0":{"filter":"reviewRequested","repository":"a/b"}}}"#.utf8)
+        XCTAssertEqual(Library.liveFilter(live), "Review Requested")
+        XCTAssertNil(Library.liveFilter(Data("null".utf8)))
+        XCTAssertNil(Library.liveFilter(nil))
+    }
+
     private func backup(spaces: [[String: Any]], profile: UUID = MacBackup.defaultProfile) throws -> Data {
         func json(_ object: Any) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
         let profiles = try json(["profiles": [["id": profile.uuidString, "name": "Personal"]], "activeID": profile.uuidString])

@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import CryptoKit
 
 /// The two names the shared Mac sync files expect from the app around them.
@@ -39,6 +40,9 @@ struct FolderRow: Identifiable, Hashable {
     let id: UUID
     var name: String, locked: Bool, today = false
     var links: [LinkRow], folders: [FolderRow]
+    /// The Mac's SF Symbol for it, and for a live folder the GitHub filter its Mac fills it
+    /// from. The phone mirrors a live folder's rows as they sync; it never fetches them.
+    var icon = "folder", live: String? = nil
 }
 /// Same shape as the Mac's `ICloudRemoteTab`, so open tabs read both ways.
 struct RemoteTab: Codable, Equatable, Identifiable {
@@ -133,9 +137,18 @@ struct RemoteTab: Codable, Equatable, Identifiable {
             guard let id = UUID(uuidString: item.id), let section = value(item, "section", Int.self), section == 1 || section == 2 else { return nil }
             return FolderRow(id: id, name: value(item, "name", String.self) ?? "Folder",
                              locked: value(item, "requiresAuthentication", Bool.self) == true, today: section == 2,
-                             links: pinnedRows(space: space, folder: id), folders: folders(space: space, parent: id, depth: depth + 1))
+                             links: pinnedRows(space: space, folder: id), folders: folders(space: space, parent: id, depth: depth + 1),
+                             icon: value(item, "icon", String.self).flatMap { UIImage(systemName: $0) == nil ? nil : $0 } ?? "folder",
+                             live: Self.liveFilter(item.fields["live"]))
         }
         return rows.filter { !$0.today } + rows.filter(\.today)
+    }
+    /// A Mac `LiveSource` (`{"github":{"_0":{"filter":…}}}`) as its filter's title.
+    static func liveFilter(_ data: Data?) -> String? {
+        guard let data, let source = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let github = (source["github"] as? [String: Any])?["_0"] as? [String: Any] else { return nil }
+        return ["involved": "Involving Me", "reviewRequested": "Review Requested", "assigned": "Assigned to Me",
+                "created": "Created by Me", "mentioned": "Mentioning Me"][github["filter"] as? String ?? ""] ?? "Pull Requests"
     }
     /// Bookmarks by folder; unfiled ones first under a nil name.
     func bookmarks(profile: UUID) -> [(folder: String?, links: [LinkRow])] {

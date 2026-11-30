@@ -990,7 +990,11 @@ struct FolderView: View {
     @State private var unlocked = false
     var body: some View {
         VStack(spacing: 2) {
-            Row(title: folder.name, icon: AnyView(Image(systemName: folder.locked && !unlocked ? "lock.fill" : expanded ? "folder.fill" : "folder"))) { toggle() } trailing: {
+            Row(title: folder.name, icon: AnyView(Image(systemName: folder.locked && !unlocked ? "lock.fill" : expanded && folder.icon == "folder" ? "folder.fill" : folder.icon))) { toggle() } trailing: {
+                if folder.live != nil {
+                    Text("Live").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule())
+                }
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).opacity(0.5)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
             }
@@ -998,7 +1002,12 @@ struct FolderView: View {
                 VStack(spacing: 2) {
                     ForEach(folder.folders) { FolderView(folder: $0, open: open) }
                     ForEach(folder.links) { LinkButton(link: $0, open: open) }
-                    if folder.today && folder.links.isEmpty && folder.folders.isEmpty {
+                    if let live = folder.live {
+                        Text(folder.links.isEmpty ? "GitHub pull requests \(live.lowercased()) appear here once your Mac refreshes this folder."
+                                                  : "GitHub · \(live). Your Mac keeps this folder up to date.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6)
+                    } else if folder.today && folder.links.isEmpty && folder.folders.isEmpty {
                         Text("A Today folder: its tabs stay on your Mac.").font(.footnote).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6)
                     }
