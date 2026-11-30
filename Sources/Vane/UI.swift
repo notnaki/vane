@@ -566,12 +566,12 @@ private struct BrowserWindowContent: View {
     private func namingInSidebar(_ naming: Bool) {
         if naming && stripShown {
             openedForNaming = true
+            // Past the Library, or ending the name would close the Library instead.
+            if store.libraryOpen { Library.close(store) }
             store.sidebarShown = true
-        } else if !naming && openedForNaming {
+        } else if !naming && openedForNaming && store.editingSpace == nil && store.renamingTab == nil {
             openedForNaming = false
-            if tabStripOn && store.sidebarShown && store.editingSpace == nil && store.renamingTab == nil {
-                store.toggleSidebar()
-            }
+            if tabStripOn && store.sidebarShown { store.toggleSidebar() }
         }
     }
     /// Focus mode's bar is down: hovered, held or in use. See `CompactBarStack`.
@@ -648,8 +648,6 @@ private struct BrowserWindowContent: View {
                             gap: stripShown ? TabStrip.gap : Look.cardGap,
                             cornerRadius: stripShown ? TabStrip.pageRadius : Look.pageRadius)
                 }
-                    // Focus mode on or off: the page grows under the bar, or makes room for it.
-                    .animation(reduceMotion || batterySaver.isActive ? nil : Look.sidebarAnimation, value: stripFocus)
                     .modifier(SidebarPageResizeMetadata(sidebarShown: store.sidebarShown,
                         layout: PageResizeLayout(librarySection: store.libraryOpen ? library.section : nil,
                             spaces: spaceCount, isPrivate: store.isPrivate,
@@ -722,7 +720,11 @@ private struct BrowserWindowContent: View {
         .animation(reduceMotion || batterySaver.isActive ? nil
                    : Look.floatingSidebarAnimation, value: peeking)
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.appear, value: store.libraryOpen)
-        .onChange(of: store.sidebarShown) { peekTask?.cancel() }
+        .onChange(of: store.sidebarShown) {
+            peekTask?.cancel()
+            // Closed by hand mid-name: a later reopen is the user's, not ours to undo.
+            if !store.sidebarShown { openedForNaming = false }
+        }
         // A new Space and a renamed tab are named in the sidebar, which the bar has no room for.
         // The bar comes back once the name is in, unless something else needs the sidebar.
         .onChange(of: store.editingSpace) { _, id in namingInSidebar(id != nil) }
@@ -754,7 +756,7 @@ private struct BrowserWindowContent: View {
         .onAppear {
             store.applySpaceAppearance()
             // New windows open on the bar, not the sidebar it stands in for: at once, not as
-            // a slide. Once per window, so a parked profile coming back keeps a ⌘S choice.
+            // a slide. Once per profile view, so a parked profile coming back keeps a ⌘S choice.
             if !stripApplied, tabStripOn, store.sidebarShown, !store.isLittle {
                 Motion.instant { store.sidebarShown = false }
             }

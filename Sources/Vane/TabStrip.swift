@@ -230,8 +230,8 @@ private struct StripSpaceButton: View {
     }
 }
 
-/// A two-finger sideways swipe over the bar moves one Space, once per gesture — its
-/// momentum included, so one flick is never two Spaces.
+/// A two-finger sideways swipe over the bar moves one Space, once per gesture: its momentum
+/// carries no phase, so it can never start a second switch.
 /// ponytail: no slide, the switch lands at once as ⌥⌘→ does with the sidebar hidden. The
 /// sidebar's captured-pixel slide needs its sections on screen.
 private struct StripSwipe: NSViewRepresentable {
