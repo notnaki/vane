@@ -4174,7 +4174,7 @@ struct Stash {
             // otherwise its audio or video keeps playing behind the tab you moved to.
             // Not while another window is showing it: favourite tiles are shared objects.
             if tab.stays, !asPaneClose, !sendHome(tab),
-               !TabStore.all.contains(where: { $0 !== self && $0.current == id }) { tab.suspend() }
+               !TabStore.all.contains(where: { $0 !== self && $0.onScreenTabs.contains { $0.id == id } }) { tab.suspend() }
         case .unload:
             // Both parking in place and sending home close the page being shown. Leave
             // the content column bare without selecting (and waking) another tab.
