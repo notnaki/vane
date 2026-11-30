@@ -143,7 +143,7 @@ html:not(.js) .rise-pin { position: relative; height: auto; min-height: 80vh; pa
 .manifesto { padding-block: clamp(64px, 10vw, 140px); }
 .fill-in { max-width: 22ch; margin-inline: auto; font: 400 clamp(30px, 4.6vw, 72px)/1.08 var(--display); letter-spacing: -0.02em; text-wrap: balance; }
 .js .manifesto { height: 260vh; padding: 0; }
-.js .manifesto .pin { position: sticky; top: 0; height: 100vh; display: grid; place-items: center; }
+.js .manifesto .pin { position: sticky; top: 0; height: 100vh; padding-top: 96px; display: grid; place-items: center; } /* clears the floating header (14px + 56px) with room to breathe */
 .fill-in span { opacity: clamp(0.16, calc(var(--p, 1) * var(--n) * 1.25 - var(--i)), 1); transition: opacity 0.15s linear; }
 
 /* Scroll story: the screenshot holds still while the features step past beside it. Without the script, a plain list. */
