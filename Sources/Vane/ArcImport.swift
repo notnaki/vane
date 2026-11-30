@@ -1099,6 +1099,26 @@ enum ArcImport {
         return counts
     }
 
+    /// Another browser's sidebar (Zen's), written into one chosen profile through the same
+    /// Space and favourites writers Arc uses. Spaces whose name the profile has are skipped.
+    @MainActor static func write(sidebar: ArcSidebar, into profileID: UUID) async throws -> Counts {
+        var counts = Counts()
+        let placeholder = profileID == ProfileManager.defaultID ? emptyPlaceholder(in: profileID) : nil
+        var gained: Set<UUID> = []
+        defer { refreshSpaces(afterImporting: gained) }
+        for space in sidebar.spaces {
+            try Task.checkCancellation()
+            if try await write(space, into: profileID, ignoring: placeholder, counts: &counts) != nil {
+                gained.insert(profileID)
+            }
+        }
+        if let placeholder, !gained.isEmpty, emptyPlaceholder(in: profileID) == placeholder {
+            Spaces.delete(placeholder, in: profileID)
+        }
+        for urls in sidebar.favourites.values { write(favourites: urls, into: profileID, counts: &counts) }
+        return counts
+    }
+
     /// Publish the imported Space list to the windows that draw its selector.
     @MainActor static func refreshSpaces(afterImporting profiles: Set<UUID>) {
         guard !profiles.isEmpty else { return }

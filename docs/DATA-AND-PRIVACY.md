@@ -70,8 +70,36 @@ the CSV. The copy doesn't follow later changes on your other devices.
 | Source | Command | What comes across |
 | --- | --- | --- |
 | Arc | **Vane → Import from Arc…** | Spaces and tabs, pinned split views, Space icons, history, bookmarks, passwords, Air Traffic Control rules, and sessions (cookies) |
-| Chrome, Chromium, Edge, Brave, Vivaldi, Opera, Arc, Zen, Orion, Firefox, Safari | **Vane → Import History & Bookmarks…** | History and bookmarks. For Chrome, Chromium, Edge, Brave, Vivaldi, Opera and Arc, **Also copy cookies / sessions** is offered, off by default. |
+| Every other browser below | **Vane → Import History & Bookmarks…** | See the table below |
 | A password CSV | **Vane → Passwords → Import Passwords…** | Website, username and password |
+
+What each browser brings with **Import History & Bookmarks…**:
+
+| Browser | Found automatically | History | Bookmarks (with folders) | Open and pinned tabs | Favourites | Cookies / sessions | Passwords |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Zen | ✓ every profile | ✓ | ✓ | ✓ each Zen Space becomes a Vane Space (name, emoji icon, theme colour) with its pinned tabs and folders, and open tabs | ✓ from Essentials | — | CSV |
+| Chrome, Edge, Brave, Vivaldi, Opera, Chromium | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | ✓ optional | CSV |
+| Opera GX, Dia, Comet, Thorium, Helium | ✓ every profile | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
+| Firefox, Floorp, LibreWolf, Waterfox | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | — | CSV |
+| Arc | ✓ every profile | ✓ | ✓ | use **Import from Arc…** | use **Import from Arc…** | ✓ optional | use **Import from Arc…** |
+| Safari | ✓ | ✓ | ✓ | — | — | — | CSV from the Passwords app |
+| Orion | ✓ every profile | ✓ | ✓ | — | — | — | CSV |
+| Any other Chromium or Firefox-based browser | **Choose Profile Folder…** | ✓ | ✓ | ✓ | — | ✓ optional, when you name a supported Chromium browser | CSV |
+
+Tabs come across with **Also bring open and pinned tabs as a Space**, on by default. The
+Space is named after the browser (and the profile, for a second Chromium profile). Only web
+pages come across; `chrome://` and `about:` pages are skipped. Chromium tabs are read from
+the profile's `Sessions` folder and Firefox-family tabs from `sessionstore.jsonlz4`, so quit
+the browser first for its latest tabs. Importing again skips a Space whose name you already
+have.
+
+"CSV" means export passwords from that browser and use **Vane → Passwords → Import
+Passwords…**. Vane reads the column names Chrome, Edge, Firefox, Safari, Bitwarden and
+1Password write (`url`/`login_uri`, `username`, `password`).
+
+**Choose Profile Folder…** is in the import window and in the "nothing found" alert. Pick the
+folder that holds `History` and `Bookmarks` (Chromium) or `places.sqlite` (Firefox family).
+A Zen profile picked this way is recognised as Zen and brings its Spaces too.
 
 Vane finds each browser's data on its own and shows what it found before you confirm.
 If macOS blocks a location, Vane says so rather than importing nothing. Importing again
@@ -82,6 +110,14 @@ only that one browser's key. Decrypted values are never logged or written to a f
 Existing cookies in Vane are kept. Copied cookies don't guarantee you stay signed in:
 sites can tie sign-ins to the device or to storage Vane can't copy, and passkeys don't
 transfer. Keep your old browser's data until you've checked the sites you use.
+
+From Zen, Vane reads the Space layout from Zen's session file (`zen-sessions.jsonlz4`, or
+`sessionstore.jsonlz4` on older Zen) and `places.sqlite`. A pinned tab comes across at the
+page it was pinned to. Zen split views come across as ordinary tabs, one after the other,
+and Essentials from every container land in one Favourites grid. A Space whose name
+you already have in Vane is skipped, so importing again adds nothing twice. Quit Zen first
+for the most recent layout. The welcome screen's import brings Zen's history and bookmarks;
+use **Vane → Import History & Bookmarks…** for its Spaces and Essentials.
 
 From Arc, Air Traffic Control rules are added after your existing Vane rules. Rules for
 Spaces you didn't import are skipped and listed. Arc's "open in a chosen Space" default has
