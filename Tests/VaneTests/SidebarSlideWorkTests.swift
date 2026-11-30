@@ -67,7 +67,7 @@ private struct SidebarSlideFixture: View {
         do {
             var measured = false
             for _ in 1...3 where !measured { measured = try await exerciseSlide() }
-            if !measured { XCTFail("Every attempt stalled for longer than the slide, so no frame was sampled mid-travel") }
+            if !measured { XCTFail("Every attempt stalled for longer than the slide, so no frame was sampled mid-travel; three stalls in a row may be the app hanging, not the runner") }
         } catch { failure = error }
         do { try await loop.close() } catch {
             if failure == nil { failure = error } else { XCTFail("Loop cleanup failed: \(error)") }

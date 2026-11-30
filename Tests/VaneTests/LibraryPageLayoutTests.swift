@@ -160,7 +160,8 @@ import XCTest
                     if let bridge = view as? LibraryPaintView { return !bridge.isSettled || bridge.target != progress }
                     return view.subviews.contains(where: pending)
                 }
-                try await compatibilityWait { !pending(host) }
+                // A timeout still fails, then falls through so the assertion below prints the bridge state.
+                do { try await compatibilityWait { !pending(host) } } catch { XCTFail("The paint bridge never settled at step \(progress)") }
             }
             let bounds = card.convert(card.bounds, to: host)
             // ponytail: state dump for a once-seen CI miss (card left at the previous
