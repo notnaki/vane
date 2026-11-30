@@ -795,6 +795,7 @@ private struct ProfilesPane: View {
     /// selection does.
     @State private var downloadDirectory = DownloadLocation.systemDownloads
     @State private var askWhereToSave = false
+    @State private var screenshotsInMedia = false
     /// So a row that has just become a text field is the one the keystrokes go to.
     @FocusState private var renameFocused: Bool
 
@@ -1046,7 +1047,14 @@ private struct ProfilesPane: View {
                         DownloadLocation.setAskEveryTime(askWhereToSave, for: profile.id)
                     }
             }
-            Footnote("Only Today tabs auto-archive. Favourites and pinned tabs stay put. Downloads are saved to this profile’s folder.")
+            SettingsRow("Show screenshots in Media", icon: "camera.viewfinder", tint: .green) {
+                // Turning it on is choosing the folder; a cancelled picker leaves it off.
+                Toggle("", isOn: Binding(get: { screenshotsInMedia }, set: { on in
+                    if on { screenshotsInMedia = Screenshots.choose() != nil }
+                    else { Screenshots.turnOff(); screenshotsInMedia = false }
+                })).labelsHidden()
+            }
+            Footnote("Only Today tabs auto-archive. Favourites and pinned tabs stay put. Downloads are saved to this profile’s folder. Screenshots you take with ⌘⇧3, ⌘⇧4 or ⌘⇧5 appear in Media for every profile except private windows.")
         }
     }
 
@@ -1074,6 +1082,7 @@ private struct ProfilesPane: View {
         name = profile.name
         downloadDirectory = DownloadLocation.directory(for: profile.id)
         askWhereToSave = DownloadLocation.askEveryTime(for: profile.id)
+        screenshotsInMedia = Screenshots.isOn
         archiveAfter = Prefs.archiveAfter
         engineID = Search.current.id
     }
