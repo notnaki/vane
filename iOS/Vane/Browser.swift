@@ -107,7 +107,7 @@ import WebKit
             // the top and keeps going doesn't. One finger only, so a pinch never pulls.
             if pan.state == .began { sampleEdges(); pullStart = atTop ? (0, scroll.contentOffset.x) : nil }
             guard let start = pullStart, atTop || pull != nil, pan.numberOfTouches <= 1, !scroll.isZooming, reading == nil else {
-                if pull != nil { pull = nil }; pullAnchor = nil; return
+                if pull != nil { withAnimation(.smooth(duration: 0.25)) { pull = nil } }; pullAnchor = nil; return
             }
             // A finger moves the touch point; a trackpad or mouse wheel (the Simulator, iPad)
             // moves only the pan's travel. Count whichever went further sideways.
@@ -117,7 +117,7 @@ import WebKit
             // ponytail: a web app scrolling an inner element (document pinned at the top) also counts;
             // if that misfires, count travel only when the page's own scroll has nowhere to go.
             let depth = (travel.y - start.down) * 0.6
-            guard depth > 0 else { if pull != nil { pull = nil }; pullAnchor = nil; return }
+            guard depth > 0 else { if pull != nil { withAnimation(.smooth(duration: 0.25)) { pull = nil } }; pullAnchor = nil; return }
             // Once armed it stays armed until pulled well back up, so moving sideways can't drop it.
             let armed = depth >= Self.pullArm || (pull?.progress == 1 && depth >= Self.pullArm * 0.6)
             // As in Chrome, the page holds still and the whole tab slides down under the actions.
