@@ -282,7 +282,8 @@ import WebKit
                 guard self.live, !Task.isCancelled else { return }
                 let window = self.window
                 self.cancel()
-                let alert = NSAlert()
+                let alert = StyledAlert()
+                alert.symbol = "camera.viewfinder"
                 alert.messageText = "Couldn’t capture this page"
                 alert.informativeText = error.localizedDescription
                 if let window { alert.beginSheetModal(for: window, completionHandler: nil) }

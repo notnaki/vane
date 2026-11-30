@@ -19,7 +19,8 @@ import SwiftUI
     static func clearAll(_ store: Store) async -> Bool {
         do { try await BackupController.shared.clearHistory(store, since: nil); return true }
         catch {
-            let alert = NSAlert()
+            let alert = StyledAlert()
+            alert.symbol = "clock.arrow.circlepath"
             alert.alertStyle = .warning
             alert.messageText = "Browsing history could not be completely cleared"
             alert.informativeText = error.localizedDescription
@@ -31,7 +32,8 @@ import SwiftUI
     static let clearAllText = "Local recovery points are also deleted. Bookmarks, saved passwords and exported backups are not affected."
 
     static func showWriteFailure(_ store: Store) {
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "clock.arrow.circlepath"
         alert.alertStyle = .warning
         alert.messageText = "Could not update browsing history"
         alert.informativeText = (store.lastHistoryError ?? "The history database could not be written.")
