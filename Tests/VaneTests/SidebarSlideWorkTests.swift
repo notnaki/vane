@@ -64,14 +64,19 @@ private struct SidebarSlideFixture: View {
         defer { app.setActivationPolicy(policy) }
         let loop = try await NativeFixtureApplicationLoop.acquire(activationPolicy: .accessory)
         var failure: (any Error)?
-        do { try await exerciseSlide() } catch { failure = error }
+        do {
+            var measured = false
+            for _ in 1...3 where !measured { measured = try await exerciseSlide() }
+            if !measured { XCTFail("Every attempt stalled for longer than the slide, so no frame was sampled mid-travel") }
+        } catch { failure = error }
         do { try await loop.close() } catch {
             if failure == nil { failure = error } else { XCTFail("Loop cleanup failed: \(error)") }
         }
         if let failure { throw failure }
     }
 
-    private func exerciseSlide() async throws {
+    /// False when a runner stall hid the whole slide from the sampler; the caller retakes it.
+    private func exerciseSlide() async throws -> Bool {
         let app = NSApplication.shared
         let state = SidebarSlideState()
         let store = TabStore(isPrivate: true, session: [])
@@ -105,15 +110,23 @@ private struct SidebarSlideFixture: View {
         state.counts.reset()
         state.visible = true
         var samples: [CGFloat] = []
+        var last = ContinuousClock.now, longestGap = Duration.zero
         for _ in 0..<30 {
             try await Task.sleep(for: .milliseconds(20))
+            let now = ContinuousClock.now
+            longestGap = max(longestGap, now - last); last = now
             if let layer = state.marker?.layer?.presentation(), let root = host.layer?.presentation() {
                 samples.append(layer.convert(layer.bounds, to: root).minX)
             }
         }
         let placements = state.counts.count
-        print("SIDEBAR_SLIDE_WORK placements=\(placements) samples=\(samples)")
-        XCTAssertTrue(samples.contains { $0 > -220 && $0 < -5 }, "The probe must observe actual intermediate sidebar travel")
+        print("SIDEBAR_SLIDE_WORK placements=\(placements) longestGap=\(longestGap) samples=\(samples)")
+        let travelled = samples.contains { $0 > -220 && $0 < -5 }
+        // A main-thread stall longer than half the 0.4 s slide can skip every mid-travel
+        // frame: run 45957407902 sampled -223 (moving), then 5. That pass measured nothing,
+        // so retake it. Motion that never runs has no stall and still fails below.
+        if !travelled, longestGap > .milliseconds(200) { return false }
+        XCTAssertTrue(travelled, "The probe must observe actual intermediate sidebar travel")
         XCTAssertEqual(try XCTUnwrap(samples.last), 5, accuracy: 0.5, "The slide must reach the visible endpoint")
         // Allow endpoint reconciliation and one stray relayout burst, but never work
         // proportional to display ticks. Healthy runs place 0; CI runners sometimes add
@@ -121,5 +134,6 @@ private struct SidebarSlideFixture: View {
         // relayout over this 0.4 s slide places ~24 at 60 Hz, so 6 still catches it.
         XCTAssertLessThanOrEqual(placements, 6,
             "A fixed-size sidebar must translate without laying out its unchanged content for every animation step")
+        return true
     }
 }
