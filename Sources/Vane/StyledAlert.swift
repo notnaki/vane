@@ -124,7 +124,8 @@ import SwiftUI
         }
         parent.beginSheet(window) { [window] response in
             window.orderOut(nil)
-            window.contentView = nil
+            // After the pressed button's action has returned: it runs inside this view.
+            DispatchQueue.main.async { window.contentView = nil }
             completionHandler?(response)
         }
         focusInitialResponder()

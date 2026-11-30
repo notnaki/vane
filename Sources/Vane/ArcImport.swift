@@ -1559,7 +1559,7 @@ enum ArcImport {
                         vaults: ["Default": Vault(directory: "Default",
                                                   path: URL(fileURLWithPath: "/tmp/Arc"))])
         assert("arc summary: the counts are the ones the parse actually found",
-               summary(scan) == "Found 1 profile, 3 spaces, 3 pinned tabs, 0 passwords, 0 cookies.")
+               summary(scan) == "1 profile 3 spaces 3 pinned tabs 0 passwords 0 cookies")
         var counts = Counts()
         counts.spaces = 3; counts.passwords = 235; counts.cookies = 1
         assert("arc report: only what happened is named, and one of a thing is singular",

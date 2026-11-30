@@ -31,7 +31,8 @@ import SwiftUI
         })
         alert.window.initialFirstResponder = password
         // A bad password keeps the card open and says why under the fields.
-        alert.shouldClose = { response in
+        // Weak: the alert holds this closure.
+        alert.shouldClose = { [weak window = alert.window] response in
             guard response == .alertFirstButtonReturn else { return true }
             if password.stringValue.isEmpty {
                 error.text = "Enter a password, or choose Export Without Password."
@@ -40,7 +41,7 @@ import SwiftUI
             if password.stringValue != confirmation.stringValue {
                 error.text = "The passwords do not match. Try again."
                 confirmation.stringValue = ""
-                alert.window.makeFirstResponder(confirmation)
+                window?.makeFirstResponder(confirmation)
                 return false
             }
             return true
