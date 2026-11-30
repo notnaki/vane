@@ -14,9 +14,10 @@
       <key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string></array>
     </dict>
     <dict>
-      <!-- ICloudJournal reads its own file's size before loading it. -->
+      <!-- ICloudJournal reads its own file's size before loading it (C617.1); a Mac backup
+           picked in Files is checked to be a regular file before import (3B52.1). -->
       <key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
-      <key>NSPrivacyAccessedAPITypeReasons</key><array><string>C617.1</string></array>
+      <key>NSPrivacyAccessedAPITypeReasons</key><array><string>C617.1</string><string>3B52.1</string></array>
     </dict>
   </array>
 </dict>
