@@ -426,10 +426,12 @@ struct PageMenu: View {
                     let favourite = library.favourites(profile: space.profileID).first { $0.url == tab.url }
                     let pin = library.pinned(space: space.id).first { $0.url == tab.url }
                     item(favourite == nil ? "Add to Favourites" : "Remove from Favourites", favourite == nil ? "star" : "star.fill") {
-                        if let favourite { library.remove(favourite.id) } else { library.addFavourite(tab.url, profile: space.profileID) }
+                        if let favourite { library.remove(favourite.id); browser.release(favourite.url) }
+                        else { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab) }
                     }
                     item(pin == nil ? "Pin to \(space.name)" : "Unpin", pin == nil ? "pin" : "pin.fill") {
-                        if let pin { library.remove(pin.id) } else { library.addPinned(tab.url, title: tab.title, space: space) }
+                        if let pin { library.remove(pin.id); browser.release(pin.url) }
+                        else { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab) }
                     }
                 }
                 item(tab.reading == nil ? "Reader" : "Close Reader", tab.reading == nil ? "doc.plaintext" : "doc.plaintext.fill") {
@@ -608,7 +610,7 @@ struct TabSwitcher: View {
         return ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(links) { link in
-                    Button { browser.open(link.url, home: link.url) } label: {
+                    Button { browser.open(link.url, home: link.url, shared: library.spaceIDs(profile: space.profileID)) } label: {
                         SiteIcon(url: link.url, size: 26).frame(width: 48, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressFill())
@@ -616,7 +618,7 @@ struct TabSwitcher: View {
                     .contextMenu {
                         Text(link.title)
                         Button("Rename", systemImage: "pencil") { name = link.title; naming = link }
-                        Button("Remove Favourite", systemImage: "star.slash", role: .destructive) { library.remove(link.id) }
+                        Button("Remove Favourite", systemImage: "star.slash", role: .destructive) { library.remove(link.id); browser.release(link.url) }
                     }
                 }
             }
@@ -855,7 +857,7 @@ struct SearchSheet: View {
                 section("Favourites")
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 12) {
                     ForEach(favourites.prefix(12)) { link in
-                        Button { browser.editing = nil; browser.open(link.url, home: link.url) } label: {
+                        Button { browser.editing = nil; browser.open(link.url, home: link.url, shared: library.spaceIDs(profile: space!.profileID)) } label: {
                             VStack(spacing: 5) {
                                 SiteIcon(url: link.url, size: 24)
                                     .frame(maxWidth: .infinity).frame(height: 52)
@@ -1049,7 +1051,7 @@ struct LinkButton: View {
         Row(title: link.title, selected: browser.selected?.home == link.url, icon: AnyView(SiteIcon(url: link.url, size: 18))) { open(link) }
             .contextMenu {
                 Button("Rename", systemImage: "pencil") { name = link.title; renaming = true }
-                Button("Unpin", systemImage: "pin.slash", role: .destructive) { library.remove(link.id) }
+                Button("Unpin", systemImage: "pin.slash", role: .destructive) { library.remove(link.id); browser.release(link.url) }
             }
             .alert("Rename", isPresented: $renaming) {
                 TextField(link.url.host() ?? "Name", text: $name)

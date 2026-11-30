@@ -188,10 +188,14 @@ extension PaletteCommand {
                     PaletteCommand(active?.kind == .pinned ? "Unpin Tab" : "Pin Tab",
                                    icon: active?.kind == .pinned ? "pin.slash" : "pin",
                                    command: .pinTab),
-                    PaletteCommand(active?.kind == .favourite
+                ]
+                if !store.isPrivate {
+                    out.append(PaletteCommand(active?.kind == .favourite
                                        ? "Unfavourite Tab" : "Favourite Tab",
                                    icon: active?.kind == .favourite ? "star.slash" : "star",
-                                   command: .favouriteTab),
+                                   command: .favouriteTab))
+                }
+                out += [
                     PaletteCommand(.addSplit, icon: "rectangle.split.2x1"),
                 ]
             }

@@ -336,12 +336,17 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         save()
     }
 
-    /// Favourites and pinned links return to the tab they opened, like on the Mac.
-    func open(_ url: URL, home: URL? = nil, newTab: Bool = true) {
+    /// Favourites and pinned links return to the tab they opened, like on the Mac. `shared` is
+    /// the other Spaces a favourite belongs to (its profile's): it is one tab, and it follows you.
+    func open(_ url: URL, home: URL? = nil, shared: [UUID] = [], newTab: Bool = true) {
         // Whatever opens a page (a link from another app, a favourite) closes the search sheet over it.
         let searching = editing != nil
         editing = nil
-        if let home, let existing = spaceTabs.first(where: { $0.home == home }) { return select(existing, snapshot: !searching) }
+        if let home, let existing = spaceTabs.first(where: { $0.home == home })
+            ?? tabs.first(where: { $0.home == home && shared.contains($0.spaceID) }) {
+            existing.spaceID = spaceID
+            return select(existing, snapshot: !searching)
+        }
         if !newTab, let tab = selected {
             tab.webView.load(URLRequest(url: url))
             return
@@ -392,6 +397,15 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         guard !text.isEmpty else { return [] }
         var seen = Set<URL>()
         return allHistory.filter { ($0.url.absoluteString.localizedCaseInsensitiveContains(text) || $0.title.localizedCaseInsensitiveContains(text)) && seen.insert($0.url).inserted }.prefix(8).map { $0 }
+    }
+
+    /// The tab on screen becomes the favourite's or pin's own, so tapping that link returns to it.
+    func keep(_ tab: Tab) { tab.home = tab.url; save() }
+    /// A removed favourite or pin keeps its tabs no longer: they archive like any other.
+    /// ponytail: clears the url's other keep too (a pin on the same url); tapping that pin then opens a fresh tab.
+    func release(_ home: URL) {
+        for tab in tabs where tab.home == home { tab.home = nil }
+        save()
     }
 
     /// Archives tabs left unopened longer than `archiveAfter`. Tabs opened from a pinned tab or

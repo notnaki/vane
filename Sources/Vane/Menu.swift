@@ -504,7 +504,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         favourite.title = t.kind == .favourite ? "Unfavourite Tab" : "Favourite Tab"
         pin.title = t.kind == .pinned ? "Unpin Tab" : "Pin Tab"
     }
-    favourite.isEnabled = store?.active != nil
+    favourite.isEnabled = store?.active != nil && store?.isPrivate == false  // no grid in a private window
     pin.isEnabled = store?.active != nil
     // Arc walks the sidebar with ⌥⌘↑/↓ and holds ⌃⇥ for the switcher: the MRU row in
     // TabSwitcher.swift, which every further ⌃⇥ steps through until ⌃ comes up.
