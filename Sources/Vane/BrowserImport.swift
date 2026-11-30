@@ -328,11 +328,13 @@ enum BrowserImport {
         // Magnetite's per-Space bookmarks) beside the Chromium profile.
         // Only into the browser's first profile, so a browser with one Chromium profile per
         // Space (Crest) doesn't copy the whole library into every destination.
+        // ponytail: best effort. A busy or half-written library must not block the Chromium
+        // history beside it; its Spaces' own read reports errors through the tabs import.
         var extra = IndieImport.Library()
-        if let indie = indie(p), let folder = libraryFolder(indie, for: p.path),
-           firstChromiumProfile(beside: p.path) == p.path.lastPathComponent,
+        if let indie = indie(p), ["Crest", "Magnetite"].contains(indie.name),
+           let folder = libraryFolder(indie, for: p.path), isFirstChromiumProfile(p),
            FileManager.default.fileExists(atPath: folder.appendingPathComponent(indie.marker).path) {
-            extra = try indie.read(folder)
+            extra = (try? indie.read(folder)) ?? IndieImport.Library()
         }
         let history = visits.compactMap { visit -> (url: URL, title: String, at: Date)? in
             guard let url = URL(string: visit.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
@@ -490,10 +492,9 @@ enum BrowserImport {
             ? (["default-release", "default", "Default (release)"].contains(firefoxName) ? p.browser : "\(p.browser) (\(firefoxName))")
             : (p.profile == "Default" ? p.browser : "\(p.browser) (\(p.profile))")
         // An Arc replacement's Spaces live in its own files, not in Chromium's session.
-        if let indie = indie(p) {
-            guard let folder = p.profile == "Library" ? path : libraryFolder(indie, for: path),
-                  FileManager.default.fileExists(atPath: folder.appendingPathComponent(indie.marker).path)
-            else { return nil }
+        // Falls through to the Chromium session when the library isn't there.
+        if let indie = indie(p), let folder = p.profile == "Library" ? path : libraryFolder(indie, for: path),
+           FileManager.default.fileExists(atPath: folder.appendingPathComponent(indie.marker).path) {
             return { try indie.read(folder).sidebar }
         }
         switch family(of: p) {
@@ -565,13 +566,10 @@ enum BrowserImport {
         return nil
     }
 
-    /// The alphabetically first sibling profile that has History or Bookmarks.
-    static func firstChromiumProfile(beside profile: URL) -> String? {
-        let root = profile.deletingLastPathComponent(), fm = FileManager.default
-        return ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).filter {
-            fm.fileExists(atPath: root.appendingPathComponent($0).appendingPathComponent("History").path)
-                || fm.fileExists(atPath: root.appendingPathComponent($0).appendingPathComponent("Bookmarks").path)
-        }.sorted().first
+    /// The first profile `chromiumProfiles` lists for this browser (a bare root is its only one).
+    static func isFirstChromiumProfile(_ p: BrowserProfile) -> Bool {
+        FileManager.default.fileExists(atPath: p.path.appendingPathComponent("Local State").path)
+            || chromiumProfiles(browser: p.browser, root: p.path.deletingLastPathComponent()).first?.path == p.path
     }
 
     /// An Arc replacement's own reader, for a profile that is its library folder.

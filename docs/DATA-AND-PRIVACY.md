@@ -120,7 +120,8 @@ Colours come across where the browser stores a real colour; named palette colour
 Crest) don't. Split views come across as ordinary tabs and live folders are skipped. Private
 Spaces (Bay) are never imported. Airc's history comes from its WebKit engine; pages visited with its optional
 Chromium engine aren't imported. For a browser with several Chromium profiles, its own
-history and bookmarks are added once, with its first profile.
+history and bookmarks (Crest's per-Space history, Magnetite's per-Space bookmarks) are
+added once, with its first profile, and skipped if the browser is still writing them.
 
 Spaces keep their names, icons and colours where the browser stores them. Pinned rows land in
 each Space's Pinned section with their folders, open tabs in Today, and favourite tiles in
