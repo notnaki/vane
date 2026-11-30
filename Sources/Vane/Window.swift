@@ -274,6 +274,30 @@ final class VaneWindow: NSWindow {
         held.forEach { $0.applyHeldFrame() }
     }
 
+    /// A Library slide or sidebar toggle in progress: repeated calls extend it, so a
+    /// held shortcut is one motion. `BrowserHostingView` reuses its focus answer meanwhile.
+    private var chromeMotionEnd = DispatchTime.now()
+    private(set) var isChromeMoving = false
+    /// Which motion a cached answer belongs to.
+    private(set) var chromeMotion = 0
+
+    func noteChromeMotion(through duration: TimeInterval) {
+        let end = DispatchTime.now() + duration
+        if end > chromeMotionEnd { chromeMotionEnd = end }
+        guard !isChromeMoving else { return }
+        isChromeMoving = true
+        chromeMotion &+= 1
+        endChromeMotionWhenStill()
+    }
+
+    private func endChromeMotionWhenStill() {
+        DispatchQueue.main.asyncAfter(deadline: chromeMotionEnd) { [weak self] in
+            guard let self, self.isChromeMoving else { return }
+            guard DispatchTime.now() >= self.chromeMotionEnd else { return self.endChromeMotionWhenStill() }
+            self.isChromeMoving = false
+        }
+    }
+
     /// The chrome moves and returns within one turn. Every `WebHost` sits it out
     /// and then takes the last frame it was given, which is the one it has, so no
     /// page sees a viewport it was never shown at.
@@ -1294,6 +1318,22 @@ extension VaneWindow {
         set { if !newValue || !BufferedResizeLayout.hold(self) { super.needsLayout = newValue } }
     }
     override func layout() { if !BufferedResizeLayout.hold(self) { super.layout() } }
+
+    /// AppKit's drag-region pass asks this on every frame that moves a view under the
+    /// titlebar, and SwiftUI answers by walking the whole window's focus tree — about a
+    /// third of each Library or sidebar slide frame. Nothing gains or loses
+    /// focusability mid-slide, so answer as the motion began.
+    private var focusAnswerDuringMotion: (motion: Int, answer: Bool)?
+    override var acceptsFirstResponder: Bool {
+        guard let window = window as? VaneWindow, window.isChromeMoving else {
+            focusAnswerDuringMotion = nil
+            return super.acceptsFirstResponder
+        }
+        if let cached = focusAnswerDuringMotion, cached.motion == window.chromeMotion { return cached.answer }
+        let answer = super.acceptsFirstResponder
+        focusAnswerDuringMotion = (window.chromeMotion, answer)
+        return answer
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         let previous = frame.size

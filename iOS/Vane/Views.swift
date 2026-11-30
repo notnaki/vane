@@ -839,6 +839,7 @@ struct SearchSheet: View {
         let favourites = keeps ? library.favourites(profile: space!.profileID) : []
         let pinned = keeps ? library.pinned(space: space!.id) : []
         let folders = keeps ? library.folders(space: space!.id) : []
+        let today = folders.filter(\.today)
         var seen = Set<URL>()
         let recent = space?.isIncognito == true ? [] : Array(browser.allHistory.filter { seen.insert($0.url).inserted }.prefix(6))
         VStack(alignment: .leading, spacing: 8) {
@@ -866,9 +867,13 @@ struct SearchSheet: View {
                     }
                 }
             }
-            if !pinned.isEmpty || !folders.isEmpty, let space {
+            if !pinned.isEmpty || folders.contains(where: { !$0.today }), let space {
                 section("Pinned · \(space.name)")
                 VStack(spacing: 2) { PinnedRows(space: space.id) { link in browser.editing = nil; browser.open(link.url, home: link.url) } }
+            }
+            if !today.isEmpty {
+                section("Today")
+                VStack(spacing: 2) { ForEach(today) { FolderView(folder: $0) { link in browser.editing = nil; browser.open(link.url, home: link.url) } } }
             }
             if !recent.isEmpty {
                 section("Recently Visited")
@@ -1028,7 +1033,7 @@ struct PinnedRows: View {
     let space: UUID
     let open: (LinkRow) -> Void
     var body: some View {
-        ForEach(library.folders(space: space)) { FolderView(folder: $0, open: open) }
+        ForEach(library.folders(space: space).filter { !$0.today }) { FolderView(folder: $0, open: open) }
         ForEach(library.pinned(space: space)) { LinkButton(link: $0, open: open) }
     }
 }
@@ -1062,7 +1067,11 @@ struct FolderView: View {
     @State private var unlocked = false
     var body: some View {
         VStack(spacing: 2) {
-            Row(title: folder.name, icon: AnyView(Image(systemName: folder.locked && !unlocked ? "lock.fill" : expanded ? "folder.fill" : "folder"))) { toggle() } trailing: {
+            Row(title: folder.name, icon: glyph) { toggle() } trailing: {
+                if folder.live != nil {
+                    Text("Live").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule())
+                }
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).opacity(0.5)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
             }
@@ -1070,12 +1079,27 @@ struct FolderView: View {
                 VStack(spacing: 2) {
                     ForEach(folder.folders) { FolderView(folder: $0, open: open) }
                     ForEach(folder.links) { LinkButton(link: $0, open: open) }
+                    if let live = folder.live {
+                        Text(folder.links.isEmpty ? "Your Mac fills this folder from GitHub (\(live)). Pull requests appear here after it refreshes."
+                                                  : "GitHub · \(live). Your Mac keeps this folder up to date.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6)
+                    } else if folder.today && folder.links.isEmpty && folder.folders.isEmpty {
+                        Text("A Today folder: its tabs stay on your Mac.").font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6)
+                    }
                 }
                 .padding(.leading, 18)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .clipped()
+    }
+    /// The Mac's glyph: an SF Symbol name, or an emoji (never ASCII), as `Folder.iconIsEmoji` decides.
+    private var glyph: AnyView {
+        if folder.locked && !unlocked { return AnyView(Image(systemName: "lock.fill")) }
+        if !folder.icon.allSatisfy(\.isASCII) { return AnyView(Text(folder.icon).font(.body)) }
+        return AnyView(Image(systemName: expanded && folder.icon == "folder" ? "folder.fill" : folder.icon))
     }
     private func toggle() {
         guard !expanded, folder.locked, !unlocked else { return withAnimation(.smooth(duration: 0.25)) { expanded.toggle() } }
@@ -1139,6 +1163,78 @@ struct BookmarksView: View {
     }
 }
 
+/// Imports a Mac backup, asking for its password when it has one. The prompts are UIKit
+/// alerts on the topmost screen, so they show over Settings, any other sheet or onboarding,
+/// and nothing is left waiting when one is cancelled.
+@MainActor enum MacBackupImport {
+    static func start(_ url: URL, library: Library, sync: Sync) {
+        // Off the main thread: a coordinated read waits for an iCloud Drive file to download.
+        Task {
+            do { run(try await Task.detached { try MacBackup.read(url) }.value, password: nil, library: library, sync: sync) } catch { show(error.localizedDescription) }
+        }
+    }
+    private static func run(_ data: Data, password: String?, library: Library, sync: Sync) {
+        Task {
+            do {
+                // Unlocking runs 600,000 PBKDF2 rounds; keep it off the main thread.
+                let records = try await Task.detached { try MacBackup.records(data, password: password) }.value
+                // With sync on, catch up first: a record the Mac changed since this backup is then
+                // already here and skipped, instead of the backup's older copy competing with it.
+                if sync.enabled, sync.available {
+                    guard await sync.runFresh() else { return show("Nothing was imported: iCloud needs to sync first (\(sync.status)). Try again once it's up to date.") }
+                }
+                show(summary(library.importBackup(records, known: try await sync.knownKeys())))
+            } catch BackupError.passwordRequired {
+                ask(data, wrong: false, library: library, sync: sync)
+            } catch BackupError.unlockFailed {
+                ask(data, wrong: true, library: library, sync: sync)
+            } catch {
+                show(error.localizedDescription)
+            }
+        }
+    }
+    private static func summary(_ added: [ICloudItem]) -> String {
+        func count(_ category: ICloudCategory, _ one: String, _ many: String) -> String? {
+            let n = added.filter { $0.category == category && !$0.isSpaceOrder }.count
+            return n == 0 ? nil : "\(n) \(n == 1 ? one : many)"
+        }
+        let parts = [count(.spaces, "Space", "Spaces"), count(.pinnedTabs, "pinned tab", "pinned tabs"),
+                     count(.sidebarFolders, "folder", "folders"), count(.favourites, "favourite", "favourites")].compactMap { $0 }
+        guard !parts.isEmpty else { return "Nothing new: this iPhone already has everything in this backup." }
+        return "Added " + ListFormatter.localizedString(byJoining: parts) + ". What was already here is unchanged."
+    }
+    private static func ask(_ data: Data, wrong: Bool, library: Library, sync: Sync) {
+        let alert = UIAlertController(title: "Backup Password", message: wrong ? BackupError.unlockFailed.localizedDescription
+                                      : "Enter the password this backup was exported with.", preferredStyle: .alert)
+        alert.addTextField { $0.isSecureTextEntry = true; $0.placeholder = "Password" }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Import", style: .default) { [weak alert] _ in
+            run(data, password: alert?.textFields?.first?.text ?? "", library: library, sync: sync)
+        })
+        present(alert)
+    }
+    private static func show(_ message: String) {
+        let alert = UIAlertController(title: "Import from Mac Backup", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert)
+    }
+    /// On the topmost screen still showing; after one that is coming or going has settled.
+    private static func present(_ alert: UIAlertController, tries: Int = 10) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        // Opened from Files on a cold launch, the window may not be key (or there) yet: wait for it.
+        guard var top = (scenes.compactMap(\.keyWindow).first ?? scenes.first { $0.activationState == .foregroundActive }?.windows.first)?.rootViewController else {
+            if tries > 0 { Task { try? await Task.sleep(for: .milliseconds(300)); present(alert, tries: tries - 1) } }
+            return
+        }
+        while let next = top.presentedViewController, !next.isBeingDismissed, !(next is UIDocumentPickerViewController) { top = next }
+        if let transition = top.transitionCoordinator {
+            transition.animate(alongsideTransition: nil) { _ in present(alert) }
+        } else {
+            top.present(alert, animated: true)
+        }
+    }
+}
+
 struct SettingsView: View {
     @Environment(Sync.self) private var sync
     @Environment(Browser.self) private var browser
@@ -1151,6 +1247,7 @@ struct SettingsView: View {
     private static func row(_ title: String, _ symbol: String, _ color: Color) -> some View {
         Label(title, systemImage: symbol).labelStyle(Glyph(color: color))
     }
+    @State private var choosing = false
     var body: some View {
         @Bindable var sync = sync
         @Bindable var browser = browser
@@ -1169,6 +1266,11 @@ struct SettingsView: View {
                     .disabled(!sync.enabled || sync.busy)
                 } header: { Text("iCloud") } footer: {
                     Text("Spaces, favourites, pinned tabs and folders, bookmarks and open tabs sync with Vane on your Mac through your private iCloud database. Nothing is sent to Vane.")
+                }
+                Section {
+                    Button { choosing = true } label: { Self.row("Import from Mac Backup…", "square.and.arrow.down.fill", .cyan) }
+                } footer: {
+                    Text("Adds the Spaces, favourites, pinned tabs and folders from a backup exported in Vane on your Mac that this iPhone doesn't have yet. Nothing already here is changed.")
                 }
                 Section {
                     NavigationLink {
@@ -1213,6 +1315,9 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+            .fileImporter(isPresented: $choosing, allowedContentTypes: [.vaneBackup]) {
+                if let url = try? $0.get() { MacBackupImport.start(url, library: library, sync: sync) }
+            }
             .confirmationDialog("Clear history, cookies and website data on this device?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Clear", role: .destructive) {
                     browser.clearHistory()
