@@ -60,7 +60,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>A website you're visiting wants to use your camera.</string>
+	<string>Vane uses the camera to scan QR codes, and when a website you're visiting asks to use it.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Websites can use Face ID to sign you in with a passkey.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
