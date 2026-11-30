@@ -2009,6 +2009,7 @@ import WebKit
         a.informativeText = "Allowed access lasts until the extension is reloaded, disabled, or Vane quits. Manage Extensions can revoke additional access."
         a.accessory = AnyView(ExtensionReviewList(warning: nil, sections: [
             ExtensionReviewSection(title: "Requested access", rows: accessRows(what))]))
+        a.accessoryText = what.sorted().joined(separator: "\n")
         a.addButton(withTitle: "Deny")
         a.addButton(withTitle: "Allow")
         return a

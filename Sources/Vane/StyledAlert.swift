@@ -28,6 +28,9 @@ import SwiftUI
     var accessoryView: NSView?
     /// SwiftUI content under the text, for screens that are more than a question.
     var accessory: AnyView?
+    /// What `accessory` says, as plain text, for code holding only the window (tests that
+    /// answer a prompt by its content).
+    var accessoryText = ""
     var showsSuppressionButton = false
     let suppressionButton: NSButton? = NSButton(checkboxWithTitle: "Don’t ask again", target: nil, action: nil)
     private(set) var buttons: [Button] = []
@@ -39,7 +42,14 @@ import SwiftUI
 
     /// The card's window, which knows its card: tests and accessibility tooling holding only
     /// the sheet can reach `press(_:)` and the text.
-    final class Panel: NSPanel { weak var alert: StyledAlert? }
+    final class Panel: NSPanel {
+        weak var alert: StyledAlert?
+        /// Everything the card says, one item per line.
+        var text: String {
+            guard let alert else { return "" }
+            return [alert.messageText, alert.informativeText, alert.accessoryText].joined(separator: "\n")
+        }
+    }
 
     init() { window.alert = self }
 
