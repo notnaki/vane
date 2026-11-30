@@ -293,14 +293,18 @@ import XCTest
         let frame = try await tab.web.evaluateJavaScript("String(frames[0].navigator.bluetooth) + ',' + ('bluetooth' in navigator)") as? String
         XCTAssertEqual(frame, "undefined,true")
 
-        let picked = try await js(tab, """
-            const all = await navigator.bluetooth.requestDevice({ acceptAllDevices: true });
-            const prefixed = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'Desk' }] });
-            return [all.name, prefixed.name, await name(navigator.bluetooth.requestDevice({ filters: [{ services: [0x1812] }] })),
-                    await name(navigator.bluetooth.requestDevice({ filters: [{ services: ['no_such_service'] }] })),
-                    await navigator.bluetooth.getAvailability()].join(',');
-            """)
-        XCTAssertEqual(picked, "Polar H10,Desk Lamp,SecurityError,TypeError,true")
+        // Each gated call leads its own evaluation. WebKit before 81d9a71bf3 (macOS 26 included)
+        // wipes the page's activation whenever any other evaluateJavaScript gesture ends, so the
+        // activation is only certain in the evaluation's synchronous slice, not after an await.
+        var picked: [String?] = []
+        for call in ["(await navigator.bluetooth.requestDevice({ acceptAllDevices: true })).name",
+                     "(await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'Desk' }] })).name",
+                     "await name(navigator.bluetooth.requestDevice({ filters: [{ services: [0x1812] }] }))",
+                     "await name(navigator.bluetooth.requestDevice({ filters: [{ services: ['no_such_service'] }] }))",
+                     "String(await navigator.bluetooth.getAvailability())"] {
+            picked.append(try await js(tab, "return \(call);"))
+        }
+        XCTAssertEqual(picked.map { $0 ?? "nil" }.joined(separator: ","), "Polar H10,Desk Lamp,SecurityError,TypeError,true")
         XCTAssertEqual(offered, [["Polar H10", "Desk Lamp"], ["Desk Lamp"]])
         WebBluetooth.chooserForTesting = { _ in nil }
         let cancelled = try await js(tab, "return await name(navigator.bluetooth.requestDevice({ acceptAllDevices: true }));")
