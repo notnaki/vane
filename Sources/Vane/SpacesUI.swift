@@ -1672,7 +1672,7 @@ private struct SpaceSwipe: ViewModifier {
         // valid captures, but do not build their replacements underneath this UI.
         preparationObservers.append(Publishers.MergeMany([
             store.$creatingSpace.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            store.$libraryOpen.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            store.libraryOpenPublisher.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher(),
             store.libraryGesture.objectWillChange.eraseToAnyPublisher()
         ]).sink { [weak self, weak store] _ in
             self?.extendPreparationQuietInterval()

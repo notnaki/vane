@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Observation
 import WebKit
 import Security
 import ExtensionResourceBridge
@@ -5356,12 +5357,22 @@ struct Stash {
     }
 
     /// The Library panel in this window, opened from the footer, ⇧⌘L, or an edge swipe.
-    @Published var libraryOpen = false {
-        didSet {
+    /// Kept in `windowChrome` rather than `@Published`: a toggle redraws only the views
+    /// that read it instead of every view observing the store.
+    var libraryOpen: Bool {
+        get { windowChrome.libraryOpen }
+        set {
+            let oldValue = windowChrome.libraryOpen
+            windowChrome.libraryOpenPublisher.send(newValue)
+            windowChrome.libraryOpen = newValue
             librarySwipeMonitor.cancelPendingActivation(toward: libraryOpen)
             if libraryOpen != oldValue { librarySidebarCover.follow(self) }
         }
     }
+    /// What `$libraryOpen` was: the current value on subscription, then every set, sent
+    /// before the store changes.
+    var libraryOpenPublisher: AnyPublisher<Bool, Never> { windowChrome.libraryOpenPublisher.eraseToAnyPublisher() }
+    let windowChrome = WindowChrome()
     /// The sidebar's disabled state, which follows `libraryOpen` once an animated slide has landed.
     let librarySidebarCover = LibrarySidebarCover()
     /// Only the navigation layout observes per-sample gesture updates.
@@ -5407,4 +5418,12 @@ struct Stash {
         Toasts.show("New Space created", in: self)
         return spaces.first { $0.id == space.id } ?? space
     }
+}
+
+/// Window state observed per property. `TabStore` publishes to every view that observes
+/// it, so a Library toggle used to re-evaluate the whole window; views read this through
+/// the store's forwarding properties and SwiftUI tracks just those reads.
+@MainActor @Observable final class WindowChrome {
+    var libraryOpen = false
+    @ObservationIgnored let libraryOpenPublisher = CurrentValueSubject<Bool, Never>(false)
 }

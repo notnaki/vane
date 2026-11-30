@@ -845,7 +845,7 @@ import XCTest
         }
         let releasedAt = try x()
         var activatedAtX: CGFloat?
-        let activation = store.$libraryOpen.dropFirst().sink { open in
+        let activation = store.libraryOpenPublisher.dropFirst().sink { open in
             if open { activatedAtX = try? x() }
         }
         defer { activation.cancel() }
