@@ -191,7 +191,7 @@ Required hosted CI and a subsequent warm v3 run must establish the actual result
 
 ## Boundaries and follow-up measurement
 
-Keep the existing single-build artifact fan-out, four native runners, failure
+Keep the existing single-build artifact fan-out, two native runners (see runner contention below), failure
 artifacts and separate packaging desktop. Increasing shard count or using
 same-desktop parallel tests risks queueing and shared AppKit/WebKit state. Full
 history supports safe scope detection and release version/build numbering. Runtime
@@ -202,7 +202,7 @@ its notarizations must remain sequential around the stapled app.
 
 After merging, compare build steps on a **warm v3** cache with unchanged bridge/header
 content against the baseline above. Inspect actual compiled targets and cache keys,
-then compare the maximum of all four native jobs. Track queue delay separately.
+then compare the maximum of all native jobs. Track queue delay separately.
 A source-heavy PR or cold/toolchain-mismatched build is not a valid warm-cache
 comparison. Refresh the advisory table periodically using the listed runs' downloadable
 `native-loop-logs-*` artifacts: take the first completion of each selected method before the primary/cleanup
