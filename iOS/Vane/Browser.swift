@@ -119,6 +119,9 @@ import WebKit
             // if that misfires, count travel only when the page's own scroll has nowhere to go.
             let depth = (travel.y - start.down) * 0.6
             guard depth > 0 else { retract(); return }
+            // A pull starts only from a drag going more down than sideways, so a swipe across a
+            // carousel or a zoomed page at the top stays a swipe.
+            if pullAnchor == nil, abs(travel.x) >= travel.y - start.down { return }
             // Sideways choice counts from where the pull began, at any point in it.
             if pullAnchor == nil { pullAnchor = (finger, travel.x) }
             let a = pullAnchor ?? (finger, travel.x)
@@ -152,8 +155,10 @@ import WebKit
     /// Lets go: the tab slides back up and the strip folds away with it, so the Space never shows between them.
     private func retract() {
         pullAnchor = nil
-        guard let pull else { return }
-        guard pull.depth > 0 else { self.pull = nil; return }
+        // Already folding (or folded and waiting on a load): its own Task clears it.
+        guard let pull, pull.depth > 0 else { return }
+        retracts += 1
+        let mine = retracts
         withAnimation(.smooth(duration: 0.25)) { self.pull?.depth = 0 }
         // Gone once folded, unless a new pull has started meanwhile. A reloading page leaves the
         // strip under the status bar see-through for a few frames, so the folded strip (which
@@ -161,9 +166,11 @@ import WebKit
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(0.3))
             for _ in 0..<50 where self?.view?.isLoading == true { try? await Task.sleep(for: .seconds(0.1)) }
-            if self?.pull?.depth == 0 { self?.pull = nil }
+            // Only the latest fold clears it: an earlier one mustn't cut a later pull's fold short.
+            if self?.retracts == mine, self?.pull?.depth == 0 { self?.pull = nil }
         }
     }
+    private var retracts = 0
 
     /// Reads the edges again shortly, once whatever's moving has settled; repeated calls coalesce.
     private var sampleTask: Task<Void, Never>?
@@ -497,7 +504,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
             switch choice {
             case .newTab: self.editing = .newTab
             case .reload: tab.webView.reload()
-            case .close: withAnimation(.smooth(duration: 0.3)) { self.close(tab) }
+            // Back in place first, so the closing page fades out whole rather than shifted down.
+            case .close: tab.pull = nil; withAnimation(.smooth(duration: 0.3)) { self.close(tab) }
             }
         }
         tab.onLoaded = { [weak self, weak tab] in
