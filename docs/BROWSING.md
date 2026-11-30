@@ -51,7 +51,7 @@ The page keeps a narrower margin around it than it does beside the sidebar.
 
 - The bar starts with a pill showing the current Space's icon and name, with the
   profile's colour when you have more than one profile. Click it to switch to any Space,
-  grouped by profile, or to create a Space. Creating one opens the sidebar to name it.
+  grouped by profile, or to create a Space. Creating one opens the sidebar to name it, then the bar returns.
 - Favourites and pinned tabs appear as icons, followed by a divider and Today tabs with
   their titles. Titles widen to use spare room and narrow as tabs are added; when even
   narrow tabs no longer fit, the row scrolls and follows the selected tab. Hover a Today
@@ -76,7 +76,7 @@ search bar is up. Turning focus mode on also turns on the bar.
 - Folders: pinned folders' tabs show in order, without the folder.
 - Split View: each pane shows as its own tab.
 - Dragging tabs to reorder, pin, or favourite them, and dropping links or files.
-- Renaming: **Rename** in a tab's menu opens the sidebar to name it.
+- Renaming: **Rename** in a tab's menu opens the sidebar to name it, then the bar returns.
 - Live folders, Tidy Tabs, and the sidebar's Space footer, downloads and extension
   buttons.
 

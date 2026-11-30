@@ -1587,13 +1587,13 @@ private struct AdvancedPane: View {
                     SettingsRow("Tabs", icon: "rectangle.topthird.inset.filled", tint: .blue) {
                         Picker("Tabs", selection: Binding(
                             get: { !tabStrip ? 0 : tabStripFocus ? 2 : 1 },
-                            set: { tabStrip = $0 > 0; tabStripFocus = $0 == 2 })) {
+                            set: { tabStrip = $0 > 0; tabStripFocus = $0 == 2; rebuild() })) {
                             Text("Sidebar").tag(0)
                             Text("Across the top").tag(1)
                             Text("Top, hidden until hover").tag(2)
                         }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                            .help("Across the top: a compact tab bar replaces the sidebar (\u{2325}\u{2318}S). "
-                                  + "Hidden until hover: the bar slides down when the pointer reaches the top edge (\u{21E7}\u{2325}\u{2318}S).")
+                            .help("Across the top: a compact tab bar replaces the sidebar (\(Keybindings.binding(for: .toggleTabStrip).display)). "
+                                  + "Hidden until hover: the bar slides down when the pointer reaches the top edge (\(Keybindings.binding(for: .toggleTabStripFocus).display)).")
                     }
                     // Its own page: any row added to General pushes it past the minimum window.
                     SettingsRow("Command Bar", icon: "magnifyingglass", tint: .blue) {

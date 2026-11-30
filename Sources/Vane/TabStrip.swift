@@ -4,7 +4,7 @@ import SwiftUI
 /// Tabs across the top: a compact bar beside the traffic lights that stands in for the
 /// sidebar whenever the sidebar is hidden. ⌘S still brings the sidebar back (and the bar
 /// steps aside); ⌥⌘S turns the bar on and off for every window.
-enum TabStrip {
+@MainActor enum TabStrip {
     static let prefKey = "tabStripLayout"
     /// The whole bar. The lights centre on it, so it is twice their centre line.
     static let height: CGFloat = 34
@@ -12,7 +12,8 @@ enum TabStrip {
     /// Titled chips grow into the bar's spare room up to this.
     static let chipWidth: CGFloat = 240
     /// Titled chips shrink to this before the row starts scrolling.
-    static let minChipWidth: CGFloat = 44
+    /// Icon, a few letters and the close button's room: narrower would overlap neighbours.
+    static let minChipWidth: CGFloat = 72
     static let swipeDistance: CGFloat = 40
     /// Clears the three lights at AppKit's own x, measured from the page's `gap`.
     static let lightsClearance: CGFloat = 76
@@ -26,12 +27,17 @@ enum TabStrip {
     static let lightsLift: CGFloat = Look.lightsCentre - height / 2
 
     static var enabled: Bool { UserDefaults.vane.bool(forKey: prefKey) }
-    static func toggle() { UserDefaults.vane.set(!enabled, forKey: prefKey) }
+    static var focused: Bool { UserDefaults.vane.bool(forKey: focusKey) }
+    static func toggle() {
+        UserDefaults.vane.set(!enabled, forKey: prefKey)
+        rebuild()   // the menu items' ticks
+    }
     /// Turning focus on also turns the bar on: hiding a bar that isn't there does nothing.
     static func toggleFocus() {
-        let on = !UserDefaults.vane.bool(forKey: focusKey)
+        let on = !focused
         UserDefaults.vane.set(on, forKey: focusKey)
-        if on && !enabled { toggle() }
+        if on && !enabled { UserDefaults.vane.set(true, forKey: prefKey) }
+        rebuild()
     }
 }
 
@@ -83,8 +89,8 @@ struct TabStripBar: View {
         .frame(height: TabStrip.height)
         .animation(Motion.reduced ? nil : Look.appear, value: store.currentSpaceID)
         // Not while the sidebar peeks over the bar: its own swipe has those events.
-        .background(StripSwipe(enabled: fits && !store.sidebarPeeking) { [store] step in
-            // No wrap: past the ends is the Library's swipe, or nothing.
+        .background(StripSwipe(enabled: fits) { [store] step in
+            // No wrap: past either end the swipe does nothing.
             let list = store.strip
             guard let i = list.firstIndex(where: { $0.id == store.currentSpaceID }),
                   list.indices.contains(i + step) else { return }
@@ -160,12 +166,13 @@ private struct StripCascade: ViewModifier {
 /// Spaces menu is, so a profile hop is one pick away too.
 private struct StripSpaceButton: View {
     let store: TabStore
+    @ProfileChromeObserved private var profileManager = ProfileManager.shared
     @Environment(\.spaceChromeTheme) private var theme
     @State private var hovering = false
 
     var body: some View {
         let spaces = store.strip
-        let profiles = ProfileManager.shared.profiles
+        let profiles = profileManager.profiles
         let current = store.currentSpace
         Menu {
             ForEach(profiles, id: \.id) { profile in
@@ -247,6 +254,8 @@ private final class StripSwipeView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    isolated deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let monitor { NSEvent.removeMonitor(monitor) }
@@ -260,8 +269,12 @@ private final class StripSwipeView: NSView {
 
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard event.window === window, event.hasPreciseScrollingDeltas else { return event }
-        if event.phase.contains(.began) {
-            active = enabled && bounds.contains(convert(event.locationInWindow, from: nil))
+        // Each touch decides afresh, so a gesture that ended without momentum never
+        // leaves the next one (over the page, say) claimed. A peeking sidebar over the
+        // bar owns its own swipes.
+        if event.phase.contains(.mayBegin) || event.phase.contains(.began) {
+            active = enabled && !((window as? VaneWindow)?.peekingSidebar ?? false)
+                && bounds.contains(convert(event.locationInWindow, from: nil))
             committed = false
             travel = 0
         }
@@ -274,7 +287,7 @@ private final class StripSwipeView: NSView {
             }
         }
         if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled)
-            || (event.momentumPhase.isEmpty && event.phase.contains(.cancelled)) {
+            || (event.momentumPhase.isEmpty && (event.phase.contains(.cancelled) || event.phase.contains(.ended))) {
             active = false
         }
         return nil
@@ -330,6 +343,7 @@ private struct StripChip: View {
         }
         .contentShape(.rect)
         .onTapGesture {
+            InteractionSounds.play(.press)
             store.selection.clear()
             store.current = tab.id
         }

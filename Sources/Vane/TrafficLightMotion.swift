@@ -51,8 +51,10 @@ struct SidebarTrafficLightMotion: AnimatableModifier {
             .opacity(visibility)
             .background {
                 TrafficLightPlacement(store: store,
-                    offset: libraryOpen ? .zero
-                        : CGPoint(x: strip && !peeking ? 0 : slide + lightsInset, y: lightsInset - lift),
+                    // Under the bar the lights never ride the panel: they glide between the
+                    // bar's line and a peeking panel's row, which slides in beneath them.
+                    offset: libraryOpen ? CGPoint(x: 0, y: -lift)
+                        : CGPoint(x: strip ? lightsInset : slide + lightsInset, y: lightsInset - lift),
                     visibility: libraryOpen || strip ? 1 : visibility,
                     stay: libraryOpen || strip ? 0 : stay, stayingOffset: stayingOffset, peeking: peeking)
                     .frame(width: 0, height: 0)

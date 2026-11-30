@@ -62,7 +62,10 @@ final class VaneWindow: NSWindow {
     func prepareSidebarClose(_ store: TabStore) -> Bool {
         guard isVisible, !isPreparingPageResize, !inLiveResize, let root = contentView,
               store.sidebarShown, !store.libraryOpen else { return false }
+        // Under tabs across the top the card's side margins tighten too, so the page ends
+        // wider still. Its height change is left to the slide: no reflow of the text.
         let expansion = SidebarWidth.inWindow(store) - Look.cardGap
+            + (TabStrip.enabled && !store.isLittle ? 2 * (Look.cardGap - TabStrip.gap) : 0)
         let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size,
                                                     leadingExpansion: expansion)
         guard !pages.isEmpty else { return false }
