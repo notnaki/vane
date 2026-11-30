@@ -42,6 +42,8 @@ struct RootView: View {
                                                       bottomTrailingRadius: tab.collapsed ? 0 : Look.pageRadius, style: .continuous))
                     .padding(.bottom, tab.collapsed ? 0 : Look.barRoom)
                     .ignoresSafeArea(edges: tab.collapsed ? [.top, .bottom] : .top)
+                    // Pulled down at the top: the page slides down below the pull actions, so they never cover it.
+                    .offset(y: tab.pull?.depth ?? 0)
                     .animation(.smooth(duration: 0.3), value: tab.collapsed)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 // Loading: a short rounded pill at the top of the screen, filling as the page loads.
@@ -1403,7 +1405,7 @@ struct PullActions: View {
         .padding(.top, 4)
         .opacity(Double(min(1, pull.progress * 1.6)))
         .offset(y: -20 * (1 - pull.progress))
-        // The browser's own strip over the gap the page leaves as it's pulled down.
+        // The browser's own strip in the gap above the page as the tab slides down.
         // Exactly the gap: it never reaches over the page itself.
         .frame(maxWidth: .infinity)
         .frame(height: max(0, pull.depth), alignment: .center)

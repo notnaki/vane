@@ -31,9 +31,13 @@ import WebKit
     var pull: Pull?
     var onPull: (PullChoice) -> Void = { _ in }
     private var pullTracker: PullTracker?
-    /// Where the finger was, on screen, when the page first passed its top: sideways movement
-    /// counts from here, not from wherever the scroll began.
-    private var pullStart: (finger: CGFloat, travel: CGFloat, down: CGFloat)?
+    /// The finger's travel down when the page reached its top, and the page's sideways scroll then.
+    private var pullStart: (down: CGFloat, x: CGFloat)?
+    /// Where the finger was when the pull armed: sideways choice counts from here, so a thumb
+    /// drifting during the long pull down can't pick Close on its own.
+    private var pullAnchor: (finger: CGFloat, travel: CGFloat)?
+    /// How far the tab slides down before letting go does something.
+    static let pullArm: CGFloat = 80
     /// The colours actually drawn along the page's top and bottom edges, so the pull strip and
     /// the strip under the bar continue the page exactly.
     /// Also paints the overscroll and the status-bar area, so the top reads as one surface with the page's top element.
@@ -94,37 +98,52 @@ import WebKit
 
     private func pulled(_ pan: UIPanGestureRecognizer) {
         guard let scroll = pan.view as? UIScrollView else { return }
-        let depth = -(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+        let top = -scroll.adjustedContentInset.top
         switch pan.state {
         case .began, .changed:
             if pan.state == .began { sampleEdges() }
-            // At the top of the page (or pulled past it). Below the top the page is just scrolling.
-            guard depth > -1, reading == nil else { if pull != nil { pull = nil }; pullStart = nil; return }
+            // At the top of the page. Below the top the page is just scrolling.
+            guard scroll.contentOffset.y - top < 1 || pull != nil, reading == nil else {
+                if pull != nil { pull = nil }; pullStart = nil; pullAnchor = nil; return
+            }
             // A finger moves the touch point; a trackpad or mouse wheel (the Simulator, iPad)
             // moves only the pan's travel. Count whichever went further sideways.
-            let finger = pan.location(in: nil).x, travel = pan.translation(in: nil).x, down = pan.translation(in: nil).y
-            let start = pullStart ?? (finger, travel, down)
+            let finger = pan.location(in: nil).x, travel = pan.translation(in: nil)
+            let start = pullStart ?? (travel.y, scroll.contentOffset.x)
             pullStart = start
-            let moved = (finger - start.finger, travel - start.travel)
-            let dx = abs(moved.0) >= abs(moved.1) ? moved.0 : moved.1
-            // Pages that switch off the bounce (overscroll-behavior: none, as Wikipedia does) never
-            // move past their top, so the finger's own travel down counts too, damped like a bounce.
+            // Counted from the finger, not the page's bounce: pages that switch the bounce off
+            // (overscroll-behavior: none, as Wikipedia does) pull the same as any other.
             // ponytail: a web app scrolling an inner element (document pinned at the top) also counts;
             // if that misfires, count travel only when the page's own scroll has nowhere to go.
-            let pulled = depth > 12 ? depth : max(depth, (down - start.down) * 0.5)
-            guard pulled > 0 else { if pull != nil { pull = nil }; return }
-            let next = Pull(progress: min(pulled / 64, 1), choice: dx < -24 ? .newTab : dx > 44 ? .close : .reload, dx: dx, depth: pulled)
-            if next.progress >= 1, pull.map({ $0.progress < 1 || $0.choice != next.choice }) ?? true {
+            let depth = (travel.y - start.down) * 0.6
+            guard depth > 0 else { if pull != nil { pull = nil }; pullAnchor = nil; return }
+            // As in Chrome, the page holds still and the whole tab slides down under the actions.
+            scroll.contentOffset = CGPoint(x: start.x, y: top)
+            // Once armed it stays armed until pulled well back up, so moving sideways can't drop it.
+            let armed = depth >= Self.pullArm || (pull?.progress == 1 && depth >= Self.pullArm * 0.6)
+            if !armed { pullAnchor = nil } else if pullAnchor == nil { pullAnchor = (finger, travel.x) }
+            var dx: CGFloat = 0
+            if let a = pullAnchor {
+                let moved = (finger - a.finger, travel.x - a.travel)
+                dx = abs(moved.0) >= abs(moved.1) ? moved.0 : moved.1
+            }
+            // Halfway to the next icon (they're 96 apart) moves the choice there.
+            // An upside-down T: down to arm (the stem), then sideways to choose (the bar). Once armed,
+            // further travel down barely moves the tab, so the bar stays put under the finger.
+            let shown = armed ? Self.pullArm + max(0, depth - Self.pullArm) * 0.15 : depth
+            let next = Pull(progress: armed ? 1 : min(depth / Self.pullArm, 0.99),
+                            choice: dx < -48 ? .newTab : dx > 48 ? .close : .reload, dx: dx, depth: shown)
+            if armed, pull.map({ $0.progress < 1 || $0.choice != next.choice }) ?? true {
                 UISelectionFeedbackGenerator().selectionChanged()
             }
             pull = next
         default:
-            pullStart = nil
+            pullStart = nil; pullAnchor = nil
             if pan.state == .ended, let pull, pull.progress >= 1 {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 onPull(pull.choice)
             }
-            pull = nil
+            if pull != nil { withAnimation(.smooth(duration: 0.25)) { pull = nil } }
         }
     }
 
