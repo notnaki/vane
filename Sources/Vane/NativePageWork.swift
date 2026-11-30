@@ -25,7 +25,15 @@ enum ViewSourcePage {
 
     static func build(_ html: String) throws -> String {
         guard html.utf8.count <= maximumBytes else { throw TooLarge() }
-        var output = "<meta charset=utf-8><body style='margin:0'><pre style='font:12px ui-monospace,Menlo,monospace;padding:16px;white-space:pre-wrap;word-break:break-word'>"
+        // Same tokens as the error pages, so dark mode and Vane's palette carry over.
+        var output = """
+            <meta charset=utf-8><style>\(PageStyle.css)
+            body { display: block; height: auto; padding: 0; }
+            pre { margin: 0; padding: 20px 24px; tab-size: 4; white-space: pre-wrap; word-break: break-word;
+                  font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+            ::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+            </style><pre>
+            """
         output.reserveCapacity(html.utf8.count + output.utf8.count + 6)
         // One pass and one output allocation; no intermediate full-DOM escaped copies.
         for (offset, scalar) in html.unicodeScalars.enumerated() {
