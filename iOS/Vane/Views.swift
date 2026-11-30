@@ -990,7 +990,7 @@ struct FolderView: View {
     @State private var unlocked = false
     var body: some View {
         VStack(spacing: 2) {
-            Row(title: folder.name, icon: AnyView(Image(systemName: folder.locked && !unlocked ? "lock.fill" : expanded && folder.icon == "folder" ? "folder.fill" : folder.icon))) { toggle() } trailing: {
+            Row(title: folder.name, icon: glyph) { toggle() } trailing: {
                 if folder.live != nil {
                     Text("Live").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule())
@@ -1003,7 +1003,7 @@ struct FolderView: View {
                     ForEach(folder.folders) { FolderView(folder: $0, open: open) }
                     ForEach(folder.links) { LinkButton(link: $0, open: open) }
                     if let live = folder.live {
-                        Text(folder.links.isEmpty ? "GitHub pull requests \(live.lowercased()) appear here once your Mac refreshes this folder."
+                        Text(folder.links.isEmpty ? "Your Mac fills this folder from GitHub (\(live)). Pull requests appear here after it refreshes."
                                                   : "GitHub · \(live). Your Mac keeps this folder up to date.")
                             .font(.footnote).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 6)
@@ -1017,6 +1017,12 @@ struct FolderView: View {
             }
         }
         .clipped()
+    }
+    /// The Mac's glyph: an SF Symbol name, or an emoji (never ASCII), as `Folder.iconIsEmoji` decides.
+    private var glyph: AnyView {
+        if folder.locked && !unlocked { return AnyView(Image(systemName: "lock.fill")) }
+        if !folder.icon.allSatisfy(\.isASCII) { return AnyView(Text(folder.icon).font(.body)) }
+        return AnyView(Image(systemName: expanded && folder.icon == "folder" ? "folder.fill" : folder.icon))
     }
     private func toggle() {
         guard !expanded, folder.locked, !unlocked else { return withAnimation(.smooth(duration: 0.25)) { expanded.toggle() } }
@@ -1095,6 +1101,12 @@ struct BookmarksView: View {
             do {
                 // Unlocking runs 600,000 PBKDF2 rounds; keep it off the main thread.
                 let records = try await Task.detached { try MacBackup.records(data, password: password) }.value
+                // With sync on, catch up first: a record the Mac changed since this backup is then
+                // already here and skipped, instead of the backup's older copy competing with it.
+                if sync.enabled, sync.available {
+                    await sync.run()
+                    guard sync.lastSuccess != nil else { return show("iCloud hasn't finished its first sync on this iPhone. Try again once Settings shows it's up to date.") }
+                }
                 show(summary(library.importBackup(records, known: try await sync.knownKeys())))
             } catch BackupError.passwordRequired {
                 ask(data, wrong: false, library: library, sync: sync)

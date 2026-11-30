@@ -62,6 +62,12 @@ import XCTest
         XCTAssertEqual(Library.liveFilter(live), "Review Requested")
         XCTAssertNil(Library.liveFilter(Data("null".utf8)))
         XCTAssertNil(Library.liveFilter(nil))
+        XCTAssertEqual(Library.liveFilter(Data(#"{"github":{"_0":{"filter":"created","repo":"notnaki/vane"}}}"#.utf8)), "Created by Me in notnaki/vane")
+        XCTAssertEqual(Library.liveFilter(Data(#"{"github":{"_0":{"filter":"future"}}}"#.utf8)), "Pull Requests")
+        XCTAssertEqual(Library.folderIcon("🚀"), "🚀")
+        XCTAssertEqual(Library.folderIcon("star.fill"), "star.fill")
+        XCTAssertNil(Library.folderIcon("not.a.symbol.xyz"))
+        XCTAssertNil(Library.folderIcon("🚀🚀"))
     }
 
     private func backup(spaces: [[String: Any]], profile: UUID = MacBackup.defaultProfile) throws -> Data {

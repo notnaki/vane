@@ -138,7 +138,7 @@ struct RemoteTab: Codable, Equatable, Identifiable {
             return FolderRow(id: id, name: value(item, "name", String.self) ?? "Folder",
                              locked: value(item, "requiresAuthentication", Bool.self) == true, today: section == 2,
                              links: pinnedRows(space: space, folder: id), folders: folders(space: space, parent: id, depth: depth + 1),
-                             icon: value(item, "icon", String.self).flatMap { UIImage(systemName: $0) == nil ? nil : $0 } ?? "folder",
+                             icon: value(item, "icon", String.self).flatMap(Self.folderIcon) ?? "folder",
                              live: Self.liveFilter(item.fields["live"]))
         }
         return rows.filter { !$0.today } + rows.filter(\.today)
@@ -147,8 +147,14 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     static func liveFilter(_ data: Data?) -> String? {
         guard let data, let source = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let github = (source["github"] as? [String: Any])?["_0"] as? [String: Any] else { return nil }
-        return ["involved": "Involving Me", "reviewRequested": "Review Requested", "assigned": "Assigned to Me",
-                "created": "Created by Me", "mentioned": "Mentioning Me"][github["filter"] as? String ?? ""] ?? "Pull Requests"
+        let filter = ["involved": "Involving Me", "reviewRequested": "Review Requested", "assigned": "Assigned to Me",
+                      "created": "Created by Me", "mentioned": "Mentioning Me"][github["filter"] as? String ?? ""] ?? "Pull Requests"
+        return (github["repo"] as? String).flatMap { $0.isEmpty ? nil : "\(filter) in \($0.prefix(100))" } ?? filter
+    }
+    /// A backup's folder glyph, kept only if this phone can draw it: one emoji, or an SF Symbol it has.
+    static func folderIcon(_ raw: String) -> String? {
+        raw.allSatisfy(\.isASCII) ? (UIImage(systemName: raw) == nil ? nil : raw)
+                                  : raw.count == 1 && raw.unicodeScalars.contains(where: \.properties.isEmoji) ? raw : nil
     }
     /// Bookmarks by folder; unfiled ones first under a nil name.
     func bookmarks(profile: UUID) -> [(folder: String?, links: [LinkRow])] {
