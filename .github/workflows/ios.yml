@@ -2,20 +2,9 @@ name: ios
 
 # Only the iOS app, the Mac sync files it compiles, and its icon. Mac-only changes never
 # start this; iOS-only changes skip the Mac app jobs (scripts/ci-change-scope.py).
+# PR runs only: they already test the merge with main, and a main re-run would
+# hold one of the few hosted macOS runners for a duplicate result.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'iOS/**'
-      - 'Sources/Vane/ICloudModel.swift'
-      - 'Sources/Vane/ICloudJournal.swift'
-      - 'Sources/Vane/ICloudTransport.swift'
-      - 'Sources/Vane/ICloudRemoval.swift'
-      - 'Sources/Vane/ICloudApplyContext.swift'
-      - 'Sources/Vane/BackupArchive.swift'
-      - 'Sources/Vane/BackupEncryption.swift'
-      - 'AppIcons/**'
-      - '.github/workflows/ios.yml'
   pull_request:
     paths:
       - 'iOS/**'

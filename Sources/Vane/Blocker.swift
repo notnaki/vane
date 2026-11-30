@@ -192,7 +192,8 @@ import Combine
         panel.allowedContentTypes = [.plainText]
         guard panel.runModal() == .OK, let file = panel.url else { return }
 
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "shield.lefthalf.filled"
         Task {
             await compileGate.acquire()
             defer { compileGate.release() }
@@ -252,8 +253,9 @@ import Combine
         }.value
     }
 
-    static func makeImportSuccessAlert(_ report: BlockerReport) -> NSAlert {
-        let alert = NSAlert()
+    static func makeImportSuccessAlert(_ report: BlockerReport) -> StyledAlert {
+        let alert = StyledAlert()
+        alert.symbol = "shield.lefthalf.filled"
         alert.messageText = "Added \(report.rules) rule\(report.rules == 1 ? "" : "s")."
         alert.informativeText = report.summary
         alert.addButton(withTitle: "Done")

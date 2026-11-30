@@ -32,7 +32,7 @@ verification. Only the post-validation cache-pruning job receives cache deletion
    reuse only content/arguments/policy/toolchain-matching CI debug products. A gzip level-1 runtime archive
    contains executable/test/resource products, provenance and the native lease holder.
    Artifact upload uses compression level 0 to avoid recompressing that archive.
-5. **Native regressions (1–4)** and **Packaging and integrations** start after the
+5. **Native regressions (1–2)** and **Packaging and integrations** start after the
    shared build. Consumers validate revision, toolchain and checkout path before
    extracting the runtime; none rebuild or restore compiler caches. Each native runner
    discovers the full test inventory, assigns whole classes using advisory weights,
@@ -191,7 +191,7 @@ Required hosted CI and a subsequent warm v3 run must establish the actual result
 
 ## Boundaries and follow-up measurement
 
-Keep the existing single-build artifact fan-out, four native runners, failure
+Keep the existing single-build artifact fan-out, two native runners (see runner contention below), failure
 artifacts and separate packaging desktop. Increasing shard count or using
 same-desktop parallel tests risks queueing and shared AppKit/WebKit state. Full
 history supports safe scope detection and release version/build numbering. Runtime
@@ -202,7 +202,7 @@ its notarizations must remain sequential around the stapled app.
 
 After merging, compare build steps on a **warm v3** cache with unchanged bridge/header
 content against the baseline above. Inspect actual compiled targets and cache keys,
-then compare the maximum of all four native jobs. Track queue delay separately.
+then compare the maximum of all native jobs. Track queue delay separately.
 A source-heavy PR or cold/toolchain-mismatched build is not a valid warm-cache
 comparison. Refresh the advisory table periodically using the listed runs' downloadable
 `native-loop-logs-*` artifacts: take the first completion of each selected method before the primary/cleanup
@@ -218,8 +218,8 @@ took about 12 minutes, then [main run 42325877540](https://github.com/notnaki/va
 took about 11 minutes. These are observed elapsed times including queue/setup work,
 not a prediction for every change.
 
-PRs still execute all selected checks. Main can reuse only the four native shards
-from a fully successful PR run when `scripts/ci-native-reuse.py` verifies:
+PRs still execute all selected checks. Main can reuse the native shards, source fixtures
+and packaging (never the build, which saves the compiler cache) from a fully successful PR run when `scripts/ci-native-reuse.py` verifies:
 
 - The push contains one squash commit whose parent is exactly the previous main.
 - Exactly one associated merged PR targets this repository's main, has that squash
@@ -233,14 +233,14 @@ from a fully successful PR run when `scripts/ci-native-reuse.py` verifies:
   and workflow policy. The previous main is also an ancestor of that PR head, so
   the tested PR integration had the same tree; stale integrations do not qualify.
 - The latest matching `pull_request` run of this workflow, including its latest
-  attempt, completed successfully before the merge. All four native shards, build,
+  attempt, completed successfully before the merge. Both native shards, build,
   packaging, source, routing, diff checks and aggregate must each occur once and
   pass in that attempt. All API pages are examined, and current run metadata is
   rechecked after the job evidence to reject a concurrent rerun.
 
 Missing history, changed trees/bases, multi-commit pushes, unavailable APIs, malformed
 metadata, missing jobs, failed/skipped/cancelled jobs, newer non-passing attempts,
-and other events all retain the full native suite. The verifier downloads no
+and other events all retain the full suite. The verifier downloads no
 artifacts and executes no code from earlier runs. Its decision and source-run link
 appear in the Actions summary. Read-only API calls have per-command timeouts.
 
@@ -257,3 +257,14 @@ build/packaging wait. Actual savings depend on compilation, packaging and runner
 availability; measure the first eligible main run before claiming an end-to-end
 speedup. GitHub's merge queue is not available for this personally owned repository
 ([availability](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)).
+
+## Runner contention — 30 November 2026
+
+Hosted macOS runners (about five concurrent jobs for this account) became the bottleneck:
+with five or six PRs in flight, jobs queued 10–25 minutes while each native shard ran
+about 7 minutes. Native shards dropped from four to two (each about 14 minutes, inside
+the 24-minute step and 20-minute fixture timeouts), which removes two queue slots and two
+runtime restores per run. When main verifies identical-tree reuse, source fixtures and
+packaging now skip as well; the build still runs so main keeps saving the compiler cache.
+The iOS workflow no longer re-runs on main pushes. PR runs made with four shards no
+longer qualify for reuse, so main runs the full suite once for those merges.

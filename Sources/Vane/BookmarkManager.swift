@@ -538,7 +538,8 @@ private struct BookmarkManagerView: View {
     }
 
     private func showWriteFailure() {
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "bookmark"
         alert.alertStyle = .warning
         alert.messageText = "Could not update bookmarks"
         alert.informativeText = "The change could not be saved. Check the folder name or storage availability and try again."

@@ -41,6 +41,7 @@ VERSION="${VANE_VERSION:-}"
 [ -z "$VERSION" ] && VERSION="$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)"
 case "$VERSION" in [0-9]*) ;; *) VERSION="0.1.0" ;; esac
 BUILD="${VANE_BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
+COMMIT="${VANE_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || true)}"
 
 # Local and prerelease bundles must never ask to take over the user's browser.
 DEFAULT_BROWSER_PROMPT=false
@@ -144,6 +145,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key>        <string>APPL</string>
   <key>CFBundleShortVersionString</key> <string>$VERSION</string>
   <key>CFBundleVersion</key>            <string>$BUILD</string>
+  <key>VaneGitCommit</key>              <string>$COMMIT</string>
   <key>VaneDefaultBrowserPromptEnabled</key> <$DEFAULT_BROWSER_PROMPT/>
   <!-- The Manage Spaces card drag uses this private type, and it has to be declared. SwiftUI
        builds a drop's item providers from the pasteboard types it can resolve, and an

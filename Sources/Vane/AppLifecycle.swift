@@ -110,6 +110,9 @@ enum QuitAsk {
 @MainActor final class AppLifecycle: NSObject, NSApplicationDelegate {
     static let shared = AppLifecycle()
 
+    /// Vane › About Vane. The delegate is in the responder chain whatever window is key.
+    @objc func showAboutVane(_ sender: Any?) { AboutWindow.show() }
+
     func applicationWillTerminate(_ notification: Notification) {
         PasswordClipboard.clearOnTerminate()
         Blocker.closePrivateRules()

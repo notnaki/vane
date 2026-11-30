@@ -58,8 +58,7 @@ class ReuseTests(unittest.TestCase):
         self.jobs = [{'name': name, 'status': 'completed', 'conclusion': 'success', 'run_attempt': 1}
                      for name in ('Change scope and diff checks', 'CI routing fixtures',
                                   'Source fixtures', 'Shared debug build',
-                                  'Native regressions (1/4)', 'Native regressions (2/4)',
-                                  'Native regressions (3/4)', 'Native regressions (4/4)',
+                                  'Native regressions (1/2)', 'Native regressions (2/2)',
                                   'Packaging and integrations', 'checks')]
         self.data = {
             f'commits/{self.sha}/pulls?per_page=100': [self.pr],
