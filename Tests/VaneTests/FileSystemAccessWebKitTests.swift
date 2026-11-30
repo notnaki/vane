@@ -51,8 +51,10 @@ import XCTest
         let tab = existing ?? Tab(profileID: profile)
         if existing == nil { tabs.append(tab) }
         let url = try server.url(path)
+        let __start = ContinuousClock.now
         tab.navigate(to: url)
         try await compatibilityWait { tab.web.url == url && !tab.web.isLoading }
+        print("GESTURE_DIAG load \(path) took \(ContinuousClock.now - __start)"); fflush(stdout)
         return tab
     }
 
@@ -64,7 +66,8 @@ import XCTest
         _ = try await tab.web.callAsyncJavaScript("\(FileSystemAccess.gestureUsed) = false", arguments: [:], in: nil,
                                                   contentWorld: FileSystemAccess.gestureWorld)
         return try await tab.web.callAsyncJavaScript("""
-            return await Promise.race([(async () => { \(body) })(),
+            const __t0 = performance.now(), __a0 = navigator.userActivation.isActive;
+            return await Promise.race([(async () => { try { \(body) } catch (e) { throw new Error(String(e) + ' DIAG_TIMING elapsed=' + Math.round(performance.now() - __t0) + ' activeAtStart=' + __a0 + ' activeNow=' + navigator.userActivation.isActive); } })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('file access fixture timed out')), 20000))]);
             """, arguments: [:], in: nil, contentWorld: .page) as? String
     }
