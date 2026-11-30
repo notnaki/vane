@@ -1,19 +1,19 @@
 import SwiftUI
 
 @main struct VaneApp: App {
-    @State private var model = AppModel()
+    @State private var model = AppModel.shared
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
             RootView().environment(model.library).environment(model.browser).environment(model.sync)
                 .task { await model.sync.run() }
                 // Links from other apps, including when Vane is the default browser,
-                // and a Mac backup opened from Files or AirDrop.
+                // a Mac backup opened from Files or AirDrop, and `vane://` links from widgets and controls.
                 .onOpenURL { url in
                     if url.isFileURL { MacBackupImport.start(url, library: model.library, sync: model.sync); return }
+                    if let link = VaneLink(url) { return model.handle(link) }
                     guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
-                    model.browser.externalOpen = .now
-                    model.browser.open(url)
+                    model.handle(.open(url))
                 }
         }
         .onChange(of: phase) { _, phase in if phase == .active { model.browser.archiveIdle(); Task { await model.sync.run() } } }
@@ -21,10 +21,12 @@ import SwiftUI
 }
 
 @MainActor final class AppModel {
+    /// One model for the app's scene and its App Intents, which run in the same process.
+    static let shared = AppModel()
     let library: Library
     let browser = Browser()
     let sync: Sync
-    init() {
+    private init() {
         let defaults = UserDefaults.standard
         let device = defaults.string(forKey: "icloud.deviceID") ?? UUID().uuidString
         defaults.set(device, forKey: "icloud.deviceID")
@@ -46,6 +48,18 @@ import SwiftUI
                 return RemoteTab(id: "\(device)|\(profile)|\(tab.id.uuidString)", deviceID: device, deviceName: library.deviceName,
                                  profileID: profile, spaceID: space, url: tab.url, title: tab.title, position: index, at: nil)
             }
+        }
+    }
+
+    /// Widgets, controls, Shortcuts and links from other apps all end up here.
+    func handle(_ link: VaneLink) {
+        switch link {
+        case .search:
+            browser.editing = .newTab
+        case .open(let url):
+            // Recent, so the new-search sheet doesn't open over the page as Vane comes forward.
+            browser.externalOpen = .now
+            browser.open(url)
         }
     }
 }
