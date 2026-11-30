@@ -16,6 +16,7 @@ targets:
     platform: iOS
     sources:
       - Vane
+      - Shared
       # The Mac app's own sync engine, compiled unchanged, so both apps speak the same format.
       - path: ../Sources/Vane/ICloudModel.swift
       - path: ../Sources/Vane/ICloudJournal.swift
@@ -25,6 +26,12 @@ targets:
       # The backup format, to import a Mac backup (MacBackup.swift).
       - path: ../Sources/Vane/BackupArchive.swift
       - path: ../Sources/Vane/BackupEncryption.swift
+      # The Mac's ad and tracker blocker: its EasyList converter and built-in list (ContentBlocker.swift).
+      - path: ../Sources/Vane/BlockerRules.swift
+      - path: ../Sources/Vane/BlockerReport.swift
+      - path: ../Sources/Vane/Scriptlets.swift
+      # Translate Page's page scripts, language guesses and batching (Translate.swift).
+      - path: ../Sources/Vane/PageTranslationScripts.swift
       - path: ../AppIcons/AppIcon.icon
         buildPhase: resources
       - path: ../AppIcons/AppIcon-Candy.icon
@@ -65,6 +72,9 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: Web
             CFBundleURLSchemes: [http, https]
+          # Widgets, controls and Shortcuts: vane://search, vane://open?url=…
+          - CFBundleURLName: Vane
+            CFBundleURLSchemes: [vane]
         # A Mac backup opened from Files or AirDrop imports its Spaces, pins and folders.
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: io.github.notnaki.vane.backup
@@ -77,6 +87,12 @@ targets:
             LSHandlerRank: Owner
             LSItemContentTypes: [io.github.notnaki.vane.backup]
         LSSupportsOpeningDocumentsInPlace: true
+        # Downloads land in Vane's folder in the Files app.
+        UIFileSharingEnabled: true
+        # Sound and picture-in-picture keep playing in the background.
+        UIBackgroundModes: [audio]
+        # Handoff: pages continue between Vane on the Mac and here.
+        NSUserActivityTypes: [NSUserActivityTypeBrowsingWeb]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
@@ -99,6 +115,28 @@ targets:
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIcon-Candy AppIcon-FlutedGlass AppIcon-FlutedGlassDark AppIcon-Galaxy AppIcon-Luminous AppIcon-Neon AppIcon-Schoolbook
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - target: VaneWidgets
+  # Home Screen and Lock Screen widgets and a Control Center control; they open vane:// links.
+  VaneWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared]
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Vane
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.notnaki.vane.iphone.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
   VaneTests:
     type: bundle.unit-test
     platform: iOS

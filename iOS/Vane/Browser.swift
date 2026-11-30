@@ -24,6 +24,8 @@ import WebKit
     var snapshot: UIImage?
     /// Reader is on: the article shown in place of the page.
     var reading: Article?
+    /// Translate Page is on: the job whose translation the page shows (`PageTranslator`).
+    var translation: UUID?
     /// Pulling down past the top of the page, Chrome-style: how far (0…1, armed at 1) and which
     /// action the finger is over: new tab on the left, reload in the middle, close on the right.
     struct Pull: Equatable { var progress: CGFloat; var choice: PullChoice; var dx: CGFloat; var depth: CGFloat = 100 }
@@ -31,6 +33,12 @@ import WebKit
     var pull: Pull?
     var onPull: (PullChoice) -> Void = { _ in }
     private var pullTracker: PullTracker?
+    private let pageDelegate = PageDelegate()
+    /// Incognito's text size and desktop mode: this tab only, never written to disk.
+    var zoom: CGFloat?
+    var desktop: Bool?
+    /// The tab was opened straight onto a file that downloaded instead: nothing is left to show.
+    var onDownloadOnly: () -> Void = {}
     /// Where the finger was, on screen, when the page first passed its top: sideways movement
     /// counts from here, not from wherever the scroll began.
     private var pullStart: (finger: CGFloat, travel: CGFloat, down: CGFloat)?
@@ -61,11 +69,14 @@ import WebKit
         // As in Safari: muted videos may start themselves (a site's looping demo); ones with sound wait for a tap.
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
         if isPrivate { configuration.websiteDataStore = Browser.privateStore }
+        Blocker.apply(to: configuration.userContentController)
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.allowsBackForwardNavigationGestures = true
         web.isFindInteractionEnabled = true
         web.allowsLinkPreview = true
         web.uiDelegate = PopupOpener.shared
+        pageDelegate.tab = self
+        web.navigationDelegate = pageDelegate
         // Until the first page has loaded, the Space's colours show through instead of a white
         // flash; then it's opaque again, so pages with no background of their own stay readable.
         web.isOpaque = false
@@ -78,14 +89,26 @@ import WebKit
         observations = [
             web.observe(\.title) { [weak self] web, _ in MainActor.assumeIsolated { if let t = web.title, !t.isEmpty { self?.title = t; self?.onChange() } } },
             web.observe(\.url) { [weak self] web, _ in MainActor.assumeIsolated {
-                // Going to another page leaves Reader.
-                if let u = web.url { if u != self?.url { self?.reading = nil }; self?.url = u; self?.onChange() }
+                // Going to another page leaves Reader and Translate Page; a same-document one gets its own text back.
+                guard let self, let u = web.url else { return }
+                if u != self.url {
+                    self.reading = nil
+                    if self.translation != nil {
+                        self.translation = nil
+                        web.evaluateJavaScript(PageTranslator.restoreJS, in: nil, in: PageTranslator.world) { _ in }
+                    }
+                }
+                self.url = u; self.onChange()
             } },
-            web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated { self?.progress = web.estimatedProgress } },
+            web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated {
+                self?.progress = web.estimatedProgress
+                // Half loaded, the page has usually drawn its top: the status bar takes its colour now, not at the end.
+                if web.estimatedProgress >= 0.5 { self?.sampleEdges() }
+            } },
             web.observe(\.canGoBack) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoBack = web.canGoBack } },
             web.observe(\.canGoForward) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoForward = web.canGoForward } },
             web.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in MainActor.assumeIsolated { self?.scrolled(scroll) } },
-            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { web.isOpaque = true; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
+            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { web.isOpaque = true; self?.progress = 0; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
         ]
         web.load(URLRequest(url: url))
         view = web
@@ -283,6 +306,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     /// Seconds a tab can sit unopened before it's archived; 0 keeps tabs open.
     var archiveAfter: Double { didSet { UserDefaults.standard.set(archiveAfter, forKey: "archiveAfter"); archiveIdle() } }
     var engine: SearchEngine { didSet { UserDefaults.standard.set(engine.rawValue, forKey: "engine") } }
+    var blocksAds = Blocker.enabled { didSet { Blocker.enabled = blocksAds } }
     enum Editing { case current, newTab }
     /// The address field is open: for the page on screen, or for a new tab.
     var editing: Editing?
@@ -319,6 +343,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         selectedID = UserDefaults.standard.string(forKey: "tab").flatMap(UUID.init(uuidString:))
         if selected?.spaceID != spaceID { selectedID = nil }
         archiveIdle()
+        Blocker.start()
     }
 
     var selected: Tab? { tabs.first { $0.id == selectedID } }
@@ -439,6 +464,10 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     }
 
     private func watch(_ tab: Tab) {
+        tab.onDownloadOnly = { [weak self, weak tab] in
+            guard let self, let tab else { return }
+            withAnimation(.smooth(duration: 0.3)) { self.close(tab) }
+        }
         tab.onPull = { [weak self, weak tab] choice in
             guard let self, let tab else { return }
             switch choice {
