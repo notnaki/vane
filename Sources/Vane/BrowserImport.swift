@@ -302,7 +302,7 @@ enum BrowserImport {
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
-                        result.layoutIssue = "Some of \(source.browser)'s tabs could not be saved; the Spaces counted were kept. "
+                        result.layoutIssue = "Some of \(source.browser)'s tabs could not be saved. Spaces already written were kept; the last one may be missing its page titles. "
                             + error.localizedDescription
                     }
                 }
@@ -369,7 +369,7 @@ enum BrowserImport {
         // Firefox folders are `<salt>.<name>`; its own default profile keeps the plain name.
         let firefoxName = p.profile.split(separator: ".", maxSplits: 1).last.map(String.init) ?? p.profile
         let name = family(of: p) == .firefox
-            ? (firefoxName.lowercased().contains("default") ? p.browser : "\(p.browser) (\(firefoxName))")
+            ? (["default-release", "default", "Default (release)"].contains(firefoxName) ? p.browser : "\(p.browser) (\(firefoxName))")
             : (p.profile == "Default" ? p.browser : "\(p.browser) (\(p.profile))")
         switch family(of: p) {
         case .firefox: return { try ZenImport.read(path, name: name) }
