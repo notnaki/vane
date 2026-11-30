@@ -34,14 +34,22 @@ enum SitePrefs {
     private static let webSchemes: Set<String> = ["http", "https", "about", "data", "blob", "javascript", "file"]
     /// WebKit's "allow without trying app links", as Firefox for iOS uses: a tapped YouTube or
     /// Reddit link stays in Vane, as it did before the tab had a navigation delegate.
-    private static let allowHere = WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2) ?? .allow
+    private static let allowHere = WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2)!
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.allow, preferences) }
         if !Self.webSchemes.contains(url.scheme?.lowercased() ?? "") {
-            // Only for a link the person followed, so a page can't launch apps on its own.
-            if action.navigationType == .linkActivated || action.targetFrame?.isMainFrame != false { UIApplication.shared.open(url) }
+            // A link the person followed opens its app; a page sending itself there (a redirect,
+            // a script) has to ask first, as in Safari. Subframes never do.
+            if [.linkActivated, .formSubmitted].contains(action.navigationType) {
+                UIApplication.shared.open(url)
+            } else if action.targetFrame?.isMainFrame != false {
+                let ask = UIAlertController(title: "Open in another app?", message: "This page wants to open \(url.scheme ?? "a link") in another app.", preferredStyle: .alert)
+                ask.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+                ask.addAction(UIAlertAction(title: "Open", style: .default) { _ in UIApplication.shared.open(url) })
+                MacBackupImport.present(ask)
+            }
             return decisionHandler(.cancel, preferences)
         }
         if action.targetFrame?.isMainFrame != false {
