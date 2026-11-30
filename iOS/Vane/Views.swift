@@ -86,7 +86,7 @@ struct RootView: View {
                 // The sheet runs to the foot behind the keyboard, so only its list's inset follows the
                 // keyboard; it rises when the keyboard does, on the keyboard's curve, so the two move as one.
                 SearchSheet(space: space, keyboard: keyboard)
-                    .accessibilityHidden(!raised)
+                    .accessibilityHidden(!raised).allowsHitTesting(raised)
                     .visualEffect { [raised] content, proxy in content.offset(y: raised ? 0 : proxy.size.height + 60) }
             }
         }
@@ -104,7 +104,8 @@ struct RootView: View {
             let height = docked ? max(0, cover.height - window.safeAreaInsets.bottom) : 0
             // A keyboard that comes up while no search sheet is open belongs to the page.
             pageKeyboard = height > 0 && (browser.editing == nil || pageKeyboard)
-            keyboard = height
+            // Already up (no keyboard came in time, or it's changing size): the list's inset follows it smoothly.
+            if raised { withAnimation(Look.keyboard) { keyboard = height } } else { keyboard = height }
             // A turn later: UIKit finishes setting the keyboard up after this note, and an animation started
             // now would lose its first frames to that.
             if height > 0, searching, browser.editing != nil, !raised { Task { raise() } }
