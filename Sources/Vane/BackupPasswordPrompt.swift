@@ -82,6 +82,8 @@ import SwiftUI
                 .font(.system(size: 11.5))
                 .foregroundStyle(.red)
                 .accessibilityHidden(error.text.isEmpty)
+                .contentTransition(.opacity)
+                .animation(Motion.reduced ? nil : Look.feedback, value: error.text)
         }
     }
 

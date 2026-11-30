@@ -79,6 +79,8 @@ import SwiftUI
     }
 
     private func prepare(_ respond: @escaping (NSApplication.ModalResponse) -> Void) {
+        // The alert pop, unless the user asked for less motion (Reduce Motion or Battery Saver).
+        window.animationBehavior = Motion.reduced ? .none : .alertPanel
         if buttons.isEmpty { addButton(withTitle: "OK") }
         let host = NSHostingView(rootView: content { [weak self] response in
             guard self?.shouldClose?(response) ?? true else { return }
@@ -214,6 +216,8 @@ private struct StyledAlertButton: View {
         .buttonStyle(PermissionButtonStyle(emphasized: button.keyEquivalent == "\r"))
         .disabled(!button.isEnabled)
         .opacity(button.isEnabled ? 1 : 0.5)
+        // Type-to-confirm: the button wakes up as the word completes.
+        .animation(Motion.reduced ? nil : Look.feedback, value: button.isEnabled)
         switch button.keyEquivalent {
         case "\r": base.keyboardShortcut(.defaultAction)
         case "\u{1b}": base.keyboardShortcut(.cancelAction)
@@ -290,6 +294,7 @@ struct StyledAlertPicker: View {
                         .padding(.horizontal, 8)
                         .background(.primary.opacity(selection.index == index ? 0.21 : 0.04), in: .rect(cornerRadius: 6))
                         .contentShape(.rect(cornerRadius: 6))
+                        .animation(Motion.reduced ? nil : Look.feedback, value: selection.index)
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selection.index == index ? .isSelected : [])
