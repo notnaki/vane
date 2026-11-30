@@ -203,3 +203,7 @@
     setTimeout(() => { toast.dataset.shown = 'true'; }, 4000);
   }
 })();
+
+// Deep links such as download.html#iphone open that question.
+const linked = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+if (linked && linked.tagName === 'DETAILS') linked.open = true;
