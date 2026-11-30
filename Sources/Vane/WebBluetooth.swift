@@ -351,7 +351,7 @@ import WebKit
           if (options.optionalServices !== undefined) sent.optionalServices = list(options.optionalServices, 'optionalServices', s => uuid('service', s));
           if (options.optionalManufacturerData !== undefined) sent.optionalManufacturerData = list(options.optionalManufacturerData, 'optionalManufacturerData', Number);
           if (options.acceptAllDevices) sent.acceptAllDevices = true;
-          if (!activation.isActive) throw fail('SecurityError', 'Must be handling a user gesture to show a permission request.');
+          if (!activation.isActive) throw fail('SecurityError', 'Must be handling a user gesture to show a permission request. [DIAG page]');
           dispatchEvent(new Event('\(gestureEvent)'));
           listen();
           const info = await call('request', sent);
@@ -697,6 +697,7 @@ import WebKit
 
     static func endDocument(tabID: UUID, navigationStarted: Bool = false) {
         guard let session = sessions[tabID] else { return }
+        print("GESTURE_DIAG bt endDocument session=\(ObjectIdentifier(session)) navStarted=\(navigationStarted) gesture=\(session.gesture != nil) stack=\(Thread.callStackSymbols.prefix(7).joined(separator: " | "))")
         if navigationStarted { session.chooser?.finish(.abort); return }
         sessions.removeValue(forKey: tabID)
         for peripheral in session.connected.union(session.connecting) { release(peripheral, from: session) }
@@ -704,8 +705,9 @@ import WebKit
     }
 
     static func gesture(_ message: WKScriptMessage, tab: Tab) {
-        guard let scope = DeviceAccess.scope(of: message, tab: tab) else { return }
+        guard let scope = DeviceAccess.scope(of: message, tab: tab) else { print("GESTURE_DIAG bt gesture-no-scope"); return }
         session(tab: tab, scope: scope).gesture = .now
+        print("GESTURE_DIAG bt gesture session=\(ObjectIdentifier(session(tab: tab, scope: scope)))")
     }
 
     private static func session(tab: Tab, scope: Scope) -> Session {
@@ -713,6 +715,7 @@ import WebKit
         endDocument(tabID: tab.id)
         let session = Session(scope: scope)
         sessions[tab.id] = session
+        print("GESTURE_DIAG bt new-session session=\(ObjectIdentifier(session)) scope=\(scope)")
         return session
     }
 
@@ -791,9 +794,11 @@ import WebKit
             defer { session.events = [] }
             return session.events
         case "request":
+            print("GESTURE_DIAG bt request session=\(ObjectIdentifier(session))")
             let request = try Request.parse(body)
             guard let gesture = session.gesture, ContinuousClock.now - gesture < .seconds(2) else {
-                throw .security("Must be handling a user gesture to show a permission request.")
+                print("GESTURE_DIAG bt native-reject gesture=\(session.gesture.map { "\(ContinuousClock.now - $0)" } ?? "nil") session=\(ObjectIdentifier(session))")
+                throw .security("Must be handling a user gesture to show a permission request. [DIAG native gesture=\(session.gesture.map { "\(ContinuousClock.now - $0)" } ?? "nil")]")
             }
             session.gesture = nil
             guard session.chooser == nil else { throw .state("A device chooser is already open.") }

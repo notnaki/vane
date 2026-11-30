@@ -275,7 +275,7 @@ import WebKit
           if (s) sent.startIn = ref(s);
           else if (typeof options.startIn !== 'object') sent.startIn = String(options.startIn);
         }
-        if (!gesture()) throw fail('SecurityError', 'Must be handling a user gesture to show a file picker.');
+        if (!gesture()) throw fail('SecurityError', 'Must be handling a user gesture to show a file picker. [DIAG page]');
         const handles = (await call('pick', { type, options: sent })).map(p => make(p.root, [], p.kind, p.name));
         return type === 'open' ? handles : handles[0];
       };
@@ -430,6 +430,7 @@ import WebKit
     /// bubble down but keeps the grants, because it may yet turn into a download.
     static func endDocument(tabID: UUID, navigationStarted: Bool = false) {
         guard let session = sessions[tabID] else { return }
+        print("GESTURE_DIAG fs endDocument session=\(ObjectIdentifier(session)) navStarted=\(navigationStarted) gesture=\(session.gesture != nil) stack=\(Thread.callStackSymbols.prefix(7).joined(separator: " | "))")
         if navigationStarted { session.dismiss(); return }
         sessions.removeValue(forKey: tabID)
         session.end()
@@ -523,7 +524,8 @@ import WebKit
         guard let tab, !tab.tornDown, let web = tab.existingWeb, message.webView === web, message.frameInfo.isMainFrame,
               let scope = scope(of: message, tab: tab) else { throw unavailable }
         let session = session(tab: tab, scope: scope)
-        if message.name == gestureName { session.gesture = .now; return nil }
+        if message.name == gestureName { session.gesture = .now; print("GESTURE_DIAG fs gesture session=\(ObjectIdentifier(session))"); return nil }
+        print("GESTURE_DIAG fs op=\((message.body as? [String: Any])?["op"] ?? "?") session=\(ObjectIdentifier(session))")
         guard let body = message.body as? [String: Any], let op = body["op"] as? String else { throw unavailable }
         // Work that waits can outlive its document; nothing it produced may be handed on then.
         var current: Bool { sessions[tab.id] === session && tab.existingWeb === web }
@@ -761,8 +763,10 @@ import WebKit
     private static func pick(_ body: [String: Any], session: Session, tab: Tab, web: WKWebView,
                              current: () -> Bool) async throws(FileAccessError) -> Any? {
         let request = try PickRequest(type: body["type"], options: body["options"] as? [String: Any] ?? [:])
+        let diagGesture = session.gesture.map { "\(ContinuousClock.now - $0)" } ?? "nil"
         guard takeGesture(session) else {
-            throw FileAccessError(name: "SecurityError", message: "Must be handling a user gesture to show a file picker.")
+            print("GESTURE_DIAG fs native-reject gesture=\(diagGesture) session=\(ObjectIdentifier(session))")
+            throw FileAccessError(name: "SecurityError", message: "Must be handling a user gesture to show a file picker. [DIAG native gesture=\(diagGesture)]")
         }
         guard !session.busy else { throw .notAllowed("File picker already active.") }
         session.busy = true
