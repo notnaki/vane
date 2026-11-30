@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 @main struct VaneApp: App {
     @State private var model = AppModel()
@@ -17,6 +18,22 @@ import SwiftUI
                 }
         }
         .onChange(of: phase) { _, phase in if phase == .active { model.browser.archiveIdle(); Task { await model.sync.run() } } }
+        // A hardware keyboard on iPad (and iPhone): the Mac's shortcuts, listed when ⌘ is held.
+        .commands {
+            let browser = model.browser
+            CommandGroup(replacing: .newItem) {
+                Button("New Tab") { browser.editing = .newTab }.keyboardShortcut("t")
+                Button("Open Location") { browser.editing = browser.selected == nil ? .newTab : .current }.keyboardShortcut("l")
+                Button("Close Tab") { if let tab = browser.selected { browser.close(tab) } }.keyboardShortcut("w")
+            }
+            CommandMenu("Page") {
+                Button("Reload") { browser.selected?.webView.reload() }.keyboardShortcut("r")
+                Button("Back") { browser.selected?.webView.goBack() }.keyboardShortcut("[")
+                Button("Forward") { browser.selected?.webView.goForward() }.keyboardShortcut("]")
+                Button("Find on Page") { browser.selected?.webView.findInteraction?.presentFindNavigator(showingReplace: false) }.keyboardShortcut("f")
+                Button("Show All Tabs") { browser.editing = nil; browser.select(nil) }.keyboardShortcut("\\", modifiers: [.command, .shift])
+            }
+        }
     }
 }
 
@@ -25,6 +42,8 @@ import SwiftUI
     let browser = Browser()
     let sync: Sync
     init() {
+        // Video and audio keep playing with the screen locked or in another app, as in Safari.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         let defaults = UserDefaults.standard
         let device = defaults.string(forKey: "icloud.deviceID") ?? UUID().uuidString
         defaults.set(device, forKey: "icloud.deviceID")

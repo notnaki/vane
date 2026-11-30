@@ -62,10 +62,16 @@ struct RootView: View {
                     Wash(space: space, full: true)
                     TabSwitcher(openArchive: { archive = true })
                         .padding(.bottom, Look.barRoom)
+                        .dropDestination(for: URL.self) { urls, _ in
+                            let web = urls.filter { ["http", "https"].contains($0.scheme ?? "") }
+                            web.forEach { browser.open($0) }
+                            return !web.isEmpty
+                        }
                         .modifier(OnWash(space: space))
                 }
                 .transition(.opacity.combined(with: .scale(scale: 1.04)))
             }
+            DownloadPill().padding(.bottom, Look.barRoom + 8)
             if menu, let tab = browser.selected, let space = space ?? library.spaces.first {
                 Color.black.opacity(0.25).ignoresSafeArea()
                     .onTapGesture { menu = false }
@@ -149,6 +155,13 @@ struct RootView: View {
             if phase == .active, let away, Date.now.timeIntervalSince(away) > 5 * 60, onboarded { search() }
         }
         .task { if onboarded { search() }; demo() }
+        .userActivity(NSUserActivityTypeBrowsingWeb, isActive: browser.selected.map { !$0.isPrivate && ["http", "https"].contains($0.url.scheme ?? "") } ?? false) { activity in
+            activity.webpageURL = browser.selected?.url
+            activity.title = browser.selected?.title
+        }
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            if let url = activity.webpageURL, ["http", "https"].contains(url.scheme ?? "") { browser.editing = nil; browser.open(url) }
+        }
     }
 
     private func raise() {
@@ -263,7 +276,7 @@ struct BottomBar: View {
                 bar.transition(.opacity.combined(with: .offset(y: 12)))
             }
         }
-        .sheet(isPresented: $sharing) { if let url = browser.selected?.url { ShareSheet(items: [url]).presentationDetents([.medium, .large]) } }
+        .sheet(isPresented: $sharing) { if let url = browser.selected?.url { ShareSheet(items: browser.selected.map(shareItems) ?? [url]).presentationDetents([.medium, .large]) } }
     }
 
     /// Reading: just the site, small, down in the home-indicator strip. A tap brings the bar back.
@@ -418,7 +431,7 @@ struct PageMenu: View {
                 tile("Back", "chevron.backward") { tab.webView.goBack() }.disabled(!tab.canGoBack)
                 tile("Forward", "chevron.forward") { tab.webView.goForward() }.disabled(!tab.canGoForward)
                 tile("Reload", "arrow.clockwise") { tab.webView.reload(); close() }
-                ShareLink(item: tab.url) { tileLabel("Share", "square.and.arrow.up") }
+                tile("Share", "square.and.arrow.up") { close(); MacBackupImport.present(UIActivityViewController(activityItems: shareItems(tab), applicationActivities: nil)) }
             }
             VStack(spacing: 0) {
                 if !space.isIncognito {
@@ -434,6 +447,11 @@ struct PageMenu: View {
                 }
                 item(tab.reading == nil ? "Reader" : "Close Reader", tab.reading == nil ? "doc.plaintext" : "doc.plaintext.fill") {
                     if tab.reading != nil { tab.reading = nil } else { Task { tab.reading = await tab.article(); noArticle = tab.reading == nil } }
+                }
+                textSize
+                item(SitePrefs.desktop(tab.url) ? "Request Mobile Site" : "Request Desktop Site", SitePrefs.desktop(tab.url) ? "iphone" : "desktopcomputer") {
+                    SitePrefs.setDesktop(!SitePrefs.desktop(tab.url), for: tab.url)
+                    tab.webView.reload()
                 }
                 item("Find on Page", "text.magnifyingglass") {
                     tab.webView.findInteraction?.presentFindNavigator(showingReplace: false)
@@ -453,6 +471,30 @@ struct PageMenu: View {
 
     private func tile(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { tileLabel(title, symbol) }
+    }
+    /// Safari's aA: smaller and larger by steps, remembered for the site.
+    @State private var zoom: CGFloat?
+    private var textSize: some View {
+        let current = zoom ?? SitePrefs.zoom(tab.url)
+        let index = SitePrefs.zoomSteps.firstIndex { $0 >= current - 0.001 } ?? 3
+        func step(_ by: Int) {
+            let next = SitePrefs.zoomSteps[max(0, min(SitePrefs.zoomSteps.count - 1, index + by))]
+            zoom = next; SitePrefs.applyZoom(next, to: tab.webView); SitePrefs.setZoom(next, for: tab.url)
+        }
+        return HStack {
+            Text("Text Size")
+            Spacer()
+            Button { step(-1) } label: { Image(systemName: "textformat.size.smaller").frame(width: 36, height: 36) }
+                .disabled(index == 0).accessibilityLabel("Smaller Text")
+            Text("\(Int((current * 100).rounded()))%").monospacedDigit().font(.subheadline).frame(minWidth: 44)
+                .accessibilityHidden(true)
+            Button { step(1) } label: { Image(systemName: "textformat.size.larger").frame(width: 36, height: 36) }
+                .disabled(index == SitePrefs.zoomSteps.count - 1).accessibilityLabel("Larger Text")
+        }
+        .padding(.leading, 12).padding(.trailing, 4).frame(height: 44)
+        .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.08)).frame(height: 0.5).padding(.horizontal, 12) }
+        .accessibilityElement(children: .contain)
+        .accessibilityValue("\(Int((current * 100).rounded())) percent")
     }
     private func tileLabel(_ title: String, _ symbol: String) -> some View {
         VStack(spacing: 3) {
@@ -613,6 +655,7 @@ struct TabSwitcher: View {
                     }
                     .buttonStyle(PressFill())
                     .accessibilityLabel(link.title)
+                    .draggable(link.url)
                     .contextMenu {
                         Text(link.title)
                         Button("Rename", systemImage: "pencil") { name = link.title; naming = link }
@@ -765,6 +808,7 @@ struct SearchSheet: View {
     let keyboard: CGFloat
     @State private var selection: TextSelection?
     @FocusState private var focused: Bool
+    @State private var scanning = false
     private var text: String { browser.query }
 
     var body: some View {
@@ -778,6 +822,9 @@ struct SearchSheet: View {
                     if !text.isEmpty {
                         Button { browser.query = "" } label: { Image(systemName: "xmark.circle.fill").opacity(0.4) }
                             .accessibilityLabel("Clear")
+                    } else if QRScanner.available {
+                        Button { scanning = true } label: { Image(systemName: "qrcode.viewfinder").opacity(0.55) }
+                            .accessibilityLabel("Scan QR Code")
                     }
                 }
                 .padding(.horizontal, 12).frame(height: 44)
@@ -805,6 +852,17 @@ struct SearchSheet: View {
             }
             .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 6)
             .animation(.smooth(duration: 0.2), value: text.isEmpty)
+            .fullScreenCover(isPresented: $scanning) {
+                QRScanner { code in
+                    scanning = false
+                    browser.go(browser.destination(for: code))
+                }
+                .ignoresSafeArea()
+                .overlay(alignment: .topTrailing) {
+                    Button { scanning = false } label: { Image(systemName: "xmark").font(.headline).frame(width: 44, height: 44) }
+                        .buttonStyle(.glass).padding(20).accessibilityLabel("Close")
+                }
+            }
             ScrollView {
                 Group { if idle { start } else { matches } }
                     .padding(.horizontal, 12).padding(.bottom, 16)
@@ -1047,6 +1105,7 @@ struct LinkButton: View {
     @State private var name = ""
     var body: some View {
         Row(title: link.title, selected: browser.selected?.home == link.url, icon: AnyView(SiteIcon(url: link.url, size: 18))) { open(link) }
+            .draggable(link.url)
             .contextMenu {
                 Button("Rename", systemImage: "pencil") { name = link.title; renaming = true }
                 Button("Unpin", systemImage: "pin.slash", role: .destructive) { library.remove(link.id) }
@@ -1219,7 +1278,7 @@ struct BookmarksView: View {
         present(alert)
     }
     /// On the topmost screen still showing; after one that is coming or going has settled.
-    private static func present(_ alert: UIAlertController, tries: Int = 10) {
+    static func present(_ alert: UIViewController, tries: Int = 10) {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         // Opened from Files on a cold launch, the window may not be key (or there) yet: wait for it.
         guard var top = (scenes.compactMap(\.keyWindow).first ?? scenes.first { $0.activationState == .foregroundActive }?.windows.first)?.rootViewController else {
@@ -1230,6 +1289,10 @@ struct BookmarksView: View {
         if let transition = top.transitionCoordinator {
             transition.animate(alongsideTransition: nil) { _ in present(alert) }
         } else {
+            if let popover = alert.popoverPresentationController, popover.sourceView == nil {
+                popover.sourceView = top.view
+                popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 80, width: 1, height: 1)
+            }
             top.present(alert, animated: true)
         }
     }
@@ -1296,6 +1359,10 @@ struct SettingsView: View {
                 Section("Browsing") {
                     Picker(selection: $browser.engine) { ForEach(SearchEngine.allCases) { Text($0.name).tag($0) } } label: { Self.row("Search Engine", "magnifyingglass", .green) }
                     ArchivePicker(value: $browser.archiveAfter, glyph: .brown)
+                    Button {
+                        try? FileManager.default.createDirectory(at: Downloads.folder, withIntermediateDirectories: true)
+                        if let url = URL(string: "shareddocuments://" + Downloads.folder.path(percentEncoded: true)) { UIApplication.shared.open(url) }
+                    } label: { Self.row("Downloads", "arrow.down.circle.fill", .blue) }
                     if Look.canBeDefaultBrowser {
                         Button {
                             if let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString) { UIApplication.shared.open(url) }

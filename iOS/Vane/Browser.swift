@@ -31,6 +31,7 @@ import WebKit
     var pull: Pull?
     var onPull: (PullChoice) -> Void = { _ in }
     private var pullTracker: PullTracker?
+    private let pageDelegate = PageDelegate()
     /// Where the finger was, on screen, when the page first passed its top: sideways movement
     /// counts from here, not from wherever the scroll began.
     private var pullStart: (finger: CGFloat, travel: CGFloat, down: CGFloat)?
@@ -66,6 +67,7 @@ import WebKit
         web.isFindInteractionEnabled = true
         web.allowsLinkPreview = true
         web.uiDelegate = PopupOpener.shared
+        web.navigationDelegate = pageDelegate
         // Until the first page has loaded, the Space's colours show through instead of a white
         // flash; then it's opaque again, so pages with no background of their own stay readable.
         web.isOpaque = false
@@ -85,7 +87,7 @@ import WebKit
             web.observe(\.canGoBack) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoBack = web.canGoBack } },
             web.observe(\.canGoForward) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoForward = web.canGoForward } },
             web.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in MainActor.assumeIsolated { self?.scrolled(scroll) } },
-            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { web.isOpaque = true; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
+            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { web.isOpaque = true; self?.progress = 0; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
         ]
         web.load(URLRequest(url: url))
         view = web

@@ -77,6 +77,12 @@ targets:
             LSHandlerRank: Owner
             LSItemContentTypes: [io.github.notnaki.vane.backup]
         LSSupportsOpeningDocumentsInPlace: true
+        # Downloads land in Vane's folder in the Files app.
+        UIFileSharingEnabled: true
+        # Sound and picture-in-picture keep playing in the background.
+        UIBackgroundModes: [audio]
+        # Handoff: pages continue between Vane on the Mac and here.
+        NSUserActivityTypes: [NSUserActivityTypeBrowsingWeb]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
