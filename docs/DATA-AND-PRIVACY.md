@@ -118,7 +118,9 @@ keeps its sidebar in its own files, read directly from its folder in
 
 Colours come across where the browser stores a real colour; named palette colours (Zigzag,
 Crest) don't. Split views come across as ordinary tabs and live folders are skipped. Private
-Spaces (Bay) are never imported.
+Spaces (Bay) are never imported. Airc's history comes from its WebKit engine; pages visited with its optional
+Chromium engine aren't imported. For a browser with several Chromium profiles, its own
+history and bookmarks are added once, with its first profile.
 
 Spaces keep their names, icons and colours where the browser stores them. Pinned rows land in
 each Space's Pinned section with their folders, open tabs in Today, and favourite tiles in
