@@ -87,7 +87,8 @@ What each browser brings with **Import History & Bookmarks…**:
 | Any other Chromium or Firefox-based browser | **Choose Profile Folder…** | ✓ | ✓ | ✓ | — | ✓ optional, when you name a supported Chromium browser | CSV |
 
 Tabs come across with **Also bring open and pinned tabs as a Space**, on by default. The
-Space is named after the browser (and the profile, for a second Chromium profile). Only web
+Space is named after the browser, plus the profile name for any profile other than the
+browser's default one. Only web
 pages come across; `chrome://` and `about:` pages are skipped. Chromium tabs are read from
 the profile's `Sessions` folder and Firefox-family tabs from `sessionstore.jsonlz4`, so quit
 the browser first for its latest tabs. Importing again skips a Space whose name you already

@@ -160,7 +160,7 @@ enum ZenImport {
             for tab in (box["tabs"] as? [Any] ?? []).compactMap({ $0 as? [String: Any] }) {
                 guard !truthy(tab["zenIsGlance"]), !truthy(tab["zenIsEmpty"]) else { continue }
                 let entries = (tab["entries"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
-                let index = min(max((tab["index"] as? Int ?? entries.count) - 1, 0), max(entries.count - 1, 0))
+                let index = min(max(tab["index"] as? Int ?? entries.count, 1), max(entries.count, 1)) - 1
                 let entry = entries.indices.contains(index) ? entries[index] : [:]
                 let isPinned = truthy(tab["pinned"])
                 // A pinned tab's home page is what it resets to; that is what Vane pins.
@@ -242,18 +242,22 @@ enum ZenImport {
         var workspaces: [Workspace] = []
         var pins: [Pin] = []
         let places = profile.appendingPathComponent("places.sqlite")
-        if fm.fileExists(atPath: places.path) {
-            try BrowserImport.snapshot(places) { db in
-                if try tableExists("zen_workspaces", db) {
-                    try BrowserImport.query(db: db, file: places, sql:
+        // Only Zen keeps Spaces there. Best effort: a busy database or an older Zen schema
+        // must not throw away a session that already read cleanly.
+        let isZen = ["zen-sessions.jsonlz4", "zen-themes.json", "zen-keyboard-shortcuts.json"]
+            .contains { fm.fileExists(atPath: profile.appendingPathComponent($0).path) }
+        if isZen, fm.fileExists(atPath: places.path) {
+            try? BrowserImport.snapshot(places) { db in
+                if (try? tableExists("zen_workspaces", db)) == true {
+                    try? BrowserImport.query(db: db, file: places, sql:
                         "SELECT uuid, name, icon, position, theme_colors FROM zen_workspaces ORDER BY position") { st in
                         workspaces.append(Workspace(id: text(st, 0), name: text(st, 1), icon: icon(text(st, 2)),
                                                     themeHex: themeHex(text(st, 4)),
                                                     position: Int(sqlite3_column_int64(st, 3))))
                     }
                 }
-                if try tableExists("zen_pins", db) {
-                    try BrowserImport.query(db: db, file: places, sql:
+                if (try? tableExists("zen_pins", db)) == true {
+                    try? BrowserImport.query(db: db, file: places, sql:
                         "SELECT url, title, workspace_uuid, is_essential, position FROM zen_pins WHERE is_group = 0") { st in
                         guard let url = web(text(st, 0)) else { return }
                         let ws = text(st, 2)
@@ -346,6 +350,10 @@ enum ZenImport {
                                   Pin(url: URL(string: "https://p.com/")!, title: "P", workspace: "x", essential: false, position: 1)])
         assert("zen: older zen_pins rows fill Essentials and pins",
                legacy.favourites[directory]?.count == 1 && legacy.spaces.first?.pinned.count == 1)
+        var hostile = tab("https://h.com/", ws: "x")
+        hostile["index"] = Int.min
+        assert("zen: a hostile tab index does not trap",
+               parse(session: ["tabs": [hostile]]).spaces.first?.today.count == 1)
         return out
     }
 }

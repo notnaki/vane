@@ -1099,24 +1099,31 @@ enum ArcImport {
         return counts
     }
 
-    /// Another browser's sidebar (Zen's), written into one chosen profile through the same
-    /// Space and favourites writers Arc uses. Spaces whose name the profile has are skipped.
-    @MainActor static func write(sidebar: ArcSidebar, into profileID: UUID) async throws -> Counts {
-        var counts = Counts()
+    /// Another browser's sidebar (Zen's, or one browser's open tabs), written into one chosen
+    /// profile through the same Space and favourites writers Arc uses. Spaces whose name the
+    /// profile has are skipped. `counts` stays filled with what was written if this throws.
+    @MainActor static func write(sidebar: ArcSidebar, into profileID: UUID,
+                                 validate: @MainActor () -> Bool, counts: inout Counts) async throws {
+        func check() throws {
+            try Task.checkCancellation()
+            guard validate(), ProfileManager.shared.profiles.contains(where: { $0.id == profileID })
+            else { throw CancellationError() }
+        }
+        try check()
         let placeholder = profileID == ProfileManager.defaultID ? emptyPlaceholder(in: profileID) : nil
         var gained: Set<UUID> = []
         defer { refreshSpaces(afterImporting: gained) }
         for space in sidebar.spaces {
-            try Task.checkCancellation()
+            try check()
             if try await write(space, into: profileID, ignoring: placeholder, counts: &counts) != nil {
                 gained.insert(profileID)
             }
         }
+        try check()
         if let placeholder, !gained.isEmpty, emptyPlaceholder(in: profileID) == placeholder {
             Spaces.delete(placeholder, in: profileID)
         }
         for urls in sidebar.favourites.values { write(favourites: urls, into: profileID, counts: &counts) }
-        return counts
     }
 
     /// Publish the imported Space list to the windows that draw its selector.

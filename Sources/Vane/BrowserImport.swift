@@ -288,15 +288,23 @@ enum BrowserImport {
             let committed = try await destination.importBrowserDataAsync(visits: data.visits, bookmarks: data.bookmarks, admission: admission)
             var result = ReviewedResult(history: committed.history, bookmarks: committed.bookmarks.imported)
             if includeTabs, let readTabs = tabReader(for: source) {
-                do {
-                    if let sidebar = try await ImportWork.run(readTabs) {
-                        guard validateDestination() else { throw CancellationError() }
-                        result.layout = try await ArcImport.write(sidebar: sidebar, into: profileID)
-                    }
-                } catch is CancellationError {
+                var sidebar: ArcSidebar?
+                do { sidebar = try await ImportWork.run(readTabs) } catch is CancellationError {
                     throw CancellationError()
                 } catch {
                     result.layoutIssue = "\(source.browser)'s tabs could not be read. " + error.localizedDescription
+                }
+                if let sidebar {
+                    var counts = ArcImport.Counts()
+                    defer { result.layout = counts }
+                    do {
+                        try await ArcImport.write(sidebar: sidebar, into: profileID, validate: validateDestination, counts: &counts)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        result.layoutIssue = "Some of \(source.browser)'s tabs could not be saved; the Spaces counted were kept. "
+                            + error.localizedDescription
+                    }
                 }
             }
             guard includeSessions else { return result }
@@ -358,7 +366,11 @@ enum BrowserImport {
     /// importer for this; Safari's tabs sit behind Full Disk Access in a format not read yet.
     static func tabReader(for p: BrowserProfile) -> (@Sendable () throws -> ArcSidebar?)? {
         let path = p.path
-        let name = p.profile == "Default" || family(of: p) == .firefox ? p.browser : "\(p.browser) (\(p.profile))"
+        // Firefox folders are `<salt>.<name>`; its own default profile keeps the plain name.
+        let firefoxName = p.profile.split(separator: ".", maxSplits: 1).last.map(String.init) ?? p.profile
+        let name = family(of: p) == .firefox
+            ? (firefoxName.lowercased().contains("default") ? p.browser : "\(p.browser) (\(firefoxName))")
+            : (p.profile == "Default" ? p.browser : "\(p.browser) (\(p.profile))")
         switch family(of: p) {
         case .firefox: return { try ZenImport.read(path, name: name) }
         case .chromium where p.browser != "Arc": return { try ChromiumSessions.read(path, name: name) }
@@ -839,8 +851,8 @@ enum BrowserImport {
         let tabs = NSButton(checkboxWithTitle: chosen.browser == "Zen"
             ? "Also bring Spaces, pinned and open tabs, and Essentials" : "Also bring open and pinned tabs as a Space",
             target: nil, action: nil)
-        tabs.state = .on
         tabs.isEnabled = tabReader(for: chosen) != nil
+        tabs.state = tabs.isEnabled ? .on : .off
         let options = NSStackView(views: [tabs, review.option])
         options.orientation = .vertical
         options.alignment = .leading
