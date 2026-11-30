@@ -128,7 +128,8 @@ import WebKit
             let moved = (finger - a.finger, travel.x - a.travel)
             let dx = abs(moved.0) >= abs(moved.1) ? moved.0 : moved.1
             // Once armed it stays armed until pulled well back up, so moving sideways can't drop it.
-            let armed = depth >= Self.pullArm || (pull?.progress == 1 && depth >= Self.pullArm * 0.6)
+            // (A folded strip still waiting on a reload doesn't count as armed.)
+            let armed = depth >= Self.pullArm || (pull.map { $0.progress == 1 && $0.depth > 0 } == true && depth >= Self.pullArm * 0.6)
             // An upside-down T: down to arm (the stem), then sideways to choose (the bar). Once armed,
             // further travel down barely moves the tab, so the bar stays put under the finger.
             let shown = armed ? Self.pullArm + max(0, depth - Self.pullArm) * 0.15 : depth
