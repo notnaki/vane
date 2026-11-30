@@ -118,7 +118,8 @@ import WebKit
                     try await BackupController.shared.clearHistory(Store.store(for: profileID),
                         since: options.range == .everything ? nil : since)
                 } catch {
-                    let alert = NSAlert()
+                    let alert = StyledAlert()
+                    alert.symbol = "trash"
                     alert.alertStyle = .warning
                     alert.messageText = "Browsing data could not be completely cleared"
                     alert.informativeText = error.localizedDescription

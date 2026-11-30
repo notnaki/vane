@@ -63,7 +63,7 @@ enum Standard {
     /// The set, in menu order. A chord appears exactly once.
     static let rows: [Row] = [
         // MARK: Vane
-        app("About Vane", "orderFrontStandardAboutPanel:"),
+        app("About Vane", "showAboutVane:"),
         vane(.settings, ",", .command),
         app("Hide Vane", "h", .command, "hide:"),
         app("Hide Others", "h", [.command, .option], "hideOtherApplications:"),

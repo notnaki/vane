@@ -177,7 +177,8 @@ enum PasswordImport {
         guard panel.runModal() == .OK, let file = panel.url else { return }
 
         Task {
-            let alert = NSAlert()
+            let alert = StyledAlert()
+            alert.symbol = "key"
             do {
                 let result = try await importFileAsync(file, profileID: profileID)
                 let imported = result.imported
@@ -242,7 +243,8 @@ enum BookmarkImport {
         panel.allowedContentTypes = [.html]
         guard panel.runModal() == .OK, let file = panel.url else { return }
         Task {
-            let alert = NSAlert()
+            let alert = StyledAlert()
+            alert.symbol = "bookmark"
             do {
                 let result = try await importFileAsync(file, profileID: profileID)
                 alert.messageText = "Imported \(result.imported) bookmark\(result.imported == 1 ? "" : "s")."
