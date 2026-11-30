@@ -1,5 +1,6 @@
 import AppKit
 import SQLite3
+import SwiftUI
 
 /// One detected profile directory. `path` is the directory that holds the data files, so
 /// callers never have to know a vendor's layout.
@@ -394,8 +395,8 @@ enum BrowserImport {
         let marks = fm.fileExists(atPath: folder.appendingPathComponent("Bookmarks").path)
         let cookies = ChromiumCookies.file(at: folder) != nil
         guard history || places || marks || cookies else {
-            let a = NSAlert()
-            a.alertStyle = .warning
+            let a = StyledAlert()
+            a.symbol = "folder.badge.questionmark"
             a.messageText = "That folder doesn't look like a browser profile."
             a.informativeText = "Vane looked for a History, Bookmarks or places.sqlite file "
                 + "or Cookies file in \(folder.lastPathComponent) and found none."
@@ -408,17 +409,20 @@ enum BrowserImport {
         if !places && cookies {
             // A powerbox-selected folder says nothing about its vendor. The user must
             // explicitly choose the matching identity before any foreign Keychain read.
-            let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 25))
-            popup.addItems(withTitles: ["History and bookmarks only"] + ChromiumCookies.browsers)
-            let identity = NSAlert()
+            let picked = StyledAlertPicker.Selection()
+            let identity = StyledAlert()
+            identity.symbol = "questionmark.folder"
             identity.messageText = "Which browser wrote this profile?"
             identity.informativeText = "Choose the source browser to make optional session import available. "
                 + "Vane will use only that browser's Safe Storage identity."
-            identity.accessoryView = popup
+            identity.accessory = AnyView(StyledAlertPicker(
+                rows: [.init(title: "History and bookmarks only")]
+                    + ChromiumCookies.browsers.map { .init(title: $0) },
+                selection: picked))
             identity.addButton(withTitle: "Use Profile")
             identity.addButton(withTitle: "Cancel")
             guard identity.runModal() == .alertFirstButtonReturn else { return nil }
-            if popup.indexOfSelectedItem > 0 { browser = ChromiumCookies.browsers[popup.indexOfSelectedItem - 1] }
+            if picked.index > 0 { browser = ChromiumCookies.browsers[picked.index - 1] }
         }
         return BrowserProfile(browser: browser, profile: folder.lastPathComponent, path: folder,
                               hasHistory: history || places, hasBookmarks: marks || places)
@@ -793,7 +797,8 @@ enum BrowserImport {
 
     @MainActor private static func chooseAndImport(found: [BrowserProfile]) {
         guard !found.isEmpty else {
-            let a = NSAlert()
+            let a = StyledAlert()
+            a.symbol = "tray"
             a.messageText = "No browser data is available to import."
             a.informativeText = "Vane checks supported browsers automatically. If macOS protects a browser’s data, allow access in Privacy & Security and try again. "
                 + "For another browser, choose its profile folder."
@@ -803,30 +808,40 @@ enum BrowserImport {
             return
         }
 
-        // ponytail: NSAlert plus a popup, not a SwiftUI sheet. This runs once per machine.
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 25))
-        for p in found {
+        // ponytail: a sequence of StyledAlert cards, not a dedicated window. This runs once
+        // per machine.
+        let picked = StyledAlertPicker.Selection()
+        let rows = found.map { p -> StyledAlertPicker.Row in
             var parts: [String] = []
-            if p.hasHistory { parts.append("history") }
-            if p.hasBookmarks { parts.append("bookmarks") }
+            if p.hasHistory { parts.append("History") }
+            if p.hasBookmarks { parts.append(parts.isEmpty ? "Bookmarks" : "bookmarks") }
             if ChromiumCookies.file(at: p.path) != nil { parts.append("optional sessions") }
-            popup.addItem(withTitle: "\(p.browser) — \(p.profile) (\(parts.joined(separator: " + ")))")
+            return .init(title: "\(p.browser) — \(p.profile)", detail: parts.joined(separator: " · "))
         }
 
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "square.and.arrow.down"
         alert.messageText = "Import from another browser"
         alert.informativeText = "History and bookmarks are copied into Vane. "
             + "Nothing in the other browser is changed."
-        alert.accessoryView = popup
+        alert.accessory = AnyView(StyledAlertPicker(rows: rows, selection: picked))
         alert.addButton(withTitle: "Import")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Choose Profile Folder…")
         switch alert.runModal() {
-        case .alertFirstButtonReturn: report(importing: found[max(0, popup.indexOfSelectedItem)])
+        case .alertFirstButtonReturn: report(importing: found[min(max(0, picked.index), found.count - 1)])
         case .alertThirdButtonReturn: if let picked = pickProfileFolder() { report(importing: picked) }
         default: return
         }
     }
+
+    /// What the review card says is and is not copied, as rows.
+    static let reviewFacts: [StyledAlertRows.Row] = [
+        .init("checkmark", "History and bookmarks are copied together"),
+        .init("checkmark", "Existing Vane cookies are kept"),
+        .init("minus", "Site storage, passkeys and device-bound credentials are not copied"),
+        .init("minus", "Unsupported encryption, expired and partitioned cookies are skipped"),
+    ]
 
     /// Shared by detected and explicitly identified folder imports. The checkbox starts
     /// off on every review; only this reviewed choice can authorize Safe Storage access.
@@ -835,29 +850,29 @@ enum BrowserImport {
         let profileID = owner?.profileID ?? ProfileManager.activeProfileID
         guard owner?.isPrivate != true, profileID != Profile.incognito.id,
               let profile = ProfileManager.shared.profiles.first(where: { $0.id == profileID }) else {
-            let refused = NSAlert()
+            let refused = StyledAlert()
+            refused.symbol = "person.crop.circle.badge.exclamationmark"
             refused.messageText = "Choose a regular browsing profile before importing."
             refused.runModal()
             return
         }
         let scoped = chosen.path.startAccessingSecurityScopedResource()
         let review = SessionReview(source: chosen)
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "square.and.arrow.down"
         alert.messageText = "Import from \(chosen.browser) — \(chosen.profile)"
-        alert.informativeText = "Destination: \(profile.name). History and bookmarks are copied together. "
-            + "Existing Vane cookies are kept. Optional cookies may carry sessions, but do not guarantee a completed sign-in; "
-            + "site storage, passkeys and device-bound credentials are not copied. "
-            + "Unsupported encryption, expired and partitioned cookies are skipped."
         let tabs = NSButton(checkboxWithTitle: chosen.browser == "Zen"
             ? "Also bring Spaces, pinned and open tabs, and Essentials" : "Also bring open and pinned tabs as a Space",
             target: nil, action: nil)
         tabs.isEnabled = tabReader(for: chosen) != nil
         tabs.state = tabs.isEnabled ? .on : .off
-        let options = NSStackView(views: [tabs, review.option])
-        options.orientation = .vertical
-        options.alignment = .leading
-        options.frame = NSRect(x: 0, y: 0, width: 380, height: 44)
-        alert.accessoryView = options
+        alert.informativeText = "Destination: \(profile.name)"
+        alert.accessory = AnyView(VStack(alignment: .leading, spacing: 10) {
+            StyledAlertRows(rows: reviewFacts)
+            OptionToggle(option: tabs)
+            OptionToggle(option: review.option,
+                         caption: "Cookies may carry sessions, but do not guarantee a completed sign-in.")
+        })
         alert.addButton(withTitle: "Import")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else {
@@ -876,33 +891,22 @@ enum BrowserImport {
         let progress = ImportProgress()
         progress.task = Task {
             defer { if scoped { chosen.path.stopAccessingSecurityScopedResource() } }
-            let done = NSAlert()
+            let done = StyledAlert()
             do {
                 let result = try await importReviewed(from: chosen, profileID: profileID,
                     includeSessions: includeSessions, includeTabs: includeTabs, validateDestination: validate)
-                done.messageText = "Imported \(result.history) history entries and \(result.bookmarks) bookmarks from \(chosen.browser)."
-                var details: [String] = []
-                if let sessions = result.sessions {
-                    details.append("Cookies: \(sessions.imported) imported, \(sessions.skipped) skipped, \(sessions.failed) failed.")
-                    if sessions.unsupportedEncryption > 0 {
-                        details.append("\(sessions.unsupportedEncryption) cookies used unsupported encryption (only macOS v10 is supported).")
-                    }
-                    if sessions.stopped { details.append("Session import stopped. Completed writes were kept; remaining cookies were skipped.") }
-                    if sessions.failed > 0 { done.alertStyle = .warning }
+                done.symbol = "checkmark.circle"
+                done.messageText = "Imported from \(chosen.browser)"
+                done.accessory = AnyView(StyledAlertRows(rows: resultRows(result, includeSessions: includeSessions)))
+                if result.sessionsIssue != nil || result.layoutIssue != nil || (result.sessions?.failed ?? 0) > 0 {
+                    done.symbol = "exclamationmark.triangle"
                 }
-                if let layout = result.layout {
-                    details.append("Tabs: \(layout.spaces) Space\(layout.spaces == 1 ? "" : "s") and \(layout.favourites) favourite\(layout.favourites == 1 ? "" : "s") imported"
-                        + (layout.spacesSkipped > 0 ? "; \(layout.spacesSkipped) Spaces already existed by name and were kept as they were." : "."))
-                }
-                if let issue = result.layoutIssue { details.append(issue); done.alertStyle = .warning }
-                if let issue = result.sessionsIssue { details.append(issue); done.alertStyle = .warning }
-                if includeSessions { details.append("Cookies do not guarantee sign-in. Some sites require signing in again.") }
-                done.informativeText = details.joined(separator: "\n\n")
             } catch is CancellationError {
+                done.symbol = "stop.circle"
                 done.messageText = "Import stopped."
                 done.informativeText = "The destination changed or the import was cancelled. Completed changes were kept."
             } catch {
-                done.alertStyle = .warning
+                done.symbol = "exclamationmark.triangle"
                 done.messageText = "Could not import from \(chosen.browser)."
                 done.informativeText = error.localizedDescription
             }
@@ -914,14 +918,74 @@ enum BrowserImport {
         progress.show(in: owner?.window)
     }
 
+    /// The result card's rows: counts first, then what went wrong, then the sign-in caveat.
+    static func resultRows(_ result: ReviewedResult, includeSessions: Bool) -> [StyledAlertRows.Row] {
+        var rows: [StyledAlertRows.Row] = [
+            .init("clock.arrow.circlepath", "\(result.history.formatted()) history \(result.history == 1 ? "entry" : "entries")"),
+            .init("bookmark", "\(result.bookmarks.formatted()) bookmark\(result.bookmarks == 1 ? "" : "s")"),
+        ]
+        if let sessions = result.sessions {
+            rows.append(.init("checkmark", "\(sessions.imported.formatted()) cookies imported"))
+            if sessions.skipped > 0 { rows.append(.init("minus", "\(sessions.skipped.formatted()) cookies skipped")) }
+            if sessions.failed > 0 {
+                rows.append(.init("exclamationmark.triangle", "\(sessions.failed.formatted()) cookies failed", tint: .orange))
+            }
+            if sessions.unsupportedEncryption > 0 {
+                rows.append(.init("lock.slash", "\(sessions.unsupportedEncryption.formatted()) cookies used unsupported encryption (only macOS v10 is supported)"))
+            }
+            if sessions.stopped {
+                rows.append(.init("stop.circle", "Session import stopped. Completed writes were kept; remaining cookies were skipped."))
+            }
+        }
+        if let layout = result.layout {
+            rows.append(.init("square.stack", "\(layout.spaces.formatted()) Space\(layout.spaces == 1 ? "" : "s") and "
+                + "\(layout.favourites.formatted()) favourite\(layout.favourites == 1 ? "" : "s") imported"))
+            if layout.spacesSkipped > 0 {
+                rows.append(.init("minus", "\(layout.spacesSkipped.formatted()) Spaces already existed by name and were kept as they were"))
+            }
+        }
+        if let issue = result.layoutIssue { rows.append(.init("exclamationmark.triangle", issue, tint: .orange)) }
+        if let issue = result.sessionsIssue { rows.append(.init("exclamationmark.triangle", issue, tint: .orange)) }
+        if includeSessions { rows.append(.init("info.circle", "Cookies do not guarantee sign-in. Some sites require signing in again.")) }
+        return rows
+    }
+
+    /// A review checkbox. The `NSButton` stays the source of truth (tests drive it); this
+    /// draws it as a SwiftUI checkbox under the rows, with its tooltip and optional caption.
+    private struct OptionToggle: View {
+        let option: NSButton
+        var caption: String?
+        @State private var on = false
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(option.title, isOn: $on)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+                    .disabled(!option.isEnabled)
+                    .help(option.toolTip ?? "")
+                    .onChange(of: on) { option.state = on ? .on : .off }
+                if let caption {
+                    Text(caption)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.primary.opacity(0.55))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .onAppear { on = option.state == .on }
+        }
+    }
+
     @MainActor private final class ImportProgress {
-        let alert = NSAlert()
+        let alert = StyledAlert()
         var task: Task<Void, Never>?
         var finishing = false
         func show(in window: NSWindow?) {
             guard let window else { return }
+            alert.symbol = "square.and.arrow.down"
             alert.messageText = "Importing browser data…"
             alert.informativeText = "Cancel keeps completed history/bookmark batches and verified cookies."
+            alert.accessory = AnyView(ProgressView().progressViewStyle(.linear).controlSize(.small))
             alert.addButton(withTitle: "Cancel Import")
             alert.beginSheetModal(for: window) { [self] _ in
                 if !finishing { task?.cancel() }

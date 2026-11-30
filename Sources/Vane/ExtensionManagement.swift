@@ -67,20 +67,19 @@ import WebKit
     }
 
     static func showDetails(_ detail: String, title: String) {
-        let alert = NSAlert()
+        let alert = StyledAlert()
+        alert.symbol = "puzzlepiece.extension"
         alert.messageText = title
-        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
-        text.isEditable = false
-        text.font = .systemFont(ofSize: NSFont.systemFontSize)
-        text.textContainerInset = NSSize(width: 8, height: 8)
-        text.isHorizontallyResizable = false
-        text.autoresizingMask = [.width]
-        text.textContainer?.widthTracksTextView = true
-        text.string = detail
-        let scroll = NSScrollView(frame: text.frame)
-        scroll.hasVerticalScroller = true
-        scroll.documentView = text
-        alert.accessoryView = scroll
+        alert.width = 460
+        // Selectable and scrolling: install errors can carry long diagnostics.
+        alert.accessory = AnyView(StyledAlertScroll(maxHeight: 300) {
+            Text(detail)
+                .font(.system(size: 12.5))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(8)
+        }
+        .styledAlertRow())
         alert.addButton(withTitle: "Done")
         alert.runModal()
     }

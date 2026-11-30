@@ -32,7 +32,7 @@ struct PageDialogPolicy {
     private static let promptFieldSize = CGSize(width: 280, height: 24)
 
     @MainActor private final class Pending {
-        let alert = NSAlert()
+        let alert = StyledAlert()
         weak var window: NSWindow?
         let completion: @MainActor (Bool) -> Void
         var closeObserver: NSObjectProtocol?
@@ -81,6 +81,7 @@ struct PageDialogPolicy {
         alert.messageText = sourceLabel(host: site, mainFrame: frame.isMainFrame,
             topLevelURL: web.backForwardList.currentItem?.url ?? web.url, profileID: tab.profileID)
         alert.informativeText = clipped(message)
+        alert.symbol = cancellable ? (field == nil ? "questionmark.bubble" : "character.cursor.ibeam") : "text.bubble"
         alert.addButton(withTitle: "OK")
         if cancellable { alert.addButton(withTitle: "Cancel") }
         if let field {

@@ -15,7 +15,7 @@ import WebKit
     }
 
     static func ask() {
-        let alert = NSAlert()
+        let alert = StyledAlert()
         alert.alertStyle = .critical
         alert.messageText = "Erase everything and start Vane over?"
         alert.informativeText = "Every profile, Space and tab, every saved password, cookie and "
@@ -42,7 +42,7 @@ import WebKit
                 // `exit`, not `terminate`: termination saves would recreate erased files.
                 exit(0)
             } catch {
-                let failure = NSAlert()
+                let failure = StyledAlert()
                 failure.alertStyle = .critical
                 failure.messageText = "Vane could not erase everything"
                 failure.informativeText = "Some data may already have been removed. " + error.localizedDescription
