@@ -37,8 +37,14 @@ import SwiftUI
     /// why in its accessory). Nil closes on every press, as NSAlert does.
     var shouldClose: ((NSApplication.ModalResponse) -> Bool)?
 
-    let window: NSPanel = {
-        let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView],
+    /// The card's window, which knows its card: tests and accessibility tooling holding only
+    /// the sheet can reach `press(_:)` and the text.
+    final class Panel: NSPanel { weak var alert: StyledAlert? }
+
+    init() { window.alert = self }
+
+    let window: Panel = {
+        let panel = Panel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView],
                             backing: .buffered, defer: true)
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
@@ -82,12 +88,26 @@ import SwiftUI
         // The alert pop, unless the user asked for less motion (Reduce Motion or Battery Saver).
         window.animationBehavior = Motion.reduced ? .none : .alertPanel
         if buttons.isEmpty { addButton(withTitle: "OK") }
-        let host = NSHostingView(rootView: content { [weak self] response in
+        let answer: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard self?.shouldClose?(response) ?? true else { return }
             respond(response)
-        })
+        }
+        pressed = answer
+        let host = NSHostingView(rootView: content(respond: answer))
         window.contentView = host
         window.setContentSize(host.fittingSize)
+    }
+
+    private var pressed: ((NSApplication.ModalResponse) -> Void)?
+
+    /// Presses the button titled `title` exactly as a click would: nothing while it is
+    /// disabled or the card is not showing. False when there is no such button.
+    @discardableResult
+    func press(_ title: String) -> Bool {
+        guard let index = buttons.firstIndex(where: { $0.title == title }), buttons[index].isEnabled,
+              let pressed else { return false }
+        pressed(response(at: index))
+        return true
     }
 
     private func focusInitialResponder() {

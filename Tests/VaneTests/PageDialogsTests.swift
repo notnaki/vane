@@ -49,27 +49,37 @@ import XCTest
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
     }
 
-    private func button(_ title: String, in sheet: NSWindow) throws -> NSButton {
-        try XCTUnwrap(views(NSButton.self, in: try XCTUnwrap(sheet.contentView)).first { $0.title == title })
+    private func card(_ sheet: NSWindow) throws -> StyledAlert {
+        try XCTUnwrap((sheet as? StyledAlert.Panel)?.alert)
+    }
+
+    /// What the card shows as text: its title and the page's message.
+    private func labels(_ sheet: NSWindow) throws -> [String] {
+        let card = try card(sheet)
+        return [card.messageText, card.informativeText]
+    }
+
+    private func press(_ title: String, in sheet: NSWindow) throws {
+        XCTAssertTrue(try card(sheet).press(title), "No enabled “\(title)” button")
     }
 
     private func checkbox(in sheet: NSWindow) -> NSButton? {
-        sheet.contentView.flatMap { content in
-            views(NSButton.self, in: content).first { $0.title.hasPrefix("Don’t let this site") && !$0.isHidden }
-        }
+        guard let card = try? card(sheet), card.showsSuppressionButton,
+              let box = card.suppressionButton, box.title.hasPrefix("Don’t let this site") else { return nil }
+        return box
     }
 
     func testConfirmReportsTheButtonChosenAndNamesTheSite() async throws {
         var (sheet, result) = try await open("confirm('Delete revision?')")
-        let labels = views(NSTextField.self, in: try XCTUnwrap(sheet.contentView)).map(\.stringValue)
+        let labels = try labels(sheet)
         XCTAssertTrue(labels.contains("dialog.example says"))
         XCTAssertTrue(labels.contains("Delete revision?"))
-        try button("OK", in: sheet).performClick(nil)
+        try press("OK", in: sheet)
         let accepted = try await result.value
         XCTAssertEqual(accepted, "true")
 
         (sheet, result) = try await open("confirm('Delete revision?')")
-        try button("Cancel", in: sheet).performClick(nil)
+        try press("Cancel", in: sheet)
         let refused = try await result.value
         XCTAssertEqual(refused, "false")
         try await wait { self.window.attachedSheet == nil }
@@ -78,17 +88,17 @@ import XCTest
     func testOpaqueEmbeddedDialogNamesTheTopLevelOrigin() async throws {
         let (_, result) = try await open("(() => { const f = document.createElement('iframe'); f.src = 'data:text/html,<script>alert(\"Embedded fixture\")</script>'; document.body.append(f); return 'added'; })()")
         let sheet = try XCTUnwrap(window.attachedSheet)
-        let labels = views(NSTextField.self, in: try XCTUnwrap(sheet.contentView)).map(\.stringValue)
+        let labels = try labels(sheet)
         XCTAssertTrue(labels.contains { $0.contains("embedded page") && $0.contains("https://dialog.example") })
         XCTAssertFalse(labels.contains("This page says"))
-        try button("OK", in: sheet).performClick(nil)
+        try press("OK", in: sheet)
         _ = try await result.value
     }
 
     func testAlertWaitsForTheUserWithOnlyOneButton() async throws {
         let (sheet, result) = try await open("(alert('Saved'), 'continued')")
-        XCTAssertFalse(views(NSButton.self, in: try XCTUnwrap(sheet.contentView)).contains { $0.title == "Cancel" })
-        try button("OK", in: sheet).performClick(nil)
+        XCTAssertFalse(try card(sheet).buttons.contains { $0.title == "Cancel" })
+        try press("OK", in: sheet)
         let value = try await result.value
         XCTAssertEqual(value, "continued")
     }
@@ -98,12 +108,12 @@ import XCTest
         let field = try XCTUnwrap(views(NSTextField.self, in: try XCTUnwrap(sheet.contentView)).first(where: \.isEditable))
         XCTAssertEqual(field.stringValue, "Vane")
         field.stringValue = "Typed"
-        try button("OK", in: sheet).performClick(nil)
+        try press("OK", in: sheet)
         let typed = try await result.value
         XCTAssertEqual(typed, "Typed")
 
         (sheet, result) = try await open("prompt('Name?', 'Vane')")
-        try button("Cancel", in: sheet).performClick(nil)
+        try press("Cancel", in: sheet)
         let refused = try await result.value
         XCTAssertEqual(refused, "null")
     }
@@ -127,13 +137,13 @@ import XCTest
     func testRepeatedDialogsCanBeSilencedForTheSite() async throws {
         var (sheet, result) = try await open("alert('First')")
         XCTAssertNil(checkbox(in: sheet))
-        try button("OK", in: sheet).performClick(nil)
+        try press("OK", in: sheet)
         _ = try await result.value
         try await wait { self.window.attachedSheet == nil }
 
         (sheet, result) = try await open("alert('Second')")
         try XCTUnwrap(checkbox(in: sheet)).performClick(nil)
-        try button("OK", in: sheet).performClick(nil)
+        try press("OK", in: sheet)
         _ = try await result.value
         try await wait { self.window.attachedSheet == nil }
 
