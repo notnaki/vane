@@ -37,6 +37,14 @@ struct RootView: View {
                 Wash(space: space, full: true)
                 // The page is a card on the Space's colours, as on the Mac: it ends above the bar with
                 // rounded corners (so its own fixed bars stay in view), and runs to the foot while reading.
+                // An opaque layer where the page sits: a page fading in, or one not yet painted under
+                // the status bar, shows the page's colour here, never the Space.
+                UnevenRoundedRectangle(bottomLeadingRadius: tab.collapsed ? 0 : Look.pageRadius,
+                                       bottomTrailingRadius: tab.collapsed ? 0 : Look.pageRadius, style: .continuous)
+                    .fill(Color(uiColor: tab.pageColor ?? .systemBackground))
+                    .padding(.bottom, tab.collapsed ? 0 : Look.barRoom)
+                    .ignoresSafeArea(edges: tab.collapsed ? [.top, .bottom] : .top)
+                    .animation(.smooth(duration: 0.3), value: tab.collapsed)
                 WebContainer(tab: tab).id(tab.id)
                     // Under the status bar while a page loads: the page's colour (or a plain one), never the Space's grain.
                     .background(Color(uiColor: tab.pageColor ?? .systemBackground))
@@ -44,15 +52,28 @@ struct RootView: View {
                                                       bottomTrailingRadius: tab.collapsed ? 0 : Look.pageRadius, style: .continuous))
                     .padding(.bottom, tab.collapsed ? 0 : Look.barRoom)
                     .ignoresSafeArea(edges: tab.collapsed ? [.top, .bottom] : .top)
+                    // Pulled down at the top: the page slides down below the pull actions, so they never
+                    // cover it. Drawn shifted only (applied out here, so the page's frame and its
+                    // status-bar inset stay put), and masked where it always ends, so it slides under
+                    // its own foot and never over the bar.
+                    .visualEffect { [depth = tab.pull?.depth ?? 0] content, _ in content.offset(y: depth) }
+                    .mask {
+                        UnevenRoundedRectangle(bottomLeadingRadius: tab.collapsed ? 0 : Look.pageRadius,
+                                               bottomTrailingRadius: tab.collapsed ? 0 : Look.pageRadius, style: .continuous)
+                            .padding(.bottom, tab.collapsed ? 0 : Look.barRoom)
+                            .ignoresSafeArea(edges: tab.collapsed ? [.top, .bottom] : .top)
+                    }
                     .animation(.smooth(duration: 0.3), value: tab.collapsed)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 // Loading: a short rounded pill at the top of the screen, filling as the page loads.
-                // Fades in and out; on the way out it keeps its last fill instead of shrinking to nothing.
-                if tab.progress > 0 {
-                    LoadPill(progress: tab.progress, colors: space?.palette.compactMap { Color(hex: $0) } ?? [])
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .transition(.opacity)
-                }
+                // Always there, so it can fade and grow in as a load starts and fade out as it ends
+                // (progress drops back to 0 once the page has loaded).
+                let loading = tab.progress > 0
+                LoadPill(progress: tab.progress, colors: space?.palette.compactMap { Color(hex: $0) } ?? [], sweeping: loading)
+                    .opacity(loading ? 1 : 0)
+                    .scaleEffect(loading ? 1 : 0.7, anchor: .top)
+                    .animation(.smooth(duration: 0.35), value: loading)
+                    .frame(maxHeight: .infinity, alignment: .top)
                 if let pull = tab.pull {
                     PullActions(pull: pull, color: tab.pageColor).frame(maxHeight: .infinity, alignment: .top)
                 }
@@ -237,6 +258,8 @@ struct RootView: View {
 struct LoadPill: View {
     let progress: Double
     let colors: [Color]
+    /// Off while hidden, so the sweep doesn't run when nothing is loading.
+    var sweeping = true
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         let ink = colors.isEmpty ? [Look.vane, Look.vane.mix(with: .white, by: 0.35)] : colors.count == 1 ? [colors[0], colors[0].mix(with: .white, by: 0.35)] : colors
@@ -248,7 +271,7 @@ struct LoadPill: View {
                     .shadow(color: ink[0].opacity(0.6), radius: 4)
                     .overlay {
                         // ponytail: one repeating sweep; stop it when nothing loads if it ever shows in a profile.
-                        if !still { PhaseAnimator([false, true]) { on in
+                        if sweeping, !still { PhaseAnimator([false, true]) { on in
                             LinearGradient(colors: [.clear, .white.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
                                 .frame(width: 30).offset(x: on ? 120 : -30)
                         } animation: { on in on ? .easeInOut(duration: 1.1) : nil }
@@ -1454,7 +1477,7 @@ struct PullActions: View {
         let armed = pull.progress >= 1
         let snapped = CGFloat(pull.choice.rawValue) * spacing
         // The drop leans from its action toward the finger, a little, then lets go.
-        let lean = max(-36, min(36, (max(-spacing, min(spacing, pull.dx)) - snapped) * 0.5))
+        let lean = max(-30, min(30, (max(-spacing, min(spacing, pull.dx)) - snapped) * 0.4))
         ZStack(alignment: .top) {
             Capsule().fill(.primary.opacity(0.26))
                 .frame(width: 52 + abs(lean), height: 52 - abs(lean) * 0.12)
@@ -1479,19 +1502,26 @@ struct PullActions: View {
                 }
             }
         }
+        // The springs move the icons only: the strip's height below follows the page exactly,
+        // or a fast pull would open a gap between them for the Space to show through.
+        .animation(.spring(duration: 0.3, bounce: 0.35), value: pull.choice)
+        .animation(.spring(duration: 0.3, bounce: 0.35), value: armed)
         .padding(.top, 4)
         .opacity(Double(min(1, pull.progress * 1.6)))
+        // Fades with the strip's height too, so as it folds away no sliver of an icon is left at its edge.
+        .opacity(Double(max(0, min(1, (pull.depth - 12) / 40))))
         .offset(y: -20 * (1 - pull.progress))
-        // The browser's own strip over the gap the page leaves as it's pulled down.
-        // Exactly the gap: it never reaches over the page itself.
+        // The browser's own strip over the gap the page leaves as it's pulled down; the icons are
+        // clipped to exactly the gap, so none of them peeks out once it has folded.
         .frame(maxWidth: .infinity)
         .frame(height: max(0, pull.depth), alignment: .center)
         .clipped()
+        // Its colour reaches one point over the page's top edge: both edges land between pixels as
+        // they move, and a reloading page's top row is see-through, so a bare seam would flash the Space.
+        .padding(.bottom, 1)
         // The page's own colour, so the gap reads as more of the page rather than a black bar.
         .background(Color(color ?? .systemBackground).ignoresSafeArea(edges: .top))
         .environment(\.colorScheme, Self.dark(color) ?? scheme)
-        .animation(.spring(duration: 0.3, bounce: 0.35), value: pull.choice)
-        .animation(.spring(duration: 0.3, bounce: 0.35), value: armed)
         .allowsHitTesting(false)
     }
 }

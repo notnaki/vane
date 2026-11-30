@@ -39,9 +39,13 @@ import WebKit
     var desktop: Bool?
     /// The tab was opened straight onto a file that downloaded instead: nothing is left to show.
     var onDownloadOnly: () -> Void = {}
-    /// Where the finger was, on screen, when the page first passed its top: sideways movement
-    /// counts from here, not from wherever the scroll began.
-    private var pullStart: (finger: CGFloat, travel: CGFloat, down: CGFloat)?
+    /// Set when a drag starts at the top of the page: travel down counts from 0 and the page's
+    /// sideways scroll, held while choosing an action.
+    private var pullStart: (down: CGFloat, x: CGFloat)?
+    /// Where the finger was when the pull began, which sideways choice counts from; set while a pull is showing.
+    private var pullAnchor: (finger: CGFloat, travel: CGFloat)?
+    /// How far the tab slides down before letting go does something.
+    static let pullArm: CGFloat = 80
     /// The colours actually drawn along the page's top and bottom edges, so the pull strip and
     /// the strip under the bar continue the page exactly.
     /// Also paints the overscroll and the status-bar area, so the top reads as one surface with the page's top element.
@@ -77,14 +81,14 @@ import WebKit
         web.uiDelegate = PopupOpener.shared
         pageDelegate.tab = self
         web.navigationDelegate = pageDelegate
-        // Until the first page has loaded, the Space's colours show through instead of a white
-        // flash; then it's opaque again, so pages with no background of their own stay readable.
-        web.isOpaque = false
-        web.backgroundColor = .clear
+        // Opaque from the start: the Space's colours never show through a loading page.
+        web.backgroundColor = .systemBackground
+        web.underPageBackgroundColor = .systemBackground
         // Pull down at the top of a page for new tab / reload / close, as in Chrome.
         web.scrollView.alwaysBounceVertical = true
         let tracker = PullTracker { [weak self] pan in self?.pulled(pan) }
         web.scrollView.panGestureRecognizer.addTarget(tracker, action: #selector(PullTracker.fire(_:)))
+        web.addGestureRecognizer(tracker.finger)
         pullTracker = tracker
         observations = [
             web.observe(\.title) { [weak self] web, _ in MainActor.assumeIsolated { if let t = web.title, !t.isEmpty { self?.title = t; self?.onChange() } } },
@@ -108,7 +112,7 @@ import WebKit
             web.observe(\.canGoBack) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoBack = web.canGoBack } },
             web.observe(\.canGoForward) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoForward = web.canGoForward } },
             web.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in MainActor.assumeIsolated { self?.scrolled(scroll) } },
-            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { web.isOpaque = true; self?.progress = 0; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
+            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { self?.progress = 0; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
         ]
         web.load(URLRequest(url: url))
         view = web
@@ -117,39 +121,80 @@ import WebKit
 
     private func pulled(_ pan: UIPanGestureRecognizer) {
         guard let scroll = pan.view as? UIScrollView else { return }
-        let depth = -(scroll.contentOffset.y + scroll.adjustedContentInset.top)
+        let top = -scroll.adjustedContentInset.top
         switch pan.state {
         case .began, .changed:
-            if pan.state == .began { sampleEdges() }
-            // At the top of the page (or pulled past it). Below the top the page is just scrolling.
-            guard depth > -1, reading == nil else { if pull != nil { pull = nil }; pullStart = nil; return }
+            let atTop = scroll.contentOffset.y - top < 1
+            // As in Chrome, only a drag that starts at the top pulls: a long scroll up that reaches
+            // the top and keeps going doesn't. One finger only, so a pinch never pulls.
+            if pan.state == .began { sampleEdges(); pullStart = atTop ? (0, scroll.contentOffset.x) : nil }
+            guard let start = pullStart, atTop || pullAnchor != nil, pan.numberOfTouches <= 1, !scroll.isZooming, reading == nil else {
+                retract(); return
+            }
             // A finger moves the touch point; a trackpad or mouse wheel (the Simulator, iPad)
             // moves only the pan's travel. Count whichever went further sideways.
-            let finger = pan.location(in: nil).x, travel = pan.translation(in: nil).x, down = pan.translation(in: nil).y
-            let start = pullStart ?? (finger, travel, down)
-            pullStart = start
-            let moved = (finger - start.finger, travel - start.travel)
-            let dx = abs(moved.0) >= abs(moved.1) ? moved.0 : moved.1
-            // Pages that switch off the bounce (overscroll-behavior: none, as Wikipedia does) never
-            // move past their top, so the finger's own travel down counts too, damped like a bounce.
+            // The scroll view's own pan reports no sideways movement once it has locked to vertical,
+            // so the finger's position comes from a tracker that only watches the touches.
+            let travel = pan.translation(in: nil), finger = pullTracker?.finger.x ?? pan.location(in: nil).x
+            // Counted from the finger, not the page's bounce: pages that switch the bounce off
+            // (overscroll-behavior: none, as Wikipedia does) pull the same as any other.
             // ponytail: a web app scrolling an inner element (document pinned at the top) also counts;
             // if that misfires, count travel only when the page's own scroll has nowhere to go.
-            let pulled = depth > 12 ? depth : max(depth, (down - start.down) * 0.5)
-            guard pulled > 0 else { if pull != nil { pull = nil }; return }
-            let next = Pull(progress: min(pulled / 64, 1), choice: dx < -24 ? .newTab : dx > 44 ? .close : .reload, dx: dx, depth: pulled)
-            if next.progress >= 1, pull.map({ $0.progress < 1 || $0.choice != next.choice }) ?? true {
+            let depth = (travel.y - start.down) * 0.6
+            guard depth > 0 else { retract(); return }
+            // A pull starts only from a drag going more down than sideways, so a swipe across a
+            // carousel or a zoomed page at the top stays a swipe.
+            if pullAnchor == nil, abs(travel.x) >= travel.y - start.down { return }
+            // Sideways choice counts from where the pull began, at any point in it.
+            if pullAnchor == nil { pullAnchor = (finger, travel.x) }
+            let a = pullAnchor ?? (finger, travel.x)
+            let moved = (finger - a.finger, travel.x - a.travel)
+            let dx = abs(moved.0) >= abs(moved.1) ? moved.0 : moved.1
+            // Once armed it stays armed until pulled well back up, so moving sideways can't drop it.
+            // (A folded strip still waiting on a reload doesn't count as armed.)
+            let armed = depth >= Self.pullArm || (pull.map { $0.progress == 1 && $0.depth > 0 } == true && depth >= Self.pullArm * 0.6)
+            // An upside-down T: down to arm (the stem), then sideways to choose (the bar). Once armed,
+            // further travel down barely moves the tab, so the bar stays put under the finger.
+            let shown = armed ? Self.pullArm + max(0, depth - Self.pullArm) * 0.15 : depth
+            // Halfway to the next icon (they're 96 apart) moves the choice there.
+            // The page itself holds at its top; the whole tab slides down under the strip instead
+            // (in Views), since WebKit snaps a pulled offset back on pages that switch the bounce off.
+            scroll.contentOffset = CGPoint(x: start.x, y: top)
+            let next = Pull(progress: armed ? 1 : min(depth / Self.pullArm, 0.99),
+                            choice: dx < -48 ? .newTab : dx > 48 ? .close : .reload, dx: dx, depth: shown)
+            if armed, pull.map({ $0.progress < 1 || $0.choice != next.choice }) ?? true {
                 UISelectionFeedbackGenerator().selectionChanged()
             }
             pull = next
         default:
             pullStart = nil
-            if pan.state == .ended, let pull, pull.progress >= 1 {
+            if pan.state == .ended, let pull, pull.progress >= 1, pullAnchor != nil {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 onPull(pull.choice)
             }
-            pull = nil
+            retract()
         }
     }
+
+    /// Lets go: the tab slides back up and the strip folds away with it, so the Space never shows between them.
+    private func retract() {
+        pullAnchor = nil
+        // Already folding (or folded and waiting on a load): its own Task clears it.
+        guard let pull, pull.depth > 0 else { return }
+        retracts += 1
+        let mine = retracts
+        withAnimation(.smooth(duration: 0.25)) { self.pull?.depth = 0 }
+        // Gone once folded, unless a new pull has started meanwhile. A reloading page leaves the
+        // strip under the status bar see-through for a few frames, so the folded strip (which
+        // still paints that strip in the page's colour) stays until the load is done.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.3))
+            for _ in 0..<50 where self?.view?.isLoading == true { try? await Task.sleep(for: .seconds(0.1)) }
+            // Only the latest fold clears it: an earlier one mustn't cut a later pull's fold short.
+            if self?.retracts == mine, self?.pull?.depth == 0 { self?.pull = nil }
+        }
+    }
+    private var retracts = 0
 
     /// Reads the edges again shortly, once whatever's moving has settled; repeated calls coalesce.
     private var sampleTask: Task<Void, Never>?
@@ -263,10 +308,26 @@ struct Article: Hashable, Identifiable {
 }
 
 /// Forwards the scroll view's pan to the tab, which isn't an NSObject.
-final class PullTracker: NSObject {
+@MainActor final class PullTracker: NSObject {
     let handler: (UIPanGestureRecognizer) -> Void
+    let finger = FingerX()
     init(_ handler: @escaping (UIPanGestureRecognizer) -> Void) { self.handler = handler }
-    @MainActor @objc func fire(_ pan: UIPanGestureRecognizer) { handler(pan) }
+    @objc func fire(_ pan: UIPanGestureRecognizer) { handler(pan) }
+}
+
+/// Watches where one finger is on screen without ever recognising, so it never takes a touch from the page.
+final class FingerX: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private(set) var x: CGFloat?
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false; delaysTouchesBegan = false; delaysTouchesEnded = false
+        delegate = self
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { x = touches.first?.location(in: nil).x }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { x = touches.first?.location(in: nil).x }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { x = nil; state = .failed }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { x = nil; state = .failed }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 /// Links that ask for a new window (target=_blank, window.open) open in the same tab, and a
@@ -473,7 +534,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
             switch choice {
             case .newTab: self.editing = .newTab
             case .reload: tab.webView.reload()
-            case .close: withAnimation(.smooth(duration: 0.3)) { self.close(tab) }
+            // Back in place first, so the closing page fades out whole rather than shifted down.
+            case .close: tab.pull = nil; withAnimation(.smooth(duration: 0.3)) { self.close(tab) }
             }
         }
         tab.onLoaded = { [weak self, weak tab] in
