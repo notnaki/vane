@@ -81,10 +81,10 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
     }
     func transfer(endpoint: UInt8, data: Data?, length: Int) async -> USBTransfer {
         guard record(.transfer(endpoint, data.map(Array.init), length)) else { return .failed }
-        // As USBConnection does: no claimed interface, no pipe to transfer on.
-        guard state.withLock({ $0.claims > $0.releases }) else { return .failed }
-        // As IOUSBLib does: releasing an interface or closing aborts what is waiting on it.
-        let releases = state.withLock { $0.releases }
+        // As USBConnection does: no claimed interface, no pipe to transfer on. And as IOUSBLib
+        // does: releasing an interface or closing aborts what is waiting on it. One lock, so a
+        // release can't slip between the check and the snapshot.
+        guard let releases = state.withLock({ $0.claims > $0.releases ? Optional($0.releases) : nil }) else { return .failed }
         await pause()
         guard state.withLock({ !$0.closed && $0.releases == releases }) else { return .failed }
         return data.map { USBTransfer(status: .ok, written: $0.count) } ?? USBTransfer(status: .ok, data: Data([0xAB, 0xCD].prefix(length)))
