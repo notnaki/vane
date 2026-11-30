@@ -49,6 +49,14 @@ import Foundation
         return Set((await journal.items(enabled: all) + journal.deleted(enabled: all)).map(\.key))
     }
 
+    /// A complete exchange that starts now: waits out one already running, then runs. True when it succeeded.
+    func runFresh() async -> Bool {
+        // ponytail: polls the busy flag; a continuation list if this ever needs to be instant.
+        while busy { try? await Task.sleep(for: .milliseconds(200)) }
+        await run()
+        return status == "Up to date"
+    }
+
     func run() async {
         guard enabled, available else { return }
         guard !busy else { again = true; return }

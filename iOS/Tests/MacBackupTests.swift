@@ -67,7 +67,7 @@ import XCTest
         XCTAssertEqual(Library.folderIcon("🚀"), "🚀")
         XCTAssertEqual(Library.folderIcon("star.fill"), "star.fill")
         XCTAssertNil(Library.folderIcon("not.a.symbol.xyz"))
-        XCTAssertNil(Library.folderIcon("🚀🚀"))
+        XCTAssertEqual(Library.folderIcon("★"), "★")
     }
 
     private func backup(spaces: [[String: Any]], profile: UUID = MacBackup.defaultProfile) throws -> Data {

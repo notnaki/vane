@@ -1104,8 +1104,7 @@ struct BookmarksView: View {
                 // With sync on, catch up first: a record the Mac changed since this backup is then
                 // already here and skipped, instead of the backup's older copy competing with it.
                 if sync.enabled, sync.available {
-                    await sync.run()
-                    guard sync.lastSuccess != nil else { return show("iCloud hasn't finished its first sync on this iPhone. Try again once Settings shows it's up to date.") }
+                    guard await sync.runFresh() else { return show("Nothing was imported: iCloud needs to sync first (\(sync.status)). Try again once it's up to date.") }
                 }
                 show(summary(library.importBackup(records, known: try await sync.knownKeys())))
             } catch BackupError.passwordRequired {

@@ -151,10 +151,9 @@ struct RemoteTab: Codable, Equatable, Identifiable {
                       "created": "Created by Me", "mentioned": "Mentioning Me"][github["filter"] as? String ?? ""] ?? "Pull Requests"
         return (github["repo"] as? String).flatMap { $0.isEmpty ? nil : "\(filter) in \($0.prefix(100))" } ?? filter
     }
-    /// A backup's folder glyph, kept only if this phone can draw it: one emoji, or an SF Symbol it has.
+    /// A backup's folder glyph: non-ASCII is drawn as text, as the Mac does; a symbol name only if this phone has it.
     static func folderIcon(_ raw: String) -> String? {
-        raw.allSatisfy(\.isASCII) ? (UIImage(systemName: raw) == nil ? nil : raw)
-                                  : raw.count == 1 && raw.unicodeScalars.contains(where: \.properties.isEmoji) ? raw : nil
+        !raw.allSatisfy(\.isASCII) || UIImage(systemName: raw) != nil ? raw : nil
     }
     /// Bookmarks by folder; unfiled ones first under a nil name.
     func bookmarks(profile: UUID) -> [(folder: String?, links: [LinkRow])] {
