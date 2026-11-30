@@ -39,6 +39,13 @@ enum BrowserImport {
         ("Vivaldi",  "Vivaldi"),
         ("Opera",    "com.operasoftware.Opera"),
         ("Arc",      "Arc/User Data"),
+        // ponytail: history and bookmarks only for these; cookies need a Safe Storage identity
+        // in `ChromiumCookies.identity`, added when someone confirms each Keychain item name.
+        ("Opera GX", "com.operasoftware.OperaGX"),
+        ("Dia",      "Dia/User Data"),
+        ("Comet",    "Comet"),
+        ("Thorium",  "Thorium"),
+        ("Helium",   "net.imput.helium"),
     ]
 
     static func detect() -> [BrowserProfile] { detect(home: sourceHome) }
@@ -73,7 +80,8 @@ enum BrowserImport {
             discovery.profiles += chromiumProfiles(browser: name, root: root)
         }
 
-        for (browser, vendor) in [("Firefox", "Firefox/Profiles"), ("Zen", "zen/Profiles")] {
+        for (browser, vendor) in [("Firefox", "Firefox/Profiles"), ("Zen", "zen/Profiles"), ("Floorp", "Floorp/Profiles"),
+                                  ("LibreWolf", "librewolf/Profiles"), ("Waterfox", "Waterfox/Profiles")] {
             let firefox = appSupport.appendingPathComponent(vendor)
             guard readable(firefox, browser: browser) else { continue }
             for dir in (try? fm.contentsOfDirectory(at: firefox, includingPropertiesForKeys: nil)) ?? []
@@ -259,11 +267,15 @@ enum BrowserImport {
         var bookmarks = 0
         var sessions: ChromiumCookies.Report?
         var sessionsIssue: String?
+        /// Zen only: Spaces, pinned tabs, folders and Essentials.
+        var layout: ArcImport.Counts?
+        var layoutIssue: String?
     }
 
     /// One lifecycle admission covers the source worker, atomic library transaction and
     /// optional cookie publication. Cookies are a separately reported best-effort category.
     @MainActor static func importReviewed(from source: BrowserProfile, profileID: UUID, includeSessions: Bool = false,
+        includeTabs: Bool = false,
         validateDestination: @escaping @MainActor () -> Bool,
         readKey: @escaping @Sendable (ChromiumCookies.Identity) -> Data? = { ChromiumCookies.key(identity: $0) },
         cookieAccess: (@MainActor () -> ChromiumCookies.Access)? = nil) async throws -> ReviewedResult {
@@ -275,6 +287,26 @@ enum BrowserImport {
             let destination = Store.store(for: profileID)
             let committed = try await destination.importBrowserDataAsync(visits: data.visits, bookmarks: data.bookmarks, admission: admission)
             var result = ReviewedResult(history: committed.history, bookmarks: committed.bookmarks.imported)
+            if includeTabs, let readTabs = tabReader(for: source) {
+                var sidebar: ArcSidebar?
+                do { sidebar = try await ImportWork.run(readTabs) } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    result.layoutIssue = "\(source.browser)'s tabs could not be read. " + error.localizedDescription
+                }
+                if let sidebar {
+                    var counts = ArcImport.Counts()
+                    defer { result.layout = counts }
+                    do {
+                        try await ArcImport.write(sidebar: sidebar, into: profileID, validate: validateDestination, counts: &counts)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        result.layoutIssue = "Some of \(source.browser)'s tabs could not be saved. Spaces already written were kept; the last one may be missing its page titles. "
+                            + error.localizedDescription
+                    }
+                }
+            }
             guard includeSessions else { return result }
             guard let identity = ChromiumCookies.identity(browser: source.browser) else {
                 result.sessionsIssue = "Session import is not supported for this source browser."
@@ -330,6 +362,22 @@ enum BrowserImport {
         }
     }
 
+    /// Where a browser keeps its open and pinned tabs, when Vane can read it. Arc has its own
+    /// importer for this; Safari's tabs sit behind Full Disk Access in a format not read yet.
+    static func tabReader(for p: BrowserProfile) -> (@Sendable () throws -> ArcSidebar?)? {
+        let path = p.path
+        // Firefox folders are `<salt>.<name>`; its own default profile keeps the plain name.
+        let firefoxName = p.profile.split(separator: ".", maxSplits: 1).last.map(String.init) ?? p.profile
+        let name = family(of: p) == .firefox
+            ? (["default-release", "default", "Default (release)"].contains(firefoxName) ? p.browser : "\(p.browser) (\(firefoxName))")
+            : (p.profile == "Default" ? p.browser : "\(p.browser) (\(p.profile))")
+        switch family(of: p) {
+        case .firefox: return { try ZenImport.read(path, name: name) }
+        case .chromium where p.browser != "Arc": return { try ChromiumSessions.read(path, name: name) }
+        default: return nil
+        }
+    }
+
     /// A folder the user picked in the panel. Its family is sniffed from what is inside it,
     /// since the path tells us nothing reliable.
     @MainActor private static func pickProfileFolder() -> BrowserProfile? {
@@ -354,7 +402,9 @@ enum BrowserImport {
             a.runModal()
             return nil
         }
-        var browser = places ? "Firefox" : "Unidentified Chromium"
+        let zen = ["zen-sessions.jsonlz4", "zen-themes.json", "zen-keyboard-shortcuts.json"]
+            .contains { fm.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        var browser = places ? (zen ? "Zen" : "Firefox") : "Unidentified Chromium"
         if !places && cookies {
             // A powerbox-selected folder says nothing about its vendor. The user must
             // explicitly choose the matching identity before any foreign Keychain read.
@@ -745,9 +795,11 @@ enum BrowserImport {
         guard !found.isEmpty else {
             let a = NSAlert()
             a.messageText = "No browser data is available to import."
-            a.informativeText = "Vane checks supported browsers automatically. If macOS protects a browser’s data, allow access in Privacy & Security and try again."
+            a.informativeText = "Vane checks supported browsers automatically. If macOS protects a browser’s data, allow access in Privacy & Security and try again. "
+                + "For another browser, choose its profile folder."
             a.addButton(withTitle: "OK")
-            a.runModal()
+            a.addButton(withTitle: "Choose Profile Folder…")
+            if a.runModal() == .alertSecondButtonReturn, let picked = pickProfileFolder() { report(importing: picked) }
             return
         }
 
@@ -768,9 +820,12 @@ enum BrowserImport {
         alert.accessoryView = popup
         alert.addButton(withTitle: "Import")
         alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-
-        report(importing: found[max(0, popup.indexOfSelectedItem)])
+        alert.addButton(withTitle: "Choose Profile Folder…")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: report(importing: found[max(0, popup.indexOfSelectedItem)])
+        case .alertThirdButtonReturn: if let picked = pickProfileFolder() { report(importing: picked) }
+        default: return
+        }
     }
 
     /// Shared by detected and explicitly identified folder imports. The checkbox starts
@@ -793,7 +848,16 @@ enum BrowserImport {
             + "Existing Vane cookies are kept. Optional cookies may carry sessions, but do not guarantee a completed sign-in; "
             + "site storage, passkeys and device-bound credentials are not copied. "
             + "Unsupported encryption, expired and partitioned cookies are skipped."
-        alert.accessoryView = review.option
+        let tabs = NSButton(checkboxWithTitle: chosen.browser == "Zen"
+            ? "Also bring Spaces, pinned and open tabs, and Essentials" : "Also bring open and pinned tabs as a Space",
+            target: nil, action: nil)
+        tabs.isEnabled = tabReader(for: chosen) != nil
+        tabs.state = tabs.isEnabled ? .on : .off
+        let options = NSStackView(views: [tabs, review.option])
+        options.orientation = .vertical
+        options.alignment = .leading
+        options.frame = NSRect(x: 0, y: 0, width: 380, height: 44)
+        alert.accessoryView = options
         alert.addButton(withTitle: "Import")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else {
@@ -801,6 +865,7 @@ enum BrowserImport {
             return
         }
         let includeSessions = review.includeSessions
+        let includeTabs = tabs.isEnabled && tabs.state == .on
         let hadOwner = owner != nil
         let validate: @MainActor () -> Bool = { [weak owner] in
             ChromiumCookies.destinationAllowed(profileID: profileID, currentProfileID: ProfileManager.activeProfileID,
@@ -814,7 +879,7 @@ enum BrowserImport {
             let done = NSAlert()
             do {
                 let result = try await importReviewed(from: chosen, profileID: profileID,
-                    includeSessions: includeSessions, validateDestination: validate)
+                    includeSessions: includeSessions, includeTabs: includeTabs, validateDestination: validate)
                 done.messageText = "Imported \(result.history) history entries and \(result.bookmarks) bookmarks from \(chosen.browser)."
                 var details: [String] = []
                 if let sessions = result.sessions {
@@ -825,6 +890,11 @@ enum BrowserImport {
                     if sessions.stopped { details.append("Session import stopped. Completed writes were kept; remaining cookies were skipped.") }
                     if sessions.failed > 0 { done.alertStyle = .warning }
                 }
+                if let layout = result.layout {
+                    details.append("Tabs: \(layout.spaces) Space\(layout.spaces == 1 ? "" : "s") and \(layout.favourites) favourite\(layout.favourites == 1 ? "" : "s") imported"
+                        + (layout.spacesSkipped > 0 ? "; \(layout.spacesSkipped) Spaces already existed by name and were kept as they were." : "."))
+                }
+                if let issue = result.layoutIssue { details.append(issue); done.alertStyle = .warning }
                 if let issue = result.sessionsIssue { details.append(issue); done.alertStyle = .warning }
                 if includeSessions { details.append("Cookies do not guarantee sign-in. Some sites require signing in again.") }
                 done.informativeText = details.joined(separator: "\n\n")

@@ -63,7 +63,7 @@ to **Stable** waits for the next stable release rather than downgrading.
 | **Reading** | Reader, an offline reading queue, find on page, and page capture. |
 | **Media** | Picture in Picture, a sidebar mini-player, and Pause All Media. |
 | **Making it yours** | Easels, per-site Boosts, themes, app icons, the Streamlined style, custom search engines, and rebindable shortcuts. |
-| **Your data** | Profiles, Keychain passwords with Touch ID, passkeys, imports from Arc, Chrome and others, backups, and optional iCloud sync. |
+| **Your data** | Profiles, Keychain passwords with Touch ID, passkeys, imports from Arc, Zen, Chrome, Firefox, Safari and [others](docs/DATA-AND-PRIVACY.md#import-from-another-browser) (tabs and Spaces included), backups, and optional iCloud sync. |
 | **Extensions** | Chrome Web Store and Safari extensions, content blocking with filter lists, GitHub Live Folders, and AI features with your own keys or ChatGPT plan. |
 
 ## Getting around
