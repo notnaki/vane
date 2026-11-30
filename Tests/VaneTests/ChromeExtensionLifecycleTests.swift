@@ -159,7 +159,8 @@ import XCTest
                 return folder
             }, review: { _ in true })
         }
-        while !host.entries.contains(where: \.busy) { await Task.yield() }
+        // Bounded: an install that fails before it is busy hung CI shard 4 for 20 min (run 46043672056).
+        try await compatibilityWait { host.entries.contains(where: \.busy) }
         try host.remove(folder: source.key)
         continuation.finish()
         do { _ = try await task.value; XCTFail("Removed installation must cancel") }
