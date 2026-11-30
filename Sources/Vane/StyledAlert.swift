@@ -135,6 +135,7 @@ import SwiftUI
         window.orderOut(nil)
         // The buttons' actions hold the alert; let the pair go once it is answered.
         window.contentView = nil
+        pressed = nil
         return response
     }
 
@@ -144,8 +145,9 @@ import SwiftUI
             guard let self, let parent = self.window.sheetParent else { return }
             parent.endSheet(self.window, returnCode: response)
         }
-        parent.beginSheet(window) { [window] response in
+        parent.beginSheet(window) { [weak self, window] response in
             window.orderOut(nil)
+            self?.pressed = nil
             // After the pressed button's action has returned: it runs inside this view.
             DispatchQueue.main.async { window.contentView = nil }
             completionHandler?(response)
