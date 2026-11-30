@@ -34,6 +34,11 @@ import WebKit
     var onPull: (PullChoice) -> Void = { _ in }
     private var pullTracker: PullTracker?
     private let pageDelegate = PageDelegate()
+    /// Incognito's text size and desktop mode: this tab only, never written to disk.
+    var zoom: CGFloat?
+    var desktop: Bool?
+    /// The tab was opened straight onto a file that downloaded instead: nothing is left to show.
+    var onDownloadOnly: () -> Void = {}
     /// Where the finger was, on screen, when the page first passed its top: sideways movement
     /// counts from here, not from wherever the scroll began.
     private var pullStart: (finger: CGFloat, travel: CGFloat, down: CGFloat)?
@@ -70,6 +75,7 @@ import WebKit
         web.isFindInteractionEnabled = true
         web.allowsLinkPreview = true
         web.uiDelegate = PopupOpener.shared
+        pageDelegate.tab = self
         web.navigationDelegate = pageDelegate
         // Until the first page has loaded, the Space's colours show through instead of a white
         // flash; then it's opaque again, so pages with no background of their own stay readable.
@@ -440,6 +446,10 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     }
 
     private func watch(_ tab: Tab) {
+        tab.onDownloadOnly = { [weak self, weak tab] in
+            guard let self, let tab else { return }
+            withAnimation(.smooth(duration: 0.3)) { self.close(tab) }
+        }
         tab.onPull = { [weak self, weak tab] choice in
             guard let self, let tab else { return }
             switch choice {

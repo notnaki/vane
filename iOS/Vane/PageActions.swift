@@ -29,22 +29,42 @@ enum SitePrefs {
 
 /// The tab's navigation delegate: files become downloads, a site's desktop mode and text size apply.
 @MainActor final class PageDelegate: NSObject, WKNavigationDelegate {
+    weak var tab: Tab?
+    /// Schemes the page itself loads; any other link (mailto:, tel:, App Store…) goes to its app.
+    private static let webSchemes: Set<String> = ["http", "https", "about", "data", "blob", "javascript", "file"]
+    /// WebKit's "allow without trying app links", as Firefox for iOS uses: a tapped YouTube or
+    /// Reddit link stays in Vane, as it did before the tab had a navigation delegate.
+    private static let allowHere = WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2) ?? .allow
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
-        if let url = action.request.url, action.targetFrame?.isMainFrame != false {
-            preferences.preferredContentMode = SitePrefs.desktop(url) ? .desktop : .recommended
+        guard let url = action.request.url else { return decisionHandler(.allow, preferences) }
+        if !Self.webSchemes.contains(url.scheme?.lowercased() ?? "") {
+            // Only for a link the person followed, so a page can't launch apps on its own.
+            if action.navigationType == .linkActivated || action.targetFrame?.isMainFrame != false { UIApplication.shared.open(url) }
+            return decisionHandler(.cancel, preferences)
         }
-        decisionHandler(action.shouldPerformDownload ? .download : .allow, preferences)
+        if action.targetFrame?.isMainFrame != false {
+            preferences.preferredContentMode = (tab?.desktop ?? SitePrefs.desktop(url)) ? .desktop : .recommended
+        }
+        decisionHandler(action.shouldPerformDownload ? .download : Self.allowHere, preferences)
     }
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         let attachment = ((response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased().hasPrefix("attachment")
         decisionHandler(response.isForMainFrame && (attachment || !response.canShowMIMEType) ? .download : .allow)
     }
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { Downloads.shared.start(download) }
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { Downloads.shared.start(download) }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { began(download, in: webView) }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { began(download, in: webView) }
+    private func began(_ download: WKDownload, in webView: WKWebView) {
+        Downloads.shared.start(download)
+        // A tab opened straight onto a file has nothing to show: it goes, as in Safari.
+        if webView.backForwardList.currentItem == nil, let tab { tab.onDownloadOnly() }
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if let url = webView.url, SitePrefs.zoom(url) != 1 { SitePrefs.applyZoom(SitePrefs.zoom(url), to: webView) }
+        guard let url = webView.url else { return }
+        let zoom = tab?.zoom ?? SitePrefs.zoom(url)
+        if zoom != 1 { SitePrefs.applyZoom(zoom, to: webView) }
     }
 }
 
@@ -56,7 +76,7 @@ enum SitePrefs {
     /// The latest one, shown above the bar until it's opened or dismissed.
     var current: Item?
     @ObservationIgnored private var items: [ObjectIdentifier: UUID] = [:]
-    @ObservationIgnored private var watches: [NSKeyValueObservation] = []
+    @ObservationIgnored private var watches: [ObjectIdentifier: NSKeyValueObservation] = [:]
     @ObservationIgnored private lazy var delegate = DownloadDelegate(self)
 
     func start(_ download: WKDownload) {
@@ -64,7 +84,7 @@ enum SitePrefs {
         let item = Item(name: download.originalRequest?.url?.lastPathComponent ?? "Download")
         items[ObjectIdentifier(download)] = item.id
         current = item
-        watches.append(download.progress.observe(\.fractionCompleted) { [weak self] progress, _ in
+        watches[ObjectIdentifier(download)] = (download.progress.observe(\.fractionCompleted) { [weak self] progress, _ in
             let value = progress.fractionCompleted
             Task { @MainActor in if self?.current?.id == item.id { self?.current?.progress = value } }
         })
@@ -72,7 +92,8 @@ enum SitePrefs {
 
     fileprivate func destination(_ download: WKDownload, suggestedFilename: String) -> URL {
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        let name = suggestedFilename.isEmpty ? "Download" : suggestedFilename
+        let last = (suggestedFilename as NSString).lastPathComponent
+        let name = last.isEmpty || last == "." || last == ".." ? "Download" : last
         var file = Self.folder.appending(path: name), n = 2
         while FileManager.default.fileExists(atPath: file.path) {
             let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
@@ -81,6 +102,12 @@ enum SitePrefs {
         update(download) { $0.name = file.lastPathComponent; $0.file = file }
         return file
     }
+    /// Finished or failed: stop watching it.
+    fileprivate func end(_ download: WKDownload) {
+        watches[ObjectIdentifier(download)] = nil
+        items[ObjectIdentifier(download)] = nil
+    }
+    fileprivate func isCurrent(_ download: WKDownload) -> Bool { items[ObjectIdentifier(download)].map { $0 == current?.id } ?? false }
     fileprivate func update(_ download: WKDownload, _ change: (inout Item) -> Void) {
         guard let id = items[ObjectIdentifier(download)], current?.id == id else { return }
         change(&current!)
@@ -95,11 +122,13 @@ private final class DownloadDelegate: NSObject, WKDownloadDelegate {
         downloads?.destination(download, suggestedFilename: suggestedFilename)
     }
     @MainActor func downloadDidFinish(_ download: WKDownload) {
+        if downloads?.isCurrent(download) == true { UINotificationFeedbackGenerator().notificationOccurred(.success) }
         downloads?.update(download) { $0.progress = 1 }
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        downloads?.end(download)
     }
     @MainActor func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         downloads?.update(download) { $0.failed = true; $0.file = nil }
+        downloads?.end(download)
     }
 }
 

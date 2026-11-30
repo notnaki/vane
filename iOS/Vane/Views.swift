@@ -161,7 +161,8 @@ struct RootView: View {
             activity.title = browser.selected?.title
         }
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-            if let url = activity.webpageURL, ["http", "https"].contains(url.scheme ?? "") { browser.editing = nil; browser.open(url) }
+            // As a link from another app: the search sheet stays away while Vane comes forward.
+            if let url = activity.webpageURL, ["http", "https"].contains(url.scheme ?? "") { browser.editing = nil; AppModel.shared.handle(.open(url)) }
         }
     }
 
@@ -452,8 +453,10 @@ struct PageMenu: View {
                 }
                 item(tab.translation == nil ? "Translate Page" : "Show Original", "translate") { PageTranslator.shared.toggle(tab) }
                 textSize
-                item(SitePrefs.desktop(tab.url) ? "Request Mobile Site" : "Request Desktop Site", SitePrefs.desktop(tab.url) ? "iphone" : "desktopcomputer") {
-                    SitePrefs.setDesktop(!SitePrefs.desktop(tab.url), for: tab.url)
+                let desktop = tab.desktop ?? SitePrefs.desktop(tab.url)
+                item(desktop ? "Request Mobile Site" : "Request Desktop Site", desktop ? "iphone" : "desktopcomputer") {
+                    // Incognito remembers it for this tab only.
+                    if tab.isPrivate { tab.desktop = !desktop } else { SitePrefs.setDesktop(!desktop, for: tab.url) }
                     tab.webView.reload()
                 }
                 item("Find on Page", "text.magnifyingglass") {
@@ -478,11 +481,12 @@ struct PageMenu: View {
     /// Safari's aA: smaller and larger by steps, remembered for the site.
     @State private var zoom: CGFloat?
     private var textSize: some View {
-        let current = zoom ?? SitePrefs.zoom(tab.url)
+        let current = zoom ?? tab.zoom ?? SitePrefs.zoom(tab.url)
         let index = SitePrefs.zoomSteps.firstIndex { $0 >= current - 0.001 } ?? 3
         func step(_ by: Int) {
             let next = SitePrefs.zoomSteps[max(0, min(SitePrefs.zoomSteps.count - 1, index + by))]
-            zoom = next; SitePrefs.applyZoom(next, to: tab.webView); SitePrefs.setZoom(next, for: tab.url)
+            zoom = next; SitePrefs.applyZoom(next, to: tab.webView)
+            if tab.isPrivate { tab.zoom = next } else { SitePrefs.setZoom(next, for: tab.url) }
         }
         return HStack {
             Text("Text Size")
