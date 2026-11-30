@@ -3705,8 +3705,10 @@ struct Stash {
     func restore(_ urls: [URL], as kind: TabKind, parked: [String: Parked]) -> [Tab] {
         guard !urls.isEmpty else { return [] }
         if sharingReady { SharedTabs.flush() }
-        var favourites = kind == .favourite && sharesTabs
-            ? tabs.filter { $0.kind == .favourite } + SharedTabs.favourites(for: self) : []
+        var seen = Set<Tab.ID>()
+        var favourites = (kind == .favourite && sharesTabs
+            ? tabs.filter { $0.kind == .favourite } + SharedTabs.favourites(for: self) : [])
+            .filter { seen.insert($0.id).inserted }  // peers share tile objects: each once
         // Restore off-strip, then publish the finished collection. Interactive insertion
         // rescans shapes and invalidates every browser observer once per saved row.
         let restored = urls.map { url -> Tab in
@@ -4170,7 +4172,9 @@ struct Stash {
             // what closing a favourite has always done.
             // One already at home has nowhere to be sent, but closing still unloads it —
             // otherwise its audio or video keeps playing behind the tab you moved to.
-            if tab.stays, !asPaneClose, !sendHome(tab) { tab.suspend() }
+            // Not while another window is showing it: favourite tiles are shared objects.
+            if tab.stays, !asPaneClose, !sendHome(tab),
+               !TabStore.all.contains(where: { $0 !== self && $0.current == id }) { tab.suspend() }
         case .unload:
             // Both parking in place and sending home close the page being shown. Leave
             // the content column bare without selecting (and waking) another tab.
@@ -4316,9 +4320,6 @@ struct Stash {
     /// it rather than sitting here explaining a run that no longer happens.
     func move(_ id: Tab.ID, to kind: TabKind) {
         guard !isTabLocked(id) else { return }
-        // The grid is the profile's: a private or Little window never holds one, and every
-        // route in (⌘D, the menus, a drop, Add N to Favourites) ends here.
-        guard kind != .favourite || !(isPrivate || isLittle) else { return }
         if sharingReady { SharedTabs.flush() }
         guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].kind != kind else { return }
         Motion.list {

@@ -431,7 +431,7 @@ extension TabActions {
     static func favouriteDropped(_ url: URL, in store: TabStore,
                                  beside target: Tab.ID? = nil, after: Bool = true) -> Tab? {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              url.host != nil, !store.isLittle, !store.isPrivate else { return nil }
+              url.host != nil, !store.isLittle else { return nil }
         let tab = store.newBlankTab(focus: false, as: .favourite)
         tab.park(url: url, Parked(title: "", state: nil))
         if let target, store.tabs.contains(where: { $0.id == target && $0.kind == .favourite }) {
