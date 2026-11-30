@@ -183,7 +183,7 @@ struct AppIconPicker: View {
         ("AppIcon-Galaxy", "Galaxy"), ("AppIcon-Luminous", "Luminous"), ("AppIcon-Neon", "Neon"),
         ("AppIcon-Candy", "Candy"), ("AppIcon-Schoolbook", "Schoolbook"),
     ]
-    @State private var current = UIApplication.shared.alternateIconName
+    @Binding var current: String?
     var body: some View {
         // Every icon at once, in rows, rather than a strip cut off at the card's edge.
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 10)], spacing: 14) {

@@ -23,6 +23,12 @@ struct RootView: View {
     @State private var keyboard: CGFloat = 0
     /// The keyboard on screen is for a field in the page, not the search sheet.
     @State private var pageKeyboard = false
+    /// The search sheet is in place, below the screen until `raised` (see onChange of `browser.editing`).
+    @State private var searching = false
+    @State private var raised = false
+    /// Counts closes, so a close that was overtaken by reopening and closing again doesn't
+    /// take the sheet away in the middle of the later one.
+    @State private var closes = 0
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -40,7 +46,7 @@ struct RootView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 // Loading: a short rounded pill at the top of the screen, filling as the page loads.
                 if tab.progress > 0, tab.progress < 1 {
-                    LoadPill(progress: tab.progress)
+                    LoadPill(progress: tab.progress, colors: space?.palette.compactMap { Color(hex: $0) } ?? [])
                         .frame(maxHeight: .infinity, alignment: .top)
                         .transition(.opacity)
                 }
@@ -72,14 +78,16 @@ struct RootView: View {
                 .modifier(OnWash(space: space))
                 // Out of the way while typing into a page; the keyboard's own bar takes its place.
                 .opacity(pageKeyboard ? 0 : 1)
-            if browser.editing != nil {
+            if searching {
                 // The page or Space stays in view above the sheet, dimmed; a tap there cancels.
-                Color.black.opacity(browser.selected == nil ? 0.08 : 0.3).ignoresSafeArea()
+                Color.black.opacity(raised ? browser.selected == nil ? 0.08 : 0.3 : 0).ignoresSafeArea()
                     .onTapGesture { browser.editing = nil }
-                    .transition(.opacity)
-                SearchSheet(space: space)
-                    .padding(.bottom, keyboard)
-                    .transition(.move(edge: .bottom))
+                    .allowsHitTesting(raised)
+                // The sheet runs to the foot behind the keyboard, so only its list's inset follows the
+                // keyboard; it rises when the keyboard does, on the keyboard's curve, so the two move as one.
+                SearchSheet(space: space, keyboard: keyboard)
+                    .accessibilityHidden(!raised).allowsHitTesting(raised)
+                    .visualEffect { [raised] content, proxy in content.offset(y: raised ? 0 : proxy.size.height + 60) }
             }
         }
         // A page's keyboard covers the bar, as in Safari, instead of lifting the bar and squeezing
@@ -96,16 +104,33 @@ struct RootView: View {
             let height = docked ? max(0, cover.height - window.safeAreaInsets.bottom) : 0
             // A keyboard that comes up while no search sheet is open belongs to the page.
             pageKeyboard = height > 0 && (browser.editing == nil || pageKeyboard)
-            withAnimation(.smooth(duration: 0.25)) { keyboard = height }
+            // Already up (no keyboard came in time, or it's changing size): the list's inset follows it smoothly.
+            if raised { withAnimation(Look.keyboard) { keyboard = height } } else { keyboard = height }
+            // A turn later: UIKit finishes setting the keyboard up after this note, and an animation started
+            // now would lose its first frames to that.
+            if height > 0, searching, browser.editing != nil, !raised { Task { raise() } }
         }
-        .animation(.smooth(duration: 0.32), value: browser.editing)
         .animation(.smooth(duration: 0.3), value: browser.selectedID)
         .animation(.smooth(duration: 0.25), value: menu)
         .animation(.easeInOut(duration: 0.25), value: browser.selected?.reading)
         .onChange(of: browser.selectedID) { menu = false }
         .onChange(of: browser.editing) {
-            // The card's picture is taken now, before the keyboard covers part of the page.
-            if browser.editing != nil { menu = false; browser.selected?.takeSnapshot() }
+            if browser.editing != nil {
+                // The card's picture is taken now, before the keyboard covers part of the page.
+                menu = false; browser.selected?.takeSnapshot()
+                // The sheet goes in below the screen and its field takes focus; it rises with the keyboard
+                // (above), so the keyboard's start-up cost lands before the motion rather than in it.
+                // Without a keyboard (a hardware one, a floating iPad one) it rises on its own.
+                searching = true
+                Task { try? await Task.sleep(for: .milliseconds(250)); raise() }
+                return
+            }
+            // The keyboard leaves first and the sheet goes down with it: removed while its field still
+            // had focus, the sheet used to vanish at once and the keyboard linger over the page after it.
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            closes += 1
+            let close = closes
+            Task { withAnimation(Look.keyboard) { raised = false } completion: { if browser.editing == nil, close == closes { searching = false } } }
         }
         .blur(radius: Frost.shared.sheets > 0 ? 18 : 0)
         .animation(.easeOut(duration: 0.3), value: Frost.shared.sheets > 0)
@@ -124,6 +149,11 @@ struct RootView: View {
             if phase == .active, let away, Date.now.timeIntervalSince(away) > 5 * 60, onboarded { search() }
         }
         .task { if onboarded { search() }; demo() }
+    }
+
+    private func raise() {
+        guard searching, browser.editing != nil, !raised else { return }
+        withAnimation(Look.keyboard) { raised = true }
     }
 
     private func search() {
@@ -161,12 +191,17 @@ struct RootView: View {
         if defaults.bool(forKey: "demoCollapsed") {
             Task { try? await Task.sleep(for: .seconds(5)); withAnimation { browser.selected?.collapsed = true } }
         }
+        if defaults.string(forKey: "demoPanel").map({ ["settings", "archive", "switcher", "theme", "reader"].contains($0) }) == true { browser.editing = nil }
         switch defaults.string(forKey: "demoPanel") {
+        case "reader": Task { try? await Task.sleep(for: .seconds(4)); if let tab = browser.selected { tab.reading = await tab.article() } }
         case "spaces": browser.editing = nil; browser.select(nil)
         case "tabs": browser.editing = nil; Task { try? await Task.sleep(for: .seconds(8)); browser.select(nil) }
         case "settings": settings = true
         case "address": browser.editing = .current
         case "search": browser.editing = .newTab
+        case "searchLoop":
+            // Opens and closes search over and over, for recording its motion.
+            Task { while true { try? await Task.sleep(for: .seconds(2.5)); browser.editing = browser.editing == nil ? .newTab : nil } }
         case "menu": browser.editing = nil; Task { try? await Task.sleep(for: .seconds(3)); menu = true }
         case "archive": browser.editing = nil; archive = true
         case "theme": themeDemo = true
@@ -177,26 +212,34 @@ struct RootView: View {
     }
 }
 
-/// The page's load progress as a short capsule: a faint track and a brighter fill.
+/// The page's load progress as a short capsule: a faint track, filled in the Space's colours with
+/// a soft glow, and a light sweeping across the fill so a slow page still looks alive.
 struct LoadPill: View {
     let progress: Double
+    let colors: [Color]
+    @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
-        Capsule().fill(Color(white: 0.5).opacity(0.3))
-            .frame(width: 120, height: 4)
+        let ink = colors.isEmpty ? [Look.vane, Look.vane.mix(with: .white, by: 0.35)] : colors.count == 1 ? [colors[0], colors[0].mix(with: .white, by: 0.35)] : colors
+        Capsule().fill(.primary.opacity(0.1))
+            .frame(width: 120, height: 5)
             .overlay(alignment: .leading) {
-                Capsule().fill(Color(white: 0.55)).frame(width: max(4, 120 * progress))
+                Capsule().fill(LinearGradient(colors: ink, startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(5, 120 * progress))
+                    .shadow(color: ink[0].opacity(0.6), radius: 4)
+                    .overlay {
+                        // ponytail: one repeating sweep; stop it when nothing loads if it ever shows in a profile.
+                        if !still { PhaseAnimator([false, true]) { on in
+                            LinearGradient(colors: [.clear, .white.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 30).offset(x: on ? 120 : -30)
+                        } animation: { on in on ? .easeInOut(duration: 1.1) : nil }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .clipShape(Capsule()) }
+                    }
             }
             .padding(.top, 4)
-            .animation(.easeOut(duration: 0.2), value: progress)
+            .animation(.smooth(duration: 0.3), value: progress)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-    }
-}
-
-/// A round or capsule control on the bar: a soft white over the Space's colours.
-struct BarFill: ShapeStyle {
-    func resolve(in environment: EnvironmentValues) -> Color.Resolved {
-        (environment.colorScheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.5)).resolve(in: environment)
     }
 }
 
@@ -251,8 +294,8 @@ struct BottomBar: View {
             .frame(width: 52, alignment: .leading)
             Spacer()
             Button { browser.editing = .newTab } label: {
-                Image(systemName: "plus").font(.system(size: 17, weight: .regular))
-                    .frame(width: 72, height: 32).background(BarFill(), in: Capsule()).contentShape(Capsule())
+                Image(systemName: "plus").font(.system(size: 17, weight: .medium))
+                    .frame(width: 72, height: 34).glassEffect(.regular.interactive(), in: Capsule()).contentShape(Capsule())
             }
             .accessibilityLabel("New Search")
             Spacer()
@@ -260,8 +303,8 @@ struct BottomBar: View {
                 if tab != nil {
                     Image(systemName: "chevron.up").font(.system(size: 13, weight: .semibold))
                         .rotationEffect(.degrees(menu ? 180 : 0))
-                        .frame(width: 32, height: 32)
-                        .background(menu ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(BarFill()), in: Circle())
+                        .frame(width: 34, height: 34)
+                        .glassEffect(menu ? .regular.tint(Color(.systemBackground)).interactive() : .regular.interactive(), in: Circle())
                         .contentShape(Circle())
                         .onTapGesture { menu.toggle() }
                         // Holding the chevron goes straight to Share, as in Arc Search.
@@ -287,7 +330,7 @@ struct BottomBar: View {
     private func round(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13, weight: .medium))
-                .frame(width: 32, height: 32).background(BarFill(), in: Circle()).contentShape(Circle())
+                .frame(width: 34, height: 34).glassEffect(.regular.interactive(), in: Circle()).contentShape(Circle())
         }
         .accessibilityLabel(label)
     }
@@ -506,27 +549,33 @@ struct TabSwitcher: View {
     private func header(_ space: SpaceRow?) -> some View {
         let pages = library.spaces + [.incognito]
         return VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Button { switching = true } label: {
-                    HStack(spacing: 7) {
-                        if let space { SpaceMark(space: space, size: 15) }
-                        Text(space?.name ?? "Vane").font(.headline).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 12).frame(height: 36).contentShape(Capsule())
-                }
-                .accessibilityLabel("Space, \(space?.name ?? ""). Switch Space")
+            // One glass pill: a tap picks another Space, a hold opens this one's options.
+            let pill = HStack(spacing: 7) {
+                if let space { SpaceMark(space: space, size: 15) }
+                Text(space?.name ?? "Vane").font(.headline).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16).frame(height: 38)
+            .glassEffect(.regular.interactive(), in: Capsule())
+            Group {
                 if let space, !space.isIncognito {
                     Menu {
                         Button("Edit Theme and Icon", systemImage: "paintpalette") { theming = true }
                         Button("Rename", systemImage: "pencil") { name = space.name; renaming = true }
                         Button("New Space", systemImage: "plus") { name = ""; creating = true }
                         Button("Delete Space", systemImage: "trash", role: .destructive) { deleting = true }
-                    } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).frame(width: 30, height: 30)
-                            .background(BarFill(), in: Circle())
-                    }
-                    .accessibilityLabel("Space options")
+                    } label: { pill } primaryAction: { switching = true }
+                } else {
+                    Button { switching = true } label: { pill }
+                }
+            }
+            .accessibilityLabel("Space, \(space?.name ?? ""). Switch Space")
+            .accessibilityActions {
+                if let space, !space.isIncognito {
+                    Button("Edit Theme and Icon") { theming = true }
+                    Button("Rename") { name = space.name; renaming = true }
+                    Button("New Space") { name = ""; creating = true }
+                    Button("Delete Space") { deleting = true }
                 }
             }
             HStack(spacing: 0) {
@@ -560,9 +609,7 @@ struct TabSwitcher: View {
             HStack(spacing: 8) {
                 ForEach(links) { link in
                     Button { browser.open(link.url, home: link.url) } label: {
-                        SiteIcon(url: link.url, size: 20)
-                            .frame(width: 58, height: 44)
-                            .background(BarFill(), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        SiteIcon(url: link.url, size: 26).frame(width: 48, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(PressFill())
                     .accessibilityLabel(link.title)
@@ -577,7 +624,11 @@ struct TabSwitcher: View {
         .scrollIndicators(.hidden)
         .contentMargins(.horizontal, 18, for: .scrollContent)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .padding(.top, 14)
+        // Icons fade out at the sides rather than being cut off there.
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.07),
+                                     .init(color: .black, location: 0.93), .init(color: .clear, location: 1)],
+                             startPoint: .leading, endPoint: .trailing))
+        .padding(.top, 10)
         .frame(maxWidth: 520)
     }
 
@@ -594,7 +645,7 @@ struct TabSwitcher: View {
                                 Image(systemName: "archivebox").font(.system(size: 18, weight: .medium))
                                 Text("Archive").font(.caption2.weight(.medium))
                             }
-                            .frame(width: 64, height: 88).background(BarFill(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .frame(width: 64, height: 88).glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
@@ -652,8 +703,13 @@ struct TabCard: View {
                     Image(uiImage: snapshot).resizable().scaledToFill()
                         .frame(width: width, height: height, alignment: .top)
                 } else {
-                    // Not seen since launch: the site's icon, not a blank page.
-                    SiteIcon(url: tab.url, size: 36).frame(width: width, height: height)
+                    // Not seen since launch: the site's icon and name on a soft ground, not a blank page.
+                    VStack(spacing: 10) {
+                        SiteIcon(url: tab.url, size: 52).shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                        Text(tab.url.host()?.replacingOccurrences(of: "www.", with: "") ?? "").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                    }
+                    .frame(width: width, height: height)
+                    .background(GroundFill(strength: 0.6))
                 }
             }
             .background(Color(.systemBackground))
@@ -706,6 +762,7 @@ struct SearchSheet: View {
     @Environment(Library.self) private var library
     @Environment(Browser.self) private var browser
     let space: SpaceRow?
+    let keyboard: CGFloat
     @State private var selection: TextSelection?
     @FocusState private var focused: Bool
     private var text: String { browser.query }
@@ -725,24 +782,24 @@ struct SearchSheet: View {
                 }
                 .padding(.horizontal, 12).frame(height: 44)
                 .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                if text.isEmpty, browser.editing == .newTab {
-                    // Arc Search's Incognito switch, beside the field.
+                if browser.editing == .newTab {
+                    // Arc Search's Incognito switch, beside the field; just its glasses once you type.
                     let on = space?.isIncognito == true
                     Button {
                         let back = browser.beforeIncognito.flatMap { id in library.spaces.first { $0.id == id }?.id }
                         browser.switchSpace(on ? back ?? library.spaces.first?.id ?? Local.space : SpaceRow.incognito.id)
                     } label: {
                         HStack(spacing: 5) {
-                            Text("Incognito").font(.subheadline.weight(.medium))
+                            if text.isEmpty { Text("Incognito").font(.subheadline.weight(.medium)).transition(.opacity) }
                             Image(systemName: on ? "eyeglasses.slash" : "eyeglasses")
                         }
-                        .padding(.horizontal, 12).frame(height: 44)
+                        .padding(.horizontal, text.isEmpty ? 12 : 0).frame(minWidth: 44).frame(height: 44)
                         .background(on ? AnyShapeStyle(Color.primary.opacity(0.85)) : AnyShapeStyle(Color(.systemBackground)),
                                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .foregroundStyle(on ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(.primary))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityLabel("Incognito").accessibilityAddTraits(on ? .isSelected : [])
                     .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
                 }
             }
@@ -753,6 +810,8 @@ struct SearchSheet: View {
                     .padding(.horizontal, 12).padding(.bottom, 16)
             }
             .scrollDismissesKeyboard(.interactively)
+            .contentMargins(.bottom, keyboard, for: .scrollContent)
+            .contentMargins(.bottom, keyboard, for: .scrollIndicators)
         }
         .frame(maxWidth: 600)
         .background(Color(.secondarySystemBackground), in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous))
@@ -939,13 +998,31 @@ struct ArchiveView: View {
 
 struct ArchivePicker: View {
     @Binding var value: Double
+    /// In Settings, the row's tile colour; elsewhere just the title.
+    var glyph: Color?
     var body: some View {
-        Picker("Archive tabs", selection: $value) {
+        Picker(selection: $value) {
             Text("After 12 hours").tag(43_200.0)
             Text("After 1 day").tag(86_400.0)
             Text("After 7 days").tag(604_800.0)
             Text("After 30 days").tag(2_592_000.0)
             Text("Never").tag(0.0)
+        } label: {
+            if let glyph { Label("Archive Tabs", systemImage: "archivebox.fill").labelStyle(Glyph(color: glyph)) } else { Text("Archive tabs") }
+        }
+    }
+}
+
+/// The Settings app's look: a white glyph on a small coloured tile.
+struct Glyph: LabelStyle {
+    let color: Color
+    @ScaledMetric(relativeTo: .body) private var size = 28
+    func makeBody(configuration: Configuration) -> some View {
+        Label {
+            configuration.title
+        } icon: {
+            configuration.icon.font(.system(size: size / 2, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: size, height: size).background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
     }
 }
@@ -1165,6 +1242,11 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClear = false
     @State private var styleChanged = false
+    @State private var appIcon = UIApplication.shared.alternateIconName
+    /// A row with its glyph on a coloured tile, as in the Settings app.
+    private static func row(_ title: String, _ symbol: String, _ color: Color) -> some View {
+        Label(title, systemImage: symbol).labelStyle(Glyph(color: color))
+    }
     @State private var choosing = false
     var body: some View {
         @Bindable var sync = sync
@@ -1173,50 +1255,64 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("Sync with iCloud", isOn: $sync.enabled).disabled(!sync.available)
-                    LabeledContent("Status", value: sync.busy ? "Syncing…" : sync.status)
-                    if let last = sync.lastSuccess { LabeledContent("Last synced", value: last.formatted(date: .omitted, time: .shortened)) }
-                    Toggle("Include browsing history", isOn: $library.syncHistory).disabled(!sync.enabled)
-                    Button("Sync Now") { Task { await sync.run() } }.disabled(!sync.enabled || sync.busy)
+                    Toggle(isOn: $sync.enabled) { Self.row("Sync with iCloud", "icloud.fill", .blue) }.disabled(!sync.available)
+                    Toggle(isOn: $library.syncHistory) { Self.row("Include History", "clock.fill", .indigo) }.disabled(!sync.enabled)
+                    Button { Task { await sync.run() } } label: {
+                        LabeledContent {
+                            // Problems always show; "Up to date" becomes when.
+                            Text(sync.busy ? "Syncing…" : sync.status == "Up to date" ? sync.lastSuccess.map { "Synced \($0.formatted(date: .omitted, time: .shortened))" } ?? sync.status : sync.status)
+                        } label: { Self.row("Sync Now", "arrow.triangle.2.circlepath", .teal).opacity(sync.enabled ? 1 : 0.45) }
+                    }
+                    .disabled(!sync.enabled || sync.busy)
                 } header: { Text("iCloud") } footer: {
                     Text("Spaces, favourites, pinned tabs and folders, bookmarks and open tabs sync with Vane on your Mac through your private iCloud database. Nothing is sent to Vane.")
                 }
                 Section {
-                    Button("Import from Mac Backup…") { choosing = true }
+                    Button { choosing = true } label: { Self.row("Import from Mac Backup…", "square.and.arrow.down.fill", .cyan) }
                 } footer: {
                     Text("Adds the Spaces, favourites, pinned tabs and folders from a backup exported in Vane on your Mac that this iPhone doesn't have yet. Nothing already here is changed.")
                 }
                 Section {
-                    AppIconPicker()
-                    Toggle("Streamlined", isOn: Binding(
-                        get: { UserDefaults.standard.string(forKey: "interfaceStyle") == "streamlined" },
-                        set: { UserDefaults.standard.set($0 ? "streamlined" : nil, forKey: "interfaceStyle"); styleChanged = true }))
-                } header: { Text("Look") } footer: {
-                    Text(styleChanged ? "Streamlined applies the next time Vane opens." : "Streamlined uses denser rows and tiles, as on the Mac. Each Space's colours and icon are set from its ••• menu.")
-                }
-                if Look.canBeDefaultBrowser {
-                    Section {
-                        Button("Make Vane Your Default Browser") {
-                            if let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString) { UIApplication.shared.open(url) }
+                    NavigationLink {
+                        Form { AppIconPicker(current: $appIcon) }.navigationTitle("App Icon").navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        LabeledContent {
+                            Text(AppIconPicker.icons.first { $0.name == appIcon }?.title ?? "Vane")
+                        } label: {
+                            Label { Text("App Icon") } icon: {
+                                Image("Preview-" + (appIcon ?? "AppIcon")).resizable().frame(width: 28, height: 28)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
                         }
+                    }
+                    Toggle(isOn: Binding(
+                        get: { UserDefaults.standard.string(forKey: "interfaceStyle") == "streamlined" },
+                        set: { UserDefaults.standard.set($0 ? "streamlined" : nil, forKey: "interfaceStyle"); styleChanged = true })) {
+                        Self.row("Streamlined", "rectangle.compress.vertical", .orange)
+                    }
+                } header: { Text("Look") } footer: {
+                    Text(styleChanged ? "Streamlined applies the next time Vane opens." : "Denser rows and tiles, as on the Mac. Each Space's colours and icon are set from its ••• menu.")
+                }
+                Section("Browsing") {
+                    Picker(selection: $browser.engine) { ForEach(SearchEngine.allCases) { Text($0.name).tag($0) } } label: { Self.row("Search Engine", "magnifyingglass", .green) }
+                    ArchivePicker(value: $browser.archiveAfter, glyph: .brown)
+                    if Look.canBeDefaultBrowser {
+                        Button {
+                            if let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString) { UIApplication.shared.open(url) }
+                        } label: { Self.row("Default Browser", "globe", .blue) }
                     }
                 }
                 Section {
-                    ArchivePicker(value: $browser.archiveAfter)
-                } header: { Text("Tabs") } footer: { Text("Like Arc, tabs you haven't opened in a while move to the archive at the start of the tab view.") }
-                Section("Search") {
-                    Picker("Search engine", selection: $browser.engine) { ForEach(SearchEngine.allCases) { Text($0.name).tag($0) } }
-                }
-                Section("History") {
-                    NavigationLink("History") { HistoryView() }
-                    Button("Clear History and Website Data", role: .destructive) { confirmClear = true }
+                    NavigationLink { HistoryView() } label: { Self.row("History", "clock.arrow.circlepath", .purple) }
+                    Button(role: .destructive) { confirmClear = true } label: { Self.row("Clear History and Website Data", "trash.fill", .red) }
                 }
                 Section {
-                    Link("Privacy Policy", destination: URL(string: "https://github.com/notnaki/vane/blob/main/PRIVACY.md")!)
-                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                    Link(destination: URL(string: "https://github.com/notnaki/vane/blob/main/PRIVACY.md")!) { Self.row("Privacy Policy", "hand.raised.fill", .gray) }
+                } footer: {
+                    Text("Vane \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                        .frame(maxWidth: .infinity).padding(.top, 8)
                 }
             }
-
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
             .fileImporter(isPresented: $choosing, allowedContentTypes: [.vaneBackup]) {
