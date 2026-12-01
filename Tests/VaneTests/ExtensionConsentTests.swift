@@ -12,6 +12,17 @@ import XCTest
         try await NativeFixtureProfileCleanup.release(released)
     }
 
+    func testEveryPermissionVaneProvidesIsReviewedInItsOwnWords() {
+        for permission in ExtensionAccess.vaneProvided {
+            XCTAssertNotEqual(ExtensionAccess.phrase(permission), permission, permission)
+            XCTAssertNotNil(ExtensionAccess.symbol(permission).flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }, permission)
+        }
+        XCTAssertEqual(ExtensionAccess.vaneProvided(by: ["manifest_version": 3, "permissions": ["history", "storage", "proxy"],
+                                                         "optional_permissions": ["bookmarks"]]), ["history", "proxy"])
+        XCTAssertEqual(ExtensionAccess.vaneProvided(by: ["manifest_version": 2, "permissions": ["history", "debugger"]]), ["debugger"],
+                       "the stand-ins are MV3-only")
+    }
+
     func testCancellingInstallationDoesNotRememberTheFolder() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared

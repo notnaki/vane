@@ -32,7 +32,11 @@ import Foundation
 
 @MainActor final class ExtensionHistory {
     private let store: Store
-    private let log = ExtensionEventLog()
+    private lazy var log = ExtensionEventLog { [weak self] in
+        guard let self else { return }
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+    }
     private var lastVisit: Int64 = 0
     private var observers: [NSObjectProtocol] = []
 

@@ -78,6 +78,12 @@ import WebKit
     private var next = 0
     private var items: [(sequence: Int, event: [Any])] = []
     private var waiters: [UUID: (waiter: CheckedContinuation<Void, Never>, timer: Task<Void, Never>)] = [:]
+    /// Its owner stops noting events once no call has asked for a minute: a listening
+    /// extension always has one waiting or about to ask again.
+    private let quiet: () -> Void
+    private var asked = 0
+
+    init(quiet: @escaping () -> Void = {}) { self.quiet = quiet }
 
     func append(_ event: [Any]) {
         items.append((next, event))
@@ -103,6 +109,13 @@ import WebKit
                     waiters[id] = (waiter, timer)
                 }
             }
+        }
+        asked += 1
+        let mark = asked
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            guard let self, asked == mark, waiters.isEmpty else { return }
+            quiet()
         }
         return ["cursor": next, "events": items.filter { $0.sequence >= after ?? .max }.map(\.event)]
     }

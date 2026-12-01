@@ -69,7 +69,11 @@ import Foundation
         func isFolder(_ id: String) -> Bool { nodes[id] != nil && nodes[id]?["url"] == nil }
     }
     private let store: Store
-    private let log = ExtensionEventLog()
+    private lazy var log = ExtensionEventLog { [weak self] in
+        guard let self, let observer else { return }
+        NotificationCenter.default.removeObserver(observer)
+        self.observer = nil
+    }
     private var known: [String: [String: Any]]?
     private var observer: NSObjectProtocol?
 

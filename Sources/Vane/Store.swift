@@ -995,14 +995,22 @@ private final class StoreConnection {
             .replacingOccurrences(of: "_", with: "\\_") + "%" }
         let match = escaped.map { _ in " AND (url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')" }.joined()
         var out: [HistoryPage] = []
+        // One statement, each page's whole-history fields (as `historyPage`) by the url index.
+        // ponytail: on the calling thread; `maxResults: 0` over a huge history is one long query.
         run("""
-            SELECT url, title, MAX(at) FROM visits WHERE at >= ? AND at < ?\(match)
-            GROUP BY url ORDER BY MAX(at) DESC LIMIT ?
+            SELECT url, MAX(at) AS m,
+              (SELECT title FROM visits o WHERE o.url = v.url ORDER BY o.at DESC LIMIT 1),
+              (SELECT MAX(at) FROM visits o WHERE o.url = v.url),
+              (SELECT MIN(id) FROM visits o WHERE o.url = v.url),
+              (SELECT COUNT(*) FROM visits o WHERE o.url = v.url)
+            FROM visits v WHERE at >= ? AND at < ?\(match)
+            GROUP BY url ORDER BY m DESC LIMIT ?
             """, [start.timeIntervalSince1970, end.timeIntervalSince1970] + escaped.flatMap { [$0, $0] } + [limit]) {
-            out.append(HistoryPage(id: 0, url: self.text($0, 0), title: self.text($0, 1),
-                                   last: Date(timeIntervalSince1970: sqlite3_column_double($0, 2)), count: 0))
+            out.append(HistoryPage(id: sqlite3_column_int64($0, 4), url: self.text($0, 0), title: self.text($0, 2),
+                                   last: Date(timeIntervalSince1970: sqlite3_column_double($0, 3)),
+                                   count: Int(sqlite3_column_int64($0, 5))))
         }
-        return out.compactMap { historyPage($0.url) }
+        return out
     }
 
     /// Chrome's URL row: its id is the page's first surviving visit.

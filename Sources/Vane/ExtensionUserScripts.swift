@@ -191,12 +191,9 @@ import WebKit
         return .world(name: "vane.userScripts." + runtimeID + id)
     }
 
-    private var controllers: [WKUserContentController] {
-        var seen = Set<ObjectIdentifier>()
-        return TabStore.all.filter { $0.profileID == profileID }.flatMap(\.tabs)
-            .compactMap { $0.existingWeb?.configuration.userContentController }
-            .filter { seen.insert(ObjectIdentifier($0)).inserted }
-    }
+    /// Every controller `install(on:)` saw, whether its page is in a tab, a stashed Space or
+    /// a prepared first page, so a revoked script leaves all of them.
+    private let controllers = NSHashTable<WKUserContentController>.weakObjects()
 
     /// The scripts of every running extension the user allowed, on every tab's controller.
     /// New pages get them; a page already loaded keeps what it had, as in Chrome.
@@ -205,7 +202,7 @@ import WebKit
         let host = ExtensionHost.host(for: profileID)
         var scripts: [WKUserScript] = [], keys: [String] = []
         for (path, context) in host.loaded where ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID)
-            && ExtensionUserScriptsAPI.declared(context.webExtension.manifest) {
+            && ExtensionUserScriptsAPI.declared(context.webExtension.manifest) && !host.isSafari(context) {
             let allowed = context.grantedPermissionMatchPatterns.filter { $0.value > .now }.keys
                 .compactMap { ExtensionUserScriptsAPI.patternRegex($0.string) }
             for script in saved(path).scripts {
@@ -221,7 +218,7 @@ import WebKit
         guard next != signature else { return }
         signature = next
         let old = Set(installed.map(ObjectIdentifier.init))
-        for controller in controllers {
+        for controller in controllers.allObjects {
             let others = controller.userScripts.filter { !old.contains(ObjectIdentifier($0)) }
             controller.removeAllUserScripts()
             (others + scripts).forEach(controller.addUserScript)
@@ -230,7 +227,10 @@ import WebKit
     }
 
     /// A new tab's controller gets the scripts as they stand.
-    func install(on controller: WKUserContentController) { installed.forEach(controller.addUserScript) }
+    func install(on controller: WKUserContentController) {
+        controllers.add(controller)
+        installed.forEach(controller.addUserScript)
+    }
 }
 
 extension ExtensionHost {
@@ -326,10 +326,17 @@ extension ExtensionHost {
                 throw Failure("Cannot access contents of url \"\(url.absoluteString)\". Extension manifest must request permission to access this host.")
             }
             let world = ExtensionUserScripts.world(runtimeID: context.uniqueIdentifier, script: arguments)
+            // The page may navigate between the check above and the script running: each source
+            // runs only in a document of the origin that was checked. A source that does not
+            // parse could close the guard's block, so it never runs.
+            let origin = String(decoding: try JSONSerialization.data(withJSONObject: url.absoluteString, options: .fragmentsAllowed), as: UTF8.self)
             var result: [String: Any] = ["frameId": 0]
             for source in arguments["js"] as? [[String: Any]] ?? [] {
                 do {
-                    let value = try await web.evaluateJavaScript(source["code"] as? String ?? "", in: nil, contentWorld: world)
+                    let code = source["code"] as? String ?? ""
+                    guard ExtensionUserScriptsAPI.parses(code) else { throw Failure("The script has a syntax error.") }
+                    let guarded = "if (location.origin !== new URL(\(origin)).origin) throw new Error('The tab navigated away.');\nelse {\n\(code)\n}"
+                    let value = try await web.evaluateJavaScript(guarded, in: nil, contentWorld: world)
                     result["result"] = value.flatMap { JSONSerialization.isValidJSONObject([$0]) ? $0 : nil } ?? NSNull()
                 } catch {
                     result["error"] = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription

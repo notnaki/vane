@@ -40,7 +40,11 @@ import WebKit
 
 @MainActor final class ExtensionSessions {
     let profileID: UUID
-    private let log = ExtensionEventLog()
+    private lazy var log = ExtensionEventLog { [weak self] in
+        guard let self, let observer else { return }
+        NotificationCenter.default.removeObserver(observer)
+        self.observer = nil
+    }
     private var known: [Int] = []
     private var observer: NSObjectProtocol?
 

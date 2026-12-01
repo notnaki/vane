@@ -223,7 +223,7 @@ extension ExtensionHost {
             let after = arguments["after"] as? String, deadline = ContinuousClock.now + .seconds(25)
             while true {
                 let items = managementInfos()
-                let stamp = String((try JSONSerialization.data(withJSONObject: items, options: [.sortedKeys])).hashValue)
+                let stamp = ExtensionSignal.stamp(items)
                 if stamp != after || ContinuousClock.now >= deadline { return ["stamp": stamp, "items": items] }
                 await nextChange(before: deadline)
             }

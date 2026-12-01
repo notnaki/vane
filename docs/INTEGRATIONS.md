@@ -341,7 +341,9 @@ separate from link previews.
   bookmarks in the order they were added (`index` is ignored), and never fires
   `onChildrenReordered`. **`chrome.history`** reports every visit as a link. History removed
   through `history` or `browsingData` stays in local recovery points. **`chrome.browsingData`**
-  never clears saved passwords or form data, and an origin clears its whole site.
+  never clears saved passwords or form data or extensions' own data, an origin clears its
+  whole site, and `since` limits cookies and caches only: site storage is cleared whatever
+  its age.
   **`chrome.sessions`** has no closed windows or other devices. `chrome.readingList` isn't
   available: the Reading Queue saves articles from open tabs, not links.
 - **Content blocking** covers part of EasyList; procedural selectors, complex regular
@@ -354,7 +356,7 @@ separate from link previews.
   `fontSettings` only the minimum size and the font list. `chrome.proxy` can't use PAC
   scripts, auto-detection, a different server per scheme, or `<local>` and address ranges
   in the bypass list, never fires `onProxyError`, and can't go direct while macOS has a
-  proxy on. A new `contentSettings` rule applies to the next request, not to a camera
+  proxy on. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
   already on. `system.storage.ejectDevice` always fails, and `accessibilityFeatures` is
   missing.
 - **Embedded frames** can't use the camera, microphone, location or notifications.

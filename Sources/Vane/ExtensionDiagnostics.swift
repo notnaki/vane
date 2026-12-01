@@ -30,8 +30,7 @@ import WebKit
         let required = mv3 ? Set(manifest["permissions"] as? [String] ?? []) : []
         var issues = missing.subtracting([ExtensionSidePanelAPI.permission, ExtensionIdentityAPI.permission, ExtensionDebuggerAPI.permission,
                                           ExtensionTabGroupsAPI.permission] + (mv3 ? ["management", ExtensionUserScriptsAPI.permission] : []))
-            .subtracting(required.intersection(["idle", "offscreen", ExtensionDownloadsAPI.permission, ExtensionDownloadsAPI.openPermission])
-                .union(required.intersection(ExtensionBrowsingAPIs.permissions))).sorted().map {
+            .subtracting(ExtensionAccess.vaneProvided(by: manifest)).subtracting(required.intersection(["offscreen"])).sorted().map {
             "\($0): \(unrecognized)"
         }
         if mv3, missing.contains("management") {
@@ -64,7 +63,8 @@ import WebKit
             ("bookmarks", "Vane keeps one level of folders, under Other bookmarks; the Bookmarks bar stays empty. Each web address is bookmarked once, and bookmarks keep the order they were added in."),
             ("history", "every visit counts as a link, and history removed by an extension stays in local recovery points."),
             ("sessions", "only tabs closed since Vane started are listed; other devices are not."),
-            ("browsingData", "saved passwords and form data are never cleared, and history removed by an extension stays in local recovery points.")
+            ("browsingData", "saved passwords and form data are never cleared, and history removed by an extension stays in local recovery points. Site storage is cleared whatever its age."),
+            ("proxy", "private windows belong to no profile, so they keep macOS's proxy settings.")
         ] where required.contains(permission) { issues.append("\(permission): \(note)") }
         if declared.contains(ExtensionTabGroupsAPI.permission) {
             issues.append("tabGroups: Vane's groups are folders in Today. Pinned tabs and Favourites cannot be grouped, tabs stay in their own window, colours are kept but not shown, and extensions change only the folders extensions made.")

@@ -230,7 +230,7 @@ extension ExtensionManagedCodeTests {
     }
 
     func testADebuggerExtensionFromBeforeVaneProvidedItIsReviewedNotRefused() async throws {
-        try write(permissions: ["storage", "debugger"])
+        try write(permissions: ["storage", "debugger", "history"])
         let (host, _) = try await install()
         try host.disable(folder.path)
         // As an earlier Vane recorded it: WebKit does not report `debugger`.
@@ -245,7 +245,7 @@ extension ExtensionManagedCodeTests {
         var reviews = 0
         try await again.setEnabled(true, for: folder.path) { review in
             reviews += 1
-            XCTAssertEqual(review.newlySupportedCapabilities, ["debugger"])
+            XCTAssertEqual(review.newlySupportedCapabilities, ["debugger", "history"])
             XCTAssertTrue(ExtensionConsent.makePrompt(review).messageText.hasPrefix("Review new support for"))
             return false
         }
@@ -253,8 +253,8 @@ extension ExtensionManagedCodeTests {
         XCTAssertTrue(again.installed.isEmpty)
         try await again.setEnabled(true, for: folder.path) { _ in true }
         XCTAssertEqual(again.installed.count, 1)
-        XCTAssertEqual(try store.records()[folder.path]?.required.permissions, ["storage", "debugger"])
-        XCTAssertEqual(try store.records()[folder.path]?.integratedCapabilities, ["debugger"])
+        XCTAssertEqual(try store.records()[folder.path]?.required.permissions, ["storage", "debugger", "history"])
+        XCTAssertEqual(try store.records()[folder.path]?.integratedCapabilities, ["debugger", "history"])
     }
 
     func testFailedIndexCommitRestartsAcceptedVersionWithoutChangingApproval() async throws {

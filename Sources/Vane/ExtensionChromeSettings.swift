@@ -102,6 +102,22 @@ import WebKit
         if ExtensionContentSettings.rules(profileID).contains(where: { $0.owner == owner }) { ExtensionContentSettings.changed(profileID) }
     }
 
+    /// Before any extension runs: a value one applied last session gives way to the user's, so
+    /// an extension that no longer loads does not keep it. One the user has changed since stays.
+    /// Each extension that loads applies its own again.
+    static func restore(profileID: UUID) {
+        guard active[profileID]?.isEmpty != false else { return }
+        var (entries, user) = load(profileID)
+        for (name, saved) in user {
+            guard let setting = settings[name] else { continue }
+            let current = setting.read(profileID) as AnyObject
+            if (entries[name] ?? []).contains(where: { $0.count == 2 && current.isEqual($0[1]) }) { setting.write(profileID, saved) }
+            user[name] = nil
+        }
+        entries = entries.filter { !$0.value.isEmpty }
+        save(profileID, entries, user)
+    }
+
     /// An uninstalled extension's settings go for good.
     static func removed(owner: String, profileID: UUID) {
         unloaded(owner: owner, profileID: profileID)
@@ -274,7 +290,8 @@ import WebKit
     }
 
     /// The profile's store, which its tabs and its extensions share.
-    // ponytail: private windows keep macOS's proxies; Chrome's incognito scopes are refused anyway.
+    // Private windows belong to no profile (`Profile.incognito`), so they keep macOS's proxies;
+    // diagnostics and docs say so. Chrome's incognito scopes are refused anyway.
     private static func applyProxy(_ profileID: UUID, _ value: Any) {
         let value = value as? [String: Any] ?? ["mode": "system"]
         proxies[profileID] = value["mode"] as? String == "system" ? nil : value
@@ -397,15 +414,18 @@ import WebKit
         }
     }
 
+    /// A value's fingerprint. Not `Data.hashValue`: it reads only the first 80 bytes.
+    nonisolated static func stamp(_ value: Any) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed])) ?? Data()
+        return Data(SHA256.hash(data: data)).base64EncodedString()
+    }
+
     /// `{stamp, value}` once `value()` no longer matches the caller's `after`, re-read at each
     /// fire and every `step`, or after 25 s, so a call never hangs.
     func watch(after: String?, every step: Duration = .seconds(25), _ value: () -> Any) async -> [String: Any] {
         let deadline = ContinuousClock.now + .seconds(25)
         while true {
-            let current = value()
-            let data = (try? JSONSerialization.data(withJSONObject: current, options: [.sortedKeys, .fragmentsAllowed])) ?? Data()
-            // Not `Data.hashValue`: it reads only the first 80 bytes.
-            let stamp = Data(SHA256.hash(data: data)).base64EncodedString()
+            let current = value(), stamp = Self.stamp(current)
             let left = deadline - .now
             if stamp != after || left <= .zero { return ["stamp": stamp, "value": current] }
             await next(within: min(step, left))

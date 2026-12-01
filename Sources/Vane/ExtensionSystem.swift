@@ -43,15 +43,18 @@ import NaturalLanguage
         return ["capacity": Double(ProcessInfo.processInfo.physicalMemory), "availableCapacity": pages * Double(getpagesize())]
     }
 
-    static func storage() -> [[String: Any]] {
-        let keys: [URLResourceKey] = [.volumeNameKey, .volumeTotalCapacityKey, .volumeIsRemovableKey, .volumeIsEjectableKey,
-                                      .volumeIsInternalKey, .volumeUUIDStringKey]
-        return (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []).compactMap { url in
-            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
-            let removable = values.volumeIsRemovable == true || values.volumeIsEjectable == true && values.volumeIsInternal != true
-            return ["id": values.volumeUUIDString ?? url.path, "name": values.volumeName ?? url.lastPathComponent,
-                    "type": removable ? "removable" : "fixed", "capacity": Double(values.volumeTotalCapacity ?? 0)]
-        }
+    /// Off the main thread: a network or sleeping volume can take its time to answer.
+    nonisolated static func storage() async -> [[String: any Sendable]] {
+        await Task.detached {
+            let keys: [URLResourceKey] = [.volumeNameKey, .volumeTotalCapacityKey, .volumeIsRemovableKey, .volumeIsEjectableKey,
+                                          .volumeIsInternalKey, .volumeUUIDStringKey]
+            return (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []).compactMap { url in
+                guard let values = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
+                let removable = values.volumeIsRemovable == true || values.volumeIsEjectable == true && values.volumeIsInternal != true
+                return ["id": values.volumeUUIDString ?? url.path, "name": values.volumeName ?? url.lastPathComponent,
+                        "type": removable ? "removable" : "fixed", "capacity": Double(values.volumeTotalCapacity ?? 0)] as [String: any Sendable]
+            }
+        }.value
     }
 
     // MARK: system.display
@@ -162,7 +165,7 @@ import NaturalLanguage
         switch operation {
         case "system.cpu": return cpu()
         case "system.memory": return memory()
-        case "system.storage": return storage()
+        case "system.storage": return await storage()
         case "system.display": return displays()
         case "system.displayLayout": return layout()
         case "system.displayWatch": return await displaysChanged.watch(after: arguments["after"] as? String) { displays() }

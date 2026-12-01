@@ -288,9 +288,9 @@ import WebKit
     private let nativeMessagingDenial = ExtensionNativeMessagingDenial()
     private var workerIdentityUpdate: Task<Void, Never>?
     private var records: [String: ExtensionCodeStore.Record] = [:]
+    private var acceptedManifests: [String: (revision: String, manifest: [String: Any])] = [:]
     private var metadataFailure: String?
-    private static let integratedCapabilities: Set<String> = ["contextMenus", "menus", ExtensionDebuggerAPI.permission,
-                                                              ExtensionManagementAPI.permission]
+    private static let integratedCapabilities = ExtensionAccess.vaneProvided.union(["contextMenus", "menus"])
     private var metadataIcons: [String: NSImage] = [:]
     /// A running extension's own 40pt icon, kept per context: `icon(for:)` decodes a new
     /// image on every call, which made every `entries` differ from the last.
@@ -380,6 +380,7 @@ import WebKit
                 .map(WKWebExtensionController.Configuration.init(identifier:))
                 ?? WKWebExtensionController.Configuration.default()
         configuration.defaultWebsiteDataStore = ProfileManager.dataStore(for: profileID)
+        if profileID != Profile.incognito.id { ExtensionChromeSettings.restore(profileID: profileID) }
         let webConfiguration: WKWebViewConfiguration = configuration.webViewConfiguration
         // Older WebKit keeps the page seed separate from the controller's cookie/API
         // store. Bind both to this profile before WebKit copies the configuration.
@@ -735,11 +736,15 @@ import WebKit
         return (records[path]?.identity ?? contextIdentifiers[path]).flatMap { URL(string: "webkit-extension://\($0.lowercased())/") }
     }
 
-    /// The accepted manifest of an installation, running or not.
+    /// The accepted manifest of an installation, running or not. A stopped one's is read from
+    /// disk once per accepted revision: `management.watch` and settings views ask often.
     func acceptedManifest(of path: String) -> [String: Any]? {
         if let context = loaded.first(where: { $0.path == path })?.context { return context.webExtension.manifest }
         if let record = records[path] {
-            return try? Self.validate(record.safari == nil ? codeStore.code(for: record) : codeStore.resources(for: record))
+            if let cached = acceptedManifests[path], cached.revision == record.revision { return cached.manifest }
+            let manifest = try? Self.validate(record.safari == nil ? codeStore.code(for: record) : codeStore.resources(for: record))
+            acceptedManifests[path] = manifest.map { (record.revision, $0) }
+            return manifest
         }
         return try? Self.validate(sourceFolder(for: path))
     }
@@ -1596,14 +1601,13 @@ import WebKit
                     return
                 }
             }
-            // A record from before Vane provided `debugger` or `management` does not list it:
-            // WebKit never reported it. The accepted manifest does, so it is reviewed here as new
-            // support rather than refused later as code that changed.
+            // A record from before Vane provided a permission (`ExtensionAccess.vaneProvided`) does
+            // not list it: WebKit never reported it. The accepted manifest does, so it is reviewed
+            // here as new support rather than refused later as code that changed.
             var record = record
             if let manifest = try? Self.validate(codeStore.resources(for: record)) {
-                let provided = (ExtensionDebuggerAPI.declared(manifest) ? [ExtensionDebuggerAPI.permission] : [])
-                    + (ExtensionManagementAPI.declared(manifest) ? [ExtensionManagementAPI.permission] : [])
-                record.required = ExtensionAccess(permissions: record.required.permissions.union(provided), sites: record.required.sites)
+                record.required = ExtensionAccess(permissions: record.required.permissions.union(ExtensionAccess.vaneProvided(by: manifest)),
+                                                  sites: record.required.sites)
             }
             let previous = ExtensionConsent.saved(for: URL(fileURLWithPath: path), profileID: profileID)
             let review = ExtensionConsent.Review(name: record.name, requested: record.required, previous: previous, installing: false, limitations: record.compatibility,
@@ -1950,6 +1954,9 @@ import WebKit
         guard folders[path] != nil, let next = ExtensionPins.toggled(path, in: savedPins) else { return }
         setPins(next)
     }
+
+    /// Every installed extension's page host in this profile, running or not.
+    var extensionHosts: Set<String> { Set(records.values.map { $0.identity.lowercased() }) }
 
     func path(of context: WKWebExtensionContext) -> String? {
         loaded.first { $0.context === context }?.path
@@ -2318,6 +2325,12 @@ import WebKit
                                 openNewTabUsing configuration: WKWebExtension.TabConfiguration,
                                 for context: WKWebExtensionContext) async throws -> (any WKWebExtensionTab)? {
         try requireActive(context)
+        // Safari app extensions get Safari's APIs: the page flag only hides Vane's Chrome ones,
+        // so their bridges refuse here too. The WebKit repairs (`fetch`, `ws.`) still answer.
+        if isSafari(context), let url = configuration.url, url.host == context.baseURL.host,
+           url.path.hasPrefix("/__vane_"), !(ExtensionChromiumGaps.Request(url, base: context.baseURL).map(Self.isWebKitRepair) ?? false) {
+            throw Failure("Vane does not answer this for Safari app extensions.")
+        }
         if let request = try ExtensionIdentityAPI.Request(configuration.url, base: context.baseURL) {
             throw Failure(ExtensionIdentityAPI.marker + (await authenticate(request, for: context)))
         }
@@ -2490,6 +2503,14 @@ import WebKit
     /// worker's process; WebKit keeps both running (`ExtensionSidePanelTests` holds one open
     /// for seconds and checks the worker's timers never stall).
     private var offscreenDocuments: [ObjectIdentifier: OffscreenDocument] = [:]
+
+    /// A Safari app extension's context: it gets Safari's APIs, not Vane's Chrome ones.
+    func isSafari(_ context: WKWebExtensionContext) -> Bool { context.baseURL.host.map(safariHosts.contains) ?? false }
+
+    /// What the stand-ins script still asks for in a Safari app extension.
+    private static func isWebKitRepair(_ request: ExtensionChromiumGaps.Request) -> Bool {
+        request.operation == "fetch" || request.operation.hasPrefix("ws.")
+    }
 
     /// `tab`: the tab WebKit resolved from the call's `openerTabId`, one the extension may see.
     private func answer(_ request: ExtensionChromiumGaps.Request, tab: ExtTab?, for context: WKWebExtensionContext) async throws -> Any {

@@ -126,6 +126,27 @@ import XCTest
         } catch {}
     }
 
+    func testASettingLeftByLastSessionGivesWayUnlessTheUserChangedIt() throws {
+        var size: Any = 20
+        ExtensionChromeSettings.settings = ["test.size": .init(permission: "fontSettings", read: { _ in size }, write: { size = $1 },
+                                                                validate: { $0 })]
+        let profile = UUID(), key = ProfileManager.defaultsKey("extensionSettings", profile)
+        // As a quit with extension "a" in control leaves it.
+        let left = try JSONSerialization.data(withJSONObject: ["entries": ["test.size": [["a", 20]]], "user": ["test.size": 0]])
+        ExtensionChromeSettings.defaults.set(left, forKey: key)
+        ExtensionChromeSettings.restore(profileID: profile)
+        XCTAssertEqual(size as? Int, 0, "a does not load: the user's value is back")
+        ExtensionChromeSettings.loaded(owner: "a", profileID: profile)
+        XCTAssertEqual(size as? Int, 20, "a loads: its value again")
+        ExtensionChromeSettings.unloaded(owner: "a", profileID: profile)
+        XCTAssertEqual(size as? Int, 0)
+
+        ExtensionChromeSettings.defaults.set(left, forKey: key)
+        size = 14
+        ExtensionChromeSettings.restore(profileID: profile)
+        XCTAssertEqual(size as? Int, 14, "the user changed it since: theirs stays")
+    }
+
     func testProxyConfigurationsVaneCanApply() throws {
         func check(_ value: [String: Any]) throws -> [String: Any] { try ExtensionChromeSettings.proxy(value) as? [String: Any] ?? [:] }
         XCTAssertEqual(try check(["mode": "system"])["mode"] as? String, "system")
@@ -150,13 +171,14 @@ import XCTest
         else { XCTAssertEqual(try check(["mode": "direct"])["mode"] as? String, "direct") }
     }
 
-    func testSystemInformationAndLanguage() {
+    func testSystemInformationAndLanguage() async {
         let cpu = ExtensionSystem.cpu()
         XCTAssertGreaterThan(cpu["numOfProcessors"] as? Int ?? 0, 0)
         XCTAssertFalse((cpu["modelName"] as? String ?? "").isEmpty)
         let memory = ExtensionSystem.memory()
         XCTAssertGreaterThan(memory["capacity"] as? Double ?? 0, memory["availableCapacity"] as? Double ?? .infinity)
-        XCTAssertFalse(ExtensionSystem.storage().isEmpty)
+        let storage = await ExtensionSystem.storage()
+        XCTAssertFalse(storage.isEmpty)
         let layout = ExtensionSystem.layout()
         XCTAssertEqual(layout.count, NSScreen.screens.count)
         XCTAssertEqual(layout.filter { $0["parentId"] as? String == "" }.count, min(1, layout.count), "one root: the main display")

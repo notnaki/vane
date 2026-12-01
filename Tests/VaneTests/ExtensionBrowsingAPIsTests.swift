@@ -36,6 +36,19 @@ import XCTest
         XCTAssertFalse(ExtensionBrowsingDataAPI.matches("www.example.com", host: "example.com"))
     }
 
+    func testRemovingSiteDataSparesExtensionPages() {
+        let hosts: Set<String> = ["abcdefghijklmnopabcdefghijklmnop"]
+        func removes(_ record: String, origins: [String]? = nil, excluded: [String]? = nil) -> Bool {
+            ExtensionBrowsingDataAPI.removes(record, extensionHosts: hosts, origins: origins, excluded: excluded)
+        }
+        XCTAssertFalse(removes("ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP"))
+        XCTAssertFalse(removes("abcdefghijklmnopabcdefghijklmnop", excluded: ["example.com"]))
+        XCTAssertTrue(removes("example.com"))
+        XCTAssertFalse(removes("example.com", excluded: ["www.example.com"]))
+        XCTAssertTrue(removes("example.com", origins: ["example.com"]))
+        XCTAssertFalse(removes("other.com", origins: ["example.com"]))
+    }
+
     func testAClosedTabsPageShowsOnlyWithAccess() throws {
         let url = try XCTUnwrap(URL(string: "https://example.com/"))
         let hidden = ExtensionSessionsAPI.session(id: 7, url: url, title: "Example", closed: Date(timeIntervalSince1970: 100), showsPage: false)

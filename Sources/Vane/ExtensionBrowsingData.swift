@@ -45,6 +45,15 @@ import WebKit
         return host == record || host.hasSuffix("." + record)
     }
 
+    /// Whether a website data record (by WebKit's display name) is one `remove` clears. Chrome's
+    /// default `originTypes` is the unprotected web: extension pages share this store and keep
+    /// their data. `origins` lists the only hosts cleared, `excluded` the hosts kept.
+    nonisolated static func removes(_ record: String, extensionHosts: Set<String>, origins: [String]?, excluded: [String]?) -> Bool {
+        guard !extensionHosts.contains(record.lowercased()) else { return false }
+        if let origins { return origins.contains { matches(record, host: $0) } }
+        return !(excluded ?? []).contains { matches(record, host: $0) }
+    }
+
     static func answer(_ operation: String, _ arguments: [String: Any], profileID: UUID) async throws -> Any {
         if operation == "settings" {
             // What Vane's Clear Browsing Data dialog starts with: all of history.
@@ -60,11 +69,14 @@ import WebKit
         guard origins == nil || excluded == nil else {
             throw ExtensionHost.Failure("Don't set both 'origins' and 'excludeOrigins' in RemovalOptions.")
         }
-        let filter = try (origins ?? excluded).map { list in try list.map { origin in
+        let hosts = { (list: [String]?) in try list.map { try $0.map { origin in
             guard let host = URL(string: origin)?.host, !host.isEmpty else { throw ExtensionHost.Failure("Invalid origin: \(origin)") }
             return host
-        } }
-        if filter != nil, !chosen.subtracting(website.keys).subtracting(ignored).isEmpty {
+        } } }
+        let only = try hosts(origins), kept = try hosts(excluded), filtered = origins != nil || excluded != nil
+        // Without `originTypes` Chrome clears the unprotected web only; with it, only the types set.
+        let web = (options["originTypes"] as? [String: Any]).map { $0["unprotectedWeb"] as? Bool == true } ?? true
+        if filtered, !chosen.subtracting(website.keys).subtracting(ignored).isEmpty {
             throw ExtensionHost.Failure("At least one data type doesn't support filtering by origin.")
         }
         if chosen.contains("history") {
@@ -77,21 +89,26 @@ import WebKit
             let downloads = Downloads.manager(for: profileID)
             for item in downloads.items where !item.status.isLive && item.started >= since { downloads.forget(item) }
         }
-        let types = chosen.reduce(into: Set<String>()) { $0.formUnion(website[$1] ?? []) }
-        guard !types.isEmpty else { return NSNull() }
+        var types = chosen.reduce(into: Set<String>()) { $0.formUnion(website[$1] ?? []) }
+        guard web, !types.isEmpty else { return NSNull() }
         let store = ProfileManager.dataStore(for: profileID)
         FavouritePreviews.shared.beginClearing(profileID: profileID)
         defer { FavouritePreviews.shared.endClearing(profileID: profileID) }
-        if let filter {
-            // ponytail: WebKit files data by registrable domain, so an origin takes its whole
-            // site, and a filtered removal ignores `since`.
-            let records = await store.dataRecords(ofTypes: types).filter { record in
-                filter.contains { matches(record.displayName, host: $0) } == (origins != nil)
-            }
-            await store.removeData(ofTypes: types, for: records)
-        } else {
-            await store.removeData(ofTypes: types, modifiedSince: since)
+        // Cookies and the HTTP cache are the web's alone, so they keep `since`.
+        let timed = types.intersection([WKWebsiteDataTypeCookies, WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache])
+        if !filtered, !timed.isEmpty {
+            await store.removeData(ofTypes: timed, modifiedSince: since)
+            types.subtract(timed)
+            guard !types.isEmpty else { return NSNull() }
         }
+        // ponytail: WebKit can remove by record or by date, not both, and only by record can it
+        // spare extension pages' storage; so storage ignores `since`. WebKit files data by
+        // registrable domain, so an origin takes its whole site.
+        let extensionHosts = ExtensionHost.host(for: profileID).extensionHosts
+        let records = await store.dataRecords(ofTypes: types).filter {
+            removes($0.displayName, extensionHosts: extensionHosts, origins: only, excluded: kept)
+        }
+        await store.removeData(ofTypes: types, for: records)
         return NSNull()
     }
 }
