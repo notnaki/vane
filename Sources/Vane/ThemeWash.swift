@@ -151,7 +151,10 @@ struct NativeThemeWash: NSViewRepresentable {
             }
         }
         // A cold host can mount after attachment. Join only after both native
-        // callbacks refer to this representable's actual surface.
+        // callbacks refer to this representable's actual surface. Paint a fresh
+        // surface first: joining makes the apply below a no-op, and the host's
+        // first commit would otherwise show bare glass through an empty wash.
+        if !view.painted { view.apply(wash, duration: 0) }
         gesture.nativeGroundDidUpdate?()
         if reduced { view.finishAnimations() }
         view.apply(wash, duration: !reduced && context.transaction.animation != nil
@@ -195,6 +198,7 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
     private weak var copySource: ThemeWashSurface?
     private let copyOrigin: CGPoint
     var nativeAnimating: Bool { nativeToken != nil }
+    var painted: Bool { target != nil }
     override var isFlipped: Bool { true }
 
     init(copyOrigin: CGPoint = .zero) {
