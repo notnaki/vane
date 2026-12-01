@@ -12,11 +12,11 @@
   });
   syncTheme();
 
-  // On a slow connection, a lazy picture shows a soft pulse until fully loaded and decoded,
-  // then appears whole instead of painting in square chunks. On a fast one it is ready at
-  // once, so nothing changes. Script-added, so without it they show as usual.
-  for (const img of document.querySelectorAll('img[loading="lazy"]')) {
-    if (img.complete) continue;
+  // On a slow connection, a screenshot shows a soft pulse until fully loaded and decoded,
+  // then comes in whole instead of painting in square chunks. The clock starts when it nears
+  // the screen, so a fast one is ready before it gets there and nothing changes.
+  // Script-added, so without it they show as usual.
+  const watch = img => {
     img.classList.add('pending');
     const started = performance.now();
     const show = () => {
@@ -31,6 +31,16 @@
     const settle = () => Promise.race([img.decode(), new Promise(done => setTimeout(done, 1000))]);
     img.addEventListener('load', () => settle().catch(() => {}).then(show), { once: true });
     img.addEventListener('error', show, { once: true });
+  };
+  if ('IntersectionObserver' in window) {
+    const near = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        near.unobserve(target);
+        if (!target.complete) watch(target);
+      }
+    }, { rootMargin: '300px 0px' });
+    for (const img of document.querySelectorAll('picture img')) if (!img.complete) near.observe(img);
   }
 
   // Homepage video: plays by itself unless Reduce Motion is on; the button always works.

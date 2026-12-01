@@ -42,3 +42,6 @@ for png in sorted(p for p in media.glob("*.png") if p.stem in used):
             print(f"{out.name}: {len(best[1])//1024} KB (webp {webp.stat().st_size//1024} KB, q{best[0]}, {target:.1f} dB)")
         else:
             out.unlink(missing_ok=True); print(f"{webp.name}: AVIF not smaller at equal quality, kept WebP only")
+            for page in media.parent.glob("*.html"):
+                if f"media/{out.name}" in page.read_text():
+                    print(f"  WARNING: {page.name} still lists media/{out.name}; remove its <source> or the picture breaks")
