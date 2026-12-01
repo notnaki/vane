@@ -47,6 +47,7 @@ struct BackupCandidate: Identifiable, Sendable {
     @Published private(set) var recoveryError: String?
     @Published private(set) var points: [BackupPoint] = []
     @Published private(set) var preview: BackupCandidate?
+    @Published private(set) var recoveryLimit: Int
     private let library: BackupLibrary
     private let flush: @MainActor () async -> Bool
     private let worker: BackupWorker
@@ -60,6 +61,13 @@ struct BackupCandidate: Identifiable, Sendable {
          worker: BackupWorker = .shared, finalDrain: (@MainActor (Bool) async -> Bool)? = nil) {
         self.library = library; self.flush = flush; self.restart = restart; self.worker = worker
         self.finalDrain = finalDrain ?? { _ in await flush() }
+        recoveryLimit = BackupRecovery(library: library).limit
+    }
+    /// A new limit prunes (or resumes) at once through the normal automatic pass.
+    func setRecoveryLimit(_ limit: Int) async {
+        library.defaults.set(limit, forKey: BackupRecovery.limitKey)
+        recoveryLimit = limit
+        if limit == 0 { recoveryError = nil } else { await automaticRecovery(force: true) }
     }
     func begin() {
         guard timer == nil else { return }
@@ -209,7 +217,7 @@ struct BackupCandidate: Identifiable, Sendable {
 
     func retryRecovery() async { await automaticRecovery(force: true) }
     func automaticRecovery(force: Bool = false, now: Date = .now) async {
-        guard !busy, !restorePending, force || BackupSchedule.isDue(lastAttempt: lastAttempt, now: now) else { return }
+        guard recoveryLimit > 0, !busy, !restorePending, force || BackupSchedule.isDue(lastAttempt: lastAttempt, now: now) else { return }
         busy = true; lastAttempt = now
         defer { finish() }
         do {

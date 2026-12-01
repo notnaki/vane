@@ -50,6 +50,21 @@ import XCTest
         XCTAssertEqual(points.map(\.id), Array(ids.suffix(10).reversed()))
         XCTAssertEqual(points.first?.reason, .beforeRestore)
     }
+    func testRetentionFollowsConfiguredLimitAndOffStillKeepsSafetyPoint() throws {
+        let f = try fixture(), recovery = BackupRecovery(library: f.library)
+        f.defaults.set(3, forKey: BackupRecovery.limitKey)
+        for index in 0..<5 {
+            var archive = try f.library.capture(reason: .automatic)
+            archive.created = Date(timeIntervalSince1970: Double(index))
+            _ = try recovery.save(archive)
+        }
+        XCTAssertEqual(try recovery.points().count, 3)
+        f.defaults.set(0, forKey: BackupRecovery.limitKey)
+        var archive = try f.library.capture(reason: .beforeRestore)
+        archive.created = Date(timeIntervalSince1970: 10)
+        _ = try recovery.save(archive)
+        XCTAssertEqual(try recovery.points().map(\.id), [archive.id])
+    }
     func testFailedWriteKeepsLastUsablePoint() throws {
         let f = try fixture(), recovery = BackupRecovery(library: f.library)
         let first = try recovery.save(f.library.capture(reason: .automatic))

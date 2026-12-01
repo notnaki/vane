@@ -24,6 +24,11 @@ struct BackupRecovery: Sendable {
     private nonisolated let remover: @Sendable (URL) throws -> Void
     private nonisolated let root: URL
     private nonisolated var pointRoot: URL { root.appendingPathComponent("Points") }
+    static let limitKey = "backup.recoveryLimit"
+    static let limits = [0, 3, 5, 10, 20, 50]
+    /// How many points to keep; 0 turns automatic points off. Safety points taken
+    /// before a restore or iCloud enable still happen, and the newest one is kept.
+    nonisolated var limit: Int { max(library.defaults.object(forKey: Self.limitKey) as? Int ?? 10, 0) }
     init(library: BackupLibrary,
          writer: @escaping @Sendable (BackupArchive, URL) throws -> Void = { try BackupCodec.write($0, to: $1) },
          remover: @escaping @Sendable (URL) throws -> Void = BackupIO.remove) {
@@ -96,17 +101,18 @@ struct BackupRecovery: Sendable {
     }
     private nonisolated func reconcileRetention(keeping protectedID: UUID) throws {
         let all = try points()
-        var kept = Array(all.prefix(10))
+        let limit = max(limit, 1)
+        var kept = Array(all.prefix(limit))
         // A clock adjustment or a UUID tie-break must never prune the point we
         // just promised to create, especially the mandatory before-restore point.
         if !kept.contains(where: { $0.id == protectedID }), let newest = all.first(where: { $0.id == protectedID }) {
-            if kept.count == 10 { kept.removeLast() }
+            if kept.count == limit { kept.removeLast() }
             kept.append(newest)
         }
         // Damaged originals are valuable evidence, but must not evict the only
-        // usable recovery point. Keep nine recent points plus that healthy point.
+        // usable recovery point. Keep limit - 1 recent points plus that healthy point.
         if !kept.contains(where: { $0.diagnostic == nil }), let good = all.first(where: { $0.diagnostic == nil }) {
-            if kept.count == 10, let index = kept.lastIndex(where: { $0.id != protectedID }) { kept.remove(at: index) }
+            if kept.count == limit, let index = kept.lastIndex(where: { $0.id != protectedID }) { kept.remove(at: index) }
             kept.append(good)
         }
         let retained = Set(kept.map(\.id))
