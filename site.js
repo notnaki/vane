@@ -23,6 +23,13 @@
     img.addEventListener('load', () => settle().catch(() => {}).then(show), { once: true });
     img.addEventListener('error', show, { once: true });
   }
+  // Once the page itself is in, fetch the rest ahead of the scroll so pictures are
+  // usually there before they are reached. Low Data Mode keeps scroll-time loading.
+  if (!(navigator.connection && navigator.connection.saveData)) {
+    addEventListener('load', () => {
+      for (const img of document.querySelectorAll('img[loading="lazy"]')) img.loading = 'eager';
+    }, { once: true });
+  }
 
   // Homepage video: plays by itself unless Reduce Motion is on; the button always works.
   const video = document.getElementById('vane-session');
