@@ -1617,6 +1617,9 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
         cfg.userContentController.addUserScript(
             WKUserScript(source: Autofill.script, injectionTime: .atDocumentEnd,
                          forMainFrameOnly: true, in: Autofill.world))
+        cfg.userContentController.addUserScript(
+            WKUserScript(source: Autofill.shadowHint, injectionTime: .atDocumentStart,
+                         forMainFrameOnly: false, in: .page))
         let b = Bridge()
         bridge = b
         cfg.userContentController.add(b, contentWorld: Autofill.world, name: "vanepw")

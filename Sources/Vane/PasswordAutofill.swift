@@ -19,14 +19,20 @@ import WebKit
       var proto = Element.prototype, descriptor = Object.getOwnPropertyDescriptor(proto, 'attachShadow');
       if (!descriptor || typeof descriptor.value !== 'function') return;
       var original = descriptor.value, source = Function.prototype.toString.call(original);
+      // Already wrapped (a realm the script ran in twice): copying the wrapper's source would
+      // stop it reading as native. Function.prototype.toString.call still shows the wrapper.
+      if (source.indexOf('[native code]') < 0) return;
       var mode = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'mode').get;
+      var connected = Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get;
       var dispatch = EventTarget.prototype.dispatchEvent, Hint = Event, later = queueMicrotask;
       var target = document, queued = false;
       function hint() { queued = false; dispatch.call(target, new Hint('\(shadowHintEvent)')); }
       // Method syntax: not constructible and length 1, like the native function.
       var wrapper = ({ attachShadow(init) {
         var root = original.apply(this, arguments);
-        if (!queued && mode.call(root) === 'open') { queued = true; later(hint); }
+        // A host not yet in the document (components attach in their constructor) is seen
+        // by the childList observer when it is inserted; no extra pass for it here.
+        if (!queued && mode.call(root) === 'open' && connected.call(this)) { queued = true; later(hint); }
         return root;
       } }).attachShadow;
       // On the wrapper only: Function.prototype stays untouched.
@@ -548,9 +554,10 @@ import WebKit
         function eventField(e) {
           return e.composedPath().find(function (node) { return node.nodeType === 1; }) || e.target;
         }
-        function credentialListener(name, fn) {
+        function credentialListener(name, fn, accept) {
           var handled = new WeakSet();
           var handler = function (e) {
+            if (accept && !accept(e)) return;
             if (!attachedDocument()) return;
             if (handled.has(e)) return;
             handled.add(e);
@@ -617,7 +624,7 @@ import WebKit
           submittedAttempt = {
             form: form, parent: form.parentNode,
             before: form.previousSibling, after: form.nextSibling,
-            formsAtSubmit: deepQuery(document, 'form'), retry: null
+            formsAtSubmit: deepQuery(document, 'form'), retry: null, at: Date.now()
           };
           offer(pair(eventField(e), true));
         });
@@ -720,7 +727,7 @@ import WebKit
           });
           if (invalid) { send({ rejectedAttempt: lastOfferID }); lastOfferID = null; }
         }
-        var seen = new WeakMap(), pending = false, passwords = [], wasShown = new WeakMap();
+        var seen = new WeakMap(), pending = false, passwords = [], wasShown = new WeakMap(), revealUntil = 0;
         function ready() {
           var p = targetPair(), field = p && (p.pass || p.user);
           if (!field || seen.get(field) === token(p)) return;
@@ -745,8 +752,10 @@ import WebKit
           contexts.forEach(function (ctx, doc) { if (!ctx.attached()) { ctx.dispose(); contexts.delete(doc); if (recentContext === ctx) recentContext = null; } });
         }
         // Also on each shadow root: a frame's load inside one never reaches the document.
-        credentialListener('load', function (e) {
-          if (e.target.tagName === 'IFRAME' || e.target.tagName === 'FRAME') discoverFrames();
+        credentialListener('load', function () { discoverFrames(); }, function (e) {
+          // Every image and script load passes through here; only frames matter.
+          var name = e.target && e.target.localName;
+          return name === 'iframe' || name === 'frame';
         });
         // Only nodes that can hold a login, a frame or a shadow root warrant a pass. Feeds
         // and animations add and remove plenty of other nodes. Nodes are only collected
@@ -823,7 +832,14 @@ import WebKit
             shadowListeners.set(root, credentialListeners.slice());
           });
           passwords = elements.filter(function (el) { return el.localName === 'input' && el.type === 'password'; });
-          passwords.forEach(function (el) { if (!wasShown.has(el)) wasShown.set(el, shown(el)); });
+          passwords.forEach(function (el) {
+            if (wasShown.has(el)) return;
+            var now = shown(el);
+            wasShown.set(el, now);
+            // A navigated-to password step may fade its field in by class or style alone.
+            if (!now) revealUntil = Date.now() + 15000;
+          });
+          watch();
           return elements;
         }
         function observe() {
@@ -836,8 +852,12 @@ import WebKit
         // observed mutation. Re-measure only the known fields, and only while something
         // waits on them: an open list, an unresolved attempt or a username step.
         function watching() {
-          return listOpen || !!(lastOfferID && submittedAttempt && submittedAttempt.form.isConnected) ||
-            !!(usernameStep && Date.now() - usernameStep.at < 120000);
+          // Each term is bounded: a fetch login that hides its form but keeps it attached
+          // must not keep the tick alive for the life of the page.
+          return listOpen ||
+            !!(lastOfferID && submittedAttempt && submittedAttempt.form.isConnected && Date.now() - submittedAttempt.at < 30000) ||
+            !!(usernameStep && Date.now() - usernameStep.at < 120000) ||
+            (Date.now() < revealUntil && passwords.some(function (el) { return wasShown.get(el) === false; }));
         }
         function watch() {
           if (tickTimer !== null || paused || retired || document.hidden || !watching()) return;
