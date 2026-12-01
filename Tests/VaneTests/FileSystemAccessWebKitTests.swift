@@ -60,13 +60,28 @@ import XCTest
     /// which is what a click on an Open button is. A hung promise fails instead of stalling CI.
     /// Each call is one click: WebKit's gesture has no trusted input event to reset the
     /// one-request-per-click flag, so the fixture resets it.
-    private func js(_ tab: Tab, _ body: String) async throws -> String? {
+    ///
+    /// `whileAnotherScriptEnds` sends a second script right behind the body. It runs at the
+    /// body's first `await`, and its own forced gesture ends there. WebKit before 81d9a71bf3
+    /// (macOS 26, the CI runners) then wipes every window's activation, as any of Vane's own
+    /// scripts can do to a real click. Only a check made before that first `await` holds.
+    private func js(_ tab: Tab, _ body: String, whileAnotherScriptEnds: Bool = false) async throws -> String? {
         _ = try await tab.web.callAsyncJavaScript("\(FileSystemAccess.gestureUsed) = false", arguments: [:], in: nil,
                                                   contentWorld: FileSystemAccess.gestureWorld)
-        return try await tab.web.callAsyncJavaScript("""
+        let source = """
             return await Promise.race([(async () => { \(body) })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('file access fixture timed out')), 20000))]);
-            """, arguments: [:], in: nil, contentWorld: .page) as? String
+            """
+        // The completion-handler forms, so both are sent now and in this order.
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String?, Error>) in
+            tab.web.callAsyncJavaScript(source, arguments: [:], in: nil, in: .page) { result in
+                switch result {
+                case .success(let value): continuation.resume(returning: value as? String)
+                case .failure(let error): continuation.resume(throwing: error)
+                }
+            }
+            if whileAnotherScriptEnds { tab.web.evaluateJavaScript("0", in: nil, in: .page) { _ in } }
+        }
     }
 
     private let outcome = "promise => promise.then(value => 'ok:' + value, error => error.constructor.name + ':' + error.name)"
@@ -249,11 +264,13 @@ import XCTest
             window.dir = dir;
             return [...before, blocked].join(' ');
             """)
+        // The click is checked before the query's round trip, so losing activation during it
+        // (see `js`) can't turn the user's yes into a SecurityError.
         let asked = try await js(tab, """
             const asked = await dir.requestPermission();
             const text = await (await (await dir.getFileHandle('readme.txt')).getFile()).text();
             return [asked, text].join(' ');
-            """)
+            """, whileAnotherScriptEnds: true)
         XCTAssertEqual(revived, "true project prompt NotAllowedError", "a reload ends the grant")
         XCTAssertEqual(asked, "granted hello", "asking again restores it")
         XCTAssertEqual(prompts, ["view project"])
