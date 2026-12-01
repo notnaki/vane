@@ -904,7 +904,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
     static let messageName = "vaneedit"
 
     /// Out of the page's reach — see the note above.
-    static let world = WKContentWorld.world(name: "vane-edit")
+    static let world = WKContentWorld.vane
 
     /// All frames: a comment box is as likely to be in an iframe as not. `focusout` fires
     /// *before* focus lands, so it re-reads on the next turn rather than trusting

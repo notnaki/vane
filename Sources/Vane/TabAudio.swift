@@ -29,7 +29,7 @@ import WebKit
     static let messageName = "vaneaudio"
     /// Isolated: in the page's world any frame could post fake playing/muted state, and
     /// `webkit.messageHandlers.vaneaudio` would fingerprint Vane.
-    static let world = WKContentWorld.world(name: "vane-tab-audio")
+    static let world = WKContentWorld.vane
 
     /// `_WKMediaMutedState`'s audio bit. Capture and screen-capture have their own bits and
     /// are none of our business — muting a tab must not revoke its microphone.
@@ -206,7 +206,7 @@ import WebKit
 
     // MARK: - Detection
 
-    private static func playingAudio(_ web: WKWebView?) -> Bool? {
+    static func playingAudio(_ web: WKWebView?) -> Bool? {
         guard let web, web.responds(to: playingSel) else { return nil }
         return web.value(forKey: playingKey) as? Bool
     }

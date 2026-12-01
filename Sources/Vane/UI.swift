@@ -736,11 +736,15 @@ private struct BrowserWindowContent: View {
     }
 
     /// A small delay on the way out, so crossing the gap between the strip and the panel
-    /// does not slam it shut under the pointer.
+    /// does not slam it shut under the pointer. A held bar (Site Controls open) keeps it
+    /// out: leaving the sidebar for its popover would otherwise slide the anchor away and
+    /// disable the popover's controls along with the hidden sidebar.
     private func endPeek() {
         peekTask?.cancel()
         peekTask = Task {
-            try? await Task.sleep(for: .milliseconds(300))
+            // ponytail: polls the hold every 300ms; observe barHeld if that ever shows up.
+            repeat { try? await Task.sleep(for: .milliseconds(300)) }
+            while !Task.isCancelled && store.barHeld > 0
             guard !Task.isCancelled else { return }
             peeking = false
         }
@@ -1851,6 +1855,7 @@ private struct PillBody: View {
     @State private var hovering = false
     @Environment(\.sidebarPointer) private var sidebarPointer
     @State private var showingSiteControls = false
+    @State private var holdingBar = false
     @State private var pillFocused = false
     /// Width of the hover glyphs, and whether any is showing: hidden, they lend it to the host.
     @State private var glyphsWidth: CGFloat = 0
@@ -1926,6 +1931,15 @@ private struct PillBody: View {
         .accessibilityElement(children: .contain)
         .onChange(of: tab?.id) { showingSiteControls = false }
         .onChange(of: address) { showingSiteControls = false }
+        // A peeking sidebar stays out while its Site Controls popover is open.
+        .onChange(of: showingSiteControls) { _, on in holdBar(on) }
+        .onDisappear { holdBar(false) }
+    }
+
+    private func holdBar(_ on: Bool) {
+        guard on != holdingBar else { return }
+        holdingBar = on
+        store.barHeld += on ? 1 : -1
     }
 
     /// The pill's own page actions, out in the open at the toolbar's trailing edge.

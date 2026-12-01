@@ -7,7 +7,7 @@ import WebKit
 enum StatusBar {
     static let messageName = "vanehover"
     /// Isolated, so a page cannot post a spoofed destination or see the handler.
-    @MainActor static let world = WKContentWorld.world(name: "vane-status-bar")
+    @MainActor static let world = WKContentWorld.vane
 
     /// Posts the hovered link's absolute href, or "" when the pointer leaves a link, leaves
     /// the page, or presses a button (a click is a navigation, and the bar has nothing more

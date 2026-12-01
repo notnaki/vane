@@ -2486,12 +2486,67 @@ import WebKit
 
     // MARK: Chromium stand-ins
 
+    /// `offscreen`: one hidden extension page per extension, as in Chrome. It shares the
+    /// worker's process; WebKit keeps both running (`ExtensionSidePanelTests` holds one open
+    /// for seconds and checks the worker's timers never stall).
+    private var offscreenDocuments: [ObjectIdentifier: OffscreenDocument] = [:]
+
     /// `tab`: the tab WebKit resolved from the call's `openerTabId`, one the extension may see.
     private func answer(_ request: ExtensionChromiumGaps.Request, tab: ExtTab?, for context: WKWebExtensionContext) async throws -> Any {
-        let arguments = request.arguments
+        let key = ObjectIdentifier(context), arguments = request.arguments
         switch request.operation {
         case "contexts":
             return extensionContexts(context)
+        case "offscreenCreate", "offscreenHas", "offscreenClose":
+            guard Set(context.webExtension.manifest["permissions"] as? [String] ?? []).contains("offscreen") else {
+                throw Failure("This extension has not requested the offscreen permission.")
+            }
+            switch request.operation {
+            case "offscreenHas":
+                // A document still loading is not there yet, as in Chrome.
+                return offscreenDocuments[key]?.loaded == true
+            case "offscreenClose":
+                guard let document = offscreenDocuments.removeValue(forKey: key) else { throw Failure("No current offscreen document.") }
+                document.web.stopLoading()
+                return NSNull()
+            default:
+                // A pending document counts: Chrome rejects a second create while one loads.
+                guard offscreenDocuments[key] == nil else { throw Failure("Only a single offscreen document may be created.") }
+                // `page` keeps the document inside the extension; the stand-in sends its path.
+                guard let url = (arguments["url"] as? String).flatMap({ ExtensionSidePanelAPI.page($0, base: context.baseURL) }),
+                      let cfg = context.webViewConfiguration else { throw Failure("Invalid offscreen document URL.") }
+                // WebKit suspends an idle windowless page, and with it the worker in the same
+                // process. It runs as normal instead, as in Chrome: idle, it costs next to
+                // nothing. `cfg` is a copy, its preferences too, so the extension's other
+                // pages keep WebKit's default.
+                cfg.preferences.inactiveSchedulingPolicy = .none
+                let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: cfg)
+                userAgent.track(web)
+                web.isInspectable = Settings.inspectorEnabled
+                let document = OffscreenDocument(web, base: context.baseURL)
+                // A crashed WebContent process takes the document with it; the next create makes a new one.
+                document.terminated = { [weak self, weak document] in
+                    if let self, let document, offscreenDocuments[key] === document { offscreenDocuments[key] = nil }
+                }
+                offscreenDocuments[key] = document
+                // Chrome closes a document kept only for audio once it has been silent 30 seconds.
+                if Set(arguments["reasons"] as? [String] ?? []) == ["AUDIO_PLAYBACK"] {
+                    document.closeWhenSilent { [weak self, weak document] in
+                        guard let self, let document, offscreenDocuments[key] === document else { return }
+                        offscreenDocuments[key] = nil
+                        document.web.stopLoading()
+                    }
+                }
+                // Chrome resolves once the document has loaded, so its listeners are there for
+                // the extension's next message.
+                let loaded = await document.load(url)
+                guard loaded, offscreenDocuments[key] === document else {
+                    if offscreenDocuments[key] === document { offscreenDocuments[key] = nil }
+                    web.stopLoading()
+                    throw Failure("The offscreen document could not be loaded.")
+                }
+                return NSNull()
+            }
         case "fetch":
             return try await credentialedFetch(arguments, for: context)
         case let operation where operation.hasPrefix("notifications."):
@@ -2652,6 +2707,7 @@ import WebKit
             add("BACKGROUND", path.flatMap { URL(string: $0, relativeTo: context.baseURL)?.absoluteURL }, context, frameId: background?["service_worker"] != nil ? -1 : 0)
         }
         for panel in sidePanels where panel.context === context { add("SIDE_PANEL", panel.web.url ?? panel.page, panel) }
+        if let document = offscreenDocuments[ObjectIdentifier(context)], document.loaded { add("OFFSCREEN_DOCUMENT", document.web.url, document.web) }
         for presentation in actionWindows.values where presentation.context === context { add("POPUP", presentation.web.url, presentation) }
         for adapter in requestedWindows.values where adapter.presentation.context === context {
             add("TAB", adapter.presentation.web.url, adapter.presentation)
@@ -3058,6 +3114,7 @@ import WebKit
         sidePanelOptions = sidePanelOptions.filter { $0.key.context != ObjectIdentifier(context) }
         sidePanelsOnAction.remove(ObjectIdentifier(context))
         sidePanelGestures[ObjectIdentifier(context)] = nil
+        offscreenDocuments.removeValue(forKey: ObjectIdentifier(context))?.web.stopLoading()
         debugger.forget(context)
         tabGroups.forget(context)
         omnibox.forget(context)
@@ -3646,5 +3703,74 @@ extension View {
     func close(for context: WKWebExtensionContext) async throws {
         store?.window?.performClose(nil)
         store.map { ExtensionHost.host(for: $0.profileID).sync() }
+    }
+}
+
+/// One extension's offscreen document. It stays the web view's navigation delegate for the
+/// document's life: it keeps the main frame inside the extension and reports a crashed
+/// WebContent process, so `hasDocument` never names a dead page.
+@MainActor final class OffscreenDocument: NSObject, WKNavigationDelegate {
+    let web: WKWebView
+    private let base: URL
+    /// True once the first load finished; Chrome's `hasDocument` waits for that too.
+    private(set) var loaded = false
+    var terminated: (() -> Void)?
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    init(_ web: WKWebView, base: URL) {
+        self.web = web
+        self.base = base
+        super.init()
+        web.navigationDelegate = self
+    }
+
+    /// The first load: finished, failed, or out of time.
+    func load(_ url: URL) async -> Bool {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            web.load(URLRequest(url: url))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                self?.finish(false)
+            }
+        }
+    }
+
+    private func finish(_ ok: Bool) {
+        guard let continuation else { return }
+        self.continuation = nil
+        loaded = ok
+        continuation.resume(returning: ok)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        let url = navigationAction.request.url
+        let inside = url?.scheme == base.scheme && url?.host == base.host && url?.port == base.port
+        if navigationAction.targetFrame?.isMainFrame == false || inside { decisionHandler(.allow); return }
+        decisionHandler(.cancel)
+        finish(false) // WebKit reports no failure for a cancelled navigation.
+    }
+
+    /// Polls rather than observes: one cheap read every few seconds, only for audio documents.
+    /// A WebKit without `_isPlayingAudio` never closes it.
+    func closeWhenSilent(after limit: Duration = .seconds(30), every step: Duration = .seconds(5), _ close: @escaping @MainActor () -> Void) {
+        Task { [weak self] in
+            var silent = Duration.zero
+            while silent < limit {
+                try? await Task.sleep(for: step)
+                guard let self else { return }
+                silent = TabAudio.playingAudio(web) == false ? silent + step : .zero
+            }
+            close()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(true) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { finish(false) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { finish(false) }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finish(false)
+        terminated?()
     }
 }

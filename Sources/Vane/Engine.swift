@@ -114,7 +114,7 @@ enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     }
 
     static let messageName = "vanelinkcontext"
-    static let world = WKContentWorld.world(name: "vane-link-context")
+    static let world = WKContentWorld.vane
     static let itemID = NSUserInterfaceItemIdentifier("VaneOpenLinkInNewTab")
     static let script = """
     (() => {

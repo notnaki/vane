@@ -15,7 +15,7 @@ import WebKit
     static let messageName = "vaneHID"
     static let gestureName = "vaneHIDGesture"
     /// Page code cannot reach this world, so "the user just clicked" is not the page's to claim.
-    static let gestureWorld = WKContentWorld.world(name: "vane-hid")
+    static let gestureWorld = WKContentWorld.vane
     static let gestureEvent = "vane-hid-request"
 
     static let gestureScript = """

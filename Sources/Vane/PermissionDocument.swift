@@ -4,7 +4,7 @@ import WebKit
 /// WKFrameInfo identifies a frame, which can outlive many same-origin documents.
 /// An isolated-world token distinguishes those documents without trusting page code.
 @MainActor final class SitePermissionDocument {
-    static let world = WKContentWorld.world(name: "vane-site-permissions")
+    static let world = WKContentWorld.vane
     static let script = """
     (() => {
       const fresh = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');

@@ -1755,6 +1755,11 @@ private struct NativeSpacePreview: View {
               let origin = source.spaceGesture.groundSurface,
               let arriving = destination.spaceGesture.groundSurface,
               arriving !== joinedDestinationSurface else { return }
+        // A cold host mounts after attach primed the warm one, so its fresh surface
+        // has no model yet. Prime it at the finger's progress before joining: the
+        // join turns its own first apply into a no-op, and an unpainted wash would
+        // commit bare glass for the host's first frame.
+        destination.spaceGesture.trackGround?(Double(min(1, abs(lastPublishedDrag / travelWidth))))
         finishDestinationGround?(destination.swipeSpace)
         finishDestinationGround = destination.spaceGesture.joinNativeGround?(origin)
         if finishDestinationGround != nil { joinedDestinationSurface = arriving }

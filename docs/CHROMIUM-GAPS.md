@@ -52,7 +52,7 @@ and notifications. WebKit doesn't give Vane a reliable way to tell which embedde
 asked, so Vane refuses rather than guess. Calling sites that ask from their own page,
 like Google Meet, aren't affected.
 
-Also not available yet: `chrome.offscreen` and developer-tools panels for extensions.
+Also not available yet: developer-tools panels for extensions. `chrome.offscreen` works.
 See [extension limits](INTEGRATIONS.md#limits).
 
 ## Streaming video and Widevine

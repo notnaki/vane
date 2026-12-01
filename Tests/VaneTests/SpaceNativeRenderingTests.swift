@@ -1595,6 +1595,58 @@ import XCTest
         }
     }
 
+    func testColdArrivingWashIsPaintedBeforeItJoinsTheLanding() async throws {
+        try await withFixtureApplicationLoop {
+            let (source, spaces, window, monitor) = try self.fixture(coloured: true, registerTeardown: false)
+            defer { self.retireFixture(source, window: window, monitor: monitor) }
+            let host = try XCTUnwrap(window.contentView as? BrowserWindowHost)
+            let sourceSurface = try XCTUnwrap(self.colourSurface(in: host))
+            try await compatibilityWait { sourceSurface.base.presentation() != nil }
+            let arriving = TabStore(profileID: source.profileID, space: spaces[1], session: [])
+            let target = ThemeWash.space(spaces[1], fallback: source.profile,
+                profiles: ProfileManager.shared.profiles, systemDark: true)
+            let slide = ProfileSpaceSlide(frame: host.bounds,
+                outgoing: source.swipePreview(in: spaces[0]), incoming: source.swipePreview(in: spaces[1]),
+                drag: -70, direction: 1, source: source, includesFavorites: true, travelWidth: 228)
+            host.beginSpaceSlide(slide, preservingGround: true)
+            defer { slide.cancel() }
+            slide.start(duration: 0.8) {}
+            try await compatibilityWait {
+                sourceSurface.nativeAnimating && (sourceSurface.base.animation(forKey: "colors")?.beginTime ?? 0) != 0
+            }
+            // A first profile visit attaches before its host has ever rendered.
+            slide.attach(arriving)
+            let cold = NSHostingView(rootView: NativeThemeWash(wash: target, reduced: false,
+                gesture: arriving.spaceGesture, origin: target, destination: target,
+                fallback: source.profile, profiles: ProfileManager.shared.profiles, systemDark: true))
+            cold.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
+            defer {
+                cold.removeFromSuperview()
+                arriving.dropStashes()
+                TabStore.all.removeAll { $0 === arriving }
+            }
+            host.addSubview(cold)
+            cold.layoutSubtreeIfNeeded()
+            let surface = try XCTUnwrap(self.colourSurface(in: cold))
+            XCTAssertTrue(surface.nativeAnimating, "The cold surface must still join the running landing")
+            // The model is what the host's first commit can show; it must be the
+            // landing's mix, not an empty wash over bare glass.
+            let origin = ThemeWash.space(spaces[0], fallback: source.profile,
+                profiles: ProfileManager.shared.profiles, systemDark: true)
+            func red(_ wash: ThemeWash) throws -> CGFloat {
+                try XCTUnwrap(wash.colors[0].nsColor.usingColorSpace(.deviceRGB)).redComponent
+            }
+            let modelRed = try self.firstColour(of: surface).redComponent
+            let (low, high) = try (min(red(origin), red(target)), max(red(origin), red(target)))
+            XCTAssertTrue(modelRed >= low - 0.01 && modelRed <= high + 0.01,
+                          "The first commit of a cold profile host must show the landing's wash, not bare glass")
+            try await compatibilityWait { surface.base.presentation() != nil }
+            XCTAssertEqual(try self.firstColour(of: surface, presented: true).redComponent,
+                           try self.firstColour(of: sourceSurface, presented: true).redComponent, accuracy: 0.03,
+                           "Its presentation must follow the source's running curve")
+        }
+    }
+
     func testCachedProfileColourStaysContinuousAcrossRepeatedSwipes() async throws {
         try await withFixtureApplicationLoop {
             for mixedThemes in [false, true] {
