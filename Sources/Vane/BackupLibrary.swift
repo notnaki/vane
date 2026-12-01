@@ -34,7 +34,7 @@ struct BackupLibrary: @unchecked Sendable {
     struct Profiles: Codable { var profiles: [Profile]; var activeID: UUID }
 
     static func isLocalPreference(_ key: String) -> Bool {
-        key.hasPrefix("backup.") || key.hasPrefix("icloud.") || ["blockerLastGoodList", "firstLaunchWelcome"].contains(key)
+        key.hasPrefix("backup.") || key.hasPrefix("icloud.") || ["blockerLastGoodList", "firstLaunchWelcome", "lastLaunchedVersion"].contains(key)
     }
     private static func isRememberedSecurityDecision(_ key: String) -> Bool {
         if ["certException.", "sitePermission.", "externalApp.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }

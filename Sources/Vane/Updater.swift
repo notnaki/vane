@@ -239,9 +239,28 @@ enum Release {
 // MARK: - check
 
 extension Release {
+    /// The release-notes anchor to offer once this copy has been updated: only a stable
+    /// release newer than the last version this Mac launched. A first launch, a nightly (the
+    /// page lists stable releases only), a relaunch of the same version or a downgrade
+    /// offers nothing.
+    static func releaseNotesTag(running: String, lastLaunched: String?) -> String? {
+        guard let lastLaunched, !running.contains("-"), isNewer(running, than: lastLaunched) else { return nil }
+        return running.hasPrefix("v") ? running : "v" + running
+    }
+
     static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func v(_ a: String, _ b: String) -> Bool { isNewer(a, than: b) }
+
+        out.append(("an update offers its release notes",
+                    releaseNotesTag(running: "0.2.6", lastLaunched: "0.2.5") == "v0.2.6"))
+        out.append(("...and so does a stable that follows its nightlies",
+                    releaseNotesTag(running: "0.2.6", lastLaunched: "0.2.6-nightly.20261130.1") == "v0.2.6"))
+        out.append(("a first launch offers no release notes", releaseNotesTag(running: "0.2.6", lastLaunched: nil) == nil))
+        out.append(("...nor does a relaunch", releaseNotesTag(running: "0.2.6", lastLaunched: "0.2.6") == nil))
+        out.append(("...nor a downgrade", releaseNotesTag(running: "0.2.5", lastLaunched: "0.2.6") == nil))
+        out.append(("...nor a nightly, which the page does not list",
+                    releaseNotesTag(running: "0.2.7-nightly.20261201.1", lastLaunched: "0.2.6") == nil))
 
         out.append(("a higher patch is newer", v("0.1.1", "0.1.0")))
         out.append(("a higher minor is newer", v("0.2.0", "0.1.9")))
@@ -493,6 +512,23 @@ extension Release {
     private static var isBundled: Bool { Bundle.main.bundleURL.pathExtension == "app" }
 
     static var releasesPage: URL { URL(string: "https://github.com/\(repo)/releases")! }
+    static let releaseNotesPage = URL(string: "https://vane.so/release-notes.html")!
+    private static let lastLaunchedKey = "lastLaunchedVersion"
+
+    /// After an update, say so once with a link to that version's release notes. Records the
+    /// running version every launch, so the next update has something to compare against.
+    private func announceUpdate() {
+        let running = Self.currentVersion
+        let last = defaults.string(forKey: Self.lastLaunchedKey)
+        defaults.set(running, forKey: Self.lastLaunchedKey)
+        guard Self.isBundled, let tag = Release.releaseNotesTag(running: running, lastLaunched: last),
+              let url = URL(string: "#\(tag)", relativeTo: Self.releaseNotesPage)?.absoluteURL else { return }
+        // Not over a toast the user can still act on, such as a crash-restore offer. Every window, like
+        // the updater's own toasts: whichever is in front five seconds in may be closed.
+        Toasts.show("Updated to Vane **\(tag)**",
+                    action: ("Release Notes", { (Windows.current ?? Windows.open()).newTab(url) }),
+                    in: nil, replacingCurrent: false)
+    }
 
     /// Describe actual transport failures; a timeout or a server error does not prove
     /// this Mac is offline. Local browsing never depends on a reachability preflight.
@@ -595,6 +631,7 @@ extension Release {
             // Not at launch: the first seconds belong to restoring windows and loading pages.
             try? await Task.sleep(for: .seconds(5))
             guard let self else { return }
+            announceUpdate()
             tick(.launch)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
