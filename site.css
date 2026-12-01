@@ -187,16 +187,18 @@ html:not(.js) .rise-pin { position: relative; height: auto; min-height: 80vh; pa
   background: radial-gradient(420px circle at var(--x, 50%) var(--y, 50%), color-mix(in srgb, var(--glow) 22%, transparent), transparent 60%); }
 .spot:hover::before { opacity: 1; }
 
-/* iPhone: App Store screenshots, a row on desktop and a swipeable strip on phones */
+/* iPhone: real screens in a drawn phone, beside the copy like Privacy */
+.iphone-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(32px, 6vw, 96px); align-items: center; }
 .iphone h2 { font-size: clamp(40px, 5vw, 76px); line-height: 1; margin: 14px 0 22px; }
-.iphone .fade-up > p:not(.label) { color: var(--muted); max-width: 32em; margin-bottom: 18px; }
-.iphone-shots { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin: clamp(32px, 5vw, 56px) 0 0; padding: 0; list-style: none; }
-.iphone-shots img { display: block; width: 100%; height: auto; border-radius: clamp(12px, 1.6vw, 20px); box-shadow: 0 30px 60px -30px #000c; }
-@media (max-width: 900px) { .iphone-shots { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 640px) {
-  .iphone-shots { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; margin-inline: calc(-1 * var(--gutter)); padding: 0 var(--gutter) 8px; scroll-padding-inline: var(--gutter); scrollbar-width: none; }
-  .iphone-shots li { flex: 0 0 62vw; scroll-snap-align: start; }
-}
+.iphone-grid > div > p:not(.label) { color: var(--muted); max-width: 32em; margin-bottom: 18px; }
+.iphone-grid > div > p.iphone-note { font-size: 14px; }
+.phones { position: relative; display: grid; grid-template-columns: 1fr 1.15fr 1fr; align-items: center; margin: 0; }
+.phone { aspect-ratio: 1056 / 2230; padding: 2.4%; border-radius: 15% / 7.1%; background: #0b0b10; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--h1) 18%, transparent), 0 40px 80px -40px #000c; }
+.phone img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; border-radius: 12.6% / 6%; }
+.phone.front { position: relative; z-index: 1; }
+.phone.side { opacity: .9; }
+.phone.left { transform: translateX(14%) scale(.86); }
+.phone.right { transform: translateX(-14%) scale(.86); }
 
 /* Privacy: Vane's real starting switches */
 .privacy-grid { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: clamp(32px, 6vw, 96px); align-items: center; }
@@ -325,7 +327,7 @@ html:not(.js) .rise-pin { position: relative; height: auto; min-height: 80vh; pa
 }
 
 @media (max-width: 900px) {
-  .install-inner, .doc, .privacy-grid, .cards-grid .feature { grid-template-columns: 1fr; }
+  .install-inner, .doc, .privacy-grid, .iphone-grid, .cards-grid .feature { grid-template-columns: 1fr; }
   .cards-grid { grid-template-columns: 1fr; }
   .cards-grid .feature { grid-column: auto; }
   .cards { margin-inline: 10px; }
