@@ -193,10 +193,9 @@ html:not(.js) .rise-pin { position: relative; height: auto; min-height: 80vh; pa
 .iphone-grid > div > p:not(.label) { color: var(--muted); max-width: 32em; margin-bottom: 18px; }
 .iphone-grid > div > p.iphone-note { font-size: 14px; }
 .phones { position: relative; display: grid; grid-template-columns: 1fr 1.15fr 1fr; align-items: center; margin: 0; }
-.phone { aspect-ratio: 1056 / 2230; padding: 2.4%; border-radius: 15% / 7.1%; background: #0b0b10; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--h1) 18%, transparent), 0 40px 80px -40px #000c; }
-.phone img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; border-radius: 12.6% / 6%; }
+.phone { aspect-ratio: 1056 / 2294; padding: 1.8%; border-radius: 14.2% / 6.5%; background: #111114; box-shadow: inset 0 0 0 1.5px #3a3a40, inset 0 0 0 3px #111114, 0 0 0 1px #000, 0 40px 80px -40px #000c; }
+.phone img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 12.5% / 5.75%; }
 .phone.front { position: relative; z-index: 1; }
-.phone.side { opacity: .9; }
 .phone.left { transform: translateX(14%) scale(.86); }
 .phone.right { transform: translateX(-14%) scale(.86); }
 
