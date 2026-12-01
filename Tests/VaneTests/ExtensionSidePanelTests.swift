@@ -450,8 +450,10 @@ import XCTest
             chrome.runtime.onMessage.addListener((message, sender, respond) => {
                 (async () => {
                     const self = await chrome.management.getSelf();
+                    // Real idle state: whichever it is, both forms must name one of Chrome's states.
+                    const state = value => Object.values(chrome.idle.IdleState).includes(value) ? 'state' : String(value);
                     const viaCallback = await new Promise(resolve => chrome.idle.queryState(30, resolve));
-                    respond([top, await chrome.idle.queryState(30), viaCallback, self.name, self.id === chrome.runtime.id,
+                    respond([top, state(await chrome.idle.queryState(30)), state(viaCallback), self.name, self.id === chrome.runtime.id,
                              self.version, self.installType, await chrome.declarativeNetRequest.getAvailableStaticRuleCount(),
                              JSON.stringify(targets.map(target => [target.sourceTabId, target.tabId]))].join('|'));
                 })();
@@ -467,8 +469,7 @@ import XCTest
             let context = try XCTUnwrap(host.installed.first)
             XCTAssertTrue(context.errors.isEmpty, "\(context.errors)")
             let notes = host.entries.first?.compatibility ?? []
-            XCTAssertTrue(notes.contains("idle: Vane always reports the user as active; state changes never fire."), "\(notes)")
-            XCTAssertFalse(notes.contains(where: { $0.hasPrefix("idle") && ExtensionDiagnostics.isUnsupported($0) }), "\(notes)")
+            XCTAssertFalse(notes.contains(where: { $0.hasPrefix("idle") }), "\(notes)")
             host.sync()
             let page = try await page(context)
             defer { page.stopLoading() }
@@ -487,7 +488,7 @@ import XCTest
                 try await Task.sleep(for: .milliseconds(50))
                 answer = try await run(ask, in: page)
             }
-            XCTAssertEqual(answer, "13|false|true|locked|active|active|Gaps Fixture|true|2.5|normal|30000|[[\(tabIDs[0]),\(tabIDs[1])]]")
+            XCTAssertEqual(answer, "13|false|true|locked|state|state|Gaps Fixture|true|2.5|normal|30000|[[\(tabIDs[0]),\(tabIDs[1])]]")
         }
     }
 

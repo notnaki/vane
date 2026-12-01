@@ -37,7 +37,7 @@ import WebKit
         if mv3, missing.contains("management") {
             issues.append(required.contains("management")
                 ? "management: Vane lists, turns off and removes extensions, asking you first as Chrome does. App functions fail: Vane has no apps."
-                : "management: " + notProvided + "management in optional_permissions; Vane answers getSelf, uninstallSelf and getPermissionWarningsByManifest only.")
+                : "management: in optional_permissions Vane answers getSelf, uninstallSelf and getPermissionWarningsByManifest only.")
         }
         if missing.contains("offscreen"), required.contains("offscreen") {
             issues.append("offscreen: Vane runs the document hidden until the extension closes it or reloads; one kept only for AUDIO_PLAYBACK closes after 30 silent seconds, as in Chrome; USER_MEDIA, DISPLAY_MEDIA and GEOLOCATION reasons are accepted, but those requests are denied in the hidden document.")
