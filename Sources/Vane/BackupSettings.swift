@@ -55,7 +55,7 @@ struct BackupSettings: View {
                         .accessibilityLabel("Preview recovery point from \(point.date.formatted())")
                 }.padding(Look.cardInset)
             }
-            Footnote("A recovery point is saved after startup and hourly when saved data changes, and before every restore. Lowering the count deletes the oldest points. When off, Vane still saves one point before a restore or turning on iCloud sync. Local points are unencrypted and share this Mac's disk; export an encrypted backup to another disk for protection against disk loss. Erase Everything also removes local recovery points.")
+            Footnote("A recovery point is saved after startup and hourly when saved data changes, and before every restore. Lowering the count deletes the oldest points; Off keeps only the newest. When off, Vane still saves one point before a restore or turning on iCloud sync. Local points are unencrypted and share this Mac's disk; export an encrypted backup to another disk for protection against disk loss. Erase Everything also removes local recovery points.")
         }
         .onAppear { controller.reloadPoints() }
         .sheet(item: Binding(get: { controller.preview }, set: { if $0 == nil { controller.cancelPreview() } })) { candidate in

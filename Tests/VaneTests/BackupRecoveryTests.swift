@@ -60,6 +60,8 @@ import XCTest
         }
         XCTAssertEqual(try recovery.points().count, 3)
         f.defaults.set(0, forKey: BackupRecovery.limitKey)
+        try recovery.prune()
+        XCTAssertEqual(try recovery.points().count, 1)
         var archive = try f.library.capture(reason: .beforeRestore)
         archive.created = Date(timeIntervalSince1970: 10)
         _ = try recovery.save(archive)

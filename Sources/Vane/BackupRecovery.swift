@@ -99,7 +99,8 @@ struct BackupRecovery: Sendable {
                            size: try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0,
                            url: url, diagnostic: archive.damage)
     }
-    private nonisolated func reconcileRetention(keeping protectedID: UUID) throws {
+    nonisolated func prune() throws { try reconcileRetention(keeping: nil) }
+    private nonisolated func reconcileRetention(keeping protectedID: UUID?) throws {
         let all = try points()
         let limit = max(limit, 1)
         var kept = Array(all.prefix(limit))

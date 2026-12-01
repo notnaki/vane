@@ -67,7 +67,12 @@ struct BackupCandidate: Identifiable, Sendable {
     func setRecoveryLimit(_ limit: Int) async {
         library.defaults.set(limit, forKey: BackupRecovery.limitKey)
         recoveryLimit = limit
-        if limit == 0 { recoveryError = nil } else { await automaticRecovery(force: true) }
+        guard limit == 0 else { await automaticRecovery(force: true); return }
+        // Off keeps only the newest point, as the next safety point would anyway.
+        let recovery = BackupRecovery(library: library)
+        do { try await worker.run { try recovery.prune() }; recoveryError = nil }
+        catch { recoveryError = error.localizedDescription }
+        await reloadPointsAsync()
     }
     func begin() {
         guard timer == nil else { return }
