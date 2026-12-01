@@ -2327,6 +2327,10 @@ extension TabStore {
 /// One file per profile — the default profile's is still `session.json`.
 @MainActor enum Session {
     private static var restoring = false
+    /// Set by any published change on a tab or window (and by window ordering, suspension).
+    /// The 30 s autosave skips a session that has not changed; see `Crash.autosavePersisted`.
+    /// Starts dirty, and any failed save sets it again. Over-marking only costs a write.
+    static var dirty = true
     private static func file(_ profileID: UUID) -> URL {
         ProfileManager.sessionURL(for: profileID, in: Store.directory)
     }

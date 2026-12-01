@@ -641,6 +641,7 @@ private struct GeneralPane: View {
                 SettingsCard {
                     SettingsRow("Check for updates automatically", icon: "arrow.triangle.2.circlepath", tint: .blue) {
                         Toggle("Automatically check for Vane updates", isOn: $autoUpdate).labelsHidden()
+                            .onChange(of: autoUpdate) { Updater.shared.reschedule() }
                     }
                     UpdateChannelSettings(selection: $updateChannel)
                 }

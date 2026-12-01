@@ -120,6 +120,7 @@ struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.updateDue() }
         }
+        timer?.tolerance = 360
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in await self?.updateDue() }

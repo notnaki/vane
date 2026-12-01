@@ -683,9 +683,12 @@ private final class StoreConnection {
     init(path: String, initialize: Bool = true) {
         sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_URI, nil)
         exec("PRAGMA secure_delete=ON")
-        if !initialize { sqlite3_busy_timeout(db, 1_000); return }
+        // Per connection. Under WAL, NORMAL skips an fsync per commit and stays consistent;
+        // the store's own connection set WAL, which persists in the file, before any other opens.
+        if !initialize { exec("PRAGMA synchronous=NORMAL"); sqlite3_busy_timeout(db, 1_000); return }
         exec("""
         PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=NORMAL;
         CREATE TABLE IF NOT EXISTS visits (
             id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', at REAL NOT NULL);
         CREATE INDEX IF NOT EXISTS visits_at ON visits(at DESC);

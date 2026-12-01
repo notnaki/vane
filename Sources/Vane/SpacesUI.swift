@@ -1398,6 +1398,14 @@ private struct SpaceSwipe: ViewModifier {
         for slide in stalePreparedSlides { slide.discardPreparation() }
         stalePreparedSlides.removeAll()
     }
+
+    /// Memory pressure: drop the hidden swipe surfaces the way idle preparation does.
+    /// The next preparation rebuilds them; a gesture in flight keeps its own.
+    func relieveMemoryPressure() {
+        guard store?.spaceSwiping != true, !landing else { return }
+        invalidatePreparation()
+        discardStalePreparation()
+    }
     /// A committed finger gesture belongs to its window even if a profile hop replaces
     /// the monitor. Consume its finger and momentum tail until the next beginning.
     private static let committedSwipes = NSHashTable<NSWindow>.weakObjects()

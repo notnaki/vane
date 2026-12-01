@@ -7,7 +7,7 @@ import XCTest
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let name = "vane-icloud-controller-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
-        addTeardownBlock { try? FileManager.default.removeItem(at: directory); UserDefaults.standard.removePersistentDomain(forName: name) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory); UserDefaults.dropScratchSuite(name) }
         return (directory, defaults)
     }
     func testAccountRebindQuarantinesUnappliedExtensionValues() async throws {

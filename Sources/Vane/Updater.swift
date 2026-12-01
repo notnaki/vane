@@ -603,17 +603,20 @@ extension Release {
     private var working = false
     private var download: UpdateDownload?
     private var poll: Task<Void, Never>?
-    private var lastCheck: Date?
-    private var backingOff = false
+    private var lastCheck: Date? { didSet { reschedule() } }
+    /// A clock set back after the last check must not push the next one out by the jump.
+    private var lastCheckSoFar: Date? { lastCheck.map { min($0, Date()) } }
+    private var backingOff = false { didSet { if backingOff != oldValue { reschedule() } } }
+    private var wakeObserver: NSObjectProtocol?
     /// One id for the whole update, so every phase rewrites the same pill in place rather
     /// than sliding a new one up from the sidebar's edge five times.
     private let toastID = UUID()
 
     // MARK: - Polling
 
-    /// Called once from `main.swift`. A single minute-by-minute tick drives launch, timer
-    /// and backoff alike — `Release.due` decides whether a tick costs a request, and mostly
-    /// it costs a conditional one that comes back 304.
+    /// Called once from `main.swift`. One timer sleeps until `Release.due` would next say
+    /// yes — rescheduled after every check, backoff change, preference change and wake —
+    /// and mostly that request is a conditional one that comes back 304.
     func begin() {
         // Not installed yet — running off a mounted disk image, or out of Downloads, or
         // wherever it was unzipped. Put it where apps live and come back from there, with no
@@ -626,24 +629,43 @@ extension Release {
                                                object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Updater.shared.tick(.activation) }
         }
-        poll?.cancel()
-        poll = Task { [weak self] in
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Updater.shared.reschedule() }
+        }
+        // Not `poll`: an activation check in the first seconds reschedules that one.
+        Task { [weak self] in
             // Not at launch: the first seconds belong to restoring windows and loading pages.
             try? await Task.sleep(for: .seconds(5))
             guard let self else { return }
             announceUpdate()
             tick(.launch)
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
-                guard !Task.isCancelled else { return }
-                tick(.timer)
-            }
+            reschedule()
+        }
+    }
+
+    /// Sleep until the timer would next be due. Never sooner than a minute, the old tick,
+    /// so a check that could not start (an install in flight) cannot spin.
+    func reschedule() {
+        guard wakeObserver != nil else { return }   // before `begin`, the launch task owns it
+        poll?.cancel(); poll = nil
+        // No early return when checks are off: iCloud or a restore can turn them back on
+        // without the Settings toggle, and `tick` already skips. One empty wake per period.
+        let floor = backingOff ? Release.backoffPeriod : Release.period
+        let delay = Prefs.checkForUpdates
+            ? max(60, lastCheckSoFar.map { $0.addingTimeInterval(floor).timeIntervalSinceNow } ?? 0)
+            : floor
+        poll = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay), tolerance: .seconds(30)) } catch { return }
+            guard let self else { return }
+            tick(.timer)
+            reschedule()
         }
     }
 
     private func tick(_ reason: Release.Reason) {
         guard Prefs.checkForUpdates,
-              Release.due(reason, last: lastCheck, backingOff: backingOff, now: Date())
+              Release.due(reason, last: lastCheckSoFar, backingOff: backingOff, now: Date())
         else { return }
         check(silent: true)
     }

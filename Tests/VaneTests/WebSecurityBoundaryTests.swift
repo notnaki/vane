@@ -55,7 +55,7 @@ import WebKit
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let previous = HTTPSOnly.defaults
         HTTPSOnly.defaults = defaults
-        defer { HTTPSOnly.defaults = previous; defaults.removePersistentDomain(forName: suite) }
+        defer { HTTPSOnly.defaults = previous; UserDefaults.dropScratchSuite(suite) }
         let profile = UUID(), other = UUID()
         let http = URL(string: "http://preview.test:80/article?q=private")!
         let https = URL(string: "https://preview.test/article?q=private")!

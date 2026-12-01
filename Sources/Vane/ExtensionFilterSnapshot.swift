@@ -86,4 +86,46 @@ enum ExtensionFilterSnapshot {
         const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data)))].map(x => x.toString(16).padStart(2,'0')).join('');
         return digest === lastDigest ? JSON.stringify({digest, unchanged:true}) : JSON.stringify({digest, texts, trustedSites});
         """#
+
+    /// Installs (once per background page) listeners for the storage keys the snapshot reads,
+    /// uBlock's cached list writes (until its filter-list reloads can be watched instead), and those reloads. Returns a change generation:
+    /// at once when `since` is negative, otherwise after it moves and stays put for 2 s, or
+    /// unchanged after 9 minutes so the caller re-arms before its own deadline.
+    static let watchScript = #"""
+        const api = self.browser ?? self.chrome;
+        let w = self.__vaneFilterWatch;
+        if (!w || typeof w.generation !== 'number' || !(w.waiters instanceof Set) || typeof w.bump !== 'function') {
+            w = self.__vaneFilterWatch = {generation: 0, waiters: new Set(), wrapped: false};
+            w.bump = () => { w.generation++; for (const resolve of w.waiters) resolve(); w.waiters.clear(); };
+            const keys = new Set(['selectedFilterLists', 'user-filters', 'netWhitelist', 'data.whitelist', 'assetCacheRegistry']);
+            const onChanged = (changes, area) => {
+                if (area !== undefined && area !== 'local') return;
+                if (Object.keys(changes ?? {}).some(key => keys.has(key) || (!w.wrapped && key.startsWith('cache/')))) w.bump();
+            };
+            if (typeof api.storage.onChanged?.addListener === 'function') api.storage.onChanged.addListener(onChanged);
+            else api.storage.local.onChanged.addListener(changes => onChanged(changes, undefined));
+        }
+        // Updated lists may be cached outside storage.local; uBlock reloads them through this.
+        const ub = self.µBlock;
+        if (ub && !w.wrapped && typeof ub.loadFilterLists === 'function') {
+            const original = ub.loadFilterLists, bump = () => w.bump();
+            ub.loadFilterLists = function (...args) {
+                const result = original.apply(this, args);
+                Promise.resolve(result).then(bump, bump);
+                return result;
+            };
+            w.wrapped = true;
+        }
+        if (typeof since !== 'number' || since < 0) return w.generation;
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+        if (w.generation === since) {
+            let wake;
+            const changed = new Promise(resolve => { wake = resolve; w.waiters.add(resolve); });
+            await Promise.race([changed, sleep(9*60*1000)]);
+            w.waiters.delete(wake);
+        }
+        // Settle for 2 s, but never past 30 s: a burst of manual updates must not outlast the caller.
+        for (let seen = since, until = Date.now() + 30000; seen !== w.generation && Date.now() < until;) { seen = w.generation; await sleep(2000); }
+        return w.generation;
+        """#
 }

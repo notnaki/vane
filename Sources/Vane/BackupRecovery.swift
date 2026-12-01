@@ -14,7 +14,9 @@ struct BackupPoint: Identifiable, Sendable {
 enum BackupSchedule {
     static func isDue(lastAttempt: Date?, now: Date) -> Bool {
         guard let lastAttempt else { return true }
-        return now.timeIntervalSince(lastAttempt) >= 3600
+        // The hourly timer has 360 s tolerance; without that slack a late fire followed by
+        // an on-time one would skip a whole cycle.
+        return now.timeIntervalSince(lastAttempt) >= 3600 - 360
     }
 }
 

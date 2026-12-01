@@ -111,8 +111,8 @@ import XCTest
         XCTAssertTrue(try BackupRecovery(library: b.library).points().isEmpty)
         let now = Date.now
         XCTAssertTrue(BackupSchedule.isDue(lastAttempt: nil, now: now))
-        XCTAssertFalse(BackupSchedule.isDue(lastAttempt: now, now: now.addingTimeInterval(3599)))
-        XCTAssertTrue(BackupSchedule.isDue(lastAttempt: now, now: now.addingTimeInterval(3600)))
+        XCTAssertFalse(BackupSchedule.isDue(lastAttempt: now, now: now.addingTimeInterval(3239)))
+        XCTAssertTrue(BackupSchedule.isDue(lastAttempt: now, now: now.addingTimeInterval(3240)))
     }
     func testPruneFailureReportsErrorAndRetainsUsableNewPoint() throws {
         let f = try fixture(), recovery = BackupRecovery(library: f.library)

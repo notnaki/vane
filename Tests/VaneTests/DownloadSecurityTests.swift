@@ -92,7 +92,7 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let previous = HTTPSOnly.defaults
         HTTPSOnly.defaults = defaults
-        defer { HTTPSOnly.defaults = previous; defaults.removePersistentDomain(forName: suite) }
+        defer { HTTPSOnly.defaults = previous; UserDefaults.dropScratchSuite(suite) }
         let profile = UUID(), other = UUID()
         let source = URL(string: "http://download.example:80/file?token=fixture#part")!
         HTTPSOnly.enabled = true
@@ -116,7 +116,7 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let previous = HTTPSOnly.defaults
         HTTPSOnly.defaults = defaults
-        defer { HTTPSOnly.defaults = previous; defaults.removePersistentDomain(forName: suite) }
+        defer { HTTPSOnly.defaults = previous; UserDefaults.dropScratchSuite(suite) }
         let profile = UUID()
         let plain = URL(string: "http://download.example/file")!
         HTTPSOnly.enabled = true
@@ -136,7 +136,7 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let previous = HTTPSOnly.defaults
         HTTPSOnly.defaults = defaults
-        defer { HTTPSOnly.defaults = previous; defaults.removePersistentDomain(forName: suite) }
+        defer { HTTPSOnly.defaults = previous; UserDefaults.dropScratchSuite(suite) }
         let profile = UUID()
         let plain = URL(string: "http://download.example/file")!
         HTTPSOnly.enabled = true
@@ -160,7 +160,7 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let previous = HTTPSOnly.defaults
         HTTPSOnly.defaults = defaults
-        defer { HTTPSOnly.defaults = previous; defaults.removePersistentDomain(forName: suite) }
+        defer { HTTPSOnly.defaults = previous; UserDefaults.dropScratchSuite(suite) }
         let profile = UUID()
         let source = URL(string: "https://a.example/file")!
         let transfer = URL(string: "http://b.example/file")!

@@ -17,6 +17,11 @@ import XCTest
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return directory
     }
+    private func scratchDefaults() -> UserDefaults {
+        let suite = "vane.order.\(UUID())"
+        addTeardownBlock { UserDefaults.dropScratchSuite(suite) }
+        return UserDefaults(suiteName: suite)!
+    }
 
     /// Personal: Home, Mail. Work: Docs, Chat.
     private func library() throws -> Library {
@@ -163,7 +168,7 @@ import XCTest
         XCTAssertEqual((try savedProfiles(l.directory)["spaceOrder"] as? [String])?.count, 3, "Pruned on disk too")
 
         // Re-homing a Space keeps one entry for it, now among its new profile's Spaces.
-        XCTAssertNotNil(l.manager.moveSpace(l.mail.id, from: l.personal, to: l.work.id, defaults: UserDefaults(suiteName: "vane.order.\(UUID())")!))
+        XCTAssertNotNil(l.manager.moveSpace(l.mail.id, from: l.personal, to: l.work.id, defaults: scratchDefaults()))
         XCTAssertEqual(l.manager.spaceOrder.filter { $0 == l.mail.id }.count, 1)
         XCTAssertEqual(Set(l.manager.spaceOrder), Set(l.manager.allSpaces.map(\.id)))
         XCTAssertEqual(l.manager.spaces(for: l.work.id).map(\.name), ["Chat", "Mail"])
@@ -207,7 +212,7 @@ import XCTest
     private func adapter(_ l: Library, device: String = UUID().uuidString) -> ICloudLibraryAdapter {
         TestEnvironment.prepare()
         _ = NSApplication.shared
-        return ICloudLibraryAdapter(directory: l.directory, defaults: UserDefaults(suiteName: "vane.order.\(UUID())")!,
+        return ICloudLibraryAdapter(directory: l.directory, defaults: scratchDefaults(),
                                     deviceID: device, profiles: l.manager)
     }
     private func emptyMac() throws -> (ProfileManager, ICloudLibraryAdapter) {
@@ -215,7 +220,7 @@ import XCTest
         _ = NSApplication.shared
         let directory = try directory()
         let manager = ProfileManager(directory: directory, sandboxed: true)
-        return (manager, ICloudLibraryAdapter(directory: directory, defaults: UserDefaults(suiteName: "vane.order.\(UUID())")!,
+        return (manager, ICloudLibraryAdapter(directory: directory, defaults: scratchDefaults(),
                                              deviceID: UUID().uuidString, profiles: manager))
     }
     private func orderItem(_ ids: [UUID]) throws -> ICloudItem {

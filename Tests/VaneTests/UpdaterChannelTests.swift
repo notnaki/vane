@@ -7,7 +7,7 @@ import XCTest
         let name = "vane-update-channel-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defaults.set(false, forKey: "checkForUpdates")
-        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        addTeardownBlock { UserDefaults.dropScratchSuite(name) }
         return defaults
     }
 

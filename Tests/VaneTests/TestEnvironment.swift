@@ -61,5 +61,7 @@ private final class FixtureCleanup: NSObject, XCTestObservation {
     func testBundleDidFinish(_ testBundle: Bundle) {
         UserDefaults.dropScratchSuite(UserDefaults.suiteName(forDataDir: directory.path))
         try? FileManager.default.removeItem(at: directory)
+        // cfprefsd writes each emptied suite's plist back when this process exits.
+        UserDefaults.sweepScratchSuites()
     }
 }

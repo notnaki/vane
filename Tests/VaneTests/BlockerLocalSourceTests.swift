@@ -8,7 +8,7 @@ import XCTest
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let domain = "vane-linked-test-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: domain)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: domain); try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { UserDefaults.dropScratchSuite(domain); try? FileManager.default.removeItem(at: root) }
         return (root, defaults)
     }
 
@@ -180,7 +180,7 @@ extension BlockerLocalSourceTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let domain = "vane-linked-backup-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: domain)!
-        defer { defaults.removePersistentDomain(forName: domain); try? FileManager.default.removeItem(at: root) }
+        defer { UserDefaults.dropScratchSuite(domain); try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let file = root.appendingPathComponent("filters.txt")
         try Data("||saved.example^".utf8).write(to: file)

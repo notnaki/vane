@@ -260,7 +260,7 @@ private final class Task7ReplyGate: @unchecked Sendable {
         try JSONEncoder().encode([record]).write(to: Downloads.listURL(for: ProfileManager.defaultID, in: root))
         let suite = "vane.task7.download-eligibility.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults.dropScratchSuite(suite) }
         let gate = Task7WorkerGate()
         defer { gate.release() }
         let manager = Downloads(directory: root, locationDefaults: defaults, destinationProbe: { request in

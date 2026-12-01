@@ -123,7 +123,7 @@ import Combine
                     // Keep accepted base rules available for site troubleshooting even
                     // when a legacy source disappears. No private host is in this snapshot.
                     let snapshot = Snapshot(json: fresh.json, report: fresh.report, scriptlets: fresh.scriptlets)
-                    try await writeSnapshot(snapshot, generation: generation)
+                    try await writeSnapshot(snapshot, identifier: fresh.base.identifier ?? "", generation: generation)
                     guard refreshState.finish(.success(fresh.base), generation: generation) else { return }
                     profileLists = fresh.profiles
                     setScriptletTable(fresh.scriptlets)
@@ -313,14 +313,23 @@ import Combine
         var sourceFailure: String?
     }
     private static let snapshotGate = BlockerAsyncGate()
-    private static func writeSnapshot(_ snapshot: Snapshot, generation: UInt64) async throws {
+    /// Skips the rewrite when the file already holds these rules, scriptlets and report.
+    private static func writeSnapshot(_ snapshot: Snapshot, identifier: String, generation: UInt64) async throws {
         await snapshotGate.acquire()
         defer { snapshotGate.release() }
         guard refreshState.isCurrent(generation) else { return }
-        try await Task.detached(priority: .utility) {
+        let written = UserDefaults.vane.string(forKey: "blockerLastGoodSnapshot")
+        let key = try await Task.detached(priority: .utility) { () throws -> String? in
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            let key = identifier + "-" + hash(snapshot.scriptlets ?? "") + "-"
+                + hash(String(decoding: try encoder.encode(snapshot.report), as: UTF8.self))
+            if key == written, FileManager.default.fileExists(atPath: snapshotURL.path) { return nil }
             try FileManager.default.createDirectory(at: snapshotURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(snapshot).write(to: snapshotURL, options: .atomic)
+            return key
         }.value
+        if let key { UserDefaults.vane.set(key, forKey: "blockerLastGoodSnapshot") }
     }
     private struct Snapshot: Codable, Sendable {
         var json: String
@@ -470,7 +479,7 @@ import Combine
         let exceptions = profileIDs.map { ($0, siteExceptions(for: $0)) }.filter { !$0.1.isEmpty }
         guard base.rules > 0 else { throw BlockerFiles.Failure("The filter lists contain no usable rules.") }
         func compiledList(_ json: String, store: WKContentRuleListStore) async throws -> WKContentRuleList {
-            let id = "vane-\(hash(json))"
+            let id = "vane-" + (await Task.detached(priority: .utility) { hash(json) }.value)
             if let hit = try? await store.contentRuleList(forIdentifier: id) { return hit }
             do {
                 guard let fresh = try await store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) else {

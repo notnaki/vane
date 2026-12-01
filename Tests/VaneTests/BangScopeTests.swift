@@ -51,7 +51,7 @@ import XCTest
         let suite = "vane.bang-scope.tests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         Bangs.defaults = defaults
-        defer { Bangs.defaults = old; defaults.removePersistentDomain(forName: suite) }
+        defer { Bangs.defaults = old; UserDefaults.dropScratchSuite(suite) }
         XCTAssertEqual(Bangs.add(.init(bang: "youtube", "My videos", "https://videos.example/?q=%s")),
                        .accepted(replaced: false, shadows: false))
         XCTAssertEqual(Bangs.activation("youtube")?.engine.name, "My videos")

@@ -5,6 +5,13 @@ import XCTest
 @testable import vane
 
 final class ICloudPreferencesAdapterTests: XCTestCase {
+    func testExtensionFieldsDigestIgnoresOrderButNotBoundaries() {
+        let digest = ICloudPreferencesAdapter.fieldsDigest
+        XCTAssertEqual(digest(["a": Data("1".utf8), "b": Data("2".utf8)]), digest(["b": Data("2".utf8), "a": Data("1".utf8)]))
+        XCTAssertNotEqual(digest(["a": Data("bc".utf8)]), digest(["ab": Data("c".utf8)]))
+        XCTAssertNotEqual(digest(["a": Data("1".utf8)]), digest(["a": Data("2".utf8)]))
+    }
+
     @MainActor private func fixture(_ body: @MainActor (URL, UserDefaults, UUID) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("icloud-preferences-\(UUID())")
         let suite = "icloud-preferences-\(UUID())"
@@ -326,7 +333,7 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
             let entered = Mutex(false)
             let gate = DispatchSemaphore(value: 0)
             let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] },
-                readExtensions: { _, _ in
+                readExtensions: { _, _, _ in
                     entered.withLock { $0 = true }
                     guard gate.wait(timeout: .now() + 5) == .success else {
                         throw ICloudFailure.invalid("Snapshot worker blocked the main actor past the test deadline.")

@@ -82,6 +82,7 @@ struct BackupCandidate: Identifiable, Sendable {
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.automaticRecovery() }
         }
+        timer?.tolerance = 360
         Task { await automaticRecovery() }
     }
     func reloadPoints() { Task { await reloadPointsAsync() } }

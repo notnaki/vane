@@ -20,7 +20,7 @@ import XCTest
         let defaults = UserDefaults(suiteName: suite)!
         let store = SiteBoostStore(defaults: defaults)
         let profile = UUID(), other = UUID(), origin = "https://example.com"
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { UserDefaults.dropScratchSuite(suite) }
         var boost = SiteBoost(); boost.font = "Georgia"; boost.css = "a { color: red }"; boost.script = "window.test = 1"
         store.set(boost, origin: origin, profile: profile)
         XCTAssertEqual(SiteBoostStore(defaults: defaults).get(origin: origin, profile: profile), boost)
