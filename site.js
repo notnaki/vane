@@ -18,7 +18,15 @@
   for (const img of document.querySelectorAll('img[loading="lazy"]')) {
     if (img.complete) continue;
     img.classList.add('pending');
-    const show = () => img.classList.remove('pending');
+    const started = performance.now();
+    const show = () => {
+      // Only a picture that waited long enough to pulse animates in; a fast one just appears.
+      if (performance.now() - started > 300) {
+        img.classList.add('arrive');
+        img.addEventListener('animationend', () => img.classList.remove('arrive'), { once: true });
+      }
+      img.classList.remove('pending');
+    };
     // A decode that never settles must not leave a hole, so it gets a second at most.
     const settle = () => Promise.race([img.decode(), new Promise(done => setTimeout(done, 1000))]);
     img.addEventListener('load', () => settle().catch(() => {}).then(show), { once: true });
