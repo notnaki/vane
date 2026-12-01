@@ -1014,7 +1014,8 @@ import WebKit
             let issues = ExtensionDiagnostics.limitations(manifest, extension: ext)
             let requested = ExtensionAccess(ext)
             let request = ExtensionConsent.Review(name: ext.displayName ?? source.lastPathComponent,
-                requested: requested, previous: ExtensionAccess.grandfathered(previous, requested), installing: installing, limitations: issues,
+                requested: requested, previous: ExtensionAccess.grandfathered(previous, declared: oldRecord.flatMap { try? Self.validate(codeStore.resources(for: $0)) }
+                    .map(ExtensionAccess.vaneProvided(by:)) ?? []), installing: installing, limitations: issues,
                 newlySupportedCapabilities: installing ? [] : requested.permissions.intersection(Self.integratedCapabilities)
                     .subtracting(oldRecord?.integratedCapabilities ?? []).subtracting(ExtensionAccess.answeredBeforeReview),
                 updating: !automatic && !installing && (replacing || oldRecord == nil), currentVersion: oldRecord?.version, candidateVersion: ext.version)
@@ -1261,7 +1262,8 @@ import WebKit
             let issues = ExtensionDiagnostics.limitations(manifest, extension: ext)
             let requested = ExtensionAccess(ext)
             let request = ExtensionConsent.Review(name: ext.displayName ?? candidate.source.extensionBundleID,
-                requested: requested, previous: ExtensionAccess.grandfathered(previous, requested), installing: installing, limitations: issues,
+                requested: requested, previous: ExtensionAccess.grandfathered(previous, declared: oldRecord.flatMap { try? Self.validate(codeStore.resources(for: $0)) }
+                    .map(ExtensionAccess.vaneProvided(by:)) ?? []), installing: installing, limitations: issues,
                 newlySupportedCapabilities: installing ? [] : requested.permissions.intersection(Self.integratedCapabilities)
                     .subtracting(oldRecord?.integratedCapabilities ?? []).subtracting(ExtensionAccess.answeredBeforeReview),
                 updating: !installing, currentVersion: oldRecord?.version, candidateVersion: ext.version,
@@ -1612,7 +1614,7 @@ import WebKit
                                                   sites: record.required.sites)
             }
             let previous = ExtensionConsent.saved(for: URL(fileURLWithPath: path), profileID: profileID)
-            let review = ExtensionConsent.Review(name: record.name, requested: record.required, previous: ExtensionAccess.grandfathered(previous, record.required),
+            let review = ExtensionConsent.Review(name: record.name, requested: record.required, previous: ExtensionAccess.grandfathered(previous, declared: record.required.permissions),
                 installing: false, limitations: record.compatibility,
                 newlySupportedCapabilities: record.required.permissions.intersection(Self.integratedCapabilities)
                     .subtracting(record.integratedCapabilities ?? []).subtracting(ExtensionAccess.answeredBeforeReview))

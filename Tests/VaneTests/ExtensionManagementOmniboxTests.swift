@@ -46,6 +46,7 @@ import XCTest
         XCTAssertEqual(origin("http://example.com:8080/"), "http://example.com:8080")
         XCTAssertEqual(origin("http://[::1]:80/"), "http://[::1]")
         XCTAssertEqual(origin("about:blank"), "null")
+        XCTAssertEqual(origin("file:///tmp/a.html"), "file://")
     }
 
     func testUserScriptsNeedMV3AndThePermission() {

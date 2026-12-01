@@ -472,7 +472,8 @@ import WebKit
     func handle(_ request: ExtensionDebuggerAPI.Request, tab shim: ExtTab?, window: ExtWindow?,
                 contexts: [WKWebExtensionContext], for context: WKWebExtensionContext,
                 reply: (Any) -> ExtensionBridgeReply) async throws -> ExtensionBridgeReply {
-        guard ExtensionTabGroupsAPI.declared(context.webExtension.manifest) else {
+        // MV3 only, as the stand-in and the review that names the permission.
+        guard context.webExtension.manifest["manifest_version"] as? Int == 3, ExtensionTabGroupsAPI.declared(context.webExtension.manifest) else {
             throw Failure("This extension has not requested the tabGroups permission.")
         }
         let values = request.values

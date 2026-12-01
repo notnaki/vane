@@ -81,6 +81,7 @@ import WebKit
     /// `url`'s origin as `location.origin` spells it: scheme, lowercased host and a non-default port.
     /// Anything without a host is the opaque "null", which no page's `location.origin` equals by accident.
     nonisolated static func origin(of url: URL) -> String {
+        if url.scheme?.lowercased() == "file" { return "file://" }
         guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty else { return "null" }
         let defaultPort = ["http": 80, "https": 443, "ws": 80, "wss": 443][scheme]
         let shown = host.contains(":") ? "[\(host)]" : host

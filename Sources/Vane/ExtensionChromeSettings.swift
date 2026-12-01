@@ -80,6 +80,8 @@ import WebKit
             let current = setting.read(profileID)
             if user[name] == nil { user[name] = current }
             if !(current as AnyObject).isEqual(winner[1]) { setting.write(profileID, winner[1]) }
+        } else if sharedSettings.contains(name), active.keys.contains(where: { $0 != profileID && winner(name, $0) != nil }) {
+            // Another profile's extension holds a switch every profile shares; ours comes back after.
         } else if let saved = user.removeValue(forKey: name) {
             setting.write(profileID, saved)
         }
