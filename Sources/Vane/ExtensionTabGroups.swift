@@ -195,8 +195,9 @@ import WebKit
             forMainFrameOnly: true, in: .page))
     }
 
+    /// MV3 only, as the stand-in and the review that names the permission.
     nonisolated static func declared(_ manifest: [String: Any]) -> Bool {
-        (manifest["permissions"] as? [String])?.contains(permission) == true
+        manifest["manifest_version"] as? Int == 3 && (manifest["permissions"] as? [String])?.contains(permission) == true
     }
 }
 

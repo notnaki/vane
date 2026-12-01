@@ -1105,6 +1105,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
     @State private var actionsOnly = false
     @State private var tabSpaceID: UUID?
     @State private var activeBang: Bang?
+    /// An extension's omnibox keyword the bar has turned to (`chrome.omnibox`).
+    @State private var keyword: ExtensionOmnibox.Keyword?
     /// False for the first frame, so the bar can scale and fade in from `appearScale`.
     @State private var shown = false
     @State private var acceptingInput = true
@@ -1149,8 +1151,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
         motionDisabled ? nil : a
     }
 
+    private var omnibox: ExtensionOmnibox { ExtensionHost.host(for: store.profileID).omnibox }
+
     private var bangCandidate: Bangs.Activation? {
-        guard mode != .tabs, !actionsOnly, activeBang == nil else { return nil }
+        guard mode != .tabs, !actionsOnly, activeBang == nil, keyword == nil else { return nil }
         return Bangs.activation(typed)
     }
 
@@ -1235,6 +1239,16 @@ private struct PaletteSuggestionWatch: View, Equatable {
                                                            query: query)
             completionAllowed = Palette.typesForward(from: old, to: query, seeded: seededAddress)
             if query != seededAddress { seededAddress = nil }
+            // The extension answers what follows its keyword; nothing else is asked.
+            if keyword != nil {
+                omnibox.change(typed)
+                refresh()
+                return
+            }
+            if mode != .tabs, !actionsOnly, activeBang == nil, let found = omnibox.match(query, isPrivate: store.isPrivate) {
+                enterKeyword(found.keyword, text: found.text)
+                return
+            }
             if mode != .tabs, !actionsOnly, activeBang == nil,
                let activation = Bangs.activation(query, explicitOnly: true) {
                 enterBang(activation)
@@ -1254,6 +1268,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             heldSuggestions = []
             actionsOnly = false
             activeBang = nil
+            if keyword != nil { omnibox.cancel(); keyword = nil }
             tabSpaceID = nil
             store.clearSuggestions()
             if mode != .tabs { store.suggest(typed) }
@@ -1263,6 +1278,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
         // grow under the user without moving what they had already arrowed onto. The same
         // goes for a tab that renames itself or gets its favicon while the bar is up.
         .onChange(of: suggestionChanges) { refresh(reset: false, rebuildLocal: false) }
+        // The extension's suggestions, and its default suggestion's words.
+        // `@Published` sends before it stores: refresh on the next turn, once the new list is there.
+        .onReceive(omnibox.$suggestions.dropFirst().receive(on: RunLoop.main)) { _ in if keyword != nil { refresh(reset: false) } }
+        .onReceive(omnibox.$revision.dropFirst().receive(on: RunLoop.main)) { _ in if keyword != nil { refresh(reset: false) } }
         // Tab content or the set of tabs changed (see `PaletteTabWatch`).
         .onChange(of: tabChanges) { refresh(reset: false) }
         .onChange(of: tabSpaceID) { refresh() }
@@ -1328,6 +1347,24 @@ private struct PaletteSuggestionWatch: View, Equatable {
                     }
                 }
                 .frame(width: Look.rowIcon, height: Look.rowIcon)
+                if let keyword {
+                    Button { leaveKeyword() } label: {
+                        HStack(spacing: Look.barRowGap * 2) {
+                            if let icon = keyword.icon {
+                                Image(nsImage: icon).resizable().interpolation(.high).frame(width: Look.rowIcon, height: Look.rowIcon)
+                            }
+                            Text(keyword.name).font(Look.rowText)
+                        }
+                        .foregroundStyle(Look.barSelectedText)
+                        .padding(.horizontal, Look.barRowInset)
+                        .padding(.vertical, Look.barRowGap)
+                        .background(chromeTheme.barSelected, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .accessibilityLabel("Searching \(keyword.name). Click to leave it")
+                }
                 if let activeBang {
                     Button { leaveBang() } label: {
                         Text(activeBang.name).font(Look.rowText)
@@ -1343,9 +1380,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 }
                 Group {
                     CommandField(text: fieldText, prompt: actionsOnly ? "Run a command…"
-                                 : (activeBang == nil ? mode.prompt : "Search…"),
+                                 : (activeBang == nil && keyword == nil ? mode.prompt : "Search…"),
                                  selectAll: mode == .address,
-                                 label: activeBang.map { "Search \($0.name)" }
+                                 label: (activeBang?.name ?? keyword?.name).map { "Search \($0)" }
                                      ?? (actionsOnly ? "Actions" : mode.title),
                                  hint: "Type to filter. Up and down arrows choose a result, "
                                      + "Return opens it, Tab activates a site shortcut or searches actions, "
@@ -1385,7 +1422,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                         .fixedSize()
                         .accessibilityLabel("Searching actions")
                         .transition(.opacity)
-                } else if activeBang == nil, bangCandidate == nil {
+                } else if activeBang == nil, keyword == nil, bangCandidate == nil {
                     Button {
                         _ = key(.tab)
                         fieldFocusRequest += 1
@@ -1402,6 +1439,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             .padding(.horizontal, Look.barInset + Look.barRowInset)
             .frame(height: fieldHeight)
             .animation(motion(Look.quick), value: activeBang)
+            .animation(motion(Look.quick), value: keyword)
             .animation(motion(Look.quick), value: actionsOnly)
 
             if mode == .tabs, !store.isPrivate, !store.isLittle, !actionsOnly {
@@ -1500,9 +1538,11 @@ private struct PaletteSuggestionWatch: View, Equatable {
             completionAllowed = false
             refresh(reset: false)
         case .backspace:
+            if keyword != nil, query.isEmpty { leaveKeyword(); break }
             guard activeBang != nil, query.isEmpty else { return false }
             leaveBang()
         case .escape:
+            if keyword != nil { leaveKeyword(); break }
             if activeBang != nil { leaveBang(); break }
             // One Escape takes the actions filter off, the next closes the bar — the same
             // way Escape leaves a scope before it leaves the search everywhere else.
@@ -1512,6 +1552,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             refresh()
         case .shiftEnter:
             // Instant Links: skip the results page and open what it would have led to.
+            if keyword != nil { activate(); break }
             guard mode == .address || mode == .newTab, !typed.isEmpty else { return false }
             let tab = target()
             close()
@@ -1522,7 +1563,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             }
         case .tab:
             if let candidate = bangCandidate { enterBang(candidate); break }
-            if activeBang != nil { break }
+            if activeBang != nil || keyword != nil { break }
             // Arc's ⇥ narrows the bar to its actions. It used to hand the query to the
             // assistant instead, which was Vane's own invention and cost the bar the one
             // gesture Arc users reach for — the assistant keeps its own row, two under what
@@ -1555,6 +1596,29 @@ private struct PaletteSuggestionWatch: View, Equatable {
         axAnnounce("Searching \(activation.engine.name). Escape leaves site search.")
     }
 
+    private func enterKeyword(_ found: ExtensionOmnibox.Keyword, text: String) {
+        omnibox.start(found)
+        heldSuggestions = []
+        store.clearSuggestions()
+        // Setting the query sends the extension its first input, through `onChange(of: query)`.
+        withAnimation(motion(Look.quick)) {
+            keyword = found
+            seededAddress = nil
+            query = text
+        }
+        refresh()
+        axAnnounce("Searching \(found.name). Escape leaves it.")
+    }
+
+    private func leaveKeyword() {
+        let name = keyword?.name ?? "Extension"
+        omnibox.cancel()
+        withAnimation(motion(Look.quick)) { keyword = nil }
+        store.suggest(typed)
+        refresh()
+        axAnnounce("\(name) search off.")
+    }
+
     private func leaveBang() {
         withAnimation(motion(Look.quick)) { activeBang = nil }
         heldSuggestions = []
@@ -1569,6 +1633,13 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// the keystroke goes back to the field editor instead of vanishing.
     @discardableResult
     private func forget() -> Bool {
+        if keyword != nil {
+            // A suggestion the extension marked deletable: it hears which one.
+            guard rows.indices.contains(index), rows[index].forget != nil, let at = Int(rows[index].id.dropFirst("omnibox.".count)),
+                  omnibox.suggestions.indices.contains(at) else { return false }
+            omnibox.delete(omnibox.suggestions[at])
+            return true
+        }
         guard rows.indices.contains(index), let url = rows[index].forget else { return false }
         guard store.history.forget(url: url) else {
             HistoryWindow.showWriteFailure(store.history)
@@ -1603,6 +1674,15 @@ private struct PaletteSuggestionWatch: View, Equatable {
     private func activate(inNewTab: Bool = false) {
         guard rows.indices.contains(index) else { return }
         let row = rows[index]
+        if keyword != nil {
+            // The extension opens what it likes, where the bar would have: this tab or a new one.
+            let at = Int(row.id.dropFirst("omnibox.".count))
+            let text = at.flatMap { omnibox.suggestions.indices.contains($0) ? omnibox.suggestions[$0].content : nil } ?? typed
+            omnibox.enter(text, newTab: Palette.opensInNewTab(mode: mode, commandHeld: inNewTab, hasActiveTab: store.active != nil))
+            keyword = nil
+            close()
+            return
+        }
         // Dismiss first: a command may close this very window.
         let previousPage = store.activePageResponder
         close()
@@ -1629,6 +1709,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         prepareCatalog()
         actionsOnly = false
         activeBang = nil
+        if keyword != nil { omnibox.cancel(); keyword = nil }
         tabSpaceID = nil
         seededAddress = presented == .address ? store.active?.address : nil
         query = seededAddress ?? ""
@@ -1638,6 +1719,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
     }
 
     private func close() {
+        if keyword != nil { omnibox.cancel(); keyword = nil }
         acceptingInput = false
         spaceCatalog.cancel()
         store.clearSuggestions()
@@ -1664,6 +1746,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 fresh.leading = commandRows()
             } else if mode == .tabs {
                 fresh.leading = matchingTabs().prefix(24).map(tabRow)
+            } else if keyword != nil {
+                fresh.leading = keywordRows()
             } else if activeBang != nil {
                 fresh.leading = typedRow().map { [$0] } ?? []
                 fresh.acceptsSuggestions = !fresh.leading.isEmpty
@@ -1765,6 +1849,19 @@ private struct PaletteSuggestionWatch: View, Equatable {
             guard typed == letter else { return }
             firstLetterVisits = (letter, pages.map(\.url))
             refresh(reset: false, rebuildLocal: false)
+        }
+    }
+
+    /// The extension's rows: its default suggestion for what is typed, then its own.
+    private func keywordRows() -> [PaletteRow] {
+        guard let keyword else { return [] }
+        let first = PaletteRow(id: "typed", icon: "puzzlepiece.extension", image: keyword.icon,
+                               title: omnibox.defaultDescription(keyword, text: typed) ?? (typed.isEmpty ? keyword.name : typed),
+                               trailing: keyword.name, kind: "Send to \(keyword.name)") { _ in }
+        return [first] + omnibox.suggestions.enumerated().map { at, suggestion in
+            PaletteRow(id: "omnibox.\(at)", icon: "puzzlepiece.extension", image: keyword.icon, title: suggestion.description,
+                       subtitle: suggestion.content == suggestion.description ? "" : suggestion.content,
+                       forget: suggestion.deletable ? suggestion.content : nil, kind: "\(keyword.name) suggestion") { _ in }
         }
     }
 

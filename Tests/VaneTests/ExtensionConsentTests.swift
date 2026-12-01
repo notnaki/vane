@@ -12,6 +12,29 @@ import XCTest
         try await NativeFixtureProfileCleanup.release(released)
     }
 
+    func testEveryPermissionVaneProvidesIsReviewedInItsOwnWords() {
+        for permission in ExtensionAccess.vaneProvided {
+            XCTAssertNotEqual(ExtensionAccess.phrase(permission), permission, permission)
+            XCTAssertNotNil(ExtensionAccess.symbol(permission).flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }, permission)
+        }
+        XCTAssertEqual(ExtensionAccess.vaneProvided(by: ["manifest_version": 3, "permissions": ["history", "storage", "proxy"],
+                                                         "optional_permissions": ["bookmarks"]]), ["history", "proxy"])
+        XCTAssertEqual(ExtensionAccess.vaneProvided(by: ["manifest_version": 2, "permissions": ["history", "debugger"]]), ["debugger"],
+                       "the stand-ins are MV3-only")
+    }
+
+    func testOnlyWhatTheAcceptedVersionUsedSkipsASecondReview() {
+        let saved = ExtensionAccess(permissions: ["storage"], sites: [])
+        let requested = ExtensionAccess(permissions: ["storage", "downloads", "history"], sites: [])
+        // The accepted version already used downloads, which Vane answered before the review named it.
+        let kept = ExtensionAccess.grandfathered(saved, declared: ["storage", "downloads"])
+        XCTAssertEqual(kept.map { requested.additions(over: $0).permissions }, ["history"])
+        // An update newly asking for downloads is reviewed.
+        let fresh = ExtensionAccess.grandfathered(saved, declared: ["storage"])
+        XCTAssertEqual(fresh.map { requested.additions(over: $0).permissions }, ["downloads", "history"])
+        XCTAssertNil(ExtensionAccess.grandfathered(nil, declared: ["downloads"]), "a new install has nothing to keep")
+    }
+
     func testCancellingInstallationDoesNotRememberTheFolder() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared

@@ -96,9 +96,22 @@ These extensions were checked with unmodified packages; see
 | `chrome.debugger` | An extension that asks for it can read, click, type in and screenshot pages it has access to. A pill reads "*Extension* is controlling this tab" with **Stop**, and the tab's sidebar row shows a pointer. Only the tab on screen can be driven. |
 | `chrome.tabGroups` | A group is a folder in Today. Extensions can read your folders but change only folders an extension made. Pinned tabs and Favourites can't be grouped. |
 | `chrome.downloads` | Extensions that ask for it save files (web, `data:` and their own `blob:` links, with the profile's cookies) into your downloads folder, and they show in the Library. They can list, pause, resume, cancel, erase, show and open the profile's downloads and hear when they change. Opening a file needs `downloads.open` and, in the last 5 seconds, a click on the extension's button or a click or key press that went to one of its own pages; typing in a website doesn't count, even if an extension page takes focus right after. `overwrite` replaces the old file only once the new one has finished, and never a file another download, running or paused, is still writing, even under a name that differs only in case. Tidy Downloads leaves names an extension chose alone. Private-window downloads stay hidden. |
-| `chrome.identity` | `launchWebAuthFlow` opens a sign-in window titled with the extension's name and the site, using the profile's cookies. |
+| `chrome.bookmarks` | Extensions read and change your bookmarks. Your folders and unfiled pages appear under **Other bookmarks**; the **Bookmarks bar** stays empty. Changes fire Chrome's events. |
+| `chrome.history`, `chrome.topSites` | Extensions search, add and remove history and hear about visits and removals. `topSites` lists your 20 most-visited pages. Private windows keep no history, so extensions never see it. |
+| `chrome.sessions` | Extensions list and reopen tabs closed since Vane started, like ⇧⌘T. They see a closed tab's address only with `tabs` or access to that site. |
+| `chrome.browsingData` | Extensions clear history, downloads, cookies, caches and site storage for the profile, optionally for some sites only. Private windows aren't touched. |
+| `chrome.search` | Searches with your default search engine, in the current tab, a new tab, a new window or a tab the extension names. |
+| `chrome.pageCapture` | Saves a page the extension can access as an MHTML file. |
+| `chrome.identity` | `launchWebAuthFlow` opens a sign-in window titled with the extension's name and the site, using the profile's cookies. Google-account calls answer as Chrome does with nobody signed in. |
+| `chrome.management` | Extensions that ask for it can list your extensions and turn them on or off. Removing another extension always asks you first; turning one back on asks only after a click. |
+| `chrome.omnibox` | Type an extension's keyword and a space in the command bar to search with it. Its suggestions show as rows; Return sends the text to it, and Escape or Backspace in an empty field leaves. Suggestion styling shows as plain text. |
+| `chrome.userScripts` | Off until you turn on **Allow User Scripts** in the extension's details. Its scripts then run on new pages of sites it can access. They can't message the extension. |
+| Smaller additions | `tabs.discard` unloads a tab, `tabs.highlight` selects tabs in the sidebar, `action.setBadgeTextColor` colours the badge text, and `permissions.addHostAccessRequest` shows "Asks for access to this site" in Site Controls. |
 | `chrome.notifications` | `create`, `update`, `clear`, `getAll` and `getPermissionLevel` show text notifications in Notification Center under the extension's name; `getPermissionLevel` says `denied` when macOS notifications are off for Vane. `onClicked`, `onClosed` and up to two buttons (`onButtonClicked`) reach the background worker. Needs the `notifications` permission. |
-| Chromium-only names | `idle`, `management.getSelf`, `alarms` promises and others exist so extensions start. Chrome's enums and constants are filled in too. |
+| `chrome.contentSettings` | Extensions can allow, block or ask for camera, microphone, location, notifications and pop-ups per site. Their choice wins over yours until they clear it, are turned off or removed; Site Controls shows it. Private windows keep your answers. Other types report what Vane always does and can't be changed. |
+| `chrome.privacy`, `chrome.proxy`, `chrome.fontSettings` | Search suggestions and offering to save passwords; one proxy server (HTTP, HTTPS or SOCKS5) for the profile; and a minimum font size. An extension's value lasts while it runs; turn it off or remove it and yours comes back. |
+| System and speech | `system.cpu`, `system.memory`, `system.storage` and `system.display` read the Mac's details. `power` keeps the Mac or its display awake until the extension lets go or stops. `idle` reports active, idle or locked. `tts` speaks with macOS voices, and voices from `ttsEngine` extensions are offered too. `i18n.detectLanguage` guesses a text's language. `storage.managed` is empty. |
+| Chromium-only names | `management.getSelf`, `alarms` promises and others exist so extensions start. Chrome's enums and constants are filled in too. |
 | Native messaging | Extensions that declare `nativeMessaging` get Chrome's "Specified native messaging host not found." error, so ones that expect a desktop app (like Bitwarden) carry on. No desktop app is contacted. Turn it off with **Disable Error-Only Mode** in Manage Extensions → Compatibility. |
 
 These additions apply to Chrome Web Store and folder packages. Safari app extensions get
@@ -303,7 +316,7 @@ separate from link previews.
 ## Limits
 
 - **Not available:** real native messaging (so desktop-app bridges such as Claude Desktop's or
-  1Password's), developer-tools panels, replacement new-tab pages, omnibox keywords,
+  1Password's), developer-tools panels, replacement new-tab pages,
   Chrome's Google-account sign-in (`identity.getAuthToken` and `oauth2`),
   and ZIP or CRX files from disk.
   [Chrome features in a WebKit browser](CHROMIUM-GAPS.md) explains which gaps Vane fills
@@ -324,12 +337,30 @@ separate from link previews.
   **`chrome.sidePanel`** forgets its options when the extension reloads.
   **`chrome.downloads`** never fires `onDeterminingFilename`, treats a `prompt` name clash
   as "add a number", marks nothing as dangerous, and renumbers downloads after a relaunch.
+  **`chrome.bookmarks`** keeps one level of folders, bookmarks each web address once, keeps
+  bookmarks in the order they were added (`index` is ignored), and never fires
+  `onChildrenReordered`. **`chrome.history`** reports every visit as a link. History removed
+  through `history` or `browsingData` stays in local recovery points. **`chrome.browsingData`**
+  never clears saved passwords or form data or extensions' own data, an origin clears its
+  whole site, and site storage (local storage, IndexedDB and the like) is cleared only for
+  "all time": a removal with `since` leaves it alone. With `origins`, `since` doesn't
+  apply: those sites' cookies and caches are cleared whatever their age. `excludeOrigins` with
+  `since` clears nothing.
+  **`chrome.sessions`** has no closed windows or other devices. `chrome.readingList` isn't
+  available: the Reading Queue saves articles from open tabs, not links.
 - **Content blocking** covers part of EasyList; procedural selectors, complex regular
   expressions and other scriptlets are skipped. `trusted-*` scriptlets are skipped
   because they can rewrite pages. `name.*` matches any host with that label, not only
   public suffixes. There are no per-request block counts.
   Like uBlock Origin, `set-constant` locks its property, so a page script that later
   declares that name (`function x(){}`, `let x`) fails to run.
+- **Settings and system APIs:** `chrome.privacy` has only the two settings above, and
+  `fontSettings` only the minimum size and the font list. `chrome.proxy` can't use PAC
+  scripts, auto-detection, a different server per scheme, or `<local>` and address ranges
+  in the bypass list, never fires `onProxyError`, and can't go direct while macOS has a
+  proxy on. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
+  already on. `system.storage.ejectDevice` always fails, and `accessibilityFeatures` is
+  missing.
 - **Embedded frames** can't use the camera, microphone, location or notifications.
 - **Web notifications** come from open pages only: service-worker notifications and Push
   (`registration.showNotification`, `PushManager`) aren't available, so a closed site

@@ -163,6 +163,12 @@ import WebKit
 
     /// A Block covering a requested device wins even against an older pair Allow.
     static func effective(scope: Scope, type: Kind, tabID: UUID? = nil) -> Bool? {
+        // An extension's `contentSettings` rule wins over the user's answer, as in Chrome.
+        // Its Ask still honours this tab's Allow Once.
+        // ponytail: an Always Allow given under it lasts this request only, as in Chrome.
+        if let forced = ExtensionContentSettings.forced(scope: scope, type: type, effective: { effective(scope: scope, type: $0, tabID: tabID) }) {
+            return forced ?? (tabID.flatMap { onceAnswers[$0]?[scope] }?.contains(type) == true ? true : nil)
+        }
         let pair = remembered(scope: scope, type: .cameraAndMicrophone)
         let camera = remembered(scope: scope, type: .camera)
         let microphone = remembered(scope: scope, type: .microphone)

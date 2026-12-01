@@ -950,6 +950,8 @@ struct TitleReveal: Equatable, Sendable {
         // Document start, so its `dragstart` listener is ahead of any the page adds.
         c.addUserScript(WKUserScript(source: ExtensionDebuggerAPI.dragGuard, injectionTime: .atDocumentStart,
                                     forMainFrameOnly: true, in: .defaultClient))
+        // Extensions' registered user scripts (`chrome.userScripts`), as they stand now.
+        ExtensionHost.host(for: profileID).userScripts.install(on: c)
         // A tab built around WebKit's own configuration never went through
         // `Tab.configuration`, so the blocker is attached here rather than there.
         // Keep this last: its scriptlets patch page globals, and page-world scripts added
@@ -1656,6 +1658,7 @@ struct TitleReveal: Equatable, Sendable {
         cfg.mediaTypesRequiringUserActionForPlayback = .audio
         cfg.allowsAirPlayForMediaPlayback = true
         cfg.preferences.isElementFullscreenEnabled = true
+        cfg.preferences.minimumFontSize = CGFloat(ExtensionChromeSettings.minimumFontSize(profileID))
         // The public configuration PiP switch is iOS-only. This macOS preference
         // enables webkitSetPresentationMode and both manual and automatic PiP.
         // An absent or incompatible setter leaves WebKit's default unchanged.
@@ -3064,7 +3067,7 @@ struct TitleReveal: Equatable, Sendable {
                                         privateTabID: isPrivate ? id : nil)
                 : SitePermissions.Scope(url: w.backForwardList.currentItem?.url, profileID: profileID,
                                         privateTabID: isPrivate ? id : nil)
-            let remembered = scope.flatMap { SitePermissions.remembered(scope: $0, type: .popups) }
+            let remembered = scope.flatMap { SitePermissions.effective(scope: $0, type: .popups) }
             // An outgoing document keeps its silent Block. Only Allow needs the live-site
             // match: refusing a popup cannot lend the provisional destination authority.
             let answer = remembered == false || scope == SitePermissions.scope(for: self)

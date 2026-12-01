@@ -690,7 +690,9 @@ struct Space: Identifiable, Codable, Equatable {
             Self.removeArchivedPreferences(for: id)
             for key in ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions", ExtensionHost.baseKey,
                         ExtensionHost.identifiersKey, ExtensionHost.namesKey, ExtensionHost.disabledKey, ExtensionHost.bookmarksKey, ExtensionConsent.baseKey,
-                        HTTPSOnly.exceptionsKey, "actAsChromeHosts"] {
+                        HTTPSOnly.exceptionsKey, "actAsChromeHosts",
+                        "extensionSettings", "extensionContentSettings", "extensionMinimumFontSize",
+                        ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"] {
                 UserDefaults.vane.removeObject(forKey: Self.defaultsKey(key, id))
             }
             _ = ScopedPaths.replace(nil, at: DownloadLocation.directoryKey(id))
@@ -765,7 +767,9 @@ struct Space: Identifiable, Codable, Equatable {
             Self.removeArchivedPreferences(for: id)
             for key in ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions", ExtensionHost.baseKey,
                         ExtensionHost.identifiersKey, ExtensionHost.namesKey, ExtensionHost.disabledKey, ExtensionHost.bookmarksKey, ExtensionConsent.baseKey,
-                        HTTPSOnly.exceptionsKey, "actAsChromeHosts"] {
+                        HTTPSOnly.exceptionsKey, "actAsChromeHosts",
+                        "extensionSettings", "extensionContentSettings", "extensionMinimumFontSize",
+                        ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"] {
                 UserDefaults.vane.removeObject(forKey: Self.defaultsKey(key, id))
             }
             _ = ScopedPaths.replace(nil, at: DownloadLocation.directoryKey(id))

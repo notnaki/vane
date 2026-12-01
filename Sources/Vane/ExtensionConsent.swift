@@ -9,16 +9,39 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
     let permissions: Set<String>
     let sites: Set<String>
 
+    /// Permissions Vane provides itself. WebKit's `requestedPermissions` never lists them, so the
+    /// review, the upgrade of records from before Vane provided one, and diagnostics read this list.
+    nonisolated static let vaneProvided: Set<String> = [
+        "debugger", "management", "downloads", "downloads.open", "notifications", "tabGroups", "userScripts",
+        "contentSettings", "privacy", "proxy", "fontSettings", "system.cpu", "system.memory", "system.storage",
+        "system.display", "power", "idle", "tts", "ttsEngine",
+        "bookmarks", "history", "topSites", "sessions", "browsingData", "search", "pageCapture"
+    ]
+
+    /// The required ones a manifest declares. The stand-ins are MV3-only; `debugger` was always listed.
+    nonisolated static func vaneProvided(by manifest: [String: Any]) -> Set<String> {
+        let required = Set(manifest["permissions"] as? [String] ?? []).intersection(vaneProvided)
+        return manifest["manifest_version"] as? Int == 3 ? required : required.intersection([ExtensionDebuggerAPI.permission])
+    }
+
     @MainActor init(_ ext: WKWebExtension) {
-        // WebKit does not know `debugger`; Vane provides it, so the review must name it.
-        permissions = Set(ext.requestedPermissions.map(\.rawValue))
-            .union(ExtensionDebuggerAPI.declared(ext.manifest) ? [ExtensionDebuggerAPI.permission] : [])
+        permissions = Set(ext.requestedPermissions.map(\.rawValue)).union(Self.vaneProvided(by: ext.manifest))
         sites = Set(ext.requestedPermissionMatchPatterns.union(ext.allRequestedMatchPatterns).map(\.string))
     }
 
     init(permissions: Set<String>, sites: Set<String>) {
         self.permissions = permissions
         self.sites = sites
+    }
+
+    /// Permissions Vane answered before the review named them (main before the Chrome API
+    /// bundle). An extension already using them gains nothing new, so they need no second review.
+    nonisolated static let answeredBeforeReview: Set<String> = ["downloads", "downloads.open", "notifications", "tabGroups", "idle"]
+
+    /// `previous` as if it had named what Vane already answered for the accepted manifest's
+    /// `declared` permissions. Only those: an update that newly asks for one is still reviewed.
+    static func grandfathered(_ previous: Self?, declared: Set<String>) -> Self? {
+        previous.map { Self(permissions: $0.permissions.union(declared.intersection(answeredBeforeReview)), sites: $0.sites) }
     }
 
     func additions(over previous: Self) -> Self {
@@ -51,14 +74,39 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
         case "activeTab": "cursorarrow.click"
         case "alarms": "alarm"
         case "clipboardWrite": "doc.on.clipboard"
+        case "contentSettings": "switch.2"
         case "contextMenus", "menus": "contextualmenu.and.cursorarrow"
+        case "bookmarks": "bookmark"
+        case "browsingData": "trash"
         case "debugger": "ladybug"
+        case "downloads": "arrow.down.circle"
+        case "downloads.open": "arrow.up.forward.app"
+        case "fontSettings": "textformat"
+        case "history": "clock.arrow.circlepath"
+        case "idle": "moon.zzz"
+        case "notifications": "bell"
+        case "pageCapture": "doc.richtext"
+        case "power": "bolt"
+        case "search": "magnifyingglass"
+        case "sessions": "clock"
+        case "system.cpu": "cpu"
+        case "system.display": "display"
+        case "system.memory": "memorychip"
+        case "system.storage": "externaldrive.connected.to.line.below"
+        case "tabGroups": "folder"
+        case "topSites": "star"
+        case "tts": "speaker.wave.2"
+        case "userScripts": "curlybraces"
+        case "management": "puzzlepiece.extension"
         case "declarativeNetRequest", "declarativeNetRequestWithHostAccess": "hand.raised"
         case "declarativeNetRequestFeedback": "list.bullet.rectangle"
         case "nativeMessaging": "app.connected.to.app.below.fill"
+        case "privacy": "lock.shield"
+        case "proxy": "point.3.connected.trianglepath.dotted"
         case "scripting": "chevron.left.forwardslash.chevron.right"
         case "storage": "internaldrive"
         case "tabs": "square.on.square"
+        case "ttsEngine": "waveform"
         case "unlimitedStorage": "externaldrive"
         case "webNavigation": "arrow.triangle.turn.up.right.circle"
         case "webRequest": "network"
@@ -71,15 +119,40 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
         case "activeTab": "Access the active page when you use the extension"
         case "alarms": "Schedule extension tasks"
         case "clipboardWrite": "Write to your clipboard"
+        case "contentSettings": "Decide which sites may use your camera, microphone, location, notifications and pop-ups"
         case "contextMenus", "menus": "Add items to page and tab menus"
         case "cookies": "Read and change website cookies"
         case "debugger": "Control pages you allow it on: read them, click, type and take screenshots"
+        case "bookmarks": "Read and change your bookmarks"
+        case "browsingData": "Clear your browsing history, cookies and other website data"
+        case "downloads": "Manage your downloads"
+        case "downloads.open": "Open downloaded files"
+        case "fontSettings": "Change your font settings"
+        case "history": "Read and change your browsing history"
+        case "idle": "Detect when you are away from your Mac"
+        case "pageCapture": "Save pages you allow as files"
+        case "power": "Keep your Mac or display awake"
+        case "search": "Search with your default search engine"
+        case "sessions": "See and reopen tabs you recently closed"
+        case "system.cpu": "Read processor information"
+        case "system.display": "Read display information"
+        case "system.memory": "Read memory information"
+        case "system.storage": "Read storage device information"
+        case "topSites": "Read the websites you visit most"
+        case "tts": "Speak text aloud"
+        case "userScripts": "Run its own scripts on websites, once you allow user scripts"
+        case "management": "See, turn off and remove your other extensions"
+        case "notifications": "Show notifications"
+        case "tabGroups": "View and manage your tab groups"
         case "declarativeNetRequest", "declarativeNetRequestWithHostAccess": "Block or modify website requests"
         case "declarativeNetRequestFeedback": "Read information about filtered website requests"
         case "nativeMessaging": "Exchange messages with native apps"
+        case "privacy": "Change your privacy settings"
+        case "proxy": "Send your browsing through a proxy server, which can read and change it"
         case "scripting": "Run scripts on websites you allow"
         case "storage": "Store extension data locally"
         case "tabs": "Read tab titles and URLs"
+        case "ttsEngine": "Read all text spoken with synthesized speech"
         case "unlimitedStorage": "Store extension data without the normal quota"
         case "webNavigation": "Observe browser navigation"
         case "webRequest": "Observe website requests"

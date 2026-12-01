@@ -31,6 +31,8 @@ struct SiteControlModel: Equatable, Sendable {
         var enabled = true
         /// Its action is also a glyph in the address pill.
         var pinned = false
+        /// It asked for access to this site (`permissions.addHostAccessRequest`); the switch grants it.
+        var requested = false
     }
 
     /// One app this site may open without being asked again — a remembered "Always Allow".
@@ -237,7 +239,8 @@ extension SiteControlModel {
                            // WebKit can load one, which is nearly always.
                            glyph: "puzzlepiece.extension",
                            control: .toggle(ext.allowed),
-                           note: ext.enabled ? nil : "Not available on this page.",
+                           note: ext.requested && !ext.allowed ? "Asks for access to this site."
+                               : ext.enabled ? nil : "Not available on this page.",
                            badge: ext.badge, dim: !ext.enabled))
         }
         // What this site may open outside the browser. Only ever the answers that exist: a
@@ -392,7 +395,7 @@ extension SiteControlModel {
             location = SitePermissions.effective(scope: permissionScope, type: .location, tabID: tab.id)
             locationOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .location, tabID: tab.id)
             microphoneOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .microphone, tabID: tab.id)
-            popups = SitePermissions.remembered(scope: permissionScope, type: .popups)
+            popups = SitePermissions.effective(scope: permissionScope, type: .popups)
             notifications = SitePermissions.effective(scope: permissionScope, type: .notifications, tabID: tab.id)
             notificationsOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .notifications, tabID: tab.id)
         }
@@ -412,7 +415,8 @@ extension SiteControlModel {
                        allowed: context.hasAccess(to: url),
                        badge: action.flatMap { ExtensionPins.badge($0.badgeText) },
                        enabled: action?.isEnabled ?? true,
-                       pinned: host.isPinned(context))
+                       pinned: host.isPinned(context),
+                       requested: host.extras.requestsAccess(context, tab: tab))
         }
         // The name is looked up per scheme rather than stored: the answer is a (site,
         // scheme) pair, and which app answers to a scheme is macOS's to change.
