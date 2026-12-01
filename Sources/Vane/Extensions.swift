@@ -2447,9 +2447,10 @@ import WebKit
                 guard let url = (arguments["url"] as? String).flatMap({ ExtensionSidePanelAPI.page($0, base: context.baseURL) }),
                       let cfg = context.webViewConfiguration else { throw Failure("Invalid offscreen document URL.") }
                 // WebKit suspends an idle windowless page, and with it the worker in the same
-                // process. Throttled, it keeps running at little cost. `cfg` is a copy, its
-                // preferences too, so the extension's other pages keep WebKit's default.
-                cfg.preferences.inactiveSchedulingPolicy = .throttle
+                // process. It runs as normal instead, as in Chrome: idle, it costs next to
+                // nothing. `cfg` is a copy, its preferences too, so the extension's other
+                // pages keep WebKit's default.
+                cfg.preferences.inactiveSchedulingPolicy = .none
                 let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: cfg)
                 userAgent.track(web)
                 web.isInspectable = Settings.inspectorEnabled

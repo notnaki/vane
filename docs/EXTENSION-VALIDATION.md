@@ -92,7 +92,7 @@ Vane now answers the part of `chrome.debugger` that the official **Claude** exte
 | `tabGroups`, `tabs.group`/`ungroup` | Absent at the time; since provided over Today's folders (see the tab groups section). |
 | `identity` | See the identity section below. |
 | `notifications`, `downloads` | Since provided by Vane (see [Integrations](INTEGRATIONS.md)). |
-| `offscreen` | A hidden extension document, throttled while idle. It accepts every Chrome reason, but `USER_MEDIA`, `DISPLAY_MEDIA` and `GEOLOCATION` requests are denied in it. |
+| `offscreen` | A hidden extension document, never suspended. It accepts every Chrome reason, but `USER_MEDIA`, `DISPLAY_MEDIA` and `GEOLOCATION` requests are denied in it. |
 | `favicon`, `runtime.connectNative` | Unchanged from the sections below. |
 
 **Observed** in the signed-out run, each call made from Claude's side panel page in Chrome's callback style:
