@@ -18,7 +18,9 @@
     if (img.complete) continue;
     img.classList.add('pending');
     const show = () => img.classList.remove('pending');
-    img.addEventListener('load', () => img.decode().catch(() => {}).then(show), { once: true });
+    // A decode that never settles must not leave a hole, so it gets a second at most.
+    const settle = () => Promise.race([img.decode(), new Promise(done => setTimeout(done, 1000))]);
+    img.addEventListener('load', () => settle().catch(() => {}).then(show), { once: true });
     img.addEventListener('error', show, { once: true });
   }
 
