@@ -47,7 +47,7 @@ import XCTest
         XCTAssertTrue(try keptCopies(of: file).isEmpty)
     }
 
-    func testUnreadableBoostsAreKeptBeforeTheFirstEdit() throws {
+    func testUnreadableBoostsAreKeptBeforeTheFirstEdit() async throws {
         let suite = "vane-unreadable-boosts-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
@@ -67,6 +67,26 @@ import XCTest
         store.forget(profile: profile)
         XCTAssertEqual(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(key + ".unreadable-") }.count, 2)
         store.forget(profile: profile, deleting: true)
+        let flushed = await store.flush()
+        XCTAssertTrue(flushed)
         XCTAssertTrue(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(key + ".unreadable-") }.isEmpty)
+    }
+
+    func testDeletingAProfileRightAfterAnEditLeavesNoBoostCopy() async throws {
+        let suite = "vane-unreadable-boosts-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let profile = UUID(), key = SiteBoostStore.key(profile)
+        defaults.set(unreadable, forKey: key)
+
+        // The app's store debounces writes; the edit is still queued when deletion runs.
+        let store = SiteBoostStore(defaults: defaults, background: true)
+        var boost = SiteBoost()
+        boost.css = "p { color: red; }"
+        store.set(boost, origin: "https://example.com", profile: profile)
+        store.forget(profile: profile, deleting: true)
+        let flushed = await store.flush()
+        XCTAssertTrue(flushed)
+        XCTAssertTrue(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(key) }.isEmpty)
     }
 }

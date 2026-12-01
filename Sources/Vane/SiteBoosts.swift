@@ -212,16 +212,18 @@ extension SiteBoost {
 
     /// `deleting`: the profile is going, so the copies of unreadable tables go too. They
     /// are removed on the writer's serial queue after the empty write, so no write
-    /// queued before this can add one back.
+    /// queued before this can add one back. Never `lane.sync` here: a queued write posts
+    /// a defaults notification whose main-queue observer would wait on this thread.
     func forget(profile: UUID, deleting: Bool = false) {
         update([:], profile: profile)
         guard deleting else { return }
         submit(profile)
         let copies = Self.key(profile) + ".unreadable-", writer = writer
-        lane.sync {
+        lane.enqueue(file: URL(fileURLWithPath: "/siteBoosts/" + profile.uuidString)) {
             for key in writer.defaults.dictionaryRepresentation().keys where key.hasPrefix(copies) {
                 writer.defaults.removeObject(forKey: key)
             }
+            return true
         }
     }
 }
