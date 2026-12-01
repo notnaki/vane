@@ -206,7 +206,7 @@ import WebKit
 
     // MARK: - Detection
 
-    private static func playingAudio(_ web: WKWebView?) -> Bool? {
+    static func playingAudio(_ web: WKWebView?) -> Bool? {
         guard let web, web.responds(to: playingSel) else { return nil }
         return web.value(forKey: playingKey) as? Bool
     }
