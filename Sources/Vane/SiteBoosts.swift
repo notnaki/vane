@@ -98,7 +98,16 @@ extension SiteBoost {
         func persist(_ table: [String: SiteBoost], profile: UUID, key: String, generation: Int) -> Bool {
             do {
                 let data = table.isEmpty ? nil : try JSONEncoder().encode(table)
-                if data != defaults.data(forKey: key) {
+                let previous = defaults.data(forKey: key)
+                // A table this build can't decode (a newer Vane's, or damaged) is kept
+                // under its own key before the first edit replaces it. Nothing reads these
+                // keys back, so a restored copy can never run a script.
+                if let previous, (try? JSONDecoder().decode([String: SiteBoost].self, from: previous)) == nil {
+                    let copy = key + ".unreadable-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8))"
+                    defaults.set(previous, forKey: copy)
+                    NSLog("Vane: could not read Boosts; kept a copy under %@", copy)
+                }
+                if data != previous {
                     if let data { defaults.set(data, forKey: key) }
                     else { defaults.removeObject(forKey: key) }
                 }

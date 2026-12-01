@@ -441,7 +441,7 @@ struct Space: Identifiable, Codable, Equatable {
     @Published private(set) var profiles: [Profile] = []
     lazy var chromeObservation = ProfileChromeObservation(manager: self)
     struct SaveFailure: Identifiable, Equatable {
-        enum Target: Hashable { case profiles, deletion, spaces(UUID) }
+        enum Target: Hashable { case profiles, deletion, spaces(UUID), unreadableSpaces(UUID) }
         let id: Target
         let message: String
         let canRetry: Bool
@@ -452,6 +452,7 @@ struct Space: Identifiable, Codable, Equatable {
             case .profiles: canRetry ? "Profile changes aren’t saved" : "Profiles need recovery"
             case .deletion: "Profile wasn’t deleted"
             case .spaces: "Space changes aren’t saved"
+            case .unreadableSpaces: "Saved Spaces couldn’t be read"
             }
         }
     }
@@ -1061,6 +1062,16 @@ struct Space: Identifiable, Codable, Equatable {
             }
         }
         let target = SaveFailure.Target.spaces(profileID)
+        // A file that exists but won't decode (a newer Vane's data after a downgrade, or a
+        // damaged write) is copied aside before the repair below replaces it.
+        if previous == nil, SnapshotPersistence.isFile(destination) {
+            guard let copy = SnapshotPersistence.keepUnreadable(destination) else {
+                reportSaveFailure(target, message: "The saved Spaces couldn’t be read or copied, so they were left untouched. Check storage and folder access.")
+                return false
+            }
+            reportSaveFailure(.unreadableSpaces(profileID),
+                              message: "Vane couldn’t read this profile’s saved Spaces, possibly because a newer version of Vane saved them. The original was kept as \(copy.lastPathComponent) in the data folder.")
+        }
         // The committed document has already been decoded without filtering foreign
         // rows. Only an exact owned snapshot may skip encoding and the atomic rewrite;
         // missing, damaged or unreconciled metadata still takes the repair path below.
