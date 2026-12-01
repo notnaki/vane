@@ -49,20 +49,9 @@ img, video { display: block; max-width: 100%; height: auto; }
 picture { display: contents; } /* AVIF wrapper: layout rules keep applying to the img */
 picture source { display: none; } /* else it takes a grid cell of its own */
 /* A lazy picture still downloading never paints in chunks: its pixels are pushed out of the
-   box until it is whole. After 0.3s (a slow connection) a white enchantment-style glint
-   sweeps across the box: two diagonal light bands at different angles and speeds. */
-img.pending { object-position: -9999px 0; border-radius: 14px; background-repeat: no-repeat; animation: glint 2.2s linear 0.3s infinite; }
-@keyframes glint {
-  from, to {
-    background-color: color-mix(in srgb, var(--ink) 5%, transparent);
-    background-image:
-      linear-gradient(115deg, transparent 40%, color-mix(in srgb, var(--ink) 16%, transparent) 50%, transparent 60%),
-      linear-gradient(65deg, transparent 42%, color-mix(in srgb, var(--ink) 9%, transparent) 50%, transparent 58%);
-    background-size: 300% 100%, 400% 100%;
-  }
-  from { background-position: 100% 0, 0% 0; }
-  to { background-position: 0% 0, 100% 0; }
-}
+   box until it is whole. After 0.3s (a slow connection) a soft pulse shows it is coming. */
+img.pending { object-position: -9999px 0; border-radius: 14px; animation: loading 1.2s ease-in-out 0.3s infinite alternate; }
+@keyframes loading { from { background-color: color-mix(in srgb, var(--ink) 4%, transparent); } to { background-color: color-mix(in srgb, var(--ink) 10%, transparent); } }
 @media (prefers-reduced-motion: reduce) { img.pending { animation: none; background-color: color-mix(in srgb, var(--ink) 6%, transparent); } }
 a { color: inherit; }
 h1, h2, h3, p, figure { margin: 0; }
