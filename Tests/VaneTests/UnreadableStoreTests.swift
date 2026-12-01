@@ -62,9 +62,11 @@ import XCTest
         XCTAssertEqual(kept.values.compactMap { $0 as? Data }, [unreadable])
         XCTAssertEqual(store.get(origin: "https://example.com", profile: profile).css, "p { color: red; }")
 
-        // Deleting the profile deletes the kept copy and makes no new one.
+        // Reset keeps another copy; deleting the profile deletes every copy.
         defaults.set(unreadable, forKey: key)
         store.forget(profile: profile)
+        XCTAssertEqual(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(key + ".unreadable-") }.count, 2)
+        store.forget(profile: profile, deleting: true)
         XCTAssertTrue(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(key + ".unreadable-") }.isEmpty)
     }
 }

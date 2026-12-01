@@ -710,13 +710,14 @@ struct Space: Identifiable, Codable, Equatable {
         if !sandboxed { EaselWindow.forget(id) }
         TidyTitles.forget(id)
         Zoom.forget(profile: id)
-        SiteBoosts.forget(profile: id)
+        SiteBoosts.forget(profile: id, deleting: true)
         CertificateTrust.forget(profile: id)
         ExternalApps.forgetAll(profileID: id)
         DeviceAccess.forgetAll(profileID: id)
         try? fm.removeItem(at: WorkspaceTemplates.url(profile: id, directory: directory))
         try? fm.removeItem(at: Self.spacesURL(for: id, in: directory))
         SnapshotPersistence.removeUnreadableCopies(of: Self.spacesURL(for: id, in: directory))
+        clearSaveFailure(.spaces(id)); clearSaveFailure(.unreadableSpaces(id))
         if sandboxed { try? fm.removeItem(at: Self.faviconDir(for: id, in: directory)) }
         return true
     }
@@ -782,13 +783,14 @@ struct Space: Identifiable, Codable, Equatable {
         if !sandboxed { EaselWindow.forget(id) }
         TidyTitles.forget(id)
         Zoom.forget(profile: id)
-        SiteBoosts.forget(profile: id)
+        SiteBoosts.forget(profile: id, deleting: true)
         CertificateTrust.forget(profile: id)
         ExternalApps.forgetAll(profileID: id)
         DeviceAccess.forgetAll(profileID: id)
         try? fm.removeItem(at: WorkspaceTemplates.url(profile: id, directory: directory))
         try? fm.removeItem(at: Self.spacesURL(for: id, in: directory))
         SnapshotPersistence.removeUnreadableCopies(of: Self.spacesURL(for: id, in: directory))
+        clearSaveFailure(.spaces(id)); clearSaveFailure(.unreadableSpaces(id))
         if sandboxed { try? fm.removeItem(at: Self.faviconDir(for: id, in: directory)) }
         return true
     }
