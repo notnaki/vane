@@ -12,6 +12,16 @@
   });
   syncTheme();
 
+  // Lazy pictures stay hidden until fully loaded and decoded, then fade in whole, so a
+  // half-arrived picture never paints as square chunks. Script-added, so without it they show as usual.
+  for (const img of document.querySelectorAll('img[loading="lazy"]')) {
+    if (img.complete) continue;
+    img.classList.add('pending');
+    const show = () => img.classList.remove('pending');
+    img.addEventListener('load', () => img.decode().catch(() => {}).then(show), { once: true });
+    img.addEventListener('error', show, { once: true });
+  }
+
   // Homepage video: plays by itself unless Reduce Motion is on; the button always works.
   const video = document.getElementById('vane-session');
   if (video) {
