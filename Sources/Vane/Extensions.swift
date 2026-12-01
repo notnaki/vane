@@ -1014,8 +1014,9 @@ import WebKit
             let issues = ExtensionDiagnostics.limitations(manifest, extension: ext)
             let requested = ExtensionAccess(ext)
             let request = ExtensionConsent.Review(name: ext.displayName ?? source.lastPathComponent,
-                requested: requested, previous: previous, installing: installing, limitations: issues,
-                newlySupportedCapabilities: installing ? [] : requested.permissions.intersection(Self.integratedCapabilities).subtracting(oldRecord?.integratedCapabilities ?? []),
+                requested: requested, previous: ExtensionAccess.grandfathered(previous, requested), installing: installing, limitations: issues,
+                newlySupportedCapabilities: installing ? [] : requested.permissions.intersection(Self.integratedCapabilities)
+                    .subtracting(oldRecord?.integratedCapabilities ?? []).subtracting(ExtensionAccess.answeredBeforeReview),
                 updating: !automatic && !installing && (replacing || oldRecord == nil), currentVersion: oldRecord?.version, candidateVersion: ext.version)
             if request.needsApproval, !review(request) {
                 try checkLifetime()
@@ -1260,8 +1261,9 @@ import WebKit
             let issues = ExtensionDiagnostics.limitations(manifest, extension: ext)
             let requested = ExtensionAccess(ext)
             let request = ExtensionConsent.Review(name: ext.displayName ?? candidate.source.extensionBundleID,
-                requested: requested, previous: previous, installing: installing, limitations: issues,
-                newlySupportedCapabilities: installing ? [] : requested.permissions.intersection(Self.integratedCapabilities).subtracting(oldRecord?.integratedCapabilities ?? []),
+                requested: requested, previous: ExtensionAccess.grandfathered(previous, requested), installing: installing, limitations: issues,
+                newlySupportedCapabilities: installing ? [] : requested.permissions.intersection(Self.integratedCapabilities)
+                    .subtracting(oldRecord?.integratedCapabilities ?? []).subtracting(ExtensionAccess.answeredBeforeReview),
                 updating: !installing, currentVersion: oldRecord?.version, candidateVersion: ext.version,
                 verifiedSigner: "Verified Team ID: \(candidate.source.teamID)\nCertificate: \(candidate.certificateCommonName)")
             if request.needsApproval, !review(request) {
@@ -1610,8 +1612,10 @@ import WebKit
                                                   sites: record.required.sites)
             }
             let previous = ExtensionConsent.saved(for: URL(fileURLWithPath: path), profileID: profileID)
-            let review = ExtensionConsent.Review(name: record.name, requested: record.required, previous: previous, installing: false, limitations: record.compatibility,
-                newlySupportedCapabilities: record.required.permissions.intersection(Self.integratedCapabilities).subtracting(record.integratedCapabilities ?? []))
+            let review = ExtensionConsent.Review(name: record.name, requested: record.required, previous: ExtensionAccess.grandfathered(previous, record.required),
+                installing: false, limitations: record.compatibility,
+                newlySupportedCapabilities: record.required.permissions.intersection(Self.integratedCapabilities)
+                    .subtracting(record.integratedCapabilities ?? []).subtracting(ExtensionAccess.answeredBeforeReview))
             if review.needsApproval, !ask(review) {
                 guard !invalidated, operations[path] == token, !Task.isCancelled else { throw CancellationError() }
                 failures[path] = "Access was not approved. Enable the extension when you are ready to review its access."
@@ -2515,6 +2519,13 @@ import WebKit
     /// `tab`: the tab WebKit resolved from the call's `openerTabId`, one the extension may see.
     private func answer(_ request: ExtensionChromiumGaps.Request, tab: ExtTab?, for context: WKWebExtensionContext) async throws -> Any {
         let key = ObjectIdentifier(context), arguments = request.arguments
+        // The stand-ins are MV3-only, and so is the review that names their permissions
+        // (`ExtensionAccess.vaneProvided(by:)`): an MV2 page reaching the bridge by URL gets
+        // only the WebKit repairs.
+        guard context.webExtension.manifest["manifest_version"] as? Int == 3
+              || Self.isWebKitRepair(request) || request.operation == "contexts" else {
+            throw Failure("Vane does not answer \(request.operation) for Manifest V2 extensions.")
+        }
         switch request.operation {
         case "contexts":
             return extensionContexts(context)

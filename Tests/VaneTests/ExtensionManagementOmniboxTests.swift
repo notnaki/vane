@@ -40,6 +40,14 @@ import XCTest
         XCTAssertNil(ExtensionUserScriptsAPI.source(escape, allowed: [".*"]))
     }
 
+    func testExecuteChecksTheOriginAsLocationSpellsIt() {
+        let origin = { ExtensionUserScriptsAPI.origin(of: URL(string: $0)!) }
+        XCTAssertEqual(origin("https://Example.COM:443/a?b"), "https://example.com")
+        XCTAssertEqual(origin("http://example.com:8080/"), "http://example.com:8080")
+        XCTAssertEqual(origin("http://[::1]:80/"), "http://[::1]")
+        XCTAssertEqual(origin("about:blank"), "null")
+    }
+
     func testUserScriptsNeedMV3AndThePermission() {
         XCTAssertTrue(ExtensionUserScriptsAPI.declared(["manifest_version": 3, "permissions": ["userScripts"]]))
         XCTAssertTrue(ExtensionUserScriptsAPI.declared(["manifest_version": 3, "optional_permissions": ["userScripts"]]))

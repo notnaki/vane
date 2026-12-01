@@ -101,9 +101,12 @@ import WebKit
             types.subtract(timed)
             guard !types.isEmpty else { return NSNull() }
         }
-        // ponytail: WebKit can remove by record or by date, not both, and only by record can it
-        // spare extension pages' storage; so storage ignores `since`. WebKit files data by
-        // registrable domain, so an origin takes its whole site.
+        // WebKit can remove by record or by date, not both, and only by record can it spare
+        // extension pages' storage. So a timed removal leaves site storage alone rather than
+        // wipe every site's, of any age. WebKit files data by registrable domain, so an origin
+        // takes its whole site.
+        // ponytail: storage only for "all time"; per-record dates if WebKit ever exposes them.
+        guard since.timeIntervalSince1970 <= 0 else { return NSNull() }
         let extensionHosts = ExtensionHost.host(for: profileID).extensionHosts
         let records = await store.dataRecords(ofTypes: types).filter {
             removes($0.displayName, extensionHosts: extensionHosts, origins: only, excluded: kept)

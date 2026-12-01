@@ -78,6 +78,15 @@ import WebKit
         "^" + glob.map { $0 == "*" ? ".*" : $0 == "?" ? "." : NSRegularExpression.escapedPattern(for: String($0)) }.joined() + "$"
     }
 
+    /// `url`'s origin as `location.origin` spells it: scheme, lowercased host and a non-default port.
+    /// Anything without a host is the opaque "null", which no page's `location.origin` equals by accident.
+    nonisolated static func origin(of url: URL) -> String {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty else { return "null" }
+        let defaultPort = ["http": 80, "https": 443, "ws": 80, "wss": 443][scheme]
+        let shown = host.contains(":") ? "[\(host)]" : host
+        return "\(scheme)://\(shown)" + (url.port.map { $0 == defaultPort ? "" : ":\($0)" } ?? "")
+    }
+
     /// Whether `code` is a whole script on its own. One that is not could close the guard's
     /// block below and run on sites the extension was never granted.
     nonisolated static func parses(_ code: String) -> Bool {
@@ -329,13 +338,15 @@ extension ExtensionHost {
             // The page may navigate between the check above and the script running: each source
             // runs only in a document of the origin that was checked. A source that does not
             // parse could close the guard's block, so it never runs.
-            let origin = String(decoding: try JSONSerialization.data(withJSONObject: url.absoluteString, options: .fragmentsAllowed), as: UTF8.self)
+            // The origin is worked out here: in the MAIN world the page owns `URL`, but not
+            // `location`, which is unforgeable.
+            let origin = String(decoding: try JSONSerialization.data(withJSONObject: ExtensionUserScriptsAPI.origin(of: url), options: .fragmentsAllowed), as: UTF8.self)
             var result: [String: Any] = ["frameId": 0]
             for source in arguments["js"] as? [[String: Any]] ?? [] {
                 do {
                     let code = source["code"] as? String ?? ""
                     guard ExtensionUserScriptsAPI.parses(code) else { throw Failure("The script has a syntax error.") }
-                    let guarded = "if (location.origin !== new URL(\(origin)).origin) throw new Error('The tab navigated away.');\nelse {\n\(code)\n}"
+                    let guarded = "if (location.origin !== \(origin)) throw new Error('The tab navigated away.');\nelse {\n\(code)\n}"
                     let value = try await web.evaluateJavaScript(guarded, in: nil, contentWorld: world)
                     result["result"] = value.flatMap { JSONSerialization.isValidJSONObject([$0]) ? $0 : nil } ?? NSNull()
                 } catch {

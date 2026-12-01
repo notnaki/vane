@@ -238,6 +238,22 @@ import XCTest
         XCTAssertTrue(store.history().isEmpty)
         try await wait("history cleared event") { try await events().contains("removed:true:") }
 
+        // Clearing site storage for all time spares the extension's own pages, as Chrome's
+        // default `originTypes` (unprotectedWeb) does.
+        let kept = try await run("""
+            localStorage.setItem('kept', 'yes');
+            await new Promise((resolve, reject) => {
+                const open = indexedDB.open('kept', 1);
+                open.onupgradeneeded = () => open.result.createObjectStore('s');
+                open.onsuccess = () => { open.result.close(); resolve(); };
+                open.onerror = () => reject(open.error);
+            });
+            await chrome.browsingData.remove({}, {localStorage: true, indexedDB: true});
+            const databases = await indexedDB.databases();
+            return [localStorage.getItem('kept'), databases.some(database => database.name === 'kept')].join('|');
+            """, in: page)
+        XCTAssertEqual(kept, "yes|true")
+
         // Nothing closed in this profile; search and pageCapture refuse what Chrome refuses.
         let rest = try await run("""
             return [JSON.stringify(await chrome.sessions.getRecentlyClosed()), JSON.stringify(await chrome.sessions.getDevices()),

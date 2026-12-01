@@ -38,6 +38,9 @@ import WebKit
             })
     ]
 
+    /// Settings with one value for every profile.
+    static let sharedSettings: Set<String> = ["privacy.services.searchSuggestEnabled"]
+
     /// Extensions running now, by profile: only their settings count.
     private static var active: [UUID: Set<String>] = [:]
     static let changed = ExtensionSignal()
@@ -110,6 +113,8 @@ import WebKit
         var (entries, user) = load(profileID)
         for (name, saved) in user {
             guard let setting = settings[name] else { continue }
+            // A switch every profile shares stays with another profile's running extension.
+            if sharedSettings.contains(name), active.keys.contains(where: { $0 != profileID && winner(name, $0) != nil }) { continue }
             let current = setting.read(profileID) as AnyObject
             if (entries[name] ?? []).contains(where: { $0.count == 2 && current.isEqual($0[1]) }) { setting.write(profileID, saved) }
             user[name] = nil

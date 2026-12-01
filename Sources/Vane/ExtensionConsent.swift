@@ -34,6 +34,15 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
         self.sites = sites
     }
 
+    /// Permissions Vane answered before the review named them (main before the Chrome API
+    /// bundle). An extension already using them gains nothing new, so they need no second review.
+    nonisolated static let answeredBeforeReview: Set<String> = ["downloads", "downloads.open", "notifications", "tabGroups", "idle"]
+
+    /// `previous` as if it had named what Vane already answered for `requested`.
+    static func grandfathered(_ previous: Self?, _ requested: Self) -> Self? {
+        previous.map { Self(permissions: $0.permissions.union(requested.permissions.intersection(answeredBeforeReview)), sites: $0.sites) }
+    }
+
     func additions(over previous: Self) -> Self {
         Self(permissions: permissions.subtracting(previous.permissions),
              sites: sites.subtracting(previous.sites))

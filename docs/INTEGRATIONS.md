@@ -342,8 +342,8 @@ separate from link previews.
   `onChildrenReordered`. **`chrome.history`** reports every visit as a link. History removed
   through `history` or `browsingData` stays in local recovery points. **`chrome.browsingData`**
   never clears saved passwords or form data or extensions' own data, an origin clears its
-  whole site, and `since` limits cookies and caches only: site storage is cleared whatever
-  its age.
+  whole site, and site storage (local storage, IndexedDB and the like) is cleared only for
+  "all time": a removal with `since` leaves it alone.
   **`chrome.sessions`** has no closed windows or other devices. `chrome.readingList` isn't
   available: the Reading Queue saves articles from open tabs, not links.
 - **Content blocking** covers part of EasyList; procedural selectors, complex regular
