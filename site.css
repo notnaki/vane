@@ -350,7 +350,7 @@ html:not(.js) .rise-pin { position: relative; height: auto; min-height: 80vh; pa
 }
 
 @media (max-width: 900px) {
-  .install-inner, .doc, .privacy-grid, .iphone-grid, .cards-grid .feature { grid-template-columns: 1fr; }
+  .install-inner, .doc, .privacy-grid, .cards-grid .feature { grid-template-columns: 1fr; }
   .cards-grid { grid-template-columns: 1fr; }
   .cards-grid .feature { grid-column: auto; }
   .cards { margin-inline: 10px; }
