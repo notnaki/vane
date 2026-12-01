@@ -13,13 +13,17 @@ struct Feel05DownloadThumbnail: View {
                     if let image = thumbnails.image(for: url) {
                         Image(nsImage: image).resizable().interpolation(.high)
                             .aspectRatio(contentMode: .fill)
+                    } else if thumbnails.isPending(url) {
+                        Color.clear // still decoding: no icon flashing before the picture
                     } else {
                         Image(systemName: "photo").foregroundStyle(Look.inkQuiet)
                     }
                 }
                 .frame(width: Look.libraryThumb, height: Look.libraryThumb)
                 .clipShape(.rect(cornerRadius: Look.captionGap))
-                .task(id: url) { await thumbnails.requestVisible(url) }
+                .task(id: ThumbnailRequest(url: url, pending: thumbnails.isPending(url))) {
+                    await thumbnails.requestVisible(url)
+                }
             } else {
                 DownloadIcon(item: item)
             }

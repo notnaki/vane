@@ -1897,20 +1897,23 @@ private struct MediaTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Group {
+        // The plate stays put under the picture, so the fade goes from grey to picture
+        // without dipping through the window behind.
+        ZStack {
+            chromeTheme.controlFill
             if let image = item.url.flatMap(thumbnails.image(for:)) {
                 Image(nsImage: image).resizable().interpolation(.high)
                     .aspectRatio(contentMode: .fill)
-            } else {
-                // The file has gone, or is not a picture the decoder knows. A grey plate
-                // beats a torn image or a blank hole.
+                    .transition(.opacity)
+            } else if !(item.url.map(thumbnails.isPending) ?? false) {
+                // The file has gone, or is not a picture the decoder knows. While it is
+                // still decoding the plate stays bare: no icon flashing before the picture.
                 Image(systemName: "photo").font(Look.libraryTileIcon)
                     .foregroundStyle(Look.inkQuiet)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(chromeTheme.controlFill)
             }
         }
         .frame(width: Look.mediaColumn, height: height)
+        .animation(reduceMotion ? nil : Look.quick, value: item.url.flatMap(thumbnails.image(for:)) != nil)
         .clipShape(.rect(cornerRadius: Look.cardRadius))
         // Over the picture, not around it: a plate behind would have to inset the image and
         // the column would stop being one clean edge.
@@ -1935,10 +1938,18 @@ private struct MediaTile: View {
         .accessibilityActions { DownloadVerbs(item: item, downloads: downloads) }
         // Higher is read first, so the newest picture leads however the columns fell.
         .accessibilitySortPriority(Double(-order))
-        .task(id: item.url) {
+        // Keyed on pending too: if the cache evicts a visible tile's picture, the next redraw
+        // asks for it again instead of leaving a bare plate.
+        .task(id: ThumbnailRequest(url: item.url, pending: item.url.map(thumbnails.isPending) ?? false)) {
             if let url = item.url { await thumbnails.requestVisible(url) }
         }
     }
+}
+
+/// What a thumbnail's `.task` is keyed on, so an evicted picture is requested again.
+struct ThumbnailRequest: Equatable {
+    let url: URL?
+    let pending: Bool
 }
 
 /// Thumbnails for the media wall and for a downloaded picture's row.
@@ -1982,9 +1993,11 @@ private struct MediaTile: View {
 
     /// Pure cache lookup: no file access or scheduling during view evaluation.
     func image(for url: URL) -> NSImage? { cache.object(forKey: url.path as NSString)?.image }
+    /// No decode result yet, failed or not: the tile waits on a plain plate.
+    func isPending(_ url: URL) -> Bool { cache.object(forKey: url.path as NSString) == nil }
 
     /// Keep decode work inside the visible view's task. Cancellation also follows the
-    /// hop to the serial loader, so scrolled-off requests skip queued file work.
+    /// hop to the loader, so scrolled-off requests skip queued file work.
     func requestVisible(_ url: URL) async {
         let key = url.path
         while loading.count >= 64 || loading.contains(key) {

@@ -109,6 +109,28 @@ final class Feel05ThumbnailTests: XCTestCase {
         XCTAssertEqual(thumbnails.revision, 1)
     }
 
+    func testMoreDecodesThanTheLimitAllFinish() async throws {
+        // Ten at once against a limit of three: a waiter that is never woken hangs this test.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 600, pixelsHigh: 400,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let files = try (0..<10).map { index in
+            let file = dir.appendingPathComponent("wall-\(index).png")
+            try png.write(to: file)
+            return file
+        }
+        let loader = Feel05ThumbnailLoader()
+        let decoded = await withTaskGroup(of: Bool.self) { group in
+            for file in files { group.addTask { await loader.load(file, knownSignature: nil).image != nil } }
+            return await group.reduce(0) { $0 + ($1 ? 1 : 0) }
+        }
+        XCTAssertEqual(decoded, 10)
+    }
+
     func testCancelledQueuedDecodeSkipsImageIO() async throws {
         let loader = Feel05ThumbnailLoader()
         let gate = Feel05DecodeGate()
