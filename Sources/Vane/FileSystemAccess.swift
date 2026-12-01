@@ -121,9 +121,14 @@ import WebKit
       }, opfs);
       method(H, 'requestPermission', async function (d) {
         const s = slot(this), mode = modeOf(d);
+        // The click is claimed before the first await, as the pickers do. WebKit before 81d9a71bf3
+        // (macOS 26) wipes a page's activation whenever any other script-forced gesture ends, so
+        // after the query's round trip it may be gone. If the query says granted or denied, the
+        // host still holds the claim, and the next request from the same click can use it.
+        const asked = gesture();
         const state = await call('query', { h: ref(s), mode });
         if (state !== 'prompt') return state;
-        if (!gesture()) throw fail('SecurityError', 'User activation is required to request permissions.');
+        if (!asked) throw fail('SecurityError', 'User activation is required to request permissions.');
         return call('request', { h: ref(s), mode });
       }, opfs);
 
