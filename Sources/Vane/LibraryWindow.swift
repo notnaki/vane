@@ -1897,22 +1897,19 @@ private struct MediaTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Group {
+        // The plate stays put under the picture, so the fade goes from grey to picture
+        // without dipping through the window behind.
+        ZStack {
+            chromeTheme.controlFill
             if let image = item.url.flatMap(thumbnails.image(for:)) {
                 Image(nsImage: image).resizable().interpolation(.high)
                     .aspectRatio(contentMode: .fill)
                     .transition(.opacity)
-            } else if item.url.map(thumbnails.isPending) ?? false {
-                // Still decoding: a quiet plate the picture fades over, not a placeholder
-                // icon that flashes before it.
-                chromeTheme.controlFill
-            } else {
-                // The file has gone, or is not a picture the decoder knows. A grey plate
-                // beats a torn image or a blank hole.
+            } else if !(item.url.map(thumbnails.isPending) ?? false) {
+                // The file has gone, or is not a picture the decoder knows. While it is
+                // still decoding the plate stays bare: no icon flashing before the picture.
                 Image(systemName: "photo").font(Look.libraryTileIcon)
                     .foregroundStyle(Look.inkQuiet)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(chromeTheme.controlFill)
             }
         }
         .frame(width: Look.mediaColumn, height: height)
@@ -1992,7 +1989,7 @@ private struct MediaTile: View {
     func isPending(_ url: URL) -> Bool { cache.object(forKey: url.path as NSString) == nil }
 
     /// Keep decode work inside the visible view's task. Cancellation also follows the
-    /// hop to the serial loader, so scrolled-off requests skip queued file work.
+    /// hop to the loader, so scrolled-off requests skip queued file work.
     func requestVisible(_ url: URL) async {
         let key = url.path
         while loading.count >= 64 || loading.contains(key) {

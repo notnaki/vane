@@ -13,6 +13,8 @@ struct Feel05DownloadThumbnail: View {
                     if let image = thumbnails.image(for: url) {
                         Image(nsImage: image).resizable().interpolation(.high)
                             .aspectRatio(contentMode: .fill)
+                    } else if thumbnails.isPending(url) {
+                        Color.clear // still decoding: no icon flashing before the picture
                     } else {
                         Image(systemName: "photo").foregroundStyle(Look.inkQuiet)
                     }

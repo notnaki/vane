@@ -2,8 +2,7 @@ import AppKit
 import ImageIO
 
 /// The actor orders and cancels requests; the decode itself leaves it, so a wall of pictures
-/// decodes in parallel instead of popping in one tile at a time. `Thumbnails` caps how many
-/// are in flight.
+/// decodes in parallel instead of popping in one tile at a time.
 actor Feel05ThumbnailLoader {
     struct Result: @unchecked Sendable {
         // The freshly decoded image is handed to the main actor; it is never mutated here.
@@ -14,6 +13,12 @@ actor Feel05ThumbnailLoader {
     }
 
     private var cancelled: Result { Result(image: nil, signature: "", bytes: 0, unchanged: true) }
+    /// ponytail: fixed decode width. A PNG cannot be subsampled, so each decode briefly holds
+    /// the full bitmap (~60 MB for a 5K screenshot); three bounds that and leaves the shared
+    /// pool free for the rest of the app. Raise it if walls of small JPEGs feel slow.
+    private static let decodeWidth = 3
+    private var decoding = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
 
     func load(_ url: URL, knownSignature: String?) async -> Result {
         guard !Task.isCancelled else { return cancelled }
@@ -27,7 +32,12 @@ actor Feel05ThumbnailLoader {
             return Result(image: nil, signature: signature, bytes: 0, unchanged: true)
         }
         guard !Task.isCancelled else { return cancelled }
-        return await Self.decode(url, signature: signature)
+        while decoding >= Self.decodeWidth { await withCheckedContinuation { waiting.append($0) } }
+        decoding += 1
+        let result = await Self.decode(url, signature: signature)
+        decoding -= 1
+        if !waiting.isEmpty { waiting.removeFirst().resume() }
+        return result
     }
 
     @concurrent private static func decode(_ url: URL, signature: String) async -> Result {
