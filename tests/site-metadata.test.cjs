@@ -3,7 +3,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.join(__dirname, '..');
 const site = 'https://vane.so/';
-const pages = ['index.html', 'features.html', 'docs.html', 'download.html', 'privacy.html'];
+const pages = ['index.html', 'features.html', 'docs.html', 'download.html', 'privacy.html', 'release-notes.html'];
 const image = site + 'media/vane-share-20261113.png';
 
 for (const page of pages) {
@@ -33,4 +33,4 @@ assert.ok(graph.some(item => item['@type'] === 'SoftwareApplication' && /macOS/.
 const sitemap = fs.readFileSync(path.join(root, 'sitemap.xml'), 'utf8');
 for (const page of pages) assert.ok(sitemap.includes(`<loc>${site}${page === 'index.html' ? '' : page}</loc>`));
 assert.ok(fs.readFileSync(path.join(root, 'robots.txt'), 'utf8').includes(`Sitemap: ${site}sitemap.xml`));
-console.log('PASS: five canonical pages expose a real 1200×630 share image, site/app identity, and crawlable sitemap');
+console.log('PASS: six canonical pages expose a real 1200×630 share image, site/app identity, and crawlable sitemap');

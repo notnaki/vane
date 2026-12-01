@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Release Notes · Vane</title>
+<meta name="description" content="What changed in each Vane release, newest first: new features, improvements and fixes for the native Mac browser.">
+<link rel="canonical" href="https://vane.so/release-notes.html">
+<link rel="icon" href="app-icon-96.png" type="image/png" sizes="96x96"><link rel="apple-touch-icon" href="apple-touch-icon.png" sizes="180x180">
+
+<meta name="theme-color" content="#0d0c14">
+
+
+<meta property="og:type" content="website"><meta property="og:site_name" content="Vane"><meta property="og:title" content="Release Notes · Vane"><meta property="og:description" content="What changed in each Vane release, newest first: new features, improvements and fixes for the native Mac browser."><meta property="og:url" content="https://vane.so/release-notes.html"><meta property="og:image" content="https://vane.so/media/vane-share-20261113.png"><meta property="og:image:secure_url" content="https://vane.so/media/vane-share-20261113.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Vane, a native Mac browser, showing sidebar tabs and Spaces beside NASA Mars"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://vane.so/media/vane-share-20261113.png"><meta name="twitter:image:alt" content="Vane, a native Mac browser, showing sidebar tabs and Spaces beside NASA Mars"><meta name="robots" content="index,follow,max-image-preview:large"><meta name="twitter:title" content="Release Notes · Vane"><meta name="twitter:description" content="What changed in each Vane release, newest first: new features, improvements and fixes for the native Mac browser."><link rel="preload" href="fonts/averia-serif-libre-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="site.css?v=10"><script>document.documentElement.classList.add("js");try{if(localStorage.theme==="light")document.documentElement.dataset.theme="light"}catch(e){}</script><script src="site.js?v=5" defer></script>
+</head>
+<body data-page="release-notes">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header"><nav class="navigation wrap" aria-label="Main navigation"><a class="brand" href="./" aria-label="Vane home"><img src="app-icon-56.webp" width="28" height="28" alt="" decoding="async"><span>Vane</span></a><div class="nav-links"><a href="features.html">Features</a><a href="docs.html">Guide</a><a href="privacy.html">Privacy</a><a href="release-notes.html" aria-current="page">Release Notes</a><a href="https://github.com/notnaki/vane">Source</a></div><button class="theme-toggle" type="button" aria-pressed="false" aria-label="Light theme"><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button><a class="button small" href="download.html">Download</a></nav></header>
+<main id="main">
+<section class="page-head"><div class="wrap">
+  <h1>Vane for macOS Release Notes</h1>
+  <p class="lede">New features, improvements and fixes in every Vane release, newest first.</p>
+</div></section>
+<div class="doc wrap">
+<aside class="toc"><details open><summary>On this page<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><nav class="guide-toc" aria-label="Release notes versions"><a href="#v0.2.5">November 26, 2026</a><a href="#v0.2.4">November 25, 2026</a><a href="#v0.2.3">November 17, 2026</a><a href="#v0.2.2">November 15, 2026</a><a href="#v0.2.1">November 13, 2026</a><a href="#v0.2.0">November 13, 2026</a><a href="#v0.1.0">November 7, 2026</a><a href="#v0.0.39">November 1, 2026</a><a href="#v0.0.37">October 26, 2026</a><a href="#v0.0.36">October 23, 2026</a><a href="#v0.0.35">October 23, 2026</a><a href="#v0.0.34">October 20, 2026</a><a href="#v0.0.33">October 20, 2026</a><a href="#v0.0.32">October 14, 2026</a><a href="#v0.0.31">October 13, 2026</a><a href="#v0.0.30">October 12, 2026</a><a href="#v0.0.29">October 10, 2026</a><a href="#v0.0.28">October 10, 2026</a><a href="#v0.0.27">October 9, 2026</a><a href="#v0.0.26">October 8, 2026</a><a href="#v0.0.25">October 8, 2026</a><a href="#v0.0.24">October 7, 2026</a><a href="#v0.0.23">October 6, 2026</a><a href="#v0.0.22">October 6, 2026</a><a href="#v0.0.21">October 5, 2026</a><a href="#v0.0.20">October 3, 2026</a><a href="#v0.0.19">October 2, 2026</a><a href="#v0.0.18">October 1, 2026</a><a href="#v0.0.17">October 1, 2026</a><a href="#v0.0.16">September 18, 2026</a><a href="#v0.0.15">September 18, 2026</a><a href="#v0.0.14">September 18, 2026</a><a href="#v0.0.13">September 18, 2026</a><a href="#v0.0.12">September 18, 2026</a><a href="#v0.0.11">September 18, 2026</a><a href="#v0.0.10">September 18, 2026</a><a href="#v0.0.9">September 17, 2026</a><a href="#v0.0.8">September 17, 2026</a><a href="#v0.0.7">September 17, 2026</a><a href="#v0.0.6">September 15, 2026</a><a href="#v0.0.5">September 15, 2026</a><a href="#v0.0.4">September 10, 2026</a><a href="#v0.0.3">September 10, 2026</a><a href="#v0.0.2">September 9, 2026</a><a href="#v0.0.1">September 8, 2026</a></nav></details></aside>
+<article class="prose">
+<section id="v0.2.5"><h2><time datetime="2026-11-26">November 26, 2026</time></h2>
+<p>V0.2.5</p>
+<p>Thanks for using Vane! Here’s what’s new in this version:</p>
+<ul><li><strong>Hovering over a collapsed folder now shows its tabs, with search.</strong></li><li>The Chrome Web Store version of Bitwarden now works, and Chrome extension support is more complete.</li><li>Hover, toast and player animations now follow the animation speeds set in Settings.</li><li>Settings tabs keep up with the window instead of lagging behind it.</li><li>Extension menu items now open properly after the menu closes.</li></ul>
+</section>
+<section id="v0.2.4"><h2><time datetime="2026-11-25">November 25, 2026</time></h2>
+<p>V0.2.4</p>
+<p>Contained in this release, some small but mighty changes:</p>
+<ul><li><strong>Added Ask on Page: ask questions about the page you’re on.</strong></li><li><strong>Pages can now be translated in place with Apple’s on-device Translation.</strong></li><li><strong>Added Pause All Media.</strong></li><li><strong>Added an optional Streamlined interface style.</strong></li><li><strong>Added optional toolbar auto-hide for Little Vane and Peek.</strong></li><li><strong>Added View › Show Toolbar (⇧⌘D) to the browser window.</strong></li><li><strong>Pinned tabs can now replace their saved URL with the page they’re on.</strong></li><li><strong>Manage Spaces now has Delete, and Space order can span profiles.</strong></li><li><strong>Settings → Passwords is now locked behind Touch ID, unlocked inline like locked folders, and deleted passwords can be restored with Undo.</strong></li><li><strong>Vane now asks for Touch ID before autofilling a password.</strong></li><li><strong>Added local performance measurements, with an anonymous export.</strong></li><li><strong>Added support for more Chrome extension features, including side panels, web sign-in, tab groups and extensions that control tabs.</strong></li><li><strong>Claude in Chrome can now sign in, AdBlock and uBlock now block ads, and GPTZero’s Google Docs widget now appears.</strong></li><li><strong>Arc’s Chrome Web Store extensions that Vane previously refused can now be installed.</strong></li><li>Site Controls has been rebuilt to match Arc’s popover, along with Arc’s right-click menu for extensions.</li><li>Boost is now an Arc-style overlay panel.</li><li>Settings pages and extension pages now open in a browser tab.</li><li>The extension consent sheet now warns when an extension asks for capabilities Vane doesn’t support.</li><li>The sidebar’s pill actions and Clear now appear on hover, in Arc’s order.</li><li>Clicking anywhere on a Settings card’s header now expands or collapses it.</li><li>The sidebar toggle moves into the corner in full screen.</li><li>The gap between the page and the window edge now matches Arc’s.</li><li>The download arrival animation now looks the same in every sidebar state and in Little Vane.</li><li>Listed sites now stay loaded, including in inactive Spaces.</li><li>The mini player now removes finished players and ignores notification sounds.</li><li>Auto picture-in-picture now skips muted decorative videos.</li><li>The Manage Spaces editor stays usable while Spaces reload.</li><li>The password chooser now opens only when you actually focus a field.</li><li>Fixed a titlebar strip covering the top of full-screen windows.</li><li>Each tab’s favicon now belongs to its own page rather than the whole site.</li><li>Arc profiles no longer merge into Vane’s default profile when their names match.</li><li>Fixed Download Image in the page context menu.</li><li>A password fill you chose is no longer cancelled by a stray focus change.</li></ul>
+</section>
+<section id="v0.2.3"><h2><time datetime="2026-11-17">November 17, 2026</time></h2>
+<p>V0.2.3</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li>Floating panels now animate at your display’s full refresh rate.</li><li>The sidebar, tab switching and folder opening do less work, so they feel faster.</li><li>The ⌘T search bar is more responsive when opening and while typing.</li><li>Window resizing is smoother: pages keep filling their card and scroll positions hold.</li><li>The Library opens and slides more smoothly.</li><li>Switching Spaces from the keyboard or menus now uses the native slide animation.</li><li>Less work when saving, in AI settings and when cropping in an Easel.</li><li>Interface artwork stays visible even if the graphics card stalls.</li><li>Security hardening for page scripts, downloads, icons and certificates.</li><li>The palette’s Search row now searches when your query names an assistant.</li><li>Escape works again on the extension consent sheet.</li><li>The command bar now closes when the Library opens from a command.</li><li>Library and Space swipes no longer get stuck partway.</li><li>A sidebar section is no longer clipped while a folder opens or closes instantly.</li></ul>
+</section>
+<section id="v0.2.2"><h2><time datetime="2026-11-15">November 15, 2026</time></h2>
+<p>V0.2.2</p>
+<p>Thanks for using Vane! Here’s what’s new in this version:</p>
+<ul><li>Link previews are now more selective, and their cards animate in as content streams.</li><li>⌘T’s resting bar now preselects your previous tab.</li><li>ChatGPT authorisation tabs now close automatically after you accept, where supported.</li><li>iCloud settings now match the rest of Settings.</li><li>Library page layout and resizing are smoother.</li><li>Erase Everything now removes credentials and browsing data completely.</li><li>Tabs in locked folders stay out of the Library, AI features, sync and previews.</li><li>Private downloads and site overrides are forgotten when private browsing ends.</li><li>Security prompts now default to the safe choice and name embedded sites that ask.</li><li>HTTPS-Only state is now separate for each profile and private session, and applies to downloads.</li><li>Filtered sites are now also blocked for WebSocket requests and addresses with embedded credentials.</li><li>The address bar and search engines now refuse javascript: URLs.</li><li>Favicons are fetched without shared cookies or cache.</li><li>Hardened backup restore, password export, sign-in prompts, file links, OAuth, link previews, Find, Reader, Developer Mode, Peek and Zap against malicious input.</li><li>Hardened iCloud sync against clock differences, profile moves and deleted profiles.</li><li>Long window titles no longer stretch Dock menus.</li><li>Clicking the AI connections text now expands its section.</li><li>Deleted profiles are no longer brought back by favicon loading.</li><li>Fixed a way pages could skip autofill’s form safety check.</li><li>Download filenames and time estimates are more reliable.</li></ul>
+</section>
+<section id="v0.2.1"><h2><time datetime="2026-11-13">November 13, 2026</time></h2>
+<p>V0.2.1</p>
+<p>A small one this time:</p>
+<ul><li>Space switches start animating straight away, before the destination profile finishes restoring.</li></ul>
+</section>
+<section id="v0.2.0"><h2><time datetime="2026-11-13">November 13, 2026</time></h2>
+<p>V0.2.0</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li><strong>Opt-in iCloud sync, with a separate switch for each kind of data in Settings → iCloud.</strong></li><li><strong>Full-page capture and editing: capture a whole page, an element or a region, then crop, draw, and add arrows, rectangles and text before copying, exporting, sharing or saving it.</strong></li><li><strong>Clean link copying: ⌘⇧C and Copy Link remove known tracking parameters.</strong></li><li><strong>Save several AI connections and choose a provider for each AI feature, including ChatGPT plan sign-in.</strong></li><li><strong>Partial support for uBlock Origin’s static filter lists.</strong></li><li><strong>Guided onboarding with a live browser preview and reviewable browser imports.</strong></li><li><strong>Profile filters for Downloads, Archived Tabs and Reading Queue.</strong></li><li>AI features are now off by default on new installations.</li><li>Link hover cards show the destination’s screenshot or description, with optional summaries.</li><li>Content blocking gained optional refresh of linked local filter files and support for more filter rules.</li><li>Extension tab actions now appear in sidebar menus.</li><li>Smoother window and sidebar resizing, and more responsive compact windows and command bar.</li><li>Refreshed Settings and Max controls, folder icons, Space transitions and sidebar controls.</li><li>Faster history suggestions and safer password autofill in embedded frames.</li><li>Update downloads fall back to another server and show retry feedback when offline.</li></ul>
+</section>
+<section id="v0.1.0"><h2><time datetime="2026-11-07">November 7, 2026</time></h2>
+<p>V0.1.0</p>
+<p>Thanks for using Vane! Here’s what’s new in this version:</p>
+<ul><li><strong>Pages can now show alert, confirm and prompt dialogs.</strong></li><li><strong>Added animation speed settings under Advanced.</strong></li><li><strong>Added a Meet call pop-out with an animated status in the sidebar.</strong></li><li><strong>Pinned tabs can now have their titles regenerated with AI.</strong></li><li><strong>Added an animated scroll-to-top button to the sidebar.</strong></li><li>Closing a folder now mirrors its opening animation.</li><li>Creating a Space by swiping now needs a deliberate swipe.</li><li>The floating sidebar’s colours now match and its edge is clearer.</li><li>Closing the active tab stays responsive.</li><li>First-run setup now stays inside the Vane window.</li><li>Clear and Tidy respond faster, and Clear appears on hover whenever Today has tabs.</li><li>The sidebar divider is hidden when Today is empty.</li><li>Toggling the sidebar now closes the Library.</li><li>Refined address pill animations.</li><li>Less repeated work when archiving, saving, suspending tabs and searching.</li><li>Fixed a Space icon flicker in compact mode.</li><li>Fixed a crash when opening the emoji picker.</li><li>Holding a swipe to create a Space works again.</li></ul>
+</section>
+<section id="v0.0.39"><h2><time datetime="2026-11-01">November 1, 2026</time></h2>
+<p>V0.0.39</p>
+<p>A small one this time:</p>
+<ul><li>Behind-the-scenes reliability and test improvements.</li></ul>
+</section>
+<section id="v0.0.37"><h2><time datetime="2026-10-26">October 26, 2026</time></h2>
+<p>V0.0.37</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li><strong>Vane now tells you when a pop-up is blocked and lets you allow pop-ups for a site.</strong></li><li><strong>Full screen now shows what you’re browsing and how to exit.</strong></li><li><strong>Website pop-up windows now show loading progress.</strong></li><li><strong>Signed Safari app extensions can now be installed.</strong></li><li><strong>Sites asking for a client certificate now offer a choice of matching certificates.</strong></li><li>Saved passwords are filled only when you ask.</li><li>Reopened tabs keep their Back and Forward history.</li><li>Tab closing, sidebar scrolling and folder opening are more responsive, even with many tabs.</li><li>Space swipes can be reversed instantly and are easier to complete, and quick Library swipes no longer pause.</li><li>The Library now sits before the first Space in the swipe direction.</li><li>Every Space icon now shows in the sidebar footer when there’s room, with a refined footer and icon toggle.</li><li>Window titles now follow the active page.</li><li>Toast actions stay visible when the sidebar is hidden.</li><li>Web PDFs without a title are named after their file.</li><li>Arc imports now keep split views and link-routing settings.</li><li>Fixed extensions hanging at startup.</li><li>Websites can get your location again on macOS 26.</li><li>The scrolled sidebar stays put at the Create Space edge.</li><li>Hidden Space previews no longer appear in search animations.</li></ul>
+</section>
+<section id="v0.0.36"><h2><time datetime="2026-10-23">October 23, 2026</time></h2>
+<p>V0.0.36</p>
+<p>Thanks for using Vane! Here’s what’s new in this version:</p>
+<ul><li>Space swipes across profiles reveal the destination page sooner and handle quick back-to-back swipes and reversals.</li><li>Opening and scrolling the sidebar is smoother.</li><li>Hidden profiles no longer show prompts over the active Space.</li><li>Developer Mode tab borders keep their dashes continuous around the corner.</li></ul>
+</section>
+<section id="v0.0.35"><h2><time datetime="2026-10-23">October 23, 2026</time></h2>
+<p>V0.0.35</p>
+<p>Contained in this release, some small but mighty changes:</p>
+<ul><li><strong>Little Vane’s Open in menu now lists all Spaces.</strong></li><li><strong>AI can now rename short favourite and pinned tab titles.</strong></li><li><strong>The search bar now completes sites you’ve visited inline.</strong></li><li><strong>Empty download tabs now close automatically.</strong></li><li>Folders open, the sidebar scrolls and the floating sidebar animates more smoothly.</li><li>Sidebar hover titles stay steady.</li><li>The search bar matches faster and stays steady while you type.</li><li>Peek is now centred over the page, with round controls.</li><li>Sign-in pop-ups now open in temporary website windows.</li><li>Little Vane’s window now matches the destination’s theme.</li><li>Hiding a tab’s close button gives its space back to the title.</li><li>Selected favourites use their favicon colours for the outline again.</li><li>Strengthened browser security and update handling.</li><li>Fixed browser-wide freezes during imports and saving.</li></ul>
+</section>
+<section id="v0.0.34"><h2><time datetime="2026-10-20">October 20, 2026</time></h2>
+<p>V0.0.34</p>
+<p>A small one this time:</p>
+<ul><li>Space colours are kept when switching between profiles.</li></ul>
+</section>
+<section id="v0.0.33"><h2><time datetime="2026-10-20">October 20, 2026</time></h2>
+<p>V0.0.33</p>
+<p>Thanks for using Vane! Here’s what’s new in this version:</p>
+<ul><li><strong>Added Arc’s gradient presets, with stronger theme colours.</strong></li><li><strong>Browser controls are now themed from the Space’s main colour.</strong></li><li>Space switching is faster and smoother: content changes during the swipe, shows sooner and colours blend smoothly.</li><li>Sidebar favicons are now the same size as Arc’s.</li><li>The creation menu is more compact, fits the sidebar and shows full template names, and swiping to a new Space opens the creation form.</li><li>Compact tooltips, and menus and tooltips that stay readable in light and dark Spaces.</li><li>Library scrollbars are compact and auto-hide.</li><li>Library swipes move together with the sidebar and are smoother.</li><li>The pinned tab return caption now animates.</li><li>Search suggestions appear without waiting for history.</li><li>Fixed sidebar clicks getting stuck and the quit confirmation appearing in the wrong place.</li><li>Clicking a Space in the Library no longer shows a blue focus ring.</li></ul>
+</section>
+<section id="v0.0.32"><h2><time datetime="2026-10-14">October 14, 2026</time></h2>
+<p>V0.0.32</p>
+<p>Contained in this release, some small but mighty changes:</p>
+<ul><li><strong>Collapsed live folders now preview new pull requests beneath them.</strong></li><li>Download feedback now appears when the sidebar is closed.</li><li>Refined page padding and the floating sidebar’s spacing, outline and bounce.</li><li>Space switches ease in and out.</li><li>The Space footer adapts its density and matches Arc’s spacing.</li><li>Theme colours and the intensity slider now match Arc.</li><li>Gmail and pull request lists share one compact style.</li><li>Fixed sidebar clipping and jumps when docking across Spaces.</li><li>Favourite previews now work for signed-in services and embedded frames.</li></ul>
+</section>
+<section id="v0.0.31"><h2><time datetime="2026-10-13">October 13, 2026</time></h2>
+<p>V0.0.31</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li>Faster startup and tab switching.</li><li>Sidebar and search respond immediately, and search results stay selected.</li><li>Library sections stay responsive and keep your search.</li><li>Improved Settings, management lists and download feedback.</li><li>Easel gestures stay inside the Easel, and saved articles stay steady while reading.</li><li>Refined haptic feedback and interruptible animations.</li><li>Hover previews feel quicker.</li><li>The floating sidebar is more transparent and stays open across Space switches.</li><li>The Luminous icon’s mark is now the same size as Normal’s.</li><li>Hidden preview windows no longer appear on the desktop.</li></ul>
+</section>
+<section id="v0.0.30"><h2><time datetime="2026-10-12">October 12, 2026</time></h2>
+<p>V0.0.30</p>
+<p>Thanks for using Vane! Here’s what’s new in this version:</p>
+<ul><li><strong>Rich favourite previews that use your signed-in session.</strong></li><li><strong>A complete extension manager for each profile, with safer updates.</strong></li><li>Secondary windows now match Vane’s style.</li><li>The floating sidebar closes on Space switches, and page corners match.</li><li>Password management is safer and easier to use.</li><li>Website keyboard controls no longer play the alert sound.</li></ul>
+</section>
+<section id="v0.0.29"><h2><time datetime="2026-10-10">October 10, 2026</time></h2>
+<p>V0.0.29</p>
+<p>A small one this time:</p>
+<ul><li>Restored tabs open without an extra recovery click.</li></ul>
+</section>
+<section id="v0.0.28"><h2><time datetime="2026-10-10">October 10, 2026</time></h2>
+<p>V0.0.28</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li>Removed a small snap partway through Space swipes.</li><li>Shift-Return Instant Links now always use DuckDuckGo.</li><li>Space switching stays smooth in Battery Saver.</li><li>Less overhead from page scripts and previews.</li><li>Closed Find bars and dismissed previews now free their memory.</li><li>Faster session restore, large bookmark searches and live Space previews.</li></ul>
+</section>
+<section id="v0.0.27"><h2><time datetime="2026-10-09">October 9, 2026</time></h2>
+<p>V0.0.27</p>
+<p>Thanks for using Vane! Here’s what’s new in this version:</p>
+<ul><li><strong>The Library is now global and has a Boosts page.</strong></li><li><strong>The Tidy preview is now optional.</strong></li><li>Unfinished drafts are protected when you navigate or a tab is suspended.</li><li>Crash recovery keeps its snapshots and pauses pages that stopped.</li><li>The Magic Box stays hovered while preview cards are open.</li><li>Faint dividers show where sidebar tabs are clipped.</li><li>Profile cards fold as quickly as folders.</li><li>Space swipes switch the page and URL sooner.</li><li>The Tidy preview now matches Vane’s design.</li><li>The hover sidebar docks in place with better reveal timing.</li><li>Automatic Peek now applies to links that open a new tab.</li><li>Today tabs fade out quickly when closed.</li><li>Web animations are smoother on high refresh rate displays.</li><li>Fixed navigation, history recovery and form resubmission on macOS 27.</li><li>Closing the Find bar now clears its highlights.</li><li>Screenshots are saved as PNG without white corners.</li><li>Closing a clicked pinned tab no longer shows a focus outline.</li><li>Smartclass period changes stay in the current tab.</li></ul>
+</section>
+<section id="v0.0.26"><h2><time datetime="2026-10-08">October 8, 2026</time></h2>
+<p>V0.0.26</p>
+<p>Contained in this release, some small but mighty changes:</p>
+<ul><li>Vane quits immediately when no windows are open.</li><li>Keyboard focus outlines are hidden after mouse clicks.</li></ul>
+</section>
+<section id="v0.0.25"><h2><time datetime="2026-10-08">October 8, 2026</time></h2>
+<p>V0.0.25</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li><strong>Arc-style Boosts: change a site’s fonts and colours, zap elements or add scripts.</strong></li><li><strong>Complete backups, with restore previews and local recovery points.</strong></li><li><strong>Saved workspaces and reusable Space templates.</strong></li><li><strong>Website data management for each profile.</strong></li><li><strong>An offline reading queue in the Library.</strong></li><li><strong>Review Tidy groups before applying them, and organise duplicate tabs across Spaces.</strong></li><li><strong>Downloads now animate into the Library.</strong></li><li>The floating sidebar appears quicker and springier.</li><li>Better search ranking and history filters.</li><li>Better content blocker subscriptions and site troubleshooting.</li><li>Autofill works better with multi-step, dynamic and embedded sign-in forms.</li><li>Polished keyboard navigation, focus, VoiceOver and shortcuts.</li><li>Better Reader extraction and Easel capture annotation.</li><li>Long-title toasts stay compact, with inline controls.</li><li>Browser imports and exports are more faithful and fail safely.</li><li>History stays responsive and Space transitions are continuous.</li><li>Interrupted downloads recover safely on macOS 27.</li><li>Site permissions are now tied to the page they were granted on, on macOS 27.</li><li>More reliable updates and relaunches.</li><li>Closed tabs and pages free their memory more reliably.</li><li>Fixed blurry Google Docs pages.</li><li>Fixed extension storage not restoring.</li><li>Folder uploads now fail safely on macOS 27 instead of misbehaving.</li></ul>
+</section>
+<section id="v0.0.24"><h2><time datetime="2026-10-07">October 7, 2026</time></h2>
+<p>V0.0.24</p>
+<p>Thanks for using Vane! Here’s what’s new in this version:</p>
+<ul><li><strong>A polished welcome sequence for new users.</strong></li><li>Update offers fit on one row.</li><li>Gmail and YouTube favicons keep their shapes.</li><li>Touch ID starts automatically on locked folder pages.</li><li>History saving is more robust, and imports are all-or-nothing.</li><li>Arc imports are more secure and bring passwords across more faithfully.</li><li>Hiding or showing the sidebar now applies to every Space in the window.</li></ul>
+</section>
+<section id="v0.0.23"><h2><time datetime="2026-10-06">October 6, 2026</time></h2>
+<p>V0.0.23</p>
+<p>Contained in this release, some small but mighty changes:</p>
+<ul><li><strong>Locked folders, protected by Touch ID with blurred pages.</strong></li><li><strong>Allow Once, and camera and microphone prompts attached to the window.</strong></li><li><strong>Site search chips and word shortcuts, with more default sites.</strong></li><li><strong>Compact custom tooltips and playful control feedback.</strong></li><li><strong>Review an extension’s permissions before installing it or granting more access.</strong></li><li><strong>Library downloads and media are now shared across profiles.</strong></li><li>Pinned tabs stay highlighted after navigating.</li><li>Tab dragging is more precise, with drag previews that stay under your pointer and morph over folders and Favourites.</li><li>Arc-style rounded site icons.</li><li>Library hover previews are inset rounded cards.</li><li>The open favourite stands out with an outline in its icon’s colour.</li><li>Tidier sidebar footer and spacing in narrow sidebars.</li><li>Sidebar scrolling stays below the profile card.</li><li>Tab buttons show a background only on hover.</li><li>Refined folder shapes, floating sidebar corners, Easel card actions and the pinned tab minus button.</li><li>The reload button animation is calmer.</li><li>Content swipes no longer trigger Library navigation.</li><li>Better password manager and Chrome-style credential pop-ups.</li><li>Profile save failures are now shown and recoverable.</li><li>Fixed the macOS file upload picker.</li><li>Minimised windows show the app icon at the right size.</li><li>The Dark icon is black again, and Dock icons refresh when you change icons.</li></ul>
+</section>
+<section id="v0.0.22"><h2><time datetime="2026-10-06">October 6, 2026</time></h2>
+<p>V0.0.22</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li><strong>The Library previews recent items on hover, with configurable categories.</strong></li><li><strong>Custom picture-in-picture controls, free placement and a fade when returning.</strong></li><li><strong>Swipe right from the leftmost Space to open the Library, and swipe left anywhere to close it.</strong></li><li><strong>Styled tab tooltips with double-click rename hints.</strong></li><li><strong>Pinned tabs show a slash when they leave their saved URL.</strong></li><li>Space swipes now work while ⌘T is open and on the floating sidebar, and focus the destination tab faster.</li><li>Easels and the Library are closer to Arc, and Easel drawing is closer to Excalidraw.</li><li>Faster YouTube and initial page loads, and less overhead with many tabs.</li><li>The sidebar media player stays across all Spaces in a window and expands smoothly.</li><li>You can drag the window from the space below Today’s tabs.</li><li>Space buttons animate on click and respond to hover.</li><li>The creation menu’s plus turns into a close button.</li><li>Ask AI now defaults to ChatGPT.</li><li>Pull request authors stay visible during Space swipes.</li><li>Compact Battery Saver popup and update toasts.</li><li>Floating sidebar corners match Arc and it animates away above the page.</li><li>Your chosen app icon is kept after quitting and used in minimised window badges.</li></ul>
+</section>
+<section id="v0.0.21"><h2><time datetime="2026-10-05">October 5, 2026</time></h2>
+<p>V0.0.21</p>
+<p>Thanks for using Vane! Here’s what’s new in this version:</p>
+<ul><li>Picture-in-picture floating controls are back, with a better hover appearance.</li><li>After Tidy, tabs can be dragged out of Today folders.</li><li>Clicking the Dock icon restores the last minimised window.</li><li>Fluted Glass icons have wider ridges.</li></ul>
+</section>
+<section id="v0.0.20"><h2><time datetime="2026-10-03">October 3, 2026</time></h2>
+<p>V0.0.20</p>
+<p>Contained in this release, some small but mighty changes:</p>
+<ul><li><strong>New rounded app icons, including light and dark Fluted Glass.</strong></li><li><strong>Battery Saver now shows a temporary popup at the top right.</strong></li><li><strong>Picture-in-picture can now be minimised.</strong></li><li><strong>Local Easels open as browser tabs.</strong></li><li><strong>The Library shows Spaces from all profiles.</strong></li><li><strong>GitHub Live Folder sign-ins renew automatically.</strong></li><li>Smoother Space swipes, tab reordering and profile switching, and faster startup.</li><li>Short toasts and Undo fit on one row.</li><li>Pinned tab return rows are aligned, highlight on hover and keep saved titles.</li><li>Deleting the active Space switches to another immediately, and the last Space in a profile can be deleted or moved.</li><li>Balanced sidebar spacing; pinned tabs collapse from their heading.</li><li>The Space card reveals bold controls and folds pinned tabs.</li><li>Navigation buttons line up with the address pill.</li><li>Background certificate failures no longer interrupt pages.</li><li>Fixed sidebar playback controls.</li></ul>
+</section>
+<section id="v0.0.19"><h2><time datetime="2026-10-02">October 2, 2026</time></h2>
+<p>V0.0.19</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li><strong>Automatic and manual Battery Saver modes.</strong></li><li><strong>Capture part of a page from Site Controls or with ⌘⇧2.</strong></li><li><strong>Option-click opens links in Split View, with link hints that change with modifier keys.</strong></li><li><strong>Use your own API keys for cloud AI tab names and groups.</strong></li><li><strong>Easels are back as local visual boards.</strong></li><li><strong>Live folders show pull request authors and merge status, with new menu actions.</strong></li><li><strong>Private windows have their own identity and a near-black theme.</strong></li><li><strong>A Galaxy app icon.</strong></li><li><strong>More options in the link right-click menu.</strong></li><li><strong>Customise the sidebar creation and Space picker menus.</strong></li><li><strong>The quit confirmation blurs the page and animates in.</strong></li><li>Better password manager, autofill and page loading.</li><li>Missing favicons are recovered, shown as rounded placeholders and stay visible on dark backgrounds.</li><li>Search stays responsive while typing.</li><li>Typography and sidebar sizes match Arc, including narrower layouts.</li><li>The loading pill is neutral grey.</li><li>Pinned tab return gets a two-line sidebar row.</li><li>GitHub sign-ins are kept after Live Folder errors.</li><li>The Web Inspector opens smaller and keeps its element picker.</li><li>Custom menus stay inside the browser window.</li><li>Refined Little Vane toolbar, tab close button and Developer Mode toolbar.</li><li>Closing a pinned tab’s page clears its selection.</li><li>Fixed address pill hover controls and the current tab label.</li></ul>
+</section>
+<section id="v0.0.18"><h2><time datetime="2026-10-01">October 1, 2026</time></h2>
+<p>V0.0.18</p>
+<p>A small one this time:</p>
+<ul><li>Restored the previous Space swipe landing animation.</li></ul>
+</section>
+<section id="v0.0.17"><h2><time datetime="2026-10-01">October 1, 2026</time></h2>
+<p>V0.0.17</p>
+<p>Contained in this release, some small but mighty changes:</p>
+<ul><li><strong>The Spaces strip now covers every profile, and a window moves into the next profile in place.</strong></li><li><strong>Live tabs are shared across windows, with inactive copies greyed out.</strong></li><li><strong>Tactile interactions and optional sounds.</strong></li><li><strong>Searchable Arc-style shortcut settings, and Settings now matches Arc’s layout.</strong></li><li>Links opened in the background no longer switch tabs.</li><li>Opening a Space in a window selects the page you asked for.</li><li>Updates install more safely, with automatic rollback.</li><li>Password autofill and saving target the form you’re using.</li><li>Custom download folders are remembered after relaunching.</li><li>Profiles are kept even if saving the profile list fails.</li><li>Camera and microphone permissions are scoped to each site and profile.</li><li>Password import failures no longer crash Vane.</li><li>macOS no longer asks about downloads again after every update.</li></ul>
+</section>
+<section id="v0.0.16"><h2><time datetime="2026-09-18">September 18, 2026</time></h2>
+<p>V0.0.16</p>
+<p>A small one this time:</p>
+<ul><li>Erase Everything no longer brings old data back, and relaunches Vane correctly.</li></ul>
+</section>
+<section id="v0.0.15"><h2><time datetime="2026-09-18">September 18, 2026</time></h2>
+<p>V0.0.15</p>
+<p>A small one this time:</p>
+<ul><li>The theme editor now has Arc’s five pages of colours, its dots move together, and the grain is random.</li></ul>
+</section>
+<section id="v0.0.14"><h2><time datetime="2026-09-18">September 18, 2026</time></h2>
+<p>V0.0.14</p>
+<p>A small one this time:</p>
+<ul><li>Favicons load more reliably.</li></ul>
+</section>
+<section id="v0.0.13"><h2><time datetime="2026-09-18">September 18, 2026</time></h2>
+<p>V0.0.13</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li><strong>Erase Everything in Settings, confirmed by typing a word.</strong></li><li><strong>Developer Mode: a bar over the page with hazard tape around it, turned on automatically for localhost.</strong></li><li>After an unexpected quit, Vane continues where you left off, unless you change this in Settings.</li><li>The Space swipe preview shows Tidy and Clear only when the real row would.</li><li>Favicons that failed to load are retried after ten minutes.</li></ul>
+</section>
+<section id="v0.0.12"><h2><time datetime="2026-09-18">September 18, 2026</time></h2>
+<p>V0.0.12</p>
+<p>A small one this time:</p>
+<ul><li>Fixed a crash when relaunching after a crash.</li></ul>
+</section>
+<section id="v0.0.11"><h2><time datetime="2026-09-18">September 18, 2026</time></h2>
+<p>V0.0.11</p>
+<p>Contained in this release, some small but mighty changes:</p>
+<ul><li><strong>Choose Vane’s app icon in Settings.</strong></li><li>Pages load faster.</li><li>Importing from Arc brings Arc’s default profile across even after Vane’s default profile was deleted.</li></ul>
+</section>
+<section id="v0.0.10"><h2><time datetime="2026-09-18">September 18, 2026</time></h2>
+<p>V0.0.10</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li><strong>Pull past the last Space to create a new one.</strong></li><li>The Space sliding in during a swipe matches the real heading, and the page changes a little sooner.</li></ul>
+</section>
+<section id="v0.0.9"><h2><time datetime="2026-09-17">September 17, 2026</time></h2>
+<p>V0.0.9</p>
+<p>A small one this time:</p>
+<ul><li>The Space sliding in during a swipe shows tab names instead of site addresses.</li></ul>
+</section>
+<section id="v0.0.8"><h2><time datetime="2026-09-17">September 17, 2026</time></h2>
+<p>V0.0.8</p>
+<p>Contained in this release, some small but mighty changes:</p>
+<ul><li>Tabs no longer get a site address saved as their name.</li><li>The loading pill is centred on the page.</li></ul>
+</section>
+<section id="v0.0.7"><h2><time datetime="2026-09-17">September 17, 2026</time></h2>
+<p>V0.0.7</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li><strong>Import a whole Arc installation: Spaces, favourites, passwords and sessions.</strong></li><li>Switching tabs no longer blinks or flashes white, and pages show a loading pill.</li><li>A GitHub sign-in revoked by GitHub is removed, so Edit Live Folder offers to sign in again.</li><li>Pinned tabs keep their name and page when a Space is restored, and their favicon takes you back.</li></ul>
+</section>
+<section id="v0.0.6"><h2><time datetime="2026-09-15">September 15, 2026</time></h2>
+<p>V0.0.6</p>
+<p>Thanks for using Vane! Here’s what’s new in this version:</p>
+<ul><li>⌘M works in empty views.</li><li>Pinned tab titles are kept through Space switches.</li></ul>
+</section>
+<section id="v0.0.5"><h2><time datetime="2026-09-15">September 15, 2026</time></h2>
+<p>V0.0.5</p>
+<p>Contained in this release, some small but mighty changes:</p>
+<ul><li><strong>A bookmark manager for each profile.</strong></li><li><strong>Open Link in New Tab in page context menus.</strong></li><li><strong>A Retina disk image installer.</strong></li><li>Polished the Find bar, quit confirmation and password offers.</li><li>The floating sidebar follows the window’s rounded corners.</li><li>Sessions restore all-or-nothing, with each tab’s state.</li><li>GitHub sign-ins refresh safely.</li><li>Content blocking stays on when filter updates fail.</li><li>Sign-in prompts stay with the tab that asked.</li><li>Pinned tab titles stay stable while switching Spaces.</li><li>Fixed clipped shadows on toasts and the media player.</li></ul>
+</section>
+<section id="v0.0.4"><h2><time datetime="2026-09-10">September 10, 2026</time></h2>
+<p>V0.0.4</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li>Closing a pinned tab or favourite takes it back to the page it was pinned at.</li><li>Live folder rows are named after their pull request, not the page they’re on.</li></ul>
+</section>
+<section id="v0.0.3"><h2><time datetime="2026-09-10">September 10, 2026</time></h2>
+<p>V0.0.3</p>
+<p>Thanks for using Vane! Here’s what’s new in this version:</p>
+<ul><li><strong>Minimising the window pops a playing video out, and restoring puts it back.</strong></li><li><strong>Live folders can show only recent pull requests.</strong></li><li>Swiping between Spaces brings you back to the tabs you left, still loaded.</li><li>Tidy Tabs groups in a couple of seconds and now uses the AI model.</li><li>Live folder rows show pull request titles, and new folders show every pull request you’re part of.</li><li>⌘W closes the Library and ⌘T brings its window forward.</li><li>The quit confirmation blurs the page behind it.</li><li>⌘W, ⌘T and ⌘V always work.</li><li>Picture in picture now works, including for embedded players, and its expand button takes you to the tab.</li><li>Live folder rows you remove stay removed.</li></ul>
+</section>
+<section id="v0.0.2"><h2><time datetime="2026-09-09">September 9, 2026</time></h2>
+<p>V0.0.2</p>
+<p>Contained in this release, some small but mighty changes:</p>
+<ul><li><strong>New Live Folder signs you in to GitHub instead of asking for a token.</strong></li><li><strong>The empty command bar shows recent tabs and a way to report a problem.</strong></li><li><strong>Drag a folder to Pinned or Today and its tabs come with it.</strong></li><li>Toasts: one row, one at a time, a close button on each and an adjustable timer.</li><li>The quit confirmation sits in the window over a dimmed, blurred page.</li><li>Dragged rows move out of the way.</li><li>Pages opened with window.open get a real window.</li><li>Tidy creates visible folders in Today and leaves your own folders where you put them.</li><li>⌘M minimises whatever window is in front.</li><li>Peek’s ⌘O opens its tab in one place.</li><li>Clicking the Dock icon restores a minimised window.</li><li>A broken update is offered only once.</li></ul>
+</section>
+<section id="v0.0.1"><h2><time datetime="2026-09-08">September 8, 2026</time></h2>
+<p>V0.0.1</p>
+<p>Here’s what’s new in this version of Vane:</p>
+<ul><li><strong>The first release of Vane, a native Mac browser modelled on Arc.</strong></li><li><strong>Arc’s window: a glass sidebar, a page card and Spaces with their own look and theme editor.</strong></li><li><strong>Favourites, Pinned and Today sections, with folders, archiving, drag and drop, inline rename and multi-select.</strong></li><li><strong>Spaces with global favourites, swipe navigation and Move to Space.</strong></li><li><strong>The command bar, with search suggestions, an actions catalogue and recent tab switching (⌃⇥).</strong></li><li><strong>Peek, Split View, Little Vane, Air Traffic Control and the Library.</strong></li><li><strong>Reader mode, picture in picture, the mini audio player and auto picture-in-picture.</strong></li><li><strong>On-device AI: Tidy Tabs, tidy download filenames and tidy pinned tab titles, with a switch for each.</strong></li><li><strong>Instant Links, link previews, bangs, and asking an assistant from the address bar.</strong></li><li><strong>Live Folders that fill themselves with your GitHub pull requests.</strong></li><li><strong>Site Controls, with extension actions that can be pinned to the address pill.</strong></li><li><strong>Saved passwords managed in Settings, plus bookmark, history and password export.</strong></li><li><strong>Downloads with pause and resume, per-site zoom, HTTPS-Only mode, and showing and muting noisy tabs.</strong></li><li><strong>Idle tab suspension that keeps scroll position and history.</strong></li><li><strong>Customisable keyboard shortcuts, Arc’s menu bar and accessibility support.</strong></li><li><strong>Open PDFs in Vane from Finder or by dropping them on the sidebar.</strong></li><li><strong>The sail V app icon.</strong></li><li><strong>Automatic, signed updates.</strong></li></ul>
+</section>
+</article>
+</div>
+</main>
+<footer class="site-footer"><div class="wrap"><nav aria-label="Footer navigation"><div><p class="label">Product</p><a href="features.html">Features</a><a href="download.html">Download</a><a href="release-notes.html">Release notes</a></div><div><p class="label">Resources</p><a href="docs.html">Guide</a><a href="privacy.html">Privacy</a><a href="https://github.com/notnaki/vane">Source</a></div></nav><a class="brand" href="./"><img src="app-icon-56.webp" width="28" height="28" alt="" decoding="async" loading="lazy"><span>Vane</span></a></div><p class="giant" aria-hidden="true">Vane</p></footer>
+</body></html>

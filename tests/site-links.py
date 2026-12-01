@@ -5,7 +5,7 @@ from urllib.parse import unquote, urlsplit
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = ["index.html", "features.html", "docs.html", "download.html", "privacy.html"]
+NAMES = ["index.html", "features.html", "docs.html", "download.html", "privacy.html", "release-notes.html"]
 
 
 class Page(HTMLParser):
