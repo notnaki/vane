@@ -593,17 +593,20 @@ import Darwin
     /// second keeps a hard quit's record within a second of the truth.
     ///
     /// Byte counts alone (nothing resumes from them) reach the index every 30 s at most;
-    /// `chrome.downloads` still hears of them every second. State changes save at once.
+    /// `chrome.downloads` still hears of them every second. State changes save at once, and
+    /// so does a newly captured file identity or grant: a crash must not orphan the partial.
     private func throttledSave() {
         guard Date.now.timeIntervalSince(lastSave) > 1 else { return }
-        guard Date.now.timeIntervalSince(lastIndexWrite) > 30 else {
+        guard identityPending || Date.now.timeIntervalSince(lastIndexWrite) > 30 else {
             lastSave = .now
             changed()
             return
         }
+        identityPending = false
         save()
     }
     private var lastIndexWrite = Date.distantPast
+    private var identityPending = false
 
     /// Insert a row that has no WKDownload behind it — a seam for `check()`, and the only
     /// way to put a synthetic record into the list.
@@ -1252,6 +1255,7 @@ import Darwin
         guard item.destinationBookmarkIsFile == true, item.destinationBookmark == nil,
               let url = item.url, FileManager.default.fileExists(atPath: url.path) else { return }
         item.destinationBookmark = ScopedPaths.bookmarkForLater(url)
+        if item.destinationBookmark != nil { identityPending = true }
     }
 
     private func capturePartialIdentity(_ item: Item) {
@@ -1260,7 +1264,7 @@ import Darwin
         // that WebKit subsequently rejects. Preserve unverified zero-byte destinations.
         guard item.partialIdentity == nil, item.received > 0, let url = item.url else { return }
         item.partialIdentity = FileIdentity.at(url)
-        if item.partialIdentity != nil { Self.pendingDestinations[item.scopeOwner] = nil }
+        if item.partialIdentity != nil { Self.pendingDestinations[item.scopeOwner] = nil; identityPending = true }
     }
 
     private func removePartial(_ item: Item) {

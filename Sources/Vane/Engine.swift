@@ -1216,6 +1216,7 @@ struct TitleReveal: Equatable, Sendable {
 
     private func showCommitted(_ w: WKWebView) {
         committedURL = w.url
+        Session.dirty = true   // not published, and `address` skips while the bar is edited
         if committedURL != nil { initialRequestedURL = nil }
         if !editing { address = w.url?.absoluteString ?? "" }
     }
