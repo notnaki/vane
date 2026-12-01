@@ -43,6 +43,8 @@ import XCTest
         downloads.add(.init(name: "new.zip", state: "done"))
         XCTAssertEqual(try keptCopies(of: file), [unreadable])
         XCTAssertEqual(Downloads(profileID: profile, directory: directory, sandboxed: true).items.map(\.name), ["new.zip"])
+        SnapshotPersistence.removeUnreadableCopies(of: file)
+        XCTAssertTrue(try keptCopies(of: file).isEmpty)
     }
 
     func testUnreadableBoostsAreKeptBeforeTheFirstEdit() throws {
@@ -59,5 +61,10 @@ import XCTest
         let kept = defaults.dictionaryRepresentation().filter { $0.key.hasPrefix(key + ".unreadable-") }
         XCTAssertEqual(kept.values.compactMap { $0 as? Data }, [unreadable])
         XCTAssertEqual(store.get(origin: "https://example.com", profile: profile).css, "p { color: red; }")
+
+        // Deleting the profile deletes the kept copy and makes no new one.
+        defaults.set(unreadable, forKey: key)
+        store.forget(profile: profile)
+        XCTAssertTrue(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(key + ".unreadable-") }.isEmpty)
     }
 }

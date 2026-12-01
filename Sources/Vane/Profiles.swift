@@ -716,6 +716,7 @@ struct Space: Identifiable, Codable, Equatable {
         DeviceAccess.forgetAll(profileID: id)
         try? fm.removeItem(at: WorkspaceTemplates.url(profile: id, directory: directory))
         try? fm.removeItem(at: Self.spacesURL(for: id, in: directory))
+        SnapshotPersistence.removeUnreadableCopies(of: Self.spacesURL(for: id, in: directory))
         if sandboxed { try? fm.removeItem(at: Self.faviconDir(for: id, in: directory)) }
         return true
     }
@@ -787,6 +788,7 @@ struct Space: Identifiable, Codable, Equatable {
         DeviceAccess.forgetAll(profileID: id)
         try? fm.removeItem(at: WorkspaceTemplates.url(profile: id, directory: directory))
         try? fm.removeItem(at: Self.spacesURL(for: id, in: directory))
+        SnapshotPersistence.removeUnreadableCopies(of: Self.spacesURL(for: id, in: directory))
         if sandboxed { try? fm.removeItem(at: Self.faviconDir(for: id, in: directory)) }
         return true
     }

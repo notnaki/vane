@@ -60,6 +60,7 @@ import Darwin
         }
         cache[id] = nil
         try? FileManager.default.removeItem(at: listURL(for: id, in: dir))
+        SnapshotPersistence.removeUnreadableCopies(of: listURL(for: id, in: dir))
         try? FileManager.default.removeItem(at: resumeDir(for: id, in: dir))
         try? FileManager.default.removeItem(at: captureDirectory(for: id, in: dir))
     }
@@ -2567,6 +2568,10 @@ extension Downloads {
         let file = listURL(for: profileID, in: directory)
         if let manager = cache[profileID], manager.directory.standardizedFileURL == directory.standardizedFileURL {
             guard !manager.invalidated else { throw CocoaError(.fileWriteUnknown) }
+            if manager.listUnreadable {
+                guard SnapshotPersistence.keepUnreadable(file) != nil else { throw CocoaError(.fileWriteUnknown) }
+                manager.listUnreadable = false
+            }
             let records = manager.items.map(\.record)
             let bytes = try JSONEncoder().encode(records)
             try bytes.write(to: file, options: .atomic)

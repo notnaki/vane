@@ -33,7 +33,10 @@ struct BackupCandidate: Identifiable, Sendable {
         guard await AppIcon.flushPersistence() else { return false }
         let captured = Session.enqueueSave()
         let persisted = await Session.flushPersistence()
-        let failures = ProfileManager.shared.saveFailures
+        // A kept unreadable Spaces file is a notice: the repaired file did save.
+        let failures = ProfileManager.shared.saveFailures.filter {
+            if case .unreadableSpaces = $0.id { return false } else { return true }
+        }
         let originalsOnly = allowDamagedOriginals && !ProfileManager.shared.hasUnsavedProfileChanges
             && failures.allSatisfy { $0.id == .profiles && !$0.canRetry }
         return profiles && captured && persisted && !ImportOperations.hasPendingOperations
