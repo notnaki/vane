@@ -152,9 +152,7 @@ import XCTest
         anchor.configure(visible: true, keyboard: true, content: AnyView(card), dismiss: {})
         try await Task.sleep(for: .milliseconds(300))
         let panel = try XCTUnwrap(owner.childWindows?.first)
-        let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-        NSApp.sendEvent(enter)
-        try await Task.sleep(for: .milliseconds(50))
+        try await pressEnter(in: panel) { !opened.isEmpty }
         XCTAssertEqual(opened, [item.url])
     }
 
@@ -177,9 +175,7 @@ import XCTest
         anchor.configure(visible: true, keyboard: true, content: AnyView(card), dismiss: {})
         try await Task.sleep(for: .milliseconds(300))
         let panel = try XCTUnwrap(owner.childWindows?.first)
-        let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-        NSApp.sendEvent(enter)
-        try await Task.sleep(for: .milliseconds(50))
+        try await pressEnter(in: panel) { !opened.isEmpty }
         XCTAssertEqual(opened, [item.url])
     }
 
@@ -270,4 +266,15 @@ import XCTest
         XCTAssertNotEqual(images["pr"], images["stale"], "Cached results must have a visible freshness marker")
     }
 
+    /// The card asks for focus 100ms after its target settles, and SwiftUI grants it a
+    /// turn or more later, so a slow runner can miss a fixed sleep. An Enter before focus
+    /// lands does nothing; stop at the first one that opens something.
+    private func pressEnter(in panel: NSWindow, until done: () -> Bool) async throws {
+        for _ in 0..<40 {
+            guard !done() else { return }
+            let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+            NSApp.sendEvent(enter)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
 }
