@@ -1593,6 +1593,12 @@ private struct NativeSpacePreview: View {
 
 /// Keep the same two sidebar surfaces on a native track from finger movement through
 /// landing, including page selection underneath it and a profile host handoff.
+/// A captured, frozen sidebar: never focusable, so the titlebar's per-frame focus
+/// question does not walk its SwiftUI focus tree while it slides.
+private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
+    override var acceptsFirstResponder: Bool { false }
+}
+
 @MainActor final class ProfileSpaceSlide: NSView {
     private(set) var outgoing: NSView
     private var incoming: NSView
@@ -1642,9 +1648,9 @@ private struct NativeSpacePreview: View {
             ?? source.profile.colorHex
         let incomingTheme = SpaceChromeTheme(space: incoming.space, fallback: incomingFallback)
         let windowWidth = source.window?.contentView?.bounds.width ?? .infinity
-        let outgoingHost = NSHostingView(rootView: NativeSpacePreview(
+        let outgoingHost = SpacePreviewHost(rootView: NativeSpacePreview(
             preview: outgoing, scope: outgoingScope, theme: outgoingTheme, windowWidth: windowWidth))
-        let incomingHost = NSHostingView(rootView: NativeSpacePreview(
+        let incomingHost = SpacePreviewHost(rootView: NativeSpacePreview(
             preview: incoming, scope: incomingScope, theme: incomingTheme, windowWidth: windowWidth))
         // Both captures have an explicit native frame. Intrinsic/min/max fitting
         // probes otherwise lay out the frozen rows again during window layout.
@@ -1850,6 +1856,9 @@ private struct NativeSpacePreview: View {
             else { trackingVelocity = 0 }
         }
         lastTracking = (drag, now)
+        // Moving the captures under the titlebar asks every hosting view for focus; let
+        // the window's own root reuse its answer while the finger moves.
+        (window as? VaneWindow)?.noteChromeMotion(through: 0.12)
         if let gesture = source?.spaceGesture {
             if gesture.profileSlidesFavorites != includesFavorites { gesture.profileSlidesFavorites = includesFavorites }
             if !gesture.profileSliding { gesture.profileSliding = true }
@@ -1925,6 +1934,7 @@ private struct NativeSpacePreview: View {
         let presentedGround = groundStart ?? (finishGround != nil ? captureGroundPresentation() : nil)
         groundStart = nil
         sidebarAcknowledgements.removeAll()
+        (window as? VaneWindow)?.noteChromeMotion(through: duration)
         publishProgress(offset)
         source?.spaceGesture.profileSlidesFavorites = includesFavorites
         source?.spaceGesture.profileSliding = true

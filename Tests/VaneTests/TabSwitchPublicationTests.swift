@@ -146,10 +146,15 @@ import XCTest
         XCTAssertGreaterThan(grown, settled, "A new row must reach its native owner")
 
         // And an environment change that arrives with no structural change at all: the
-        // command bar disables the sidebar, which every row reads.
+        // command bar disables the sidebar, which every row reads. It reaches every
+        // cached root through their shared environment, without replacing one.
+        let owners = reports(host)
+        XCTAssertTrue(owners.allSatisfy(\.inheritedIsEnabled))
+        let current = rootUpdates(host)
         store.palette = .tabs
         host.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThan(rootUpdates(host), grown,
-                             "The inherited environment must still cross the native boundary")
+        XCTAssertTrue(owners.allSatisfy { !$0.inheritedIsEnabled },
+                      "The inherited environment must still cross the native boundary")
+        XCTAssertEqual(rootUpdates(host), current, "Disabling the sidebar replaces no cached root")
     }
 }

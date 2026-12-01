@@ -2641,7 +2641,8 @@ private struct FavoriteTile: View {
     var bits: [String] = []
     // Every mounted row asks this on every outline publication. A row holds the window's
     // own tab, so find the object first: comparing ids loads each tab in turn.
-    if let i = store.tabs.firstIndex(where: { $0 === tab }) ?? store.tabs.firstIndex(where: { $0.id == tab.id }) {
+    let lookup = store.rowLookups
+    if let i = lookup.position[ObjectIdentifier(tab)] ?? store.tabs.firstIndex(where: { $0.id == tab.id }) {
         bits.append("tab \(i + 1) of \(store.tabs.count)")
     }
     switch tab.kind {
@@ -2650,7 +2651,7 @@ private struct FavoriteTile: View {
         bits.append("pinned")
         // The indent is the only thing on screen that says a tab is inside a folder, and an
         // indent is not something VoiceOver can read out.
-        if let folder = store.pins.folder(holding: tab.id.uuidString) {
+        if let folder = lookup.pinnedFolder[tab.id.uuidString] {
             bits.append("in \(folder.name)")
             // The secondary line belongs to the same VoiceOver element: a row reads as one
             // element, so what it means belongs here rather than as a second thing to find.
@@ -2662,7 +2663,7 @@ private struct FavoriteTile: View {
         }
     case .today:
         // The same indent, saying the same thing, in the section a tidy's folders live in.
-        if let folder = store.todayShape.folder(holding: tab.id.uuidString) {
+        if let folder = lookup.todayFolder[tab.id.uuidString] {
             bits.append("in \(folder.name)")
         }
     }

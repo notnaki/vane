@@ -41,7 +41,7 @@ import XCTest
             let duplicate = Tab(id: tab.id, profileID: first.profileID)
             first.tabs = [tab]; second.tabs = [duplicate]
             first.stashes[UUID()] = Stash(tabs: [tab], pins: Pins(), todayShape: Pins(),
-                                         splits: [], current: nil, fingerprint: "")
+                                         splits: [], current: nil, fingerprint: nil)
             tab.presentationOwner = first.windowID
             tab.windowSnapshot = NSImage(size: NSSize(width: 1, height: 1))
             let generation = duplicate.presentationGeneration
@@ -62,7 +62,7 @@ import XCTest
             let tab = Tab(profileID: first.profileID)
             first.tabs = [tab]
             second.stashes[UUID()] = Stash(tabs: [tab], pins: Pins(), todayShape: Pins(),
-                                          splits: [], current: nil, fingerprint: "")
+                                          splits: [], current: nil, fingerprint: nil)
             let generation = tab.presentationGeneration
             SharedTabs.release([tab], excluding: first)
             XCTAssertEqual(tab.presentationGeneration, generation)

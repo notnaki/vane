@@ -462,7 +462,20 @@ import Foundation
         let text = recorded ?? raw
         // The deterministic answer is available *now*, so show it rather than flashing the
         // long title while `refresh` decides whether to ask the model.
-        return clean(text, host: host) ?? text
+        return cleaned(text, host: host) ?? text
+    }
+
+    /// `clean` is pure and every row asks for its title on every sidebar update, a tab
+    /// switch included. ponytail: whole-memo reset at 512 entries; an LRU if churn shows.
+    private struct CleanKey: Hashable { let title: String; let host: String? }
+    private static var cleanMemo: [CleanKey: String?] = [:]
+    private static func cleaned(_ title: String, host: String?) -> String? {
+        let key = CleanKey(title: title, host: host)
+        if let hit = cleanMemo[key] { return hit }
+        if cleanMemo.count >= 512 { cleanMemo.removeAll(keepingCapacity: true) }
+        let value = clean(title, host: host)
+        cleanMemo[key] = value
+        return value
     }
 
     /// What a Space's ghost calls a row it has no `Tab` for — the sidebar sliding under a

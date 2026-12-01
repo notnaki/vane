@@ -70,7 +70,7 @@ import XCTest
         let protected = Pins(entries: [.init(row: .folder(folder)),
             .init(row: .tab(tab.id.uuidString), parent: folder.id)])
         let space = UUID()
-        store.stashes[space] = Stash(tabs: [], pins: protected, todayShape: Pins(), splits: [], current: nil, fingerprint: "fixture")
+        store.stashes[space] = Stash(tabs: [], pins: protected, todayShape: Pins(), splits: [], current: nil, fingerprint: nil)
         XCTAssertFalse(store.accessibleTabs.contains { $0 === tab })
         store.pins = Pins(entries: [.init(row: .tab(tab.id.uuidString))])
         XCTAssertTrue(store.accessibleTabs.contains { $0 === tab }, "The first owning shape controls protection")

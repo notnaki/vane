@@ -61,6 +61,8 @@ struct NativeCachedSidebarBatchCounts: Sendable {
     var inactiveGraphCount: Int { get }
     var batchCacheProvenance: String { get }
     var batchCounts: NativeCachedSidebarBatchCounts { get }
+    /// What every cached root of the section now inherits.
+    var inheritedIsEnabled: Bool { get }
     var recordsProtectionTreeScans: Bool { get set }
 }
 
@@ -844,11 +846,26 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
     }
 }
 
+/// The section's inherited environment, shared by every cached root it owns. A change
+/// that is only environment (the command bar disabling the sidebar, a theme) reaches the
+/// rows through this, without replacing a root or rebuilding its rows.
+@MainActor @Observable final class NativeSidebarInheritedEnvironment {
+    var values = EnvironmentValues()
+}
+
+/// The one reader of the shared environment, so a change to it re-evaluates no row builder.
+private struct NativeSidebarInheritedEnvironmentReader: ViewModifier {
+    let inherited: NativeSidebarInheritedEnvironment
+    func body(content: Content) -> some View { content.nativeSidebarPublicEnvironment(inherited.values) }
+}
+
 private struct NativeSidebarBatchRoot<Content: View>: View {
     let slots: [NativeSidebarOwnedSlot]
     let total: Int
     let generation: UInt64
-    let inherited: EnvironmentValues
+    let inherited: NativeSidebarInheritedEnvironment
+    /// Captured per structural update; a change to it always takes a full configure.
+    let reduceMotion: Bool
     let transaction: Transaction
     let pose: NativeSidebarDisclosurePose
     /// Whether the section's shared frame owns placement; fixed per structural update.
@@ -870,7 +887,7 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .nativeSidebarPublicEnvironment(inherited)
+        .modifier(NativeSidebarInheritedEnvironmentReader(inherited: inherited))
         // Apply the incoming structural transaction only when placement changes.
         // Replaying it on every later descendant update would impose stale motion
         // policy on hover, disclosure and control feedback inside the cached root.
@@ -891,7 +908,7 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     private var placementAnimation: Animation? {
         if framed { return nil }
         return NativeSidebarPlacementMotion.animation(transaction: transaction,
-            reduceMotion: inherited.accessibilityReduceMotion, reducedByPolicy: Motion.reduced)
+            reduceMotion: reduceMotion, reducedByPolicy: Motion.reduced)
     }
 }
 
@@ -939,7 +956,7 @@ extension NativeSidebarBatchHostingView: NativeSidebarRowHostFocusProbe {
     /// once per owner, for every responder change while the sidebar is covered.
     override var acceptsFirstResponder: Bool {
         // …and under a Library still sliding over it, before that disable is applied.
-        if !rootView.inherited.isEnabled || LibrarySidebarCover.hidesSidebar(in: window) { return false }
+        if !rootView.inherited.values.isEnabled || LibrarySidebarCover.hidesSidebar(in: window) { return false }
         return super.acceptsFirstResponder
     }
     fileprivate var hostedAnswer: Bool { super.acceptsFirstResponder }
@@ -1111,6 +1128,7 @@ private final class NativeBatchMouseObservation {
     private var anchors: [String: WeakAnchor] = [:]
     private var content: ((SidebarRows.Row, Int, Int) -> Content)?
     private var inherited = EnvironmentValues()
+    private let sharedEnvironment = NativeSidebarInheritedEnvironment()
     private var transaction = Transaction()
     private var disclosureSample: NativeSidebarDisclosureSample?
     private var disclosureLayout: NativeSidebarDisclosureLayout?
@@ -1172,6 +1190,7 @@ private final class NativeBatchMouseObservation {
     var cachedGraphCount: Int { cache.count }
     var inactiveGraphCount: Int { inactiveOwners.values.reduce(0) { $0 + $1.entries.count } }
     var batchCacheProvenance: String { NativeCachedSidebarBatchesExperiment.provenance }
+    var inheritedIsEnabled: Bool { sharedEnvironment.values.isEnabled }
     private var pitch: CGFloat { Look.rowHeight + Look.rowGap }
     private var sectionHeight: CGFloat { max(0, CGFloat(rows.count) * pitch - Look.rowGap) }
     override var isFlipped: Bool { true }
@@ -1394,6 +1413,7 @@ private final class NativeBatchMouseObservation {
         readinessRowIDs = rows.map(\.id)
         self.content = content
         inherited = environment
+        withTransaction(\.animation, nil) { sharedEnvironment.values = environment }
         self.transaction = transaction
         disclosureSample = environment.nativeSidebarDisclosureSample?.starting(from: disclosureSample,
             transaction: transaction, sameScope: sameScope,
@@ -1525,6 +1545,19 @@ private final class NativeBatchMouseObservation {
         if rows.isEmpty { SidebarNativeReadinessCoordinator.shared.complete(readiness) }
         reconcileLastGeometry()
         refreshClip()
+    }
+
+    /// An update that changed only the inherited environment: hand it to every cached root
+    /// through the shared box instead of replacing them. False when it must configure.
+    func refreshEnvironment(_ environment: EnvironmentValues) -> Bool {
+        guard !disposed, content != nil,
+              environment.sidebarNativeReadinessScope == inherited.sidebarNativeReadinessScope,
+              environment.sidebarNativeReadinessOwnerID == inherited.sidebarNativeReadinessOwnerID,
+              environment.accessibilityReduceMotion == inherited.accessibilityReduceMotion else { return false }
+        inherited = environment
+        // As a replaced root took it: no animation of its own.
+        withTransaction(\.animation, nil) { sharedEnvironment.values = environment }
+        return true
     }
 
     func setAccessibilityRowsExpanded(_ value: Bool = true) {
@@ -1774,7 +1807,8 @@ private final class NativeBatchMouseObservation {
             placementTransaction.disablesAnimations = true
         }
         return Root(slots: slots, total: rows.count, generation: generation,
-             inherited: inherited, transaction: placementTransaction, pose: pose,
+             inherited: sharedEnvironment, reduceMotion: inherited.accessibilityReduceMotion,
+             transaction: placementTransaction, pose: pose,
              framed: disclosureFrame != nil, viewport: viewport, navigation: navigation,
              interactionOwner: (interactionLease as (any NativeSidebarInteractionRetaining)?) ?? self,
              committed: { [weak self] anchor in self?.rowDidLayout(anchor) },
@@ -2061,14 +2095,15 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
             view.presentDisclosure(sample)
             return
         }
-        if context.coordinator.revision == revision && context.coordinator.sample == sample {
-            view.batchCounts.environmentConfigures += 1
-        }
-        context.coordinator.revision = revision
-        context.coordinator.sample = sample
         // A structural update still reads its sample where it always has.
         var environment = context.environment
         environment.nativeSidebarDisclosureSample = sample
+        if context.coordinator.revision == revision && context.coordinator.sample == sample {
+            view.batchCounts.environmentConfigures += 1
+            if view.refreshEnvironment(environment) { return }
+        }
+        context.coordinator.revision = revision
+        context.coordinator.sample = sample
         view.configure(rows: rows, modelIDs: modelIDs, environment: environment, protectedRows: protectedRows, readinessSection: readinessSection,
                        transaction: context.transaction, owner: owner, content: content)
     }

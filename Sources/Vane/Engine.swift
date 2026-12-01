@@ -553,7 +553,13 @@ struct TitleReveal: Equatable, Sendable {
     /// `ShimmerTitle` in UI.swift.
     @Published private(set) var titleReveal = TitleReveal()
     @Published var address = ""          // what the URL field shows
-    @Published var progress = 0.0
+    /// Read only by the loading bar, and set on every progress tick: kept off this object's
+    /// publisher so a load in progress does not redraw every view observing the tab.
+    var progress: Double {
+        get { pageActivity.progress }
+        set { pageActivity.progress = newValue }
+    }
+    let pageActivity = TabPageActivity()
     @Published var loading = false
     /// Only an actual provisional load may offer a certificate exception. An anchor
     /// navigation receives policy approval too, but never starts a new document load.
@@ -655,8 +661,12 @@ struct TitleReveal: Equatable, Sendable {
     /// Making noise the user can hear. Muting the tab clears it.
     @Published var audible = false
     @Published var favicon: NSImage?
-    /// The link under the pointer, for the status bar. nil when nothing is hovered.
-    @Published var hoveredLink: StatusBar.Hover?
+    /// The link under the pointer, for the status bar. nil when nothing is hovered. Only
+    /// the status bar reads it, so crossing links redraws nothing else; see `progress`.
+    var hoveredLink: StatusBar.Hover? {
+        get { pageActivity.hoveredLink }
+        set { pageActivity.hoveredLink = newValue }
+    }
     /// The frames of this page that say they hold a caret — an input, a textarea, a
     /// contenteditable. Kept current by the page itself (see `PageFocus`) so the key monitor
     /// can ask without an await: it is what stops ⌘← navigating out of a half-typed comment.
@@ -3127,7 +3137,8 @@ struct Stash {
     /// checked again on the way in: anything that edited the Space from somewhere else — Move
     /// to Space, a Library edit, another window saving it — moves this on, and a stash that no
     /// longer describes what is on disk is thrown away rather than drawn over the top of it.
-    var fingerprint: String
+    /// Nil for a stash that was never on disk, which matches nothing.
+    var fingerprint: SpaceFingerprint?
 
     /// Which tabs leave the strip when a window leaves a Space: everything that is not a
     /// favourite, in the order they were drawn. The grid is the profile's and is in every
@@ -3185,7 +3196,7 @@ struct Stash {
     private(set) var selectionPublications = 0
     var sharingReady = false
     var sharedUpdateQueued = false
-    @Published var tabs: [Tab] = [] { didSet { SharedTabs.schedule(from: self) } }
+    @Published var tabs: [Tab] = [] { didSet { SharedTabs.schedule(from: self); rowLookup = nil } }
     /// The tab whose row is a name field right now. One at a time, per window — and one
     /// between the two: arming either name field puts the other away, or two rows in the
     /// same list are both waiting to be typed into and only one of them can be.
@@ -3217,12 +3228,31 @@ struct Stash {
     /// Arc's Folders: the shape of the Pinned section — which tabs sit in which folder, and
     /// the order the rows are drawn in. `tabs` still holds the tabs themselves; this only
     /// says how they are arranged. See `Pins` in Folders.swift.
-    @Published var pins = Pins() { didSet { SharedTabs.schedule(from: self) } }
+    @Published var pins = Pins() { didSet { SharedTabs.schedule(from: self); rowLookup = nil } }
     /// The same, for Today — which is where a tidy's folders go. A second instance of the
     /// same value rather than a section field on every row, so a tab in a folder here stays
     /// an ordinary Today tab: it keeps auto-archiving, ⌘W archives it, and Clear takes it.
     /// See `TabStore.shape(of:)`, which is what tells the shared rows which one they are on.
-    @Published var todayShape = Pins() { didSet { SharedTabs.schedule(from: self) } }
+    @Published var todayShape = Pins() { didSet { SharedTabs.schedule(from: self); rowLookup = nil } }
+    /// What every mounted row's accessibility value looks up on each sidebar update, a tab
+    /// switch included: built once per change to the tabs or a shape, not once per row.
+    struct RowLookup {
+        let position: [ObjectIdentifier: Int]
+        let pinnedFolder: [String: Folder]
+        let todayFolder: [String: Folder]
+    }
+    private var rowLookup: RowLookup?
+    var rowLookups: RowLookup {
+        if let rowLookup { return rowLookup }
+        var position: [ObjectIdentifier: Int] = [:]
+        for (index, tab) in tabs.enumerated() where position[ObjectIdentifier(tab)] == nil {
+            position[ObjectIdentifier(tab)] = index
+        }
+        let lookup = RowLookup(position: position, pinnedFolder: pins.foldersByRow(),
+                               todayFolder: todayShape.foldersByRow())
+        rowLookup = lookup
+        return lookup
+    }
     /// The folder whose row is a name field right now, the way `renamingTab` is for a tab.
     @Published var renamingFolder: UUID? {
         didSet { if renamingFolder != nil { renamingTab = nil } }
@@ -5121,16 +5151,17 @@ struct Stash {
     /// stash has to answer on the way back in.
     ///
     /// Pure, so `selfcheck --pure` can prove the rule with no Space to write.
+    /// The values themselves, not a string built from them: taking one copies nothing, and
+    /// only a comparison reads the bytes. A Space switch takes two before its slide starts.
     nonisolated static func fingerprint(tabURLs: [URL], pinnedTabURLs: [URL],
-                                        shapes: [Data?]) -> String {
-        (tabURLs.map(\.absoluteString) + ["\u{1}"] + pinnedTabURLs.map(\.absoluteString)
-            + ["\u{1}"] + shapes.map { $0?.base64EncodedString() ?? "" }).joined(separator: "\n")
+                                        shapes: [Data?]) -> SpaceFingerprint {
+        SpaceFingerprint(tabURLs: tabURLs, pinnedTabURLs: pinnedTabURLs, shapes: shapes)
     }
 
     /// The same, read off this profile's disk. A Space that is not there at all — deleted, or
     /// another profile's — fingerprints as an empty one, which no stash with anything in it
     /// can match.
-    func fingerprint(of id: UUID) -> String {
+    func fingerprint(of id: UUID) -> SpaceFingerprint {
         let space = spaces.first { $0.id == id }
         return TabStore.fingerprint(tabURLs: space?.tabURLs ?? [],
                                     pinnedTabURLs: space?.pinnedTabURLs ?? [],
@@ -5192,7 +5223,7 @@ struct Stash {
         // Keep their objects, folders and selection through the ordinary incoming rebuild.
         let loose = currentSpaceID == nil
             ? Stash(tabs: tabs.filter { $0.kind != .favourite }, pins: pins,
-                    todayShape: todayShape, splits: splits, current: current, fingerprint: "")
+                    todayShape: todayShape, splits: splits, current: current, fingerprint: nil)
             : nil
         sharingReady = false
         defer {
@@ -5450,4 +5481,23 @@ struct Stash {
 @MainActor @Observable final class WindowChrome {
     var libraryOpen = false
     @ObservationIgnored let libraryOpenPublisher = CurrentValueSubject<Bool, Never>(false)
+}
+
+/// A tab's high-frequency page state, observed only by the views that draw it.
+@MainActor @Observable final class TabPageActivity {
+    var progress = 0.0
+    var hoveredLink: StatusBar.Hover?
+}
+
+/// What is on disk for a Space; see `TabStore.fingerprint(tabURLs:pinnedTabURLs:shapes:)`.
+struct SpaceFingerprint: Equatable, Sendable {
+    let tabURLs: [URL]
+    let pinnedTabURLs: [URL]
+    let shapes: [Data?]
+    /// By address, as the string it replaced compared them.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.shapes == rhs.shapes
+            && lhs.tabURLs.map(\.absoluteString) == rhs.tabURLs.map(\.absoluteString)
+            && lhs.pinnedTabURLs.map(\.absoluteString) == rhs.pinnedTabURLs.map(\.absoluteString)
+    }
 }

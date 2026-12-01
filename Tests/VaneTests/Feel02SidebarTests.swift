@@ -112,7 +112,7 @@ import XCTest
         let stashID = UUID()
         store.stashes[stashID] = Stash(tabs: [], pins: Pins(entries: [
             .init(row: .folder(folder)), .init(row: .tab(tab.id.uuidString), parent: folder.id)
-        ]), todayShape: Pins(), splits: [], current: nil, fingerprint: "")
+        ]), todayShape: Pins(), splits: [], current: nil, fingerprint: nil)
         let closed = cache.resolve(in: store, shape: standalone)
         XCTAssertFalse(open === closed)
         XCTAssertTrue(closed.rows.isEmpty)

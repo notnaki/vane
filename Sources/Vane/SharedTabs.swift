@@ -72,7 +72,7 @@ import WebKit
         return Stash(tabs: tabs, pins: store.pins, todayShape: store.todayShape,
                      splits: store.splits.filter { $0.tabs.allSatisfy(ids.contains) },
                      current: store.current.flatMap { ids.contains($0) ? $0 : nil },
-                     fingerprint: "")
+                     fingerprint: nil)
     }
 
     static func existing(_ id: UUID, for store: TabStore) -> Tab? {

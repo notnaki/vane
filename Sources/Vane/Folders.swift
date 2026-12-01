@@ -169,6 +169,18 @@ struct Pins: Codable, Equatable, Sendable {
         return folder(parent)
     }
 
+    /// `folder(holding:)` for every row at once, with the same first-match rules.
+    func foldersByRow() -> [String: Folder] {
+        var first: [String: Int] = [:]
+        for (index, entry) in entries.enumerated() where first[entry.id] == nil { first[entry.id] = index }
+        var out: [String: Folder] = [:]
+        for (id, index) in first {
+            if let parent = entries[index].parent, let owner = first[parent.uuidString],
+               let folder = entries[owner].folder { out[id] = folder }
+        }
+        return out
+    }
+
     /// Whether a new folder would fit beside `to`. False at the deepest level, where
     /// `newFolder` refuses rather than quietly putting one somewhere else.
     func canNestFolder(next to: String?) -> Bool {
