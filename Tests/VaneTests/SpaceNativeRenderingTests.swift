@@ -1611,7 +1611,9 @@ import XCTest
             host.beginSpaceSlide(slide, preservingGround: true)
             defer { slide.cancel() }
             slide.start(duration: 0.8) {}
-            try await Task.sleep(for: .milliseconds(100))
+            try await compatibilityWait {
+                sourceSurface.nativeAnimating && (sourceSurface.base.animation(forKey: "colors")?.beginTime ?? 0) != 0
+            }
             // A first profile visit attaches before its host has ever rendered.
             slide.attach(arriving)
             let cold = NSHostingView(rootView: NativeThemeWash(wash: target, reduced: false,
@@ -1627,8 +1629,21 @@ import XCTest
             cold.layoutSubtreeIfNeeded()
             let surface = try XCTUnwrap(self.colourSurface(in: cold))
             XCTAssertTrue(surface.nativeAnimating, "The cold surface must still join the running landing")
-            XCTAssertNotNil(surface.base.colors,
-                            "The first commit of a cold profile host must not show glass through an unpainted wash")
+            // The model is what the host's first commit can show; it must be the
+            // landing's mix, not an empty wash over bare glass.
+            let origin = ThemeWash.space(spaces[0], fallback: source.profile,
+                profiles: ProfileManager.shared.profiles, systemDark: true)
+            func red(_ wash: ThemeWash) throws -> CGFloat {
+                try XCTUnwrap(wash.colors[0].nsColor.usingColorSpace(.deviceRGB)).redComponent
+            }
+            let modelRed = try self.firstColour(of: surface).redComponent
+            let (low, high) = try (min(red(origin), red(target)), max(red(origin), red(target)))
+            XCTAssertTrue(modelRed >= low - 0.01 && modelRed <= high + 0.01,
+                          "The first commit of a cold profile host must show the landing's wash, not bare glass")
+            try await compatibilityWait { surface.base.presentation() != nil }
+            XCTAssertEqual(try self.firstColour(of: surface, presented: true).redComponent,
+                           try self.firstColour(of: sourceSurface, presented: true).redComponent, accuracy: 0.03,
+                           "Its presentation must follow the source's running curve")
         }
     }
 
