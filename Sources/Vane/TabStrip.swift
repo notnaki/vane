@@ -33,11 +33,21 @@ import SwiftUI
         rebuild()   // the menu items' ticks
     }
     /// Turning focus on also turns the bar on: hiding a bar that isn't there does nothing.
+    /// With the bar already up, the front page is painted at its taller height first, the
+    /// way hiding the toolbar is, so the slide moves a finished page.
     static func toggleFocus() {
         let on = !focused
-        UserDefaults.vane.set(on, forKey: focusKey)
-        if on && !enabled { UserDefaults.vane.set(true, forKey: prefKey) }
-        rebuild()
+        let flip = {
+            UserDefaults.vane.set(on, forKey: focusKey)
+            if on && !enabled { UserDefaults.vane.set(true, forKey: prefKey) }
+            rebuild()
+        }
+        if on, enabled,
+           let store = TabStore.all.first(where: { $0.window === NSApp.keyWindow && $0.profileVisible }),
+           !store.sidebarShown, let window = store.window as? VaneWindow,
+           window.prepareTallerPage(store, by: height - gap, sliding: false,
+                                    still: { !focused }, commit: flip) { return }
+        flip()
     }
 }
 
@@ -69,8 +79,11 @@ struct TabStripBar: View {
                     row(icons, today, flexible: true)
                         // A Space change pushes the old row out the way the switch went.
                         .id(store.currentSpaceID)
-                        .transition(Motion.reduced ? .opacity
-                            : .push(from: store.spaceDirection >= 0 ? .trailing : .leading))
+                        .transition(Motion.reduced ? .opacity : .asymmetric(
+                            insertion: .modifier(active: StripPush(store: store, side: 1),
+                                                 identity: StripPush(store: store, side: 0)),
+                            removal: .modifier(active: StripPush(store: store, side: -1),
+                                               identity: StripPush(store: store, side: 0))))
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -141,6 +154,24 @@ struct TabStripBar: View {
                   selected: store.current == tab.id, pill: pill,
                   pillID: store.currentSpaceID?.uuidString ?? "", theme: theme)
             .id(tab.id)
+    }
+}
+
+/// A Space change: the incoming row slides in from the side the switch went toward and the
+/// outgoing one leaves by the other. The direction is read from the store as the slide
+/// starts, not baked into the row when it was drawn, or switching straight back would send
+/// the old row out the wrong way, into the new one.
+private struct StripPush: ViewModifier {
+    /// Not observed: the body runs as the slide starts, which is the one read it needs,
+    /// and every row at rest would otherwise redraw on each change to the store.
+    let store: TabStore
+    /// 1 arriving, -1 leaving, 0 at rest.
+    let side: CGFloat
+    func body(content: Content) -> some View {
+        let toward: CGFloat = store.spaceDirection >= 0 ? 1 : -1
+        content
+            .offset(x: side * toward * 48)
+            .opacity(side == 0 ? 1 : 0)
     }
 }
 

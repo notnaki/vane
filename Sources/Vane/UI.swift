@@ -559,7 +559,6 @@ private struct BrowserWindowContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(TabStrip.prefKey, store: .vane) private var tabStripOn = false
     @AppStorage(TabStrip.focusKey, store: .vane) private var stripFocus = false
-    @State private var stripApplied = false
     /// The sidebar opened only to name something, so the bar returns afterwards.
     @State private var openedForNaming = false
 
@@ -648,6 +647,9 @@ private struct BrowserWindowContent: View {
                             gap: stripShown ? TabStrip.gap : Look.cardGap,
                             cornerRadius: stripShown ? TabStrip.pageRadius : Look.pageRadius)
                 }
+                    // Focus mode on or off slides the page with the bar; turning it on is
+                    // painted at the taller size first (`TabStrip.toggleFocus`).
+                    .animation(reduceMotion || batterySaver.isActive ? nil : Look.sidebarAnimation, value: stripFocus)
                     .modifier(SidebarPageResizeMetadata(sidebarShown: store.sidebarShown,
                         layout: PageResizeLayout(librarySection: store.libraryOpen ? library.section : nil,
                             spaces: spaceCount, isPrivate: store.isPrivate,
@@ -755,12 +757,6 @@ private struct BrowserWindowContent: View {
         .librarySwipe(store)
         .onAppear {
             store.applySpaceAppearance()
-            // New windows open on the bar, not the sidebar it stands in for: at once, not as
-            // a slide. Once per profile view, so a parked profile coming back keeps a ⌘S choice.
-            if !stripApplied, tabStripOn, store.sidebarShown, !store.isLittle {
-                Motion.instant { store.sidebarShown = false }
-            }
-            stripApplied = true
         }
         .environmentObject(store.spaceGesture)
         // A cached profile adopts the window's current presentation at rest. The

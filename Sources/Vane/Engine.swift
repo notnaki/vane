@@ -3526,6 +3526,9 @@ struct Stash {
          restoringLegacySession: Bool = false, recoveringSession: Bool = false) {
         self.isPrivate = isPrivate
         self.isLittle = isLittle
+        // Tabs across the top: new windows open on the bar, not the sidebar it stands in
+        // for. A profile hop then copies the window's own choice over this.
+        if !isLittle && TabStrip.enabled { sidebarShown = false }
         let profileID = isPrivate ? Profile.incognito.id : profileID
         let space = isPrivate ? nil : space
         self.profileID = profileID

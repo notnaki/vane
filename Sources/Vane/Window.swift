@@ -88,6 +88,15 @@ final class VaneWindow: NSWindow {
     /// card's foot bare. A second toggle while the first is still waiting for paint cancels
     /// it; anything else that ends the wait still flips the setting.
     func prepareToolbarToggle(_ store: TabStore, commit: @escaping @MainActor () -> Void) -> Bool {
+        prepareTallerPage(store, by: MainToolbar.height, sliding: MainToolbar.sliding,
+                          still: { MainToolbar.shown }, commit: commit)
+    }
+
+    /// The same for any change that raises the page's top edge by `height` while `still`
+    /// holds: the toolbar going, or the tab strip's focus mode coming on.
+    func prepareTallerPage(_ store: TabStore, by height: CGFloat, sliding: Bool,
+                           still: @escaping @MainActor () -> Bool,
+                           commit: @escaping @MainActor () -> Void) -> Bool {
         if toolbarResizePreparation?.awaitingPaint == true {
             toolbarResizePreparation?.commitsOnCancel = false
             toolbarResizePreparation?.cancel()
@@ -97,18 +106,18 @@ final class VaneWindow: NSWindow {
         toolbarResizePreparation?.cancel()
         toolbarResizePreparation = nil
         // Mid-slide the host is between heights, so no prepared height would match it.
-        guard MainToolbar.shown, !MainToolbar.sliding, isVisible, !isPreparingPageResize,
+        guard still(), !sliding, isVisible, !isPreparingPageResize,
               !inLiveResize, let root = contentView, !store.isLittle, !store.libraryOpen
         else { return false }
         let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size,
-                                                    heightExpansion: MainToolbar.height)
+                                                    heightExpansion: height)
         guard !pages.isEmpty else { return false }
         pages.forEach { $0.topAnchored = true }
         let preparation = SidebarPageResizePreparation(window: self, pages: pages,
             isCurrent: { [weak self, weak store] in
                 guard let self, let store else { return false }
-                return store.window === self && store.profileVisible && !store.libraryOpen && MainToolbar.shown
-            }, commit: { if MainToolbar.shown { commit() } })
+                return store.window === self && store.profileVisible && !store.libraryOpen && still()
+            }, commit: { if still() { commit() } })
         preparation.commitsOnCancel = true
         toolbarResizePreparation = preparation
         preparation.start()
