@@ -166,7 +166,12 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
                 guard let text = read.text else { return nil }
                 return (text, try Self.prepare(text), read.stamp)
             }.value
-            guard let result else { return } // Unchanged since its last accepted read.
+            guard let result else { // Unchanged since its last accepted read: refresh "Last checked" in memory only.
+                if let current = items.firstIndex(where: { $0.id == id }) {
+                    items[current].lastAttempt = updated.lastAttempt; items[current].lastSuccess = updated.lastAttempt
+                }
+                return
+            }
             updated.text = result.0; updated.report = result.1
             updated.lastSuccess = Date(); updated.lastError = nil
             var candidate = items; candidate[index] = updated

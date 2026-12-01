@@ -228,6 +228,14 @@ import Foundation
     }
     private func admitted(_ value: UInt64) -> Bool { generation == value && masterEnabled && !stopped && !Task.isCancelled }
 
+    /// Extension capture reuses the journal's baseline items rather than caching its own copies.
+    private func captureAdapter(_ adapter: any ICloudAdapter, _ categories: Set<ICloudCategory>,
+                                journal: ICloudJournal) async throws -> [ICloudItem] {
+        guard categories.contains(.extensions) else { return try await adapter.capture(categories) }
+        let baseline = await journal.baseline(.extensions)
+        return try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) { try await adapter.capture(categories) }
+    }
+
     @discardableResult private func capture(_ enabled: Set<ICloudCategory>, into journal: ICloudJournal, admitted token: UInt64) async throws -> [ICloudItem] {
         if let library {
             let inventory = try await library.ancestorInventory()
@@ -238,7 +246,7 @@ import Foundation
         for adapter in adapters {
             let categories = enabled.intersection(adapter.categories)
             guard !categories.isEmpty else { continue }
-            let captured = try await adapter.capture(categories)
+            let captured = try await captureAdapter(adapter, categories, journal: journal)
             guard admitted(token) else { throw CancellationError() }
             items.append(contentsOf: captured)
         }
@@ -351,7 +359,7 @@ import Foundation
             var applied: [ICloudItem] = []
             for adapter in adapters {
                 let categories = enabled.intersection(adapter.categories)
-                if !categories.isEmpty { applied += try await adapter.capture(categories) }
+                if !categories.isEmpty { applied += try await captureAdapter(adapter, categories, journal: journal) }
                 guard admitted(token) else { return }
             }
             try await journal.markApplied(applied, enabled: enabled.filter { !$0.isSecret })
@@ -514,7 +522,7 @@ import Foundation
             var items: [ICloudItem] = []
             for adapter in adapters {
                 let categories = enabledCategories.intersection(adapter.categories)
-                if !categories.isEmpty { items += try await adapter.capture(categories) }
+                if !categories.isEmpty { items += try await captureAdapter(adapter, categories, journal: journal) }
             }
             try await journal.capture(items, enabled: enabledCategories.filter { !$0.isSecret })
             try await journal.checkpoint()

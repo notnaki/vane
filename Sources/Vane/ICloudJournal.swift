@@ -309,6 +309,7 @@ actor ICloudJournal {
     func pending(enabled: Set<ICloudCategory>) -> [ICloudRecord] {
         state.pending.compactMap { state.records[$0] }.filter { enabled.contains($0.category) }.sorted { $0.key < $1.key }
     }
+    func baseline(_ category: ICloudCategory) -> [String: ICloudItem] { state.baseline.filter { $0.value.category == category } }
     func items(enabled: Set<ICloudCategory>) -> [ICloudItem] {
         state.records.values.filter { enabled.contains($0.category) && $0.deletion == nil }.map(\.item).sorted { $0.key < $1.key }
     }

@@ -13,14 +13,17 @@ import WebKit
     private let profileIDs: @MainActor () -> [UUID]
     private let ensureProfile: @MainActor (UUID) throws -> Void
     private let parseExtension: @MainActor (URL) async throws -> WKWebExtension
-    private let readExtensions: @Sendable (URL, [UUID]) throws -> [ICloudItem]
+    private let readExtensions: @Sendable (URL, [UUID], [String: ICloudItem]) throws -> [ICloudItem]
+    /// The journal's baseline extension items for this capture; a memoised build is
+    /// reused from here instead of keeping a second copy of every package.
+    @TaskLocal static var extensionBaseline: [String: ICloudItem] = [:]
     private var updatesOwners: Bool { defaults === UserDefaults.vane && directory.standardizedFileURL == Store.directory.standardizedFileURL }
 
     init(directory: URL = Store.directory, defaults: UserDefaults = .vane,
          profileIDs: (@MainActor () -> [UUID])? = nil,
          ensureProfile: (@MainActor (UUID) throws -> Void)? = nil,
          parseExtension: (@MainActor (URL) async throws -> WKWebExtension)? = nil,
-         readExtensions: (@Sendable (URL, [UUID]) throws -> [ICloudItem])? = nil) {
+         readExtensions: (@Sendable (URL, [UUID], [String: ICloudItem]) throws -> [ICloudItem])? = nil) {
         self.directory = directory; self.defaults = defaults
         self.profileIDs = profileIDs ?? { ProfileManager.shared.profiles.map(\.id) }
         if let ensureProfile { self.ensureProfile = ensureProfile }
@@ -93,8 +96,8 @@ import WebKit
             }
         }
         if enabled.contains(.extensions) {
-            let reader = readExtensions, directory = directory, profiles = regularProfiles
-            let worker = Task.detached(priority: .utility) { try reader(directory, profiles) }
+            let reader = readExtensions, directory = directory, profiles = regularProfiles, baseline = Self.extensionBaseline
+            let worker = Task.detached(priority: .utility) { try reader(directory, profiles, baseline) }
             result += try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
             try ICloudApplyContext.check()
         }
@@ -382,13 +385,26 @@ import WebKit
         return item
     }
 
-    /// Built extension items, keyed by store, profile and every record field the item uses. A
-    /// record's revision folder is immutable, so its item only changes on install, update or
-    /// removal; entries also expire after a day so a damaged revision is noticed eventually.
-    nonisolated private static let builtExtensionItems = Mutex<[String: (item: ICloudItem, built: Date)]>([:])
+    /// Digests of built extension items, keyed by store, profile and every record field the item
+    /// uses. A record's revision folder is immutable, so its item only changes on install, update
+    /// or removal; entries also expire after a day so a damaged revision is noticed eventually.
+    /// Only the digest is kept: a hit reuses the journal's baseline item when it still matches.
+    nonisolated private static let builtExtensionItems = Mutex<[String: (digest: String, built: Date)]>([:])
 
-    nonisolated private static func readExtensionItems(directory: URL, profiles: [UUID]) throws -> [ICloudItem] {
-        var result: [ICloudItem] = [], bytes = 0, seen: [String: (item: ICloudItem, built: Date)] = [:]
+    nonisolated static func fieldsDigest(_ fields: [String: Data]) -> String {
+        var hash = SHA256()
+        for (key, value) in fields.sorted(by: { $0.key < $1.key }) {
+            for part in [Data(key.utf8), value] {
+                withUnsafeBytes(of: UInt64(part.count).littleEndian) { hash.update(bufferPointer: $0) }
+                hash.update(data: part)
+            }
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    nonisolated private static func readExtensionItems(directory: URL, profiles: [UUID],
+                                                       baseline: [String: ICloudItem]) throws -> [ICloudItem] {
+        var result: [ICloudItem] = [], bytes = 0, seen: [String: (digest: String, built: Date)] = [:]
         let cached = builtExtensionItems.withLock { $0 }
         var complete = false
         // A finished pass drops removed records; an interrupted one only adds what it built.
@@ -401,11 +417,14 @@ import WebKit
                 let key = ([directory.standardizedFileURL.path, profile.uuidString, cloudIdentity(record, profile: profile),
                     record.revision, record.store?.id ?? record.iCloudStoreID ?? ""] + safari).joined(separator: "\n")
                 let item: ICloudItem
-                if let hit = cached[key], Date().timeIntervalSince(hit.built) < 86_400 {
-                    item = hit.item; seen[key] = hit
+                let recordKey = ICloudIdentity.recordKey(category: .extensions,
+                    id: itemID(cloudIdentity(record, profile: profile), profile: profile), profileID: profile)
+                if let hit = cached[key], Date().timeIntervalSince(hit.built) < 86_400,
+                   let base = baseline[recordKey], base.parentID == nil, fieldsDigest(base.fields) == hit.digest {
+                    item = base; seen[key] = hit
                 } else {
                     item = try extensionItem(record, profile: profile, store: store)
-                    seen[key] = (item, Date())
+                    seen[key] = (fieldsDigest(item.fields), Date())
                 }
                 bytes += item.fields.values.reduce(0) { $0 + $1.count }
                 guard bytes <= ICloudLimits.cycleBytes else { throw ICloudFailure.limitExceeded }

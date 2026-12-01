@@ -78,7 +78,8 @@ import AppKit
     /// occupying it. A failed write remains dirty and can be retried next interval.
     @discardableResult
     static func autosavePersisted(now: Date = .now) async -> Bool {
-        guard !saving, now.timeIntervalSince(lastSave) >= interval else { return false }
+        // Slack equal to the timer's tolerance, so a late fire never skips the next cycle.
+        guard !saving, now.timeIntervalSince(lastSave) >= interval - interval / 10 else { return false }
         saving = true
         defer { saving = false }
         guard Session.enqueueSave() else { return false }
