@@ -12,8 +12,9 @@
   });
   syncTheme();
 
-  // Lazy pictures stay hidden until fully loaded and decoded, then fade in whole, so a
-  // half-arrived picture never paints as square chunks. Script-added, so without it they show as usual.
+  // On a slow connection, a lazy picture stays empty until fully loaded and decoded, then
+  // appears whole instead of painting in square chunks. On a fast one it is ready at once,
+  // so nothing changes. Script-added, so without it they show as usual.
   for (const img of document.querySelectorAll('img[loading="lazy"]')) {
     if (img.complete) continue;
     img.classList.add('pending');
