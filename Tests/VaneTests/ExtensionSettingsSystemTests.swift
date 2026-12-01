@@ -147,6 +147,12 @@ import XCTest
         XCTAssertEqual(value as? Bool, true, "the other profile's extension still holds it")
         ExtensionChromeSettings.unloaded(owner: "b", profileID: second)
         XCTAssertEqual(value as? Bool, false, "the user's own value, not an extension's")
+        // The user changes it; a's next session gives back that value, not a stale one.
+        value = true
+        ExtensionChromeSettings.loaded(owner: "a", profileID: first)
+        try await set("a", first, false)
+        ExtensionChromeSettings.unloaded(owner: "a", profileID: first)
+        XCTAssertEqual(value as? Bool, true)
     }
 
     func testASettingLeftByLastSessionGivesWayUnlessTheUserChangedIt() throws {

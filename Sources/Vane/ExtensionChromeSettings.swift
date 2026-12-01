@@ -77,6 +77,8 @@ import WebKit
         guard let setting = settings[name] else { return }
         var (entries, user) = load(profileID)
         // A switch every profile shares, held by another profile's running extension.
+        // ponytail: with three or more profiles holding it, any holder's value stands, not the
+        // latest; a timestamp across profiles if that ever matters.
         let elsewhere = sharedSettings.contains(name)
             ? active.keys.first { $0 != profileID && winner(name, $0) != nil } : nil
         if let winner = winner(name, profileID), winner.count == 2 {
@@ -85,7 +87,9 @@ import WebKit
             if user[name] == nil { user[name] = elsewhere.flatMap { load($0).user[name] } ?? current }
             if !(current as AnyObject).isEqual(winner[1]) { setting.write(profileID, winner[1]) }
         } else if let elsewhere {
-            // That extension's value stands; ours comes back after it lets go.
+            // That extension's value stands, and the holder keeps the user's own value to give
+            // back; ours could only go stale.
+            user[name] = nil
             if let theirs = winner(name, elsewhere), theirs.count == 2,
                !(setting.read(profileID) as AnyObject).isEqual(theirs[1]) { setting.write(profileID, theirs[1]) }
         } else if let saved = user.removeValue(forKey: name) {

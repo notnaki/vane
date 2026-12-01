@@ -28,8 +28,8 @@ import WebKit
         // The stand-ins are MV3-only, so MV2 extensions still hear these are unrecognized.
         let mv3 = manifest["manifest_version"] as? Int == 3
         let required = mv3 ? Set(manifest["permissions"] as? [String] ?? []) : []
-        var issues = missing.subtracting([ExtensionSidePanelAPI.permission, ExtensionIdentityAPI.permission, ExtensionDebuggerAPI.permission,
-                                          ExtensionTabGroupsAPI.permission] + (mv3 ? ["management", ExtensionUserScriptsAPI.permission] : []))
+        var issues = missing.subtracting([ExtensionSidePanelAPI.permission, ExtensionIdentityAPI.permission, ExtensionDebuggerAPI.permission]
+                                          + (mv3 ? ["management", ExtensionUserScriptsAPI.permission, ExtensionTabGroupsAPI.permission] : []))
             .subtracting(ExtensionAccess.vaneProvided(by: manifest)).subtracting(required.intersection(["offscreen"])).sorted().map {
             "\($0): \(unrecognized)"
         }
@@ -66,7 +66,7 @@ import WebKit
             ("browsingData", "saved passwords and form data are never cleared, and history removed by an extension stays in local recovery points. Site storage is cleared only for all time; a removal limited by time leaves it alone. Sites named in origins lose their cookies and caches whatever their age; excludeOrigins with a time limit clears nothing."),
             ("proxy", "private windows belong to no profile, so they keep macOS's proxy settings.")
         ] where required.contains(permission) { issues.append("\(permission): \(note)") }
-        if declared.contains(ExtensionTabGroupsAPI.permission) {
+        if ExtensionTabGroupsAPI.declared(manifest) {
             issues.append("tabGroups: Vane's groups are folders in Today. Pinned tabs and Favourites cannot be grouped, tabs stay in their own window, colours are kept but not shown, and extensions change only the folders extensions made.")
         }
         for permission in declared.intersection(unsupportedPermissions).sorted() {
