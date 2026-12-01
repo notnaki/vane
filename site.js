@@ -12,6 +12,37 @@
   });
   syncTheme();
 
+  // On a slow connection, a screenshot shows a soft pulse until fully loaded and decoded,
+  // then comes in whole instead of painting in square chunks. The clock starts when it nears
+  // the screen, so a fast one is ready before it gets there and nothing changes.
+  // Script-added, so without it they show as usual.
+  const watch = img => {
+    img.classList.add('pending');
+    const started = performance.now();
+    const show = () => {
+      // Only a picture that waited long enough to pulse animates in; a fast one just appears.
+      if (performance.now() - started > 300) {
+        img.classList.add('arrive');
+        img.addEventListener('animationend', () => img.classList.remove('arrive'), { once: true });
+      }
+      img.classList.remove('pending');
+    };
+    // A decode that never settles must not leave a hole, so it gets a second at most.
+    const settle = () => Promise.race([img.decode(), new Promise(done => setTimeout(done, 1000))]);
+    img.addEventListener('load', () => settle().catch(() => {}).then(show), { once: true });
+    img.addEventListener('error', show, { once: true });
+  };
+  if ('IntersectionObserver' in window) {
+    const near = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        near.unobserve(target);
+        if (!target.complete) watch(target);
+      }
+    }, { rootMargin: '300px 0px' });
+    for (const img of document.querySelectorAll('picture img')) if (!img.complete) near.observe(img);
+  }
+
   // Homepage video: plays by itself unless Reduce Motion is on; the button always works.
   const video = document.getElementById('vane-session');
   if (video) {
