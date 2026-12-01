@@ -206,16 +206,6 @@ jobs:
             --manifest "$RUNNER_TEMP/vane-native-shard.json" \
             --filter-output "$RUNNER_TEMP/vane-native-shard.filter"
 
-      - name: TEMP stress File System Access gesture tests
-        if: matrix.shard == 1
-        timeout-minutes: 20
-        run: |
-          set -euo pipefail
-          for i in $(seq 1 20); do
-            echo "STRESS iteration $i"
-            python3 scripts/run-native-tests.py --skip-build --jobs 1 --filter '^VaneTests[.]FileSystemAccessWebKitTests/' 2>&1 | tee -a "$RUNNER_TEMP/vane-fsa-stress.log"
-          done
-
       - name: Native regression tests
         timeout-minutes: 24
         env:
