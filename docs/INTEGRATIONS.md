@@ -102,7 +102,11 @@ These extensions were checked with unmodified packages; see
 | `chrome.browsingData` | Extensions clear history, downloads, cookies, caches and site storage for the profile, optionally for some sites only. Private windows aren't touched. |
 | `chrome.search` | Searches with your default search engine, in the current tab, a new tab, a new window or a tab the extension names. |
 | `chrome.pageCapture` | Saves a page the extension can access as an MHTML file. |
-| `chrome.identity` | `launchWebAuthFlow` opens a sign-in window titled with the extension's name and the site, using the profile's cookies. |
+| `chrome.identity` | `launchWebAuthFlow` opens a sign-in window titled with the extension's name and the site, using the profile's cookies. Google-account calls answer as Chrome does with nobody signed in. |
+| `chrome.management` | Extensions that ask for it can list your extensions and turn them on or off. Removing another extension always asks you first; turning one back on asks only after a click. |
+| `chrome.omnibox` | Type an extension's keyword and a space in the command bar to search with it. Its suggestions show as rows; Return sends the text to it, and Escape or Backspace in an empty field leaves. Suggestion styling shows as plain text. |
+| `chrome.userScripts` | Off until you turn on **Allow User Scripts** in the extension's details. Its scripts then run on new pages of sites it can access. They can't message the extension. |
+| Smaller additions | `tabs.discard` unloads a tab, `tabs.highlight` selects tabs in the sidebar, `action.setBadgeTextColor` colours the badge text, and `permissions.addHostAccessRequest` shows "Asks for access to this site" in Site Controls. |
 | `chrome.notifications` | `create`, `update`, `clear`, `getAll` and `getPermissionLevel` show text notifications in Notification Center under the extension's name; `getPermissionLevel` says `denied` when macOS notifications are off for Vane. `onClicked`, `onClosed` and up to two buttons (`onButtonClicked`) reach the background worker. Needs the `notifications` permission. |
 | `chrome.contentSettings` | Extensions can allow, block or ask for camera, microphone, location, notifications and pop-ups per site. Their choice wins over yours until they clear it, are turned off or removed; Site Controls shows it. Private windows keep your answers. Other types report what Vane always does and can't be changed. |
 | `chrome.privacy`, `chrome.proxy`, `chrome.fontSettings` | Search suggestions and offering to save passwords; one proxy server (HTTP, HTTPS or SOCKS5) for the profile; and a minimum font size. An extension's value lasts while it runs; turn it off or remove it and yours comes back. |
@@ -312,7 +316,7 @@ separate from link previews.
 ## Limits
 
 - **Not available:** real native messaging (so desktop-app bridges such as Claude Desktop's or
-  1Password's), developer-tools panels, replacement new-tab pages, omnibox keywords,
+  1Password's), developer-tools panels, replacement new-tab pages,
   Chrome's Google-account sign-in (`identity.getAuthToken` and `oauth2`),
   `chrome.offscreen`, and ZIP or CRX files from disk.
   [Chrome features in a WebKit browser](CHROMIUM-GAPS.md) explains which gaps Vane fills

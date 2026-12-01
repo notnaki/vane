@@ -289,7 +289,8 @@ import WebKit
     private var workerIdentityUpdate: Task<Void, Never>?
     private var records: [String: ExtensionCodeStore.Record] = [:]
     private var metadataFailure: String?
-    private static let integratedCapabilities: Set<String> = ["contextMenus", "menus", ExtensionDebuggerAPI.permission]
+    private static let integratedCapabilities: Set<String> = ["contextMenus", "menus", ExtensionDebuggerAPI.permission,
+                                                              ExtensionManagementAPI.permission]
     private var metadataIcons: [String: NSImage] = [:]
     /// A running extension's own 40pt icon, kept per context: `icon(for:)` decodes a new
     /// image on every call, which made every `entries` differ from the last.
@@ -411,6 +412,8 @@ import WebKit
                     guard let self, let context = note.object as? WKWebExtensionContext,
                           self.installed.contains(where: { $0 === context }) else { return }
                     self.filterBridges[ObjectIdentifier(context)]?.permissionsChanged()
+                    // User scripts run only where the extension may: the granted sites changed.
+                    self.userScripts.apply()
                     self.objectWillChange.send()
                 }.store(in: &metadataObservations)
         }
@@ -496,7 +499,7 @@ import WebKit
     /// A retained reserved key can locate an authenticated replacement even when the
     /// index is unreadable. It supplies no code or grants; the fresh download is verified
     /// against this ID and the recovered installation goes through explicit review.
-    private func storeSource(for path: String) -> ChromeWebStore? {
+    func storeSource(for path: String) -> ChromeWebStore? {
         if let source = records[path]?.store { return source }
         let prefix = "/chrome-web-store/"
         guard path.hasPrefix(prefix), let source = try? ChromeWebStore(input: String(path.dropFirst(prefix.count))),
@@ -719,10 +722,36 @@ import WebKit
         catch { warn("Could not remove that extension.", error.localizedDescription) }
     }
 
-    func remove(folder path: String) throws {
-        let runtimeID = loaded.first(where: { $0.path == path })?.context.uniqueIdentifier
+    /// The ID WebKit runs an installation under, `runtime.id`, whether or not it is running now.
+    func runtimeID(of path: String) -> String? {
+        loaded.first(where: { $0.path == path })?.context.uniqueIdentifier
             ?? records[path].map { $0.safari?.runtimeID ?? $0.store?.id ?? $0.identity.lowercased() }
             ?? contextIdentifiers[path]?.lowercased()
+    }
+
+    /// The base URL an installation's pages have, running or not: `makeContext`'s.
+    func baseURL(of path: String) -> URL? {
+        if let context = loaded.first(where: { $0.path == path })?.context { return context.baseURL }
+        return (records[path]?.identity ?? contextIdentifiers[path]).flatMap { URL(string: "webkit-extension://\($0.lowercased())/") }
+    }
+
+    /// The accepted manifest of an installation, running or not.
+    func acceptedManifest(of path: String) -> [String: Any]? {
+        if let context = loaded.first(where: { $0.path == path })?.context { return context.webExtension.manifest }
+        if let record = records[path] {
+            return try? Self.validate(record.safari == nil ? codeStore.code(for: record) : codeStore.resources(for: record))
+        }
+        return try? Self.validate(sourceFolder(for: path))
+    }
+
+    /// How Chrome would say it was installed: from the store, a folder, or an app.
+    func installType(of path: String) -> String {
+        records[path]?.safari != nil || path.hasPrefix("/safari-extension/") ? "other"
+            : storeSource(for: path) != nil ? "normal" : "development"
+    }
+
+    func remove(folder path: String) throws {
+        let runtimeID = runtimeID(of: path)
         cancelOperation(path)
         try deactivate(path)
         if let record = records[path] {
@@ -752,6 +781,7 @@ import WebKit
         listedSources[path] = nil
         legacyMetadata[path] = nil
         disabled.remove(path)
+        ExtensionUserScriptsAPI.forget(path: path, profileID: profileID)
         saveManagement()
         setPins(pins.filter { $0 != path })
         if let runtimeID {
@@ -824,6 +854,7 @@ import WebKit
         closePages(for: context)
         forget(context, tab: nil)
         loaded.removeAll { $0.path == path }
+        userScripts.apply()
         SiteChanges.shared.bump()
     }
 
@@ -970,7 +1001,8 @@ import WebKit
             let manifestData = try Self.readManifest(frozen.url)
             let manifest = try Self.validate(frozen.url, data: manifestData)
             try ExtensionDiagnostics.validateResources(manifest, in: frozen.url)
-            let ext = try await runtimeExtension(in: frozen.url, manifest: manifest)
+            let ext = try await runtimeExtension(in: frozen.url, manifest: manifest,
+                                                 userScripts: ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID))
             try checkLifetime()
             let parseErrors = ExtensionDiagnostics.blockingErrors(ext.errors, manifest: manifest)
             guard parseErrors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(parseErrors) + "\nFix the extension folder and retry.") }
@@ -1340,6 +1372,8 @@ import WebKit
     private func publish(_ context: WKWebExtensionContext, at path: String) {
         revokeICloudStorageLeases(path)
         loaded.append((path, context))
+        markUserScriptPages(context.baseURL.host ?? "", allowed: ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID))
+        userScripts.apply()
         if ExtensionFilterBridge.recognizes(context.webExtension) {
             filterBridges[ObjectIdentifier(context)] = ExtensionFilterBridge(profileID: profileID, context: context,
                 background: backgroundViews.object(forKey: context), changed: { [weak self] in self?.objectWillChange.send() })
@@ -1351,25 +1385,28 @@ import WebKit
     /// A worker bootstrap is immutable for one native context. Recreate only MV3
     /// workers when the selection changes, retaining their exact access decisions.
     /// One task coalesces changes and lets installation/removal keep their tokens.
-    private func scheduleWorkerIdentityUpdate() {
+    /// Also when the user turned `chrome.userScripts` on or off, which a worker gets in its bootstrap.
+    func scheduleWorkerIdentityUpdate() {
+        func stale(_ path: String, _ ext: WKWebExtension) -> Bool {
+            ExtensionWorkerIdentity.identity(of: ext).map {
+                $0 != userAgent.effective || ExtensionWorkerIdentity.userScripts(of: ext) != ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID)
+            } ?? false
+        }
         guard !invalidated, workerIdentityUpdate == nil,
-              loaded.contains(where: { ExtensionWorkerIdentity.identity(of: $0.context.webExtension).map { $0 != userAgent.effective } ?? false }) else { return }
+              loaded.contains(where: { stale($0.path, $0.context.webExtension) }) else { return }
         workerIdentityUpdate = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { workerIdentityUpdate = nil }
             var failed: Set<String> = []
             while !invalidated && !Task.isCancelled {
-                let stale = loaded.filter { item in
-                    !failed.contains(item.path) && (ExtensionWorkerIdentity.identity(of: item.context.webExtension).map { $0 != userAgent.effective } ?? false)
-                }
-                guard !stale.isEmpty else { return }
+                let restarting = loaded.filter { item in !failed.contains(item.path) && stale(item.path, item.context.webExtension) }
+                guard !restarting.isEmpty else { return }
                 var busy = false
-                for item in stale {
+                for item in restarting {
                     // Earlier restarts yield. A later path may already have a new
                     // context and different access decisions when this turn resumes.
                     guard loaded.first(where: { $0.path == item.path })?.context === item.context,
-                          let identity = ExtensionWorkerIdentity.identity(of: item.context.webExtension),
-                          identity != userAgent.effective else { continue }
+                          stale(item.path, item.context.webExtension) else { continue }
                     guard operations[item.path] == nil, restoring[item.path] == nil else { busy = true; continue }
                     guard let record = records[item.path], !disabled.contains(item.path) else { failed.insert(item.path); continue }
                     let token = UUID(), generation = installationGenerations()[item.path]
@@ -1407,8 +1444,9 @@ import WebKit
         }
     }
 
+    /// `userScripts`: the user allowed `chrome.userScripts`, which its worker then has.
     private func runtimeExtension(in folder: URL, manifest: [String: Any], appBundle: Bundle? = nil,
-                                  signatureHash: String? = nil) async throws -> WKWebExtension {
+                                  userScripts: Bool = false, signatureHash: String? = nil) async throws -> WKWebExtension {
         let original: WKWebExtension
         if let appBundle { original = try await WKWebExtension(appExtensionBundle: appBundle) }
         else { original = try await WKWebExtension(resourceBaseURL: folder) }
@@ -1427,7 +1465,24 @@ import WebKit
             return resources
         }.value
         return try ExtensionWorkerIdentity.prepare(original, resources: resources, manifest: manifest, userAgent: userAgent.effective,
-                                                   safari: appBundle != nil)
+                                                   safari: appBundle != nil, userScripts: userScripts)
+    }
+
+    private var userScriptHosts: Set<String> = []
+    private var userScriptsFlag: WKUserScript?
+
+    /// Pages of an extension the user let run user scripts get `chrome.userScripts`; others do not.
+    /// The flag goes by host, as `markSafariPages`' does, and runs ahead of the stand-ins.
+    func markUserScriptPages(_ host: String, allowed: Bool) {
+        guard !host.isEmpty, allowed != userScriptHosts.contains(host) else { return }
+        if allowed { userScriptHosts.insert(host) } else { userScriptHosts.remove(host) }
+        let others = pageScripts.userScripts.filter { $0 !== userScriptsFlag }
+        let flag = WKUserScript(source: ExtensionUserScriptsAPI.pageFlag(hosts: userScriptHosts), injectionTime: .atDocumentStart,
+                                forMainFrameOnly: true, in: .page)
+        pageScripts.removeAllUserScripts()
+        pageScripts.addUserScript(flag)
+        others.forEach(pageScripts.addUserScript)
+        userScriptsFlag = flag
     }
 
     /// A Safari app extension's pages get Safari's APIs, not Vane's Chromium ones. Set before
@@ -1495,6 +1550,7 @@ import WebKit
         let manifest = try Self.validate(folder)
         try ExtensionDiagnostics.validateResources(manifest, in: folder)
         let ext = try await runtimeExtension(in: folder, manifest: manifest, appBundle: appBundle,
+                                             userScripts: appBundle == nil && ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID),
                                              signatureHash: record.safari?.signatureHash)
         let errors = ExtensionDiagnostics.blockingErrors(ext.errors, manifest: manifest)
         guard errors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(errors)) }
@@ -1540,14 +1596,14 @@ import WebKit
                     return
                 }
             }
-            // A record from before Vane provided `debugger` does not list it: WebKit never
-            // reported it. The accepted manifest does, so it is reviewed here as new support
-            // rather than refused later as code that changed.
+            // A record from before Vane provided `debugger` or `management` does not list it:
+            // WebKit never reported it. The accepted manifest does, so it is reviewed here as new
+            // support rather than refused later as code that changed.
             var record = record
-            if let manifest = try? Self.validate(codeStore.resources(for: record)),
-               ExtensionDebuggerAPI.declared(manifest) {
-                record.required = ExtensionAccess(permissions: record.required.permissions.union([ExtensionDebuggerAPI.permission]),
-                                                  sites: record.required.sites)
+            if let manifest = try? Self.validate(codeStore.resources(for: record)) {
+                let provided = (ExtensionDebuggerAPI.declared(manifest) ? [ExtensionDebuggerAPI.permission] : [])
+                    + (ExtensionManagementAPI.declared(manifest) ? [ExtensionManagementAPI.permission] : [])
+                record.required = ExtensionAccess(permissions: record.required.permissions.union(provided), sites: record.required.sites)
             }
             let previous = ExtensionConsent.saved(for: URL(fileURLWithPath: path), profileID: profileID)
             let review = ExtensionConsent.Review(name: record.name, requested: record.required, previous: previous, installing: false, limitations: record.compatibility,
@@ -2476,6 +2532,14 @@ import WebKit
             let origin = "chrome-extension://" + chromeID(of: context, path: loaded.first { $0.context === context }?.path).id
             if let value = try await webSockets.answer(operation, arguments, origin: origin, owner: ObjectIdentifier(context)) { return value }
             throw Failure("Vane does not answer \(operation).")
+        case let operation where operation.hasPrefix("management."):
+            return try await managementAnswer(String(operation.dropFirst("management.".count)), arguments, for: context)
+        case let operation where operation.hasPrefix("omnibox."):
+            return try await omnibox.answer(String(operation.dropFirst("omnibox.".count)), arguments, for: context)
+        case let operation where operation.hasPrefix("userScripts."):
+            return try await userScriptsAnswer(String(operation.dropFirst("userScripts.".count)), arguments, for: context, tab: tab)
+        case let operation where ExtensionExtrasAPI.handles(operation):
+            return try await extrasAnswer(operation, arguments, for: context, tab: tab)
         default:
             throw Failure("Vane does not answer \(request.operation).")
         }
@@ -2665,6 +2729,12 @@ import WebKit
     private(set) lazy var downloads = ExtensionDownloads(profileID: profileID)
     /// Chrome's APIs over bookmarks, history and the rest; see ExtensionBrowsingAPIs.swift.
     private(set) lazy var browsing = ExtensionBrowsing(profileID: profileID)
+    /// `chrome.omnibox` keywords in the command bar; see ExtensionOmnibox.swift.
+    private(set) lazy var omnibox = ExtensionOmnibox(profileID: profileID)
+    /// Badge text colours and host access requests; see ExtensionExtras.swift.
+    let extras = ExtensionExtrasState()
+    /// `chrome.userScripts`; see ExtensionUserScripts.swift.
+    private(set) lazy var userScripts = ExtensionUserScripts(profileID: profileID)
     /// `chrome.tabGroups` over Today's folders; see ExtensionTabGroups.swift.
     private(set) lazy var tabGroups = ExtensionTabGroups(profileID: profileID)
     /// Published: a tab's `enabled` decides whether the window's panel shows on it.
@@ -2990,6 +3060,8 @@ import WebKit
         sidePanelGestures[ObjectIdentifier(context)] = nil
         debugger.forget(context)
         tabGroups.forget(context)
+        omnibox.forget(context)
+        extras.forget(context)
         for adapter in Array(requestedWindows.values) where adapter.presentation.context === context { adapter.presentation.close() }
         for page in pages where page.context === context {
             (page.window.contentView as? WKWebView)?.stopLoading()
@@ -3317,7 +3389,9 @@ struct ActionIcon: View {
     @ViewBuilder private var mark: some View {
         if let badge {
             Text(badge)
-                .font(Look.badgeText).monospacedDigit().foregroundStyle(.white)
+                .font(Look.badgeText).monospacedDigit()
+                // `action.setBadgeTextColor`'s, when the extension set one.
+                .foregroundStyle(host.extras.color(context, tab: tab?.id) ?? .white)
                 .lineLimit(1)
                 // Four characters of "99+"-sized type is wider than the 16pt icon under it,
                 // and a capsule that keeps growing reaches the glyph beside it. The width is

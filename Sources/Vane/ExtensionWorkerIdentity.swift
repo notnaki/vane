@@ -11,10 +11,13 @@ import WebKit
 
     private final class Runtime: NSObject {
         let identity: String
-        init(identity: String) { self.identity = identity }
+        let userScripts: Bool
+        init(identity: String, userScripts: Bool) { self.identity = identity; self.userScripts = userScripts }
     }
 
     static func identity(of ext: WKWebExtension) -> String? { runtime(of: ext)?.identity }
+    /// Whether its worker was given `chrome.userScripts`.
+    static func userScripts(of ext: WKWebExtension) -> Bool { runtime(of: ext)?.userScripts == true }
     private static func runtime(of ext: WKWebExtension) -> Runtime? {
         objc_getAssociatedObject(ext, &association) as? Runtime
     }
@@ -46,8 +49,9 @@ import WebKit
     }
 
     /// `safari`: a Safari app extension, whose worker gets no Chromium API scripts.
+    /// `userScripts`: the user allowed its user scripts, so its worker has `chrome.userScripts`.
     static func prepare(_ original: WKWebExtension, resources originalResources: [String: Data],
-                        manifest: [String: Any], userAgent: String, safari: Bool = false) throws -> WKWebExtension {
+                        manifest: [String: Any], userAgent: String, safari: Bool = false, userScripts: Bool = false) throws -> WKWebExtension {
         guard usesWorker(original) else { return original }
         guard let manifestBytes = originalResources["manifest.json"],
               let snapshotManifest = try JSONSerialization.jsonObject(with: manifestBytes) as? [String: Any],
@@ -78,7 +82,7 @@ import WebKit
         // Adjacent explicit wrappers preserve the worker's API base directory for
         // relative importScripts. Generated workers retain their virtual root.
         // Canonical vendor URLs preserve module identity, including entry cycles.
-        let template = try bootstrap(userAgent: userAgent, token: "", safari: safari)
+        let template = try bootstrap(userAgent: userAgent, token: "", safari: safari, userScripts: userScripts)
         let templateEntry = try entrySource(bootstrap: template, modulePath: modules ? "__VANE_IDENTITY_MODULE__" : nil, scripts: paths)
         var digest = SHA256()
         func include(_ data: Data) {
@@ -97,7 +101,7 @@ import WebKit
         guard resources[entryPath] == nil, !modules || resources[modulePath] == nil else {
             throw ExtensionHost.Failure("The extension conflicts with its worker identity resources.")
         }
-        let shim = try bootstrap(userAgent: userAgent, token: token, safari: safari)
+        let shim = try bootstrap(userAgent: userAgent, token: token, safari: safari, userScripts: userScripts)
         if modules { resources[modulePath] = Data(shim.utf8) }
         resources[entryPath] = Data(try entrySource(bootstrap: shim, modulePath: modules ? modulePath : nil, scripts: paths).utf8)
         var runtimeManifest = manifest, runtimeBackground = background
@@ -128,7 +132,7 @@ import WebKit
         guard let ext = VaneCreateResourceExtension(resources, &error) else {
             throw error ?? ExtensionHost.Failure("Extension worker identity initialization is unavailable.")
         }
-        objc_setAssociatedObject(ext, &association, Runtime(identity: userAgent), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(ext, &association, Runtime(identity: userAgent, userScripts: userScripts), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return ext
     }
 
@@ -145,7 +149,7 @@ import WebKit
         return bootstrap + "\nimportScripts(...\(String(decoding: paths, as: UTF8.self)));\n"
     }
 
-    static func bootstrap(userAgent: String, token: String, safari: Bool = false) throws -> String {
+    static func bootstrap(userAgent: String, token: String, safari: Bool = false, userScripts: Bool = false) throws -> String {
         let config = try JSONSerialization.data(withJSONObject: ["ua": userAgent, "token": token], options: [.sortedKeys])
         return """
         ;(() => {
@@ -163,7 +167,8 @@ import WebKit
           }
           if (navigator.userAgent !== config.ua) throw new Error('Vane worker identity bootstrap failed');
         })();
-        """ + "\n" + (safari ? ExtensionChromiumGaps.safariFlag + "\n" : "") + ExtensionIdentityAPI.script + "\n" + ExtensionDebuggerAPI.script + "\n" + ExtensionTabGroupsAPI.script
+        """ + "\n" + (safari ? ExtensionChromiumGaps.safariFlag + "\n" : "") + (userScripts ? ExtensionUserScriptsAPI.flag + "\n" : "")
+            + ExtensionIdentityAPI.script + "\n" + ExtensionDebuggerAPI.script + "\n" + ExtensionTabGroupsAPI.script
             + "\n" + ExtensionChromiumGaps.script + "\n" + ExtensionSidePanelAPI.script
     }
 

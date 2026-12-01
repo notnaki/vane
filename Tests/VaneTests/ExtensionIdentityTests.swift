@@ -147,7 +147,7 @@ import XCTest
             // The worker started, and its redirect URL is the one Chrome gives this key.
             let redirect = try await ask("{redirect: true}")
             XCTAssertEqual(redirect, "https://\(Self.id).chromiumapp.org/|https://\(Self.id).chromiumapp.org/cb?x=1|"
-                           + "https://\(Self.id).chromiumapp.org//evil.com/p|undefined", "Chrome's string join keeps the host")
+                           + "https://\(Self.id).chromiumapp.org//evil.com/p|function", "Chrome's string join keeps the host; getAuthToken answers signed out")
             let pageRedirect = try await page.callAsyncJavaScript("return chrome.identity.getRedirectURL()",
                                                                   arguments: [:], in: nil, contentWorld: .page) as? String
             XCTAssertEqual(pageRedirect, "https://\(Self.id).chromiumapp.org/")

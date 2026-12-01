@@ -679,6 +679,7 @@ private struct ExtensionDetailView: View {
                               explanation: "Declared by the extension, but not automatically approved. It must request additional access when needed.")
                 runtimeAccess
                 if let context = entry.context { ExtensionTabOptions(context: context, name: entry.name) }
+                ExtensionUserScriptsOption(host: host, entry: entry)
                 if let context = entry.context { commands(context) }
                 compatibility
                 if let diagnostics = entry.runtimeDiagnostics {

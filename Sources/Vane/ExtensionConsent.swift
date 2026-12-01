@@ -10,9 +10,10 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
     let sites: Set<String>
 
     @MainActor init(_ ext: WKWebExtension) {
-        // WebKit does not know `debugger`; Vane provides it, so the review must name it.
+        // WebKit does not know `debugger` or `management`; Vane provides them, so the review must name them.
         permissions = Set(ext.requestedPermissions.map(\.rawValue))
             .union(ExtensionDebuggerAPI.declared(ext.manifest) ? [ExtensionDebuggerAPI.permission] : [])
+            .union(ExtensionManagementAPI.declared(ext.manifest) ? [ExtensionManagementAPI.permission] : [])
         sites = Set(ext.requestedPermissionMatchPatterns.union(ext.allRequestedMatchPatterns).map(\.string))
     }
 
@@ -54,6 +55,7 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
         case "contentSettings": "switch.2"
         case "contextMenus", "menus": "contextualmenu.and.cursorarrow"
         case "debugger": "ladybug"
+        case "management": "puzzlepiece.extension"
         case "declarativeNetRequest", "declarativeNetRequestWithHostAccess": "hand.raised"
         case "declarativeNetRequestFeedback": "list.bullet.rectangle"
         case "nativeMessaging": "app.connected.to.app.below.fill"
@@ -79,6 +81,10 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
         case "contextMenus", "menus": "Add items to page and tab menus"
         case "cookies": "Read and change website cookies"
         case "debugger": "Control pages you allow it on: read them, click, type and take screenshots"
+        case "downloads": "Manage your downloads"
+        case "management": "See, turn off and remove your other extensions"
+        case "notifications": "Show notifications"
+        case "tabGroups": "View and manage your tab groups"
         case "declarativeNetRequest", "declarativeNetRequestWithHostAccess": "Block or modify website requests"
         case "declarativeNetRequestFeedback": "Read information about filtered website requests"
         case "nativeMessaging": "Exchange messages with native apps"
