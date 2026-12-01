@@ -593,7 +593,7 @@ import XCTest
             let context = try XCTUnwrap(host.installed.first)
             XCTAssertTrue(ExtensionDiagnostics.runtimeErrors(context.errors, manifest: context.webExtension.manifest).isEmpty, "\(context.errors)")
             let notes = host.entries.first?.compatibility ?? []
-            XCTAssertTrue(notes.contains("offscreen: Vane runs the document hidden until the extension closes it or reloads."), "\(notes)")
+            XCTAssertTrue(notes.contains { $0.hasPrefix("offscreen: Vane runs the document hidden until the extension closes it or reloads;") }, "\(notes)")
             let page = try await page(context)
             defer { page.stopLoading() }
             let answer = try await run("return String(await chrome.runtime.sendMessage({}))", in: page)

@@ -36,7 +36,7 @@ import WebKit
         if missing.contains("idle"), required.contains("idle") { issues.append("idle: Vane always reports the user as active; state changes never fire.") }
         if mv3, missing.contains("management") { issues.append("management: Vane answers getSelf only.") }
         if missing.contains("offscreen"), required.contains("offscreen") {
-            issues.append("offscreen: Vane runs the document hidden until the extension closes it or reloads; USER_MEDIA, DISPLAY_MEDIA and GEOLOCATION reasons are accepted, but those requests are denied in the hidden document.")
+            issues.append("offscreen: Vane runs the document hidden until the extension closes it or reloads; one kept only for AUDIO_PLAYBACK closes after 30 silent seconds, as in Chrome; USER_MEDIA, DISPLAY_MEDIA and GEOLOCATION reasons are accepted, but those requests are denied in the hidden document.")
         }
         if declared.contains(ExtensionSidePanelAPI.permission) {
             issues.append("sidePanel: Vane docks the panel beside the page. Its options last until the extension reloads; panel events are unavailable.")
