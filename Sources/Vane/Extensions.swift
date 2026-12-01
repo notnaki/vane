@@ -420,10 +420,7 @@ import WebKit
         guard profileID != Profile.incognito.id else { return }
         do {
             records = try codeStore.records()
-            // Off main: repeated index reads and recursive deletes. Its own advisory
-            // locks and leases already make it safe beside a concurrent stage or commit.
-            let codeStore = codeStore
-            Task.detached(priority: .utility) { try? codeStore.sweepUnreferencedRevisions() }
+            try? codeStore.sweepUnreferencedRevisions()
         }
         catch { metadataFailure = "Saved extension metadata could not be read. Choose Update from Store, Update from Folder or Update from App to review and repair each installation. Existing code files and settings are retained. " + error.localizedDescription }
         folders = UserDefaults.vane.dictionary(forKey: ProfileManager.defaultsKey(Self.namesKey, profileID)) as? [String: String] ?? [:]
