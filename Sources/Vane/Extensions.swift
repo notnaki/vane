@@ -2260,7 +2260,7 @@ import WebKit
         }
         if let request = ExtensionChromiumGaps.Request(configuration.url, base: context.baseURL) {
             let result: Result<Any, any Error>
-            do { result = .success(try await answer(request, for: context)) } catch { result = .failure(error) }
+            do { result = .success(try await answer(request, tab: configuration.parentTab as? ExtTab, for: context)) } catch { result = .failure(error) }
             throw Failure(ExtensionChromiumGaps.reply(result))
         }
         if let request = ExtensionDebuggerAPI.Request(configuration.url, base: context.baseURL,
@@ -2418,7 +2418,8 @@ import WebKit
 
     // MARK: Chromium stand-ins
 
-    private func answer(_ request: ExtensionChromiumGaps.Request, for context: WKWebExtensionContext) async throws -> Any {
+    /// `tab`: the tab WebKit resolved from the call's `openerTabId`, one the extension may see.
+    private func answer(_ request: ExtensionChromiumGaps.Request, tab: ExtTab?, for context: WKWebExtensionContext) async throws -> Any {
         let arguments = request.arguments
         switch request.operation {
         case "contexts":
@@ -2439,6 +2440,11 @@ import WebKit
             return try await downloads.answer(String(operation.dropFirst("downloads.".count)), arguments, for: context,
                 extensionID: chromeID(of: context, path: loaded.first { $0.context === context }?.path).id,
                 window: frontmostStore?.window) { [unowned self] in hasOwnPageGesture(context) }
+        case let operation where ExtensionBrowsing.handles(operation):
+            return try await browsing.answer(operation, arguments, tab: tab, for: context) { [unowned self] in
+                myFocusedStore.flatMap { $0.isPrivate || $0.isLittle ? nil : $0 } ?? myStores.first { !$0.isPrivate && !$0.isLittle }
+                    ?? Windows.open(profile: ProfileManager.shared.profiles.first { $0.id == profileID })
+            }
         case let operation where operation.hasPrefix("ws."):
             let origin = "chrome-extension://" + chromeID(of: context, path: loaded.first { $0.context === context }?.path).id
             if let value = try await webSockets.answer(operation, arguments, origin: origin, owner: ObjectIdentifier(context)) { return value }
@@ -2630,6 +2636,8 @@ import WebKit
     }
     /// `chrome.downloads` over the profile's list; see ExtensionDownloads.swift.
     private(set) lazy var downloads = ExtensionDownloads(profileID: profileID)
+    /// Chrome's APIs over bookmarks, history and the rest; see ExtensionBrowsingAPIs.swift.
+    private(set) lazy var browsing = ExtensionBrowsing(profileID: profileID)
     /// `chrome.tabGroups` over Today's folders; see ExtensionTabGroups.swift.
     private(set) lazy var tabGroups = ExtensionTabGroups(profileID: profileID)
     /// Published: a tab's `enabled` decides whether the window's panel shows on it.

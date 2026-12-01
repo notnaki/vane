@@ -2792,6 +2792,9 @@ extension TabStore {
         let url: URL
         let profileID: UUID
         let snapshot: Parked
+        /// `chrome.sessions`' sessionId, and when it closed.
+        var id = 0
+        var closed = Date.now
 
         /// Reopen as a new Today row in the current context, just like opening its URL.
         /// Session state stays inside its originating profile; a different profile or a
@@ -2811,15 +2814,21 @@ extension TabStore {
         }
     }
 
-    private static var stack: [Entry] = []
+    /// Posted when the stack changes; `chrome.sessions.onChanged` listens.
+    static let changed = Notification.Name("vane.closedTabsChanged")
+    private(set) static var stack: [Entry] = [] {
+        didSet { NotificationCenter.default.post(name: changed, object: nil) }
+    }
+    private static var lastID = 0
     static func push(_ tab: Tab) {
         guard !tab.isPrivate, let url = tab.currentURL, TabAddress.restorable(url) else { return }
         var snapshot = tab.snapshot
         // Reopening is an explicit request to load the URL. Do not replay state that
         // crash recovery deliberately withheld, or carry its resume blocker into a new row.
         if snapshot.needsRecovery { snapshot.state = nil; snapshot.needsRecovery = false }
-        stack.append(Entry(url: url, profileID: tab.profileID, snapshot: snapshot))
-        if stack.count > 32 { stack.removeFirst() }
+        lastID += 1
+        stack = (stack + [Entry(url: url, profileID: tab.profileID, snapshot: snapshot, id: lastID)]).suffix(32)
     }
     static func pop() -> Entry? { stack.popLast() }
+    static func take(_ id: Int) -> Entry? { stack.firstIndex { $0.id == id }.map { stack.remove(at: $0) } }
 }

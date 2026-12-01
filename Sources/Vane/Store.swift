@@ -30,6 +30,15 @@ struct Visit: Identifiable, Hashable, Sendable {
     var display: String { title.isEmpty ? url : title }
 }
 
+/// One page in history, as `chrome.history` reports it.
+struct HistoryPage: Sendable {
+    let id: Int64
+    let url: String
+    let title: String
+    let last: Date
+    let count: Int
+}
+
 /// A saved page as shown in the bookmark manager. Folder ids are strings because folders
 /// are portable UUIDs; bookmark ids stay SQLite row ids so edits survive title/url changes.
 struct Bookmark: Identifiable, Hashable, Sendable {
@@ -71,6 +80,10 @@ struct BookmarkImportResult: Equatable, Sendable {
 @MainActor final class Store {
     static let historyChanged = Notification.Name("vane.historyChanged")
     static let historySaveStateChanged = Notification.Name("vane.historySaveStateChanged")
+    /// Any write to this store landed (history or bookmarks): what `chrome.bookmarks` watches.
+    static let wrote = Notification.Name("vane.storeWrote")
+    /// Pages whose last visit went: `urls`, or `all` when history was cleared outright.
+    static let visitsRemoved = Notification.Name("vane.visitsRemoved")
     /// The active profile's store. Still spelled `Store.shared` everywhere; it just resolves
     /// per profile now, and the default profile's file is still `vane.db`.
     static var shared: Store { store(for: ProfileManager.shared.active.id) }
@@ -235,6 +248,7 @@ struct BookmarkImportResult: Equatable, Sendable {
     private var gated: Bool { Self.admissionPaused || imports > 0 || replaying || !pending.isEmpty }
 
     private func publish() {
+        NotificationCenter.default.post(name: Self.wrote, object: self)
         lastHistoryError = connection.lastHistoryError
         if connection.historyDidChange {
             connection.historyDidChange = false
@@ -274,6 +288,7 @@ struct BookmarkImportResult: Equatable, Sendable {
             let waiters = replayWaiters; replayWaiters.removeAll()
             for waiter in waiters { waiter.resume() }
             if hadSaveState { NotificationCenter.default.post(name: Self.historySaveStateChanged, object: self) }
+            if replayed { NotificationCenter.default.post(name: Self.wrote, object: self) }
         }
         while !pending.isEmpty {
             let writes = pending
@@ -414,13 +429,28 @@ struct BookmarkImportResult: Equatable, Sendable {
         mutate(visits.count, rejected: nil, operation: { $0.record(visits) != nil }, immediate: { $0.record(visits) })
     }
     @discardableResult func deleteVisit(_ id: Int64) -> Bool {
-        mutate(true, rejected: false, operation: { $0.deleteVisit(id) }, immediate: { $0.deleteVisit(id) })
+        removing(connection.urlsLeaving("v.id = ?1", [id]),
+                 mutate(true, rejected: false, operation: { $0.deleteVisit(id) }, immediate: { $0.deleteVisit(id) }))
     }
     @discardableResult func forget(url: String) -> Bool {
-        mutate(true, rejected: false, operation: { $0.forget(url: url) }, immediate: { $0.forget(url: url) })
+        removing([url], mutate(true, rejected: false, operation: { $0.forget(url: url) }, immediate: { $0.forget(url: url) }))
     }
     @discardableResult func clearHistory(since: Date? = nil) -> Bool {
-        mutate(true, rejected: false, operation: { $0.clearHistory(since: since) }, immediate: { $0.clearHistory(since: since) })
+        let urls = since.map { connection.urlsLeaving("v.at >= ?1", [$0.timeIntervalSince1970]) }
+        return removing(urls, mutate(true, rejected: false, operation: { $0.clearHistory(since: since) }, immediate: { $0.clearHistory(since: since) }))
+    }
+    /// `chrome.history.deleteRange`: visits from `start` up to, not including, `end`.
+    @discardableResult func deleteVisits(from start: Date, to end: Date) -> Bool {
+        let (from, to) = (start.timeIntervalSince1970, end.timeIntervalSince1970)
+        return removing(connection.urlsLeaving("v.at >= ?1 AND v.at < ?2", [from, to]),
+                        mutate(true, rejected: false, operation: { $0.deleteVisits([from, to]) }, immediate: { $0.deleteVisits([from, to]) }))
+    }
+    /// `urls` nil: everything went.
+    private func removing(_ urls: [String]?, _ done: Bool) -> Bool {
+        if done, urls?.isEmpty != true {
+            NotificationCenter.default.post(name: Self.visitsRemoved, object: self, userInfo: urls.map { ["urls": $0] } ?? ["all": true])
+        }
+        return done
     }
     private func canonicalBookmarkID(_ id: Int64) -> Int64 { committedBookmarkAliases[id] ?? id }
 
@@ -515,7 +545,7 @@ struct BookmarkImportResult: Equatable, Sendable {
     @discardableResult func addBookmarks(_ marks: [(url: URL, title: String)]) -> Int { addBookmarks(marks, to: nil) }
     @discardableResult func addBookmarks(_ marks: [(url: URL, title: String)], to folderID: String?) -> Int {
         guard !discarding else { return 0 }
-        guard gated else { return connection.addBookmarks(marks, to: folderID) }
+        guard gated else { defer { publish() }; return connection.addBookmarks(marks, to: folderID) }
         var additions: [Bookmark] = []
         for mark in marks where mark.url.scheme == "http" || mark.url.scheme == "https" {
             guard projectedBookmarkID(url: mark.url.absoluteString) == nil else { continue }
@@ -666,6 +696,15 @@ struct BookmarkImportResult: Equatable, Sendable {
         return Array(ordered.prefix(maximum))
     }
     func suggest(_ query: String, limit: Int = 8) -> [Suggestion] { connection.suggest(query, limit: limit) }
+    // `chrome.history` and `chrome.topSites`; see ExtensionHistory.swift.
+    func historyPages(_ words: [String], from start: Date, to end: Date, limit: Int) -> [HistoryPage] {
+        connection.historyPages(words, from: start, to: end, limit: limit)
+    }
+    func historyPage(_ url: String) -> HistoryPage? { connection.historyPage(url) }
+    func visits(to url: String) -> [Visit] { connection.visits("url = ?1 ORDER BY at, id", [url]) }
+    func visits(after id: Int64) -> [Visit] { connection.visits("id > ?1 ORDER BY id LIMIT 500", [id]) }
+    func mostVisited(limit: Int) -> [Suggestion] { connection.mostVisited(limit: limit) }
+    func lastVisitID() -> Int64 { connection.visits("1 ORDER BY id DESC LIMIT 1", []).first?.id ?? 0 }
     func suggestAsync(_ query: String, limit: Int = 8, scopedTo engine: SearchEngine? = nil) async -> [Suggestion] {
         await suggestionReader.suggest(query, limit: limit, scopedTo: engine)
     }
@@ -934,6 +973,64 @@ private final class StoreConnection {
             return true
         }
         return historyWritten { run("DELETE FROM visits WHERE at >= ?", [since.timeIntervalSince1970]) }
+    }
+
+    @discardableResult func deleteVisits(_ range: [Any]) -> Bool {
+        historyWritten { run("DELETE FROM visits WHERE at >= ? AND at < ?", range) }
+    }
+
+    /// The pages a delete matching `condition` (over `visits v`) leaves with no visit at all.
+    func urlsLeaving(_ condition: String, _ binds: [Any]) -> [String] {
+        var out: [String] = []
+        run("""
+            SELECT DISTINCT v.url FROM visits v WHERE \(condition)
+            AND NOT EXISTS (SELECT 1 FROM visits o WHERE o.url = v.url AND o.id NOT IN (SELECT v.id FROM visits v WHERE \(condition)))
+            """, binds) { out.append(self.text($0, 0)) }
+        return out
+    }
+
+    /// One row per page, last visited first; every word in its address or title.
+    func historyPages(_ words: [String], from start: Date, to end: Date, limit: Int) -> [HistoryPage] {
+        let escaped = words.map { "%" + $0.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_") + "%" }
+        let match = escaped.map { _ in " AND (url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')" }.joined()
+        var out: [HistoryPage] = []
+        run("""
+            SELECT url, title, MAX(at) FROM visits WHERE at >= ? AND at < ?\(match)
+            GROUP BY url ORDER BY MAX(at) DESC LIMIT ?
+            """, [start.timeIntervalSince1970, end.timeIntervalSince1970] + escaped.flatMap { [$0, $0] } + [limit]) {
+            out.append(HistoryPage(id: 0, url: self.text($0, 0), title: self.text($0, 1),
+                                   last: Date(timeIntervalSince1970: sqlite3_column_double($0, 2)), count: 0))
+        }
+        return out.compactMap { historyPage($0.url) }
+    }
+
+    /// Chrome's URL row: its id is the page's first surviving visit.
+    func historyPage(_ url: String) -> HistoryPage? {
+        var page: HistoryPage?
+        run("SELECT title, MAX(at), (SELECT MIN(id) FROM visits WHERE url = ?1), COUNT(*) FROM visits WHERE url = ?1", [url]) {
+            guard sqlite3_column_type($0, 1) != SQLITE_NULL else { return }
+            page = HistoryPage(id: sqlite3_column_int64($0, 2), url: url, title: self.text($0, 0),
+                               last: Date(timeIntervalSince1970: sqlite3_column_double($0, 1)), count: Int(sqlite3_column_int64($0, 3)))
+        }
+        return page
+    }
+
+    func visits(_ condition: String, _ binds: [Any]) -> [Visit] {
+        var out: [Visit] = []
+        run("SELECT id, url, title, at FROM visits WHERE \(condition)", binds) {
+            out.append(Visit(id: sqlite3_column_int64($0, 0), url: self.text($0, 1), title: self.text($0, 2),
+                             at: Date(timeIntervalSince1970: sqlite3_column_double($0, 3))))
+        }
+        return out
+    }
+
+    func mostVisited(limit: Int) -> [Suggestion] {
+        var out: [Suggestion] = []
+        run("SELECT url, title, MAX(at) FROM visits GROUP BY url ORDER BY COUNT(*) DESC, MAX(at) DESC LIMIT ?", [limit]) {
+            out.append(Suggestion(url: self.text($0, 0), title: self.text($0, 1), bookmarked: false))
+        }
+        return out
     }
 
     // MARK: Bookmarks

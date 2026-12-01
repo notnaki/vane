@@ -1,0 +1,150 @@
+import WebKit
+
+/// Chrome's APIs over Vane's own browsing data, for system WebKit, which has none of them:
+/// `bookmarks`, `history`, `topSites`, `sessions`, `browsingData`, `search` and `pageCapture`.
+/// Each needs its permission in the manifest's `permissions`, as Chrome asks. Private
+/// windows record no history and no closed tabs, so nothing of theirs reaches an extension.
+/// `readingList` stays undefined: Vane's Reading Queue keeps articles captured from open
+/// tabs, not addresses, so `addEntry` has nothing to save. Vendor resources remain unchanged.
+@MainActor enum ExtensionBrowsingAPIs {
+    nonisolated static let permissions: Set<String> = ["bookmarks", "history", "topSites", "sessions", "browsingData", "search", "pageCapture"]
+
+    /// Run inside `ExtensionChromiumGaps.script`, with its `api`, `ask`, `answer`, `define`,
+    /// `event` and `declared`. Each namespace is added only when WebKit has none of its own.
+    // Events: while a namespace has listeners, one call stays open and the host answers it
+    // when its log grows (`ExtensionEventLog`). The context stays awake while it listens,
+    // as for downloads. The first answer is the baseline.
+    nonisolated static let script = #"""
+        const feed = op => {
+          const sets = {};
+          let polling = false;
+          const listening = () => Object.values(sets).some(set => set.size > 0);
+          const poll = async () => {
+            if (polling) return;
+            polling = true;
+            let cursor;
+            while (listening()) {
+              try {
+                const reply = await ask(op, cursor === undefined ? {} : {after: cursor});
+                if (cursor !== undefined) for (const [type, ...args] of reply.events)
+                  for (const listener of [...(sets[type] ?? [])]) try { listener(...args); } catch (error) { console.error(error); }
+                cursor = reply.cursor;
+              } catch (error) {
+                console.error(error);
+                await new Promise(resolve => setTimeout(resolve, 2000));
+              }
+            }
+            polling = false;
+          };
+          return type => Object.freeze({
+            addListener(listener) {
+              if (typeof listener !== 'function') throw new TypeError('Listener must be a function');
+              (sets[type] ??= new Set()).add(listener);
+              poll();
+            },
+            removeListener(listener) { sets[type]?.delete(listener); },
+            hasListener: listener => sets[type]?.has(listener) === true,
+            hasListeners: () => (sets[type]?.size ?? 0) > 0
+          });
+        };
+        // An optional leading argument: `(callback)` means `(undefined, callback)`.
+        const optional = (value, callback) => typeof value === 'function' ? [undefined, value] : [value, callback];
+        const done = promise => promise.then(() => {});
+        \#(ExtensionBookmarksAPI.script)
+        \#(ExtensionHistoryAPI.script)
+        \#(ExtensionSessionsAPI.script)
+        \#(ExtensionBrowsingDataAPI.script)
+        \#(ExtensionPageCaptureAPI.script)
+        if (declared.has('search') && typeof api.search?.query !== 'function') define(api, 'search', {
+          Disposition: Object.freeze({CURRENT_TAB: 'CURRENT_TAB', NEW_TAB: 'NEW_TAB', NEW_WINDOW: 'NEW_WINDOW'}),
+          query(info, callback) {
+            return answer((async () => {
+              if (typeof info?.text !== 'string' || !info.text) throw new Error('Empty text parameter.');
+              if (info.disposition !== undefined && info.tabId !== undefined) throw new Error("Cannot set both 'disposition' and 'tabId'.");
+              const url = await ask('search.url', {text: info.text});
+              if (info.tabId !== undefined) await api.tabs.update(info.tabId, {url});
+              else if (info.disposition === 'NEW_TAB') await api.tabs.create({url});
+              else if (info.disposition === 'NEW_WINDOW') await api.windows.create({url});
+              else await api.tabs.update({url});
+            })(), callback);
+          }
+        });
+        """#
+}
+
+/// The events one namespace owes its listeners, numbered so each context asks for those
+/// after the last it heard. A call with nothing new waits for the next, up to 25 s.
+@MainActor final class ExtensionEventLog {
+    private var next = 0
+    private var items: [(sequence: Int, event: [Any])] = []
+    private var waiters: [UUID: (waiter: CheckedContinuation<Void, Never>, timer: Task<Void, Never>)] = [:]
+
+    func append(_ event: [Any]) {
+        items.append((next, event))
+        next += 1
+        if items.count > 256 { items.removeFirst(items.count - 256) }
+        let woken = waiters.values
+        waiters = [:]
+        for waiter in woken { waiter.timer.cancel(); waiter.waiter.resume() }
+    }
+
+    /// `{cursor, events}`: the events from `after` on; without `after`, only the cursor.
+    func answer(_ arguments: [String: Any]) async -> [String: Any] {
+        let after = (arguments["after"] as? NSNumber)?.intValue
+        if let after, after >= next {
+            // Sixteen calls are held open per namespace; another waits a while, then answers empty.
+            if waiters.count >= 16 { try? await Task.sleep(for: .seconds(5)) } else {
+                let id = UUID()
+                await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+                    let timer = Task { [weak self] in
+                        guard (try? await Task.sleep(for: .seconds(25))) != nil else { return }
+                        self?.waiters.removeValue(forKey: id)?.waiter.resume()
+                    }
+                    waiters[id] = (waiter, timer)
+                }
+            }
+        }
+        return ["cursor": next, "events": items.filter { $0.sequence >= after ?? .max }.map(\.event)]
+    }
+}
+
+/// The host's side, for one profile. `tab`: the tab WebKit resolved for the call, if any.
+@MainActor final class ExtensionBrowsing {
+    let profileID: UUID
+    private lazy var bookmarks = ExtensionBookmarks(store: Store.store(for: profileID))
+    private lazy var history = ExtensionHistory(store: Store.store(for: profileID))
+    private lazy var sessions = ExtensionSessions(profileID: profileID)
+
+    init(profileID: UUID) { self.profileID = profileID }
+
+    nonisolated static func handles(_ operation: String) -> Bool {
+        permissions.contains(String(operation.prefix { $0 != "." }))
+    }
+    private nonisolated static var permissions: Set<String> { ExtensionBrowsingAPIs.permissions }
+
+    func answer(_ operation: String, _ arguments: [String: Any], tab: ExtTab?, for context: WKWebExtensionContext,
+                window: () -> TabStore) async throws -> Any {
+        let namespace = String(operation.prefix { $0 != "." }), name = String(operation.dropFirst(namespace.count + 1))
+        guard ExtensionDownloadsAPI.declared(context.webExtension.manifest, namespace) else {
+            throw ExtensionHost.Failure("This extension has not requested the \(namespace) permission.")
+        }
+        switch namespace {
+        case "bookmarks": return name == "watch" ? await bookmarks.watch(arguments) : try bookmarks.answer(name, arguments)
+        case "history": return name == "watch" ? await history.watch(arguments) : try history.answer(name, arguments)
+        case "topSites": return Store.store(for: profileID).mostVisited(limit: 20).map { ["url": $0.url, "title": $0.title] }
+        case "sessions":
+            return name == "watch" ? await sessions.watch(arguments) : try sessions.answer(name, arguments, for: context, window: window)
+        case "browsingData": return try await ExtensionBrowsingDataAPI.answer(name, arguments, profileID: profileID)
+        case "search":
+            guard let url = Search.search(arguments["text"] as? String ?? "") else { throw ExtensionHost.Failure("Empty text parameter.") }
+            return url.absoluteString
+        default: return try await ExtensionPageCaptureAPI.save(tab, for: context)
+        }
+    }
+}
+
+extension Date {
+    /// Chrome's time: milliseconds since 1970.
+    var chromeTime: Double { (timeIntervalSince1970 * 1000).rounded() }
+    init(chromeTime: Double) { self.init(timeIntervalSince1970: chromeTime / 1000) }
+}

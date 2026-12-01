@@ -7,7 +7,8 @@ import WebKit
 /// never fire, and its constants. Its methods stay undefined, so an absent method still tells
 /// the extension the feature is missing. `notifications` works, through Notification Center
 /// (`ExtensionNotifications`), and `downloads` replaces its stand-in with Vane's list
-/// (ExtensionDownloads.swift). The exceptions answer truthfully
+/// (ExtensionDownloads.swift). Bookmarks, history and the rest of the profile's browsing
+/// data come from ExtensionBrowsingAPIs.swift. The exceptions answer truthfully
 /// enough to be cheap: `management.getSelf` (from the manifest), `idle.queryState`
 /// (always active) and `action.getUserSettings`; and, from the host over `bridgePath`,
 /// `runtime.getContexts`. `offscreen` stays absent: WebKit runs an extension page in its
@@ -136,7 +137,9 @@ import WebKit
               const owners = ['runtime', 'storage', 'tabs', 'declarativeNetRequest', 'webRequest', 'scripting', 'webNavigation', 'alarms', 'action']
                 .map(key => api[key]).filter(Boolean);
               const marker = '\#(marker)';
-              const ask = (op, args = {}) => api.tabs.create({url: api.runtime.getURL('\#(bridgePath)?' + new URLSearchParams({op, args: JSON.stringify(args)})), active: false}).then(
+              // `tabId`: a tab WebKit resolves for the host, which it refuses if the extension may not see it.
+              const ask = (op, args = {}, tabId) => api.tabs.create({url: api.runtime.getURL('\#(bridgePath)?' + new URLSearchParams({op, args: JSON.stringify(args)})), active: false,
+                                                                      ...(Number.isInteger(tabId) ? {openerTabId: tabId} : {})}).then(
                 () => { throw new Error('Vane could not answer ' + op + '.'); },
                 error => {
                   const message = String(error?.message ?? error), at = message.indexOf(marker);
@@ -270,6 +273,7 @@ import WebKit
               // Everything below is Chrome's API.
               if (safari) continue;
               \#(ExtensionDownloadsAPI.script)
+              \#(ExtensionBrowsingAPIs.script)
               // Outside a tab WebKit answers getCurrent with null; Chrome with undefined, which
               // extensions test for (`getCurrent() === undefined` means a side panel or popup).
               if (typeof api.tabs?.getCurrent === 'function') {

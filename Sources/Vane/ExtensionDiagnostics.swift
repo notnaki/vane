@@ -30,7 +30,8 @@ import WebKit
         let required = mv3 ? Set(manifest["permissions"] as? [String] ?? []) : []
         var issues = missing.subtracting([ExtensionSidePanelAPI.permission, ExtensionIdentityAPI.permission, ExtensionDebuggerAPI.permission,
                                           ExtensionTabGroupsAPI.permission] + (mv3 ? ["management"] : []))
-            .subtracting(required.intersection(["idle", ExtensionDownloadsAPI.permission, ExtensionDownloadsAPI.openPermission])).sorted().map {
+            .subtracting(required.intersection(["idle", ExtensionDownloadsAPI.permission, ExtensionDownloadsAPI.openPermission])
+                .union(required.intersection(ExtensionBrowsingAPIs.permissions))).sorted().map {
             "\($0): \(unrecognized)"
         }
         if missing.contains("idle"), required.contains("idle") { issues.append("idle: Vane always reports the user as active; state changes never fire.") }
@@ -50,6 +51,12 @@ import WebKit
         if required.contains(ExtensionDownloadsAPI.permission) {
             issues.append("downloads: Vane saves into its own download list. onDeterminingFilename never fires, a name clash never asks, and nothing is flagged as dangerous.")
         }
+        for (permission, note) in [
+            ("bookmarks", "Vane keeps one level of folders, under Other bookmarks; the Bookmarks bar stays empty. Each web address is bookmarked once, and bookmarks keep the order they were added in."),
+            ("history", "every visit counts as a link, and history removed by an extension stays in local recovery points."),
+            ("sessions", "only tabs closed since Vane started are listed; other devices are not."),
+            ("browsingData", "saved passwords and form data are never cleared, and history removed by an extension stays in local recovery points.")
+        ] where required.contains(permission) { issues.append("\(permission): \(note)") }
         if declared.contains(ExtensionTabGroupsAPI.permission) {
             issues.append("tabGroups: Vane's groups are folders in Today. Pinned tabs and Favourites cannot be grouped, tabs stay in their own window, colours are kept but not shown, and extensions change only the folders extensions made.")
         }

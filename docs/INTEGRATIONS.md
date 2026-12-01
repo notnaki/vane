@@ -96,6 +96,12 @@ These extensions were checked with unmodified packages; see
 | `chrome.debugger` | An extension that asks for it can read, click, type in and screenshot pages it has access to. A pill reads "*Extension* is controlling this tab" with **Stop**, and the tab's sidebar row shows a pointer. Only the tab on screen can be driven. |
 | `chrome.tabGroups` | A group is a folder in Today. Extensions can read your folders but change only folders an extension made. Pinned tabs and Favourites can't be grouped. |
 | `chrome.downloads` | Extensions that ask for it save files (web, `data:` and their own `blob:` links, with the profile's cookies) into your downloads folder, and they show in the Library. They can list, pause, resume, cancel, erase, show and open the profile's downloads and hear when they change. Opening a file needs `downloads.open` and, in the last 5 seconds, a click on the extension's button or a click or key press that went to one of its own pages; typing in a website doesn't count, even if an extension page takes focus right after. `overwrite` replaces the old file only once the new one has finished, and never a file another download, running or paused, is still writing, even under a name that differs only in case. Tidy Downloads leaves names an extension chose alone. Private-window downloads stay hidden. |
+| `chrome.bookmarks` | Extensions read and change your bookmarks. Your folders and unfiled pages appear under **Other bookmarks**; the **Bookmarks bar** stays empty. Changes fire Chrome's events. |
+| `chrome.history`, `chrome.topSites` | Extensions search, add and remove history and hear about visits and removals. `topSites` lists your 20 most-visited pages. Private windows keep no history, so extensions never see it. |
+| `chrome.sessions` | Extensions list and reopen tabs closed since Vane started, like ⇧⌘T. They see a closed tab's address only with `tabs` or access to that site. |
+| `chrome.browsingData` | Extensions clear history, downloads, cookies, caches and site storage for the profile, optionally for some sites only. Private windows aren't touched. |
+| `chrome.search` | Searches with your default search engine, in the current tab, a new tab, a new window or a tab the extension names. |
+| `chrome.pageCapture` | Saves a page the extension can access as an MHTML file. |
 | `chrome.identity` | `launchWebAuthFlow` opens a sign-in window titled with the extension's name and the site, using the profile's cookies. |
 | `chrome.notifications` | `create`, `update`, `clear`, `getAll` and `getPermissionLevel` show text notifications in Notification Center under the extension's name; `getPermissionLevel` says `denied` when macOS notifications are off for Vane. `onClicked`, `onClosed` and up to two buttons (`onButtonClicked`) reach the background worker. Needs the `notifications` permission. |
 | Chromium-only names | `idle`, `management.getSelf`, `alarms` promises and others exist so extensions start. Chrome's enums and constants are filled in too. |
@@ -319,6 +325,13 @@ separate from link previews.
   **`chrome.sidePanel`** forgets its options when the extension reloads.
   **`chrome.downloads`** never fires `onDeterminingFilename`, treats a `prompt` name clash
   as "add a number", marks nothing as dangerous, and renumbers downloads after a relaunch.
+  **`chrome.bookmarks`** keeps one level of folders, bookmarks each web address once, keeps
+  bookmarks in the order they were added (`index` is ignored), and never fires
+  `onChildrenReordered`. **`chrome.history`** reports every visit as a link. History removed
+  through `history` or `browsingData` stays in local recovery points. **`chrome.browsingData`**
+  never clears saved passwords or form data, and an origin clears its whole site.
+  **`chrome.sessions`** has no closed windows or other devices. `chrome.readingList` isn't
+  available: the Reading Queue saves articles from open tabs, not links.
 - **Content blocking** covers part of EasyList; procedural selectors, complex regular
   expressions and other scriptlets are skipped. `trusted-*` scriptlets are skipped
   because they can rewrite pages. `name.*` matches any host with that label, not only
