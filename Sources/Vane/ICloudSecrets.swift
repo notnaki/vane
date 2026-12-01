@@ -157,7 +157,6 @@ extension Notification.Name {
     private var generation: (@MainActor () -> Bool)?
     private var admission = Admission()
     private var observer: ObserverToken?
-    private var refresh: Task<Void, Never>?
     private var running = false
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var refreshNeeded = false
@@ -184,7 +183,6 @@ extension Notification.Name {
             Task { @MainActor [weak self] in self?.localChanged() }
         })
     }
-    deinit { refresh?.cancel() }
 
     func setAccountNamespace(_ opaqueIdentity: String) {
         let namespace = digest(Data(opaqueIdentity.utf8))
@@ -208,8 +206,6 @@ extension Notification.Name {
         admission = Admission()
         enabled = []
         generation = nil
-        refresh?.cancel()
-        refresh = nil
         refreshNeeded = false
     }
 
@@ -334,7 +330,6 @@ extension Notification.Name {
             let retained = Set(conflicts.map(\.id))
             reviewedConflicts = reviewedConflicts.filter { retained.contains($0.key) }
             onStatusChange?()
-            scheduleRefresh()
         } catch {
             let failure = safeFailure(error)
             lastError = failure.localizedDescription
@@ -647,6 +642,8 @@ extension Notification.Name {
         }
         return heads
     }
+    /// Every Vane keychain write (Passwords and AIKeys save, edit, delete, import, erase)
+    /// posts `.vaneSecretsChanged`; remote keychain changes arrive with the controller's sync.
     private func localChanged() {
         guard !enabled.isEmpty, let generation, generation() else { return }
         if running { refreshNeeded = true; return }
@@ -654,16 +651,6 @@ extension Notification.Name {
         Task { @MainActor [weak self] in
             guard let self, self.admission === permit, permit.valid, generation() else { return }
             await self.onSyncRequested?()
-        }
-    }
-    private func scheduleRefresh() {
-        guard refresh == nil, !enabled.isEmpty, generation?() == true else { return }
-        refresh = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                guard let self else { return }
-                self.localChanged()
-            }
         }
     }
 

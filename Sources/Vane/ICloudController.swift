@@ -156,11 +156,17 @@ import Foundation
         guard !started else { return }
         started = true
         wake = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in await self?.syncNow() }
+            // ponytail: adapters diff full snapshots and owners have no change hook, so every
+            // sync captures everything. Activation only skips a sync the poll just ran; a
+            // dirty-category capture needs change marks from each local owner first.
+            MainActor.assumeIsolated {
+                guard let self, (self.lastSuccess?.timeIntervalSinceNow ?? -.infinity) < -60 else { return }
+                Task { @MainActor in await self.syncNow() }
+            }
         }
         polling = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(15)) } catch { return }
                 guard let self, !self.stopped else { return }
                 await self.syncNow()
             }
