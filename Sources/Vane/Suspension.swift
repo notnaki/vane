@@ -445,6 +445,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
     /// Pressure changes the idle threshold, never the media or draft protections.
     static func relieve(critical: Bool) {
         SidebarWarmOwnerBudget.purge()
+        for store in TabStore.all { store.spaceGesture.monitor.relieveMemoryPressure() }
         guard Prefs.suspendTabs else { return }
         let now = Date.now
         let membership = Membership(stores: TabStore.all)

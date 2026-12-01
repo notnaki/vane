@@ -5,7 +5,7 @@ import XCTest
     private func defaults() -> UserDefaults {
         let name = "vane-battery-tests-\(UUID())"
         let defaults = UserDefaults(suiteName: name)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        addTeardownBlock { UserDefaults.dropScratchSuite(name) }
         return defaults
     }
 

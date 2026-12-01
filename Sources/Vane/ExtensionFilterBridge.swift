@@ -49,6 +49,8 @@ import WebKit
     private var task: Task<Void, Never>?
     private var invalidated = false
     private var digest = ""
+    /// A snapshot that failed to build; it is not retried until uBlock's filters change.
+    private var failedDigest = ""
     private var lists: [WKContentRuleList] = []
     private var ruleStore: WKContentRuleListStore?
     private let cachePrefix: String
@@ -60,9 +62,10 @@ import WebKit
             + SHA256.hash(data: Data(context.uniqueIdentifier.utf8)).map { String(format: "%02x", $0) }.joined() + "-"
         super.init()
         Self.active.add(self)
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.schedule() }
         }
+        timer?.tolerance = 1
         schedule()
     }
 
@@ -81,6 +84,7 @@ import WebKit
     func permissionsChanged() {
         if !canApply {
             task?.cancel()
+            failedDigest = ""
             clear(); setStatus("Static filter compatibility is paused until all website access is allowed.")
         }
         schedule()
@@ -89,7 +93,7 @@ import WebKit
     func backgroundChanged(_ web: WKWebView) {
         background = web
         task?.cancel()
-        digest = ""
+        digest = ""; failedDigest = ""
         schedule()
     }
 
@@ -98,6 +102,7 @@ import WebKit
         timer?.invalidate(); timer = nil
         task?.cancel()
         clear()
+        UserDefaults.vane.removeObject(forKey: savedKey)
         Self.active.remove(self)
     }
 
@@ -139,7 +144,42 @@ import WebKit
             guard self?.canApply == true, !Task.isCancelled else { throw CancellationError() }
         })
         guard let reply, reply.utf8.count <= 40 * 1024 * 1024 else { throw ExtensionFilterRules.Failure("The extension returned an oversized or unreadable filter snapshot.") }
-        return try JSONDecoder().decode(ExtensionFilterSnapshot.Value.self, from: Data(reply.utf8))
+        return try await Task.detached(priority: .utility) {
+            try JSONDecoder().decode(ExtensionFilterSnapshot.Value.self, from: Data(reply.utf8))
+        }.value
+    }
+
+    /// The last published policy, so a launch with unchanged filters reuses its compiled lists.
+    private var savedKey: String { "extensionFilterBridge." + cachePrefix }
+
+    private func openRuleStore() throws -> WKContentRuleListStore {
+        if let ruleStore { return ruleStore }
+        let directory = Store.directory.appendingPathComponent("ExtensionFilterRules", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard let opened = WKContentRuleListStore(url: directory) else {
+            throw ExtensionFilterRules.Failure("The compiled filter store is unavailable.")
+        }
+        ruleStore = opened
+        return opened
+    }
+
+    /// The saved policy's compiled lists, when the store still holds every one of them.
+    private func restoreSaved(digest current: String) async throws -> Bool {
+        guard let saved = UserDefaults.vane.dictionary(forKey: savedKey), saved["digest"] as? String == current,
+              let identifiers = saved["lists"] as? [String], !identifiers.isEmpty,
+              let message = saved["status"] as? String else { return false }
+        let ruleStore = try openRuleStore()
+        var restored: [WKContentRuleList] = []
+        for identifier in identifiers {
+            guard identifier.hasPrefix(cachePrefix),
+                  let list = try? await ruleStore.contentRuleList(forIdentifier: identifier) else { return false }
+            restored.append(list)
+        }
+        guard canApply, !Task.isCancelled else { throw CancellationError() }
+        lists = restored; digest = current
+        Self.refreshControllers(profileID: profileID)
+        setStatus(message)
+        return true
     }
 
     private func refresh() async {
@@ -147,20 +187,24 @@ import WebKit
             clear(); setStatus("Static filter compatibility is paused until all website access is allowed."); return
         }
         var created: [WKContentRuleList] = []
+        var attempted: String?
         do {
-            let snapshot = try await readSnapshot()
+            let savedDigest = digest.isEmpty && failedDigest.isEmpty
+                ? UserDefaults.vane.dictionary(forKey: savedKey)?["digest"] as? String : nil
+            var snapshot = try await readSnapshot(lastDigest: savedDigest ?? (digest.isEmpty ? failedDigest : digest))
             guard canApply, !Task.isCancelled else { throw CancellationError() }
-            if snapshot.unchanged { return }
+            if snapshot.unchanged {
+                if savedDigest == nil { return }
+                if try await restoreSaved(digest: snapshot.digest) { return }
+                snapshot = try await readSnapshot(lastDigest: "")
+                guard canApply, !Task.isCancelled else { throw CancellationError() }
+            }
+            attempted = snapshot.digest
             let compilation = try await Task.detached(priority: .utility) {
                 try ExtensionFilterRules.compile(texts: snapshot.texts, trustedSites: snapshot.trustedSites)
             }.value
             guard canApply, !Task.isCancelled else { throw CancellationError() }
-            if ruleStore == nil {
-                let directory = Store.directory.appendingPathComponent("ExtensionFilterRules", isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                ruleStore = WKContentRuleListStore(url: directory)
-            }
-            guard let ruleStore else { throw ExtensionFilterRules.Failure("The compiled filter store is unavailable.") }
+            let ruleStore = try openRuleStore()
             for chunk in compilation.chunks {
                 guard canApply, !Task.isCancelled else { throw CancellationError() }
                 let identifier = cachePrefix + SHA256.hash(data: Data(chunk.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -176,13 +220,14 @@ import WebKit
             // Compilation can take long enough for the popup power button, list
             // selection or user filters to change. Never publish that stale policy.
             let current = try await readSnapshot(lastDigest: snapshot.digest)
-            guard current.unchanged else { throw ExtensionFilterRules.Failure("Filter settings changed during compilation; checking them again.") }
+            guard current.unchanged else { attempted = nil; throw ExtensionFilterRules.Failure("Filter settings changed during compilation; checking them again.") }
             guard canApply, !Task.isCancelled else { throw CancellationError() }
-            lists = created; created = []; digest = snapshot.digest
+            lists = created; created = []; digest = snapshot.digest; failedDigest = ""
             Self.refreshControllers(profileID: profileID)
             let reasons = compilation.report.reasonCounts.keys.sorted().map { "\($0): \(compilation.report.reasonCounts[$0]!)" }.joined(separator: "; ")
             setStatus("Static filters active · " + compilation.report.summary + (reasons.isEmpty ? "" : ". " + reasons)
                 + ". Settings refresh after compilation; reload changed pages. Document blocking, cosmetics, dynamic request decisions, redirects and header changes remain with uBlock or unavailable.")
+            UserDefaults.vane.set(["digest": digest, "lists": lists.map(\.identifier), "status": status], forKey: savedKey)
             let currentIDs = Set(lists.map(\.identifier))
             for stale in await ruleStore.availableIdentifiers() ?? [] where stale.hasPrefix(cachePrefix) && !currentIDs.contains(stale) {
                 guard !invalidated, !Task.isCancelled else { break }
@@ -193,6 +238,9 @@ import WebKit
             guard !invalidated else { return }
             // Never keep an old policy after the user's selection or trust changed.
             clear()
+            // Cancellation follows access or page changes, which reschedule; anything else
+            // fails the same way again until the filters change.
+            if !(error is CancellationError), let attempted { failedDigest = attempted }
             setStatus("Static filter compatibility is unavailable. " + error.localizedDescription)
         }
     }

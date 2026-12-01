@@ -47,6 +47,7 @@ import AppKit
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
             Task { @MainActor in _ = await autosavePersisted() }
         }
+        timer?.tolerance = interval / 10
         return true
     }
 
@@ -92,6 +93,7 @@ import AppKit
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
             Task { @MainActor in _ = await autosavePersisted() }
         }
+        timer?.tolerance = interval / 10
     }
 
     static func markDirtyAsync() async -> Bool {

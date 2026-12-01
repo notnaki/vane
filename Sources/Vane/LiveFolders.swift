@@ -1206,6 +1206,7 @@ enum GitHubOAuth {
         timer = Timer.scheduledTimer(withTimeInterval: LiveFolders.interval, repeats: true) { _ in
             MainActor.assumeIsolated { self.refreshAll() }
         }
+        timer?.tolerance = LiveFolders.interval / 10
         // Coming back to the window is the moment a stale folder is most obviously stale.
         active = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in

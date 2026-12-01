@@ -45,6 +45,9 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
     private var timer: Timer?
     private var wakeObserver: NSObjectProtocol?
     private var scheduledRefresh: Task<Void, Never>?
+    /// File identity, size and times at each source's last accepted read. Automatic
+    /// refreshes skip a file whose stamp is unchanged; explicit ones always read it.
+    private var stamps: [UUID: [Int]] = [:]
 
     init(defaults: UserDefaults, directory: URL,
          validate: @escaping (String) async throws -> Void = { _ in },
@@ -82,6 +85,7 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.scheduleRefresh() }
         }
+        timer?.tolerance = 3
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
             object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.scheduleRefresh() } }
         scheduleRefresh()
@@ -126,6 +130,7 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
         var candidate = items
         if let index = candidate.firstIndex(where: { $0.id == item.id }) { candidate[index] = item }
         else { candidate.append(item) }
+        stamps[item.id] = nil
         do { try await commit(candidate); items = candidate; storageError = nil; changed() }
         catch {
             await Self.removeGrant(grantID, directory: directory)
@@ -140,7 +145,7 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
         guard !loadFailed else { return }
         for id in items.filter({ $0.enabled && $0.automaticUpdates }).map(\.id) {
             guard !Task.isCancelled else { break }
-            await refreshLocked(id)
+            await refreshLocked(id, automatic: true)
         }
     }
     func refresh(_ id: UUID) async {
@@ -148,30 +153,38 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
         await finishLoading()
         await refreshLocked(id)
     }
-    private func refreshLocked(_ id: UUID) async {
+    private func refreshLocked(_ id: UUID, automatic: Bool = false) async {
         guard !loadFailed, let index = items.firstIndex(where: { $0.id == id }) else { return }
         updating.insert(id); defer { updating.remove(id) }
         let accepted = items[index], directory = directory, readSource = readSource
+        let known = automatic ? stamps[id] : nil
         var updated = accepted
         updated.lastAttempt = Date()
         do {
-            let result = try await Task.detached(priority: .utility) {
-                let text = try Self.readLinked(accepted.grantID, directory: directory, readSource: readSource)
-                return (text, try Self.prepare(text))
+            let result = try await Task.detached(priority: .utility) { () throws -> (String, BlockerReport, [Int]?)? in
+                let read = try Self.readLinked(accepted.grantID, directory: directory, readSource: readSource, unless: known)
+                guard let text = read.text else { return nil }
+                return (text, try Self.prepare(text), read.stamp)
             }.value
+            guard let result else { return } // Unchanged since its last accepted read.
             updated.text = result.0; updated.report = result.1
             updated.lastSuccess = Date(); updated.lastError = nil
             var candidate = items; candidate[index] = updated
-            if updated.text == accepted.text { try await persist(candidate) }
-            else { try await commit(candidate) }
+            // Unchanged text only needs saving to clear a saved error; the new
+            // timestamps alone stay in memory until the next real save.
+            if updated.text != accepted.text { try await commit(candidate) }
+            else if accepted.lastError != nil || storageError != nil { try await persist(candidate) }
             items = candidate; storageError = nil
+            stamps[id] = result.2
             if updated.text != accepted.text { changed() }
         } catch {
             // Neither accepted text nor its timestamps change before compilation and
             // durable publication succeed. Save error status without losing that text.
+            stamps[id] = nil
             var failed = accepted
             failed.lastAttempt = updated.lastAttempt; failed.lastError = error.localizedDescription
             var candidate = items; candidate[index] = failed
+            if failed.lastError == accepted.lastError, storageError == nil { items = candidate; return }
             do { try await persist(candidate); items = candidate; storageError = nil }
             catch { storageError = error.localizedDescription }
         }
@@ -263,7 +276,9 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
     private nonisolated static func removeGrant(_ id: UUID, directory: URL) async {
         await Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: grantURL(id, directory: directory)) }.value
     }
-    private nonisolated static func readLinked(_ id: UUID, directory: URL, readSource: @Sendable (URL) throws -> String) throws -> String {
+    /// Text is nil when the file's stamp still equals `known`, so it was not read.
+    private nonisolated static func readLinked(_ id: UUID, directory: URL, readSource: @Sendable (URL) throws -> String,
+                                               unless known: [Int]?) throws -> (text: String?, stamp: [Int]?) {
         let grant: Grant
         do {
             let url = grantURL(id, directory: directory)
@@ -278,12 +293,16 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
         // Reopen the exact selected pathname, never follow the old inode to a trashed
         // editor backup. Renew stale bookmarks only while the prior scope is held.
         let file = URL(fileURLWithPath: grant.path)
+        var info = stat()
+        let stamp = lstat(file.path, &info) == 0 ? [Int(info.st_dev), Int(info.st_ino), Int(info.st_size),
+            info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec, info.st_ctimespec.tv_sec, info.st_ctimespec.tv_nsec] : nil
+        if !stale, let stamp, stamp == known { return (nil, stamp) }
         let text = try readSource(file)
         if stale {
             let renewed = Grant(path: grant.path, bookmark: try file.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess]))
             try writeGrant(renewed, id: id, directory: directory)
         }
-        return text
+        return (text, stamp)
     }
 
     /// Nonblocking open plus fstat prevents a selected path replaced by a pipe/device

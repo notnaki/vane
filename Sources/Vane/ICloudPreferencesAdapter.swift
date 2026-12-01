@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Synchronization
 import WebKit
 
 /// Portable preferences are a positive allowlist. Security decisions, paths, bookmarks,
@@ -381,18 +382,37 @@ import WebKit
         return item
     }
 
+    /// Built extension items, keyed by store, profile and every record field the item uses. A
+    /// record's revision folder is immutable, so its item only changes on install, update or
+    /// removal; entries also expire after a day so a damaged revision is noticed eventually.
+    nonisolated private static let builtExtensionItems = Mutex<[String: (item: ICloudItem, built: Date)]>([:])
+
     nonisolated private static func readExtensionItems(directory: URL, profiles: [UUID]) throws -> [ICloudItem] {
-        var result: [ICloudItem] = [], bytes = 0
+        var result: [ICloudItem] = [], bytes = 0, seen: [String: (item: ICloudItem, built: Date)] = [:]
+        let cached = builtExtensionItems.withLock { $0 }
+        var complete = false
+        // A finished pass drops removed records; an interrupted one only adds what it built.
+        defer { builtExtensionItems.withLock { $0 = complete ? seen : $0.merging(seen) { $1 } } }
         for profile in profiles where profile != Profile.incognito.id {
             let store = ExtensionCodeStore(profileID: profile, directory: directory)
             for record in try store.records().values.sorted(by: { $0.identity < $1.identity }) {
                 try Task.checkCancellation()
-                let item = try extensionItem(record, profile: profile, store: store)
+                let safari = record.safari.map { [$0.appBundleID, $0.extensionBundleID, $0.teamID, $0.signatureHash] } ?? []
+                let key = ([directory.standardizedFileURL.path, profile.uuidString, cloudIdentity(record, profile: profile),
+                    record.revision, record.store?.id ?? record.iCloudStoreID ?? ""] + safari).joined(separator: "\n")
+                let item: ICloudItem
+                if let hit = cached[key], Date().timeIntervalSince(hit.built) < 86_400 {
+                    item = hit.item; seen[key] = hit
+                } else {
+                    item = try extensionItem(record, profile: profile, store: store)
+                    seen[key] = (item, Date())
+                }
                 bytes += item.fields.values.reduce(0) { $0 + $1.count }
                 guard bytes <= ICloudLimits.cycleBytes else { throw ICloudFailure.limitExceeded }
                 result.append(item)
             }
         }
+        complete = true
         return result
     }
 

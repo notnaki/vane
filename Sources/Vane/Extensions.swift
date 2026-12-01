@@ -682,6 +682,7 @@ import WebKit
         storeUpdateTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.checkStoreUpdates() }
         }
+        storeUpdateTimer?.tolerance = 360
         Task { @MainActor [weak self] in
             // Startup restoration owns its keys first; the hourly timer retries any busy installations.
             await Task.yield()

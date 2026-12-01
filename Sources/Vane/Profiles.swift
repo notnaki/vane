@@ -1079,6 +1079,8 @@ struct Space: Identifiable, Codable, Equatable {
             reportSaveFailure(target, message: message, error: error)
             return false
         }
+        // The file now holds exactly `owned`; spare the next reader a re-read and decode.
+        if let stamp = spacesStamp(profileID) { decodedSpaces[profileID] = (stamp, owned, true) }
         clearSaveFailure(target)
         if previous != owned { spacesRevision += 1 }
         // A Space made, deleted or moved within its profile. Name every Space where it

@@ -11,7 +11,8 @@ import SQLite3
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vane-icloud-library-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
-        let defaults = UserDefaults(suiteName: "vane.library.\(UUID())")!
+        let suite = "vane.library.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { UserDefaults.dropScratchSuite(suite) }
         let manager = ProfileManager(directory: dir, sandboxed: true)
         return (dir, defaults, manager, ICloudLibraryAdapter(directory: dir, defaults: defaults, deviceID: name, profiles: manager))
     }

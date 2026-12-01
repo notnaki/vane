@@ -6,7 +6,7 @@ import XCTest
     private func defaults() throws -> UserDefaults {
         let name = "vane-update-offline-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        addTeardownBlock { UserDefaults.dropScratchSuite(name) }
         return defaults
     }
 

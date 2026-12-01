@@ -235,7 +235,7 @@ import CloudKit
         }
         addTeardownBlock {
             try? FileManager.default.removeItem(at: directory)
-            UserDefaults.standard.removePersistentDomain(forName: suite)
+            UserDefaults.dropScratchSuite(suite)
         }
         return ICloudController(directory: directory, defaults: defaults, transport: transport,
                                 adapters: [], secrets: secrets, recovery: {})
