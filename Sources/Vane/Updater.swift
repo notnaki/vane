@@ -604,6 +604,8 @@ extension Release {
     private var download: UpdateDownload?
     private var poll: Task<Void, Never>?
     private var lastCheck: Date? { didSet { reschedule() } }
+    /// A clock set back after the last check must not push the next one out by the jump.
+    private var lastCheckSoFar: Date? { lastCheck.map { min($0, Date()) } }
     private var backingOff = false { didSet { if backingOff != oldValue { reschedule() } } }
     private var wakeObserver: NSObjectProtocol?
     /// One id for the whole update, so every phase rewrites the same pill in place rather
@@ -647,9 +649,12 @@ extension Release {
     func reschedule() {
         guard wakeObserver != nil else { return }   // before `begin`, the launch task owns it
         poll?.cancel(); poll = nil
-        guard Prefs.checkForUpdates else { return }   // the Settings toggle reschedules
+        // No early return when checks are off: iCloud or a restore can turn them back on
+        // without the Settings toggle, and `tick` already skips. One empty wake per period.
         let floor = backingOff ? Release.backoffPeriod : Release.period
-        let delay = max(60, lastCheck.map { $0.addingTimeInterval(floor).timeIntervalSinceNow } ?? 0)
+        let delay = Prefs.checkForUpdates
+            ? max(60, lastCheckSoFar.map { $0.addingTimeInterval(floor).timeIntervalSinceNow } ?? 0)
+            : floor
         poll = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay), tolerance: .seconds(30)) } catch { return }
             guard let self else { return }
@@ -660,7 +665,7 @@ extension Release {
 
     private func tick(_ reason: Release.Reason) {
         guard Prefs.checkForUpdates,
-              Release.due(reason, last: lastCheck, backingOff: backingOff, now: Date())
+              Release.due(reason, last: lastCheckSoFar, backingOff: backingOff, now: Date())
         else { return }
         check(silent: true)
     }
