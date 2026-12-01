@@ -61,7 +61,8 @@ windows it is kept in memory until Vane quits, shared by all private windows. Wh
 that site sees a Chrome user agent and Chrome's `navigator` details. Other sites keep the
 normal identity. Turning it on reloads the page. Streaming video (Netflix, Disney+) may
 stop working with it on. If you picked a user agent in **Develop → User Agent**, that
-choice applies everywhere and this switch is unavailable.
+choice applies everywhere and this switch is unavailable. See
+[Chrome features](CHROMIUM-GAPS.md#act-as-chrome) for what it does and doesn't do.
 
 It matches the exact host (`www.example.com` and `example.com` are separate). If a site
 sends other browsers to an "unsupported browser" page on another host, go back to the
