@@ -98,7 +98,10 @@ These extensions were checked with unmodified packages; see
 | `chrome.downloads` | Extensions that ask for it save files (web, `data:` and their own `blob:` links, with the profile's cookies) into your downloads folder, and they show in the Library. They can list, pause, resume, cancel, erase, show and open the profile's downloads and hear when they change. Opening a file needs `downloads.open` and, in the last 5 seconds, a click on the extension's button or a click or key press that went to one of its own pages; typing in a website doesn't count, even if an extension page takes focus right after. `overwrite` replaces the old file only once the new one has finished, and never a file another download, running or paused, is still writing, even under a name that differs only in case. Tidy Downloads leaves names an extension chose alone. Private-window downloads stay hidden. |
 | `chrome.identity` | `launchWebAuthFlow` opens a sign-in window titled with the extension's name and the site, using the profile's cookies. |
 | `chrome.notifications` | `create`, `update`, `clear`, `getAll` and `getPermissionLevel` show text notifications in Notification Center under the extension's name; `getPermissionLevel` says `denied` when macOS notifications are off for Vane. `onClicked`, `onClosed` and up to two buttons (`onButtonClicked`) reach the background worker. Needs the `notifications` permission. |
-| Chromium-only names | `idle`, `management.getSelf`, `alarms` promises and others exist so extensions start. Chrome's enums and constants are filled in too. |
+| `chrome.contentSettings` | Extensions can allow, block or ask for camera, microphone, location, notifications and pop-ups per site. Their choice wins over yours until they clear it, are turned off or removed; Site Controls shows it. Private windows keep your answers. Other types report what Vane always does and can't be changed. |
+| `chrome.privacy`, `chrome.proxy`, `chrome.fontSettings` | Search suggestions and offering to save passwords; one proxy server (HTTP, HTTPS or SOCKS5) for the profile; and a minimum font size. An extension's value lasts while it runs; turn it off or remove it and yours comes back. |
+| System and speech | `system.cpu`, `system.memory`, `system.storage` and `system.display` read the Mac's details. `power` keeps the Mac or its display awake until the extension lets go or stops. `idle` reports active, idle or locked. `tts` speaks with macOS voices, and voices from `ttsEngine` extensions are offered too. `i18n.detectLanguage` guesses a text's language. `storage.managed` is empty. |
+| Chromium-only names | `management.getSelf`, `alarms` promises and others exist so extensions start. Chrome's enums and constants are filled in too. |
 | Native messaging | Extensions that declare `nativeMessaging` get Chrome's "Specified native messaging host not found." error, so ones that expect a desktop app (like Bitwarden) carry on. No desktop app is contacted. Turn it off with **Disable Error-Only Mode** in Manage Extensions → Compatibility. |
 
 These additions apply to Chrome Web Store and folder packages. Safari app extensions get
@@ -325,6 +328,13 @@ separate from link previews.
   public suffixes. There are no per-request block counts.
   Like uBlock Origin, `set-constant` locks its property, so a page script that later
   declares that name (`function x(){}`, `let x`) fails to run.
+- **Settings and system APIs:** `chrome.privacy` has only the two settings above, and
+  `fontSettings` only the minimum size and the font list. `chrome.proxy` can't use PAC
+  scripts, auto-detection, a different server per scheme, or `<local>` and address ranges
+  in the bypass list, never fires `onProxyError`, and can't go direct while macOS has a
+  proxy on. A new `contentSettings` rule applies to the next request, not to a camera
+  already on. `system.storage.ejectDevice` always fails, and `accessibilityFeatures` is
+  missing.
 - **Embedded frames** can't use the camera, microphone, location or notifications.
 - **Web notifications** come from open pages only: service-worker notifications and Push
   (`registration.showNotification`, `PushManager`) aren't available, so a closed site

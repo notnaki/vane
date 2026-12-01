@@ -7,10 +7,12 @@ import WebKit
 /// never fire, and its constants. Its methods stay undefined, so an absent method still tells
 /// the extension the feature is missing. `notifications` works, through Notification Center
 /// (`ExtensionNotifications`), and `downloads` replaces its stand-in with Vane's list
-/// (ExtensionDownloads.swift). The exceptions answer truthfully
-/// enough to be cheap: `management.getSelf` (from the manifest), `idle.queryState`
-/// (always active) and `action.getUserSettings`; and, from the host over `bridgePath`,
-/// `runtime.getContexts`. `offscreen` stays absent: WebKit runs an extension page in its
+/// (ExtensionDownloads.swift). Settings, system and speech namespaces (`contentSettings`,
+/// `privacy`, `proxy`, `fontSettings`, `system.*`, `power`, `idle`, `tts`, `ttsEngine`) are
+/// Vane's: ExtensionContentSettings, ExtensionChromeSettings, ExtensionSystem and
+/// ExtensionSpeech. The exceptions answer truthfully enough to be cheap:
+/// `management.getSelf` (from the manifest) and `action.getUserSettings`; and, from the host
+/// over `bridgePath`, `runtime.getContexts`. `offscreen` stays absent: WebKit runs an extension page in its
 /// worker's process, and suspends that process, worker included, once a hidden page has
 /// loaded. A hidden offscreen document froze Claude's worker two seconds after start.
 /// A worker's `WebSocket` is Vane's too (`ExtensionWebSockets`): WebKit's own never connects there.
@@ -270,6 +272,10 @@ import WebKit
               // Everything below is Chrome's API.
               if (safari) continue;
               \#(ExtensionDownloadsAPI.script)
+              \#(ExtensionContentSettings.script)
+              \#(ExtensionChromeSettings.script)
+              \#(ExtensionSystem.script)
+              \#(ExtensionSpeech.script)
               // Outside a tab WebKit answers getCurrent with null; Chrome with undefined, which
               // extensions test for (`getCurrent() === undefined` means a side panel or popup).
               if (typeof api.tabs?.getCurrent === 'function') {
@@ -307,14 +313,15 @@ import WebKit
               // Vane replaces accepted code at once; no update ever waits for a reload.
               define(api.runtime, 'onUpdateAvailable', event());
               for (const [key, value] of Object.entries(\#(runtimeConstants))) define(api.runtime, key, Object.freeze(value));
-              // No administrator policy exists in Vane: managed storage is truthfully empty.
-              if (declared.has('storage')) define(api.storage, 'managed', Object.freeze({
-                get(keys, callback) {
-                  if (typeof (callback ?? keys) === 'function') { queueMicrotask(() => (callback ?? keys)({})); return; }
-                  return Promise.resolve({});
-                },
-                onChanged: event()
-              }));
+              // No administrator policy exists in Vane: managed storage is truthfully empty, and read-only.
+              if (declared.has('storage')) {
+                const last = (args, value) => reply(typeof args.at(-1) === 'function' ? args.at(-1) : undefined, value);
+                const readOnly = (...args) => answer(Promise.reject(new Error('This is a read-only store.')), typeof args.at(-1) === 'function' ? args.at(-1) : null);
+                define(api.storage, 'managed', Object.freeze({
+                  get: (...args) => last(args, {}), getKeys: (...args) => last(args, []), getBytesInUse: (...args) => last(args, 0),
+                  set: readOnly, remove: readOnly, clear: readOnly, setAccessLevel: readOnly, onChanged: event()
+                }));
+              }
               // Chrome answers getSelf without the `management` permission.
               define(api, 'management', namespace());
               define(api.management, 'getSelf', callback => reply(callback, {
@@ -327,16 +334,6 @@ import WebKit
                 hostPermissions: manifest.host_permissions ?? [],
                 icons: Object.entries(manifest.icons ?? {}).map(([size, path]) => ({size: Number(size), url: api.runtime.getURL(path)}))
               }));
-              if (declared.has('idle')) {
-                // ponytail: always active. The host's idle time is one bridge away if an
-                // extension's behaviour ever depends on "idle" or "locked".
-                define(api, 'idle', namespace());
-                // Not `define`: the stand-in answers every capitalised key with an empty enum.
-                if (!Object.keys(api.idle.IdleState ?? {}).length)
-                  Object.defineProperty(api.idle, 'IdleState', {configurable: true, value: Object.freeze({ACTIVE: 'active', IDLE: 'idle', LOCKED: 'locked'})});
-                define(api.idle, 'queryState', (threshold, callback) => reply(callback, 'active'));
-                define(api.idle, 'setDetectionInterval', () => {});
-              }
               // Notification Center, under the extension's name (`ExtensionNotifications`). Its
               // events reach the worker by a long poll that runs while notifications are up;
               // the host says when to stop (idle), and loads the worker again for a later event.

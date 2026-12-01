@@ -754,7 +754,10 @@ import WebKit
         disabled.remove(path)
         saveManagement()
         setPins(pins.filter { $0 != path })
-        if let runtimeID { removePersistentData(runtimeID: runtimeID) }
+        if let runtimeID {
+            removePersistentData(runtimeID: runtimeID)
+            ExtensionChromeSettings.removed(owner: runtimeID, profileID: profileID)
+        }
     }
 
     func disable(_ path: String) throws {
@@ -788,6 +791,11 @@ import WebKit
         // The callback validates before resuming us; removal can run in that gap.
         try checkLifetime()
         try controller.load(context)
+        // Settings it set apply again; an engine's voices are offered (ExtensionChromeSettings, ExtensionSpeech).
+        ExtensionChromeSettings.loaded(owner: context.uniqueIdentifier, profileID: profileID)
+        ExtensionSpeech.shared.loaded(owner: notificationOwner(context), profileID: profileID,
+                                      extensionID: chromeID(of: context, path: path(of: context)).id, manifest: context.webExtension.manifest,
+                                      wake: { [weak context] in context?.loadBackgroundContent { _ in } })
     }
 
     private func unloadContext(_ context: WKWebExtensionContext) throws {
@@ -795,6 +803,10 @@ import WebKit
         nativeMessagingDenial.cancel(contextID: ObjectIdentifier(context))
         webSockets.close(owner: ObjectIdentifier(context))
         ExtensionNotifications.forget(owner: notificationOwner(context))
+        // Its settings give way to the user's; its keep-awake and speech end.
+        ExtensionChromeSettings.unloaded(owner: context.uniqueIdentifier, profileID: profileID)
+        ExtensionSystem.release(owner: notificationOwner(context))
+        ExtensionSpeech.shared.unloaded(owner: notificationOwner(context))
         try controller.unload(context)
         filterBridges.removeValue(forKey: ObjectIdentifier(context))?.invalidate()
         backgroundViews.removeObject(forKey: context)
@@ -2439,6 +2451,21 @@ import WebKit
             return try await downloads.answer(String(operation.dropFirst("downloads.".count)), arguments, for: context,
                 extensionID: chromeID(of: context, path: loaded.first { $0.context === context }?.path).id,
                 window: frontmostStore?.window) { [unowned self] in hasOwnPageGesture(context) }
+        case let operation where operation.hasPrefix("settings.content."):
+            guard ExtensionDownloadsAPI.declared(context.webExtension.manifest, ExtensionContentSettings.permission) else {
+                throw Failure("This extension has not requested the contentSettings permission.")
+            }
+            return try ExtensionContentSettings.answer(String(operation.dropFirst("settings.content.".count)), arguments,
+                                                       owner: context.uniqueIdentifier, profileID: profileID)
+        case let operation where operation.hasPrefix("settings."):
+            return try await ExtensionChromeSettings.answer(String(operation.dropFirst("settings.".count)), arguments,
+                manifest: context.webExtension.manifest, owner: context.uniqueIdentifier, profileID: profileID)
+        case let operation where ["system.", "power.", "idle.", "i18n."].contains(where: operation.hasPrefix):
+            return try await ExtensionSystem.answer(operation, arguments, manifest: context.webExtension.manifest,
+                                                    owner: notificationOwner(context), name: context.webExtension.displayName ?? "An extension")
+        case let operation where operation.hasPrefix("tts."):
+            return try await ExtensionSpeech.shared.answer(operation, arguments, manifest: context.webExtension.manifest,
+                                                           owner: notificationOwner(context), profileID: profileID)
         case let operation where operation.hasPrefix("ws."):
             let origin = "chrome-extension://" + chromeID(of: context, path: loaded.first { $0.context === context }?.path).id
             if let value = try await webSockets.answer(operation, arguments, origin: origin, owner: ObjectIdentifier(context)) { return value }

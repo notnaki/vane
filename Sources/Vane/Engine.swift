@@ -1656,6 +1656,7 @@ struct TitleReveal: Equatable, Sendable {
         cfg.mediaTypesRequiringUserActionForPlayback = .audio
         cfg.allowsAirPlayForMediaPlayback = true
         cfg.preferences.isElementFullscreenEnabled = true
+        cfg.preferences.minimumFontSize = CGFloat(ExtensionChromeSettings.minimumFontSize(profileID))
         // The public configuration PiP switch is iOS-only. This macOS preference
         // enables webkitSetPresentationMode and both manual and automatic PiP.
         // An absent or incompatible setter leaves WebKit's default unchanged.
@@ -3064,7 +3065,7 @@ struct TitleReveal: Equatable, Sendable {
                                         privateTabID: isPrivate ? id : nil)
                 : SitePermissions.Scope(url: w.backForwardList.currentItem?.url, profileID: profileID,
                                         privateTabID: isPrivate ? id : nil)
-            let remembered = scope.flatMap { SitePermissions.remembered(scope: $0, type: .popups) }
+            let remembered = scope.flatMap { SitePermissions.effective(scope: $0, type: .popups) }
             // An outgoing document keeps its silent Block. Only Allow needs the live-site
             // match: refusing a popup cannot lend the provisional destination authority.
             let answer = remembered == false || scope == SitePermissions.scope(for: self)
