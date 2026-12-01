@@ -19,6 +19,7 @@ import AppKit
     static let interval: TimeInterval = 30
 
     private static var timer: Timer?
+    private static var windowOrderObserver: (any NSObjectProtocol)?
     private static var lastSave: Date = .distantPast
     private static var crashed = false
 
@@ -44,6 +45,13 @@ import AppKit
         }
         guard SnapshotPersistence.write(Data(), to: marker) else { return false }
         lastSave = now
+        // Window order decides which window restores in front; it publishes nothing.
+        if windowOrderObserver == nil {
+            windowOrderObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeMainNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { Session.dirty = true }
+            }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
             Task { @MainActor in _ = await autosavePersisted() }
         }
@@ -80,13 +88,25 @@ import AppKit
     static func autosavePersisted(now: Date = .now) async -> Bool {
         // Slack equal to the timer's tolerance, so a late fire never skips the next cycle.
         guard !saving, now.timeIntervalSince(lastSave) >= interval - interval / 10 else { return false }
+        // Nothing published since the last save: skip serialising every tab's
+        // interactionState. Scroll offsets change without a publish, so a full save
+        // still runs at least every `cleanSavesSkipped + 1` intervals (5 min).
+        if !Session.dirty, cleanSkips < cleanSavesSkipped { cleanSkips += 1; return false }
         saving = true
         defer { saving = false }
-        guard Session.enqueueSave() else { return false }
-        guard await Session.flushPersistence() else { return false }
+        cleanSkips = 0
+        guard Session.enqueueSave() else { Session.dirty = true; return false }
+        // Cleared after the (synchronous, main-actor) capture, so a publish the capture
+        // itself causes does not re-mark it, and before the await, so a change while the
+        // write is in flight does.
+        Session.dirty = false
+        guard await Session.flushPersistence() else { Session.dirty = true; return false }
         lastSave = now
         return true
     }
+
+    private static let cleanSavesSkipped = 9
+    private static var cleanSkips = 0
 
     static func stopAutosave() { timer?.invalidate(); timer = nil }
     static func resumeAutosave() {

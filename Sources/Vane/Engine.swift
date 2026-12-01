@@ -822,12 +822,20 @@ struct TitleReveal: Equatable, Sendable {
     var favicons: Favicons { Favicons.cache(for: profileID) }
     var extensions: ExtensionHost { ExtensionHost.host(for: profileID) }
 
+    /// Any published change (title, url, loading, kind, …) may change what the session
+    /// file holds. See `Session.dirty`.
+    private var sessionDirtyMark: AnyCancellable?
+    private func markSessionDirtyOnChange() {
+        sessionDirtyMark = objectWillChange.sink { _ in Session.dirty = true }
+    }
+
     init(id: UUID = UUID(), url: URL? = nil, isPrivate: Bool = false,
          profileID: UUID = ProfileManager.shared.active.id) {
         self.id = id
         self.isPrivate = isPrivate
         self.profileID = isPrivate ? Profile.incognito.id : profileID
         super.init()
+        markSessionDirtyOnChange()
         if isPrivate { Self.privateContexts.add(self) }
         if let url { go(url) }
     }
@@ -863,6 +871,7 @@ struct TitleReveal: Equatable, Sendable {
         cfg.userContentController = Tab.contentController(profileID: self.profileID)
         existingWeb = LinkContextWebView(frame: .zero, configuration: cfg)
         super.init()
+        markSessionDirtyOnChange()
         if isPrivate { Self.privateContexts.add(self) }
         attach()
         // Deliberately no load: WebKit navigates the view it is handed back, and for a popup
@@ -1042,7 +1051,7 @@ struct TitleReveal: Equatable, Sendable {
                     } else {
                         self.reconcileIdleDocument(in: w)
                     }
-                    self.extensions.sync()
+                    self.extensions.setNeedsSync()
                 }
             },
             web.observe(\.estimatedProgress, options: [.new]) { [weak self] w, _ in
@@ -1118,7 +1127,7 @@ struct TitleReveal: Equatable, Sendable {
         if let url { scheduleRetitle(url, title: title) }
         // A row pinned before its document was named takes the first real title.
         TidyTitles.note(self)
-        extensions.sync()
+        extensions.setNeedsSync()
     }
 
     /// A restored page reports `isLoading == false` before its final title KVO. Give that
@@ -1237,7 +1246,7 @@ struct TitleReveal: Equatable, Sendable {
             // A later owned commit/finish/failure, rather than this read, releases it.
             self.showCommitted(w)
             self.recordSameDocumentVisit(in: w)
-            self.extensions.sync()
+            self.extensions.setNeedsSync()
         }
     }
 
@@ -1363,6 +1372,7 @@ struct TitleReveal: Equatable, Sendable {
         }
         if vanePage != nil { suspended = true; return }
         guard !suspended, let url = existingWeb?.url else { return }
+        Session.dirty = true
         parkedState = web.interactionState as? Data
         parkedURL = url
         titlePlaceholderURL = Files.restorationPlaceholder(for: url)
@@ -3480,6 +3490,7 @@ struct Stash {
     @Published private(set) var currentSpaceID: UUID?
     /// Presentation only: a Little Vane borrows its Open in destination's look without
     /// joining that Space, restoring its tabs, or changing the page's browsing identity.
+    private var sessionDirtyMark: AnyCancellable?
     @Published var littleDestinationSpace: Space?
     weak var window: NSWindow? {
         didSet { mountedAddressEndpoint?.registerOwner() }
@@ -3532,6 +3543,8 @@ struct Stash {
         self.currentSpaceID = space?.id
         SharedTabs.flush()
         TabStore.all.append(self)
+        // Tabs, selection, Space, pins, splits: see `Session.dirty`.
+        sessionDirtyMark = objectWillChange.sink { _ in Session.dirty = true }
         defer {
             sharingReady = true
             SharedTabs.synchronize(from: self)

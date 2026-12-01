@@ -420,7 +420,10 @@ import WebKit
         guard profileID != Profile.incognito.id else { return }
         do {
             records = try codeStore.records()
-            try? codeStore.sweepUnreferencedRevisions()
+            // Off main: repeated index reads and recursive deletes. Its own advisory
+            // locks and leases already make it safe beside a concurrent stage or commit.
+            let codeStore = codeStore
+            Task.detached(priority: .utility) { try? codeStore.sweepUnreferencedRevisions() }
         }
         catch { metadataFailure = "Saved extension metadata could not be read. Choose Update from Store, Update from Folder or Update from App to review and repair each installation. Existing code files and settings are retained. " + error.localizedDescription }
         folders = UserDefaults.vane.dictionary(forKey: ProfileManager.defaultsKey(Self.namesKey, profileID)) as? [String: String] ?? [:]
@@ -2062,6 +2065,22 @@ import WebKit
             ?? myStores.first { $0.tabs.contains { $0 === tab } }
     }
 
+    /// `store(holding:)` for every tab at once: one pass instead of a scan per tab.
+    /// Same answer: the first store showing the tab as its presentation owner, else the first holding it.
+    private static func holders(in stores: [TabStore]) -> [ObjectIdentifier: TabStore] {
+        var map: [ObjectIdentifier: TabStore] = [:]
+        for store in stores {
+            for tab in store.tabs {
+                let key = ObjectIdentifier(tab)
+                if let held = map[key], held.windowID == tab.presentationOwner || store.windowID != tab.presentationOwner {
+                    continue
+                }
+                map[key] = store
+            }
+        }
+        return map
+    }
+
     // MARK: Change notification
     //
     // Mutators and native focus callbacks push a profile-scoped diff. WebKit retains
@@ -2094,7 +2113,24 @@ import WebKit
             ?? actionWindows.values.first { $0.window.isKeyWindow }?.parentStore
     }
 
+    private var syncScheduled = false
+
+    /// URL and title changes arrive many times a navigation. Coalesce them into one `sync`
+    /// on the next main-queue turn; structural changes still call `sync()` directly, which
+    /// also takes over any scheduled one.
+    func setNeedsSync() {
+        guard !syncScheduled else { return }
+        syncScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.syncScheduled else { return }
+                self.sync()
+            }
+        }
+    }
+
     func sync() {
+        syncScheduled = false
         for presentation in Array(actionWindows.values) {
             if let tab = presentation.parentTab {
                 if let store = store(holding: tab) { presentation.rebindParent(to: store) }
@@ -2110,6 +2146,7 @@ import WebKit
         tabGroups.sync(contexts: installed)
         guard !loaded.isEmpty else { return }
         let stores = myStores
+        let holders = Self.holders(in: stores)
         let liveWindows = Set(stores.map(ObjectIdentifier.init))
 
         let closingWindows = announcedWindows.subtracting(liveWindows)
@@ -2136,7 +2173,7 @@ import WebKit
         var visited: Set<Tab.ID> = []
         for store in stores {
             for (index, tab) in store.accessibleTabs.enumerated() {
-                guard self.store(holding: tab) === store, visited.insert(tab.id).inserted else { continue }
+                guard holders[ObjectIdentifier(tab)] === store, visited.insert(tab.id).inserted else { continue }
                 let shim = adapter(for: tab, in: store)
                 let position = (window: ObjectIdentifier(store), index: index)
                 if announcedTabs.insert(tab.id).inserted {
@@ -2154,7 +2191,7 @@ import WebKit
             }
             let key = ObjectIdentifier(store)
             let current = store.active.flatMap { tab in
-                store.accessibleTabs.contains(where: { $0 === tab }) && self.store(holding: tab) === store ? tab : nil
+                store.accessibleTabs.contains(where: { $0 === tab }) && holders[ObjectIdentifier(tab)] === store ? tab : nil
             }
             if activeTabs[key] != current?.id {
                 let previous = activeTabs[key].flatMap { tabShims[$0] }
@@ -2163,7 +2200,7 @@ import WebKit
             }
             var selected = store.selection.ids
             if selected.isEmpty, let current { selected.insert(current.id) }
-            selected = selected.intersection(Set(store.accessibleTabs.filter { self.store(holding: $0) === store }.map(\.id)))
+            selected = selected.intersection(Set(store.accessibleTabs.filter { holders[ObjectIdentifier($0)] === store }.map(\.id)))
             let previous = selectedTabs[key] ?? []
             if previous != selected {
                 let deselected = previous.subtracting(selected).compactMap { tabShims[$0] }

@@ -545,6 +545,7 @@ import Darwin
         guard !invalidated else { return }
         changed()
         lastSave = .now
+        lastIndexWrite = .now
         var keep: [Item] = []
         var evicted: [Item] = []
         var finished = 0
@@ -590,10 +591,19 @@ import Darwin
 
     /// Bytes arrive dozens of times a second; the index does not need to. One write a
     /// second keeps a hard quit's record within a second of the truth.
+    ///
+    /// Byte counts alone (nothing resumes from them) reach the index every 30 s at most;
+    /// `chrome.downloads` still hears of them every second. State changes save at once.
     private func throttledSave() {
         guard Date.now.timeIntervalSince(lastSave) > 1 else { return }
+        guard Date.now.timeIntervalSince(lastIndexWrite) > 30 else {
+            lastSave = .now
+            changed()
+            return
+        }
         save()
     }
+    private var lastIndexWrite = Date.distantPast
 
     /// Insert a row that has no WKDownload behind it — a seam for `check()`, and the only
     /// way to put a synthetic record into the list.
