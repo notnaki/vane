@@ -106,8 +106,13 @@ import WebKit
         // wipe every site's, of any age. WebKit files data by registrable domain, so an origin
         // takes its whole site.
         // ponytail: storage only for "all time"; per-record dates if WebKit ever exposes them.
-        // Cookies and caches of named sites go whatever their age, as WebKit can't date them per site.
-        if since.timeIntervalSince1970 > 0 { types.formIntersection(timed) }
+        // Cookies and caches of sites named in `origins` go whatever their age, as WebKit can't
+        // date them per site. `excludeOrigins` with `since` would take every other site's of any
+        // age, far more than asked, so that removes nothing.
+        if since.timeIntervalSince1970 > 0 {
+            guard only != nil else { return NSNull() }
+            types.formIntersection(timed)
+        }
         guard !types.isEmpty else { return NSNull() }
         let extensionHosts = ExtensionHost.host(for: profileID).extensionHosts
         let records = await store.dataRecords(ofTypes: types).filter {

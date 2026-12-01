@@ -195,8 +195,9 @@ import WebKit
             forMainFrameOnly: true, in: .page))
     }
 
+    /// MV3 only, as the stand-in and the review that names the permission.
     nonisolated static func declared(_ manifest: [String: Any]) -> Bool {
-        (manifest["permissions"] as? [String])?.contains(permission) == true
+        manifest["manifest_version"] as? Int == 3 && (manifest["permissions"] as? [String])?.contains(permission) == true
     }
 }
 
@@ -472,8 +473,7 @@ import WebKit
     func handle(_ request: ExtensionDebuggerAPI.Request, tab shim: ExtTab?, window: ExtWindow?,
                 contexts: [WKWebExtensionContext], for context: WKWebExtensionContext,
                 reply: (Any) -> ExtensionBridgeReply) async throws -> ExtensionBridgeReply {
-        // MV3 only, as the stand-in and the review that names the permission.
-        guard context.webExtension.manifest["manifest_version"] as? Int == 3, ExtensionTabGroupsAPI.declared(context.webExtension.manifest) else {
+        guard ExtensionTabGroupsAPI.declared(context.webExtension.manifest) else {
             throw Failure("This extension has not requested the tabGroups permission.")
         }
         let values = request.values

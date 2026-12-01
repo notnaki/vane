@@ -63,7 +63,7 @@ import WebKit
             ("bookmarks", "Vane keeps one level of folders, under Other bookmarks; the Bookmarks bar stays empty. Each web address is bookmarked once, and bookmarks keep the order they were added in."),
             ("history", "every visit counts as a link, and history removed by an extension stays in local recovery points."),
             ("sessions", "only tabs closed since Vane started are listed; other devices are not."),
-            ("browsingData", "saved passwords and form data are never cleared, and history removed by an extension stays in local recovery points. Site storage is cleared only for all time; a removal limited by time leaves it alone. Named sites' cookies and caches go whatever their age."),
+            ("browsingData", "saved passwords and form data are never cleared, and history removed by an extension stays in local recovery points. Site storage is cleared only for all time; a removal limited by time leaves it alone. Sites named in origins lose their cookies and caches whatever their age; excludeOrigins with a time limit clears nothing."),
             ("proxy", "private windows belong to no profile, so they keep macOS's proxy settings.")
         ] where required.contains(permission) { issues.append("\(permission): \(note)") }
         if declared.contains(ExtensionTabGroupsAPI.permission) {

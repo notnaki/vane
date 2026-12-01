@@ -126,6 +126,29 @@ import XCTest
         } catch {}
     }
 
+    func testASwitchEveryProfileSharesComesBackAsTheUsers() async throws {
+        let name = "privacy.services.searchSuggestEnabled"
+        XCTAssertTrue(ExtensionChromeSettings.sharedSettings.contains(name))
+        var value: Any = false
+        ExtensionChromeSettings.settings = [name: .init(permission: "privacy", read: { _ in value }, write: { value = $1 },
+                                                        validate: ExtensionChromeSettings.boolean)]
+        let first = UUID(), second = UUID(), manifest: [String: Any] = ["permissions": ["privacy"]]
+        func set(_ owner: String, _ profile: UUID, _ on: Bool) async throws {
+            _ = try await ExtensionChromeSettings.answer("set", ["name": name, "details": ["value": on]], manifest: manifest,
+                                                         owner: owner, profileID: profile)
+        }
+        ExtensionChromeSettings.loaded(owner: "b", profileID: second)
+        ExtensionChromeSettings.loaded(owner: "a", profileID: first)
+        defer { ExtensionChromeSettings.unloaded(owner: "a", profileID: first); ExtensionChromeSettings.unloaded(owner: "b", profileID: second) }
+        try await set("b", second, true)
+        try await set("a", first, false)
+        XCTAssertEqual(value as? Bool, false)
+        ExtensionChromeSettings.unloaded(owner: "a", profileID: first)
+        XCTAssertEqual(value as? Bool, true, "the other profile's extension still holds it")
+        ExtensionChromeSettings.unloaded(owner: "b", profileID: second)
+        XCTAssertEqual(value as? Bool, false, "the user's own value, not an extension's")
+    }
+
     func testASettingLeftByLastSessionGivesWayUnlessTheUserChangedIt() throws {
         var size: Any = 20
         ExtensionChromeSettings.settings = ["test.size": .init(permission: "fontSettings", read: { _ in size }, write: { size = $1 },

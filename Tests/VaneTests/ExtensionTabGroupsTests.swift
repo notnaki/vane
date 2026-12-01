@@ -77,8 +77,9 @@ import XCTest
                      "Not the debugger's")
         XCTAssertNil(ExtensionDebuggerAPI.Request(URL(string: "webkit-extension://other/__vane_tab_groups__?op=get"), base: base,
                                                   path: ExtensionTabGroupsAPI.bridgePath))
-        XCTAssertTrue(ExtensionTabGroupsAPI.declared(["permissions": ["tabGroups"]]))
-        XCTAssertFalse(ExtensionTabGroupsAPI.declared(["optional_permissions": ["tabGroups"]]))
+        XCTAssertTrue(ExtensionTabGroupsAPI.declared(["manifest_version": 3, "permissions": ["tabGroups"]]))
+        XCTAssertFalse(ExtensionTabGroupsAPI.declared(["manifest_version": 3, "optional_permissions": ["tabGroups"]]))
+        XCTAssertFalse(ExtensionTabGroupsAPI.declared(["manifest_version": 2, "permissions": ["tabGroups"]]))
         // Saved before groups existed, a folder still decodes, as the user's own.
         let old = try JSONDecoder().decode(Folder.self, from: Data(#"{"id":"\#(UUID().uuidString)","name":"Old","icon":"folder","collapsed":false}"#.utf8))
         XCTAssertNil(old.extensionOwner)

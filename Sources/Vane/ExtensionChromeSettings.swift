@@ -76,12 +76,18 @@ import WebKit
     private static func recompute(_ name: String, _ profileID: UUID) {
         guard let setting = settings[name] else { return }
         var (entries, user) = load(profileID)
+        // A switch every profile shares, held by another profile's running extension.
+        let elsewhere = sharedSettings.contains(name)
+            ? active.keys.first { $0 != profileID && winner(name, $0) != nil } : nil
         if let winner = winner(name, profileID), winner.count == 2 {
             let current = setting.read(profileID)
-            if user[name] == nil { user[name] = current }
+            // The user's own value, not the other profile's extension's.
+            if user[name] == nil { user[name] = elsewhere.flatMap { load($0).user[name] } ?? current }
             if !(current as AnyObject).isEqual(winner[1]) { setting.write(profileID, winner[1]) }
-        } else if sharedSettings.contains(name), active.keys.contains(where: { $0 != profileID && winner(name, $0) != nil }) {
-            // Another profile's extension holds a switch every profile shares; ours comes back after.
+        } else if let elsewhere {
+            // That extension's value stands; ours comes back after it lets go.
+            if let theirs = winner(name, elsewhere), theirs.count == 2,
+               !(setting.read(profileID) as AnyObject).isEqual(theirs[1]) { setting.write(profileID, theirs[1]) }
         } else if let saved = user.removeValue(forKey: name) {
             setting.write(profileID, saved)
         }
