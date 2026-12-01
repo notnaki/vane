@@ -773,7 +773,6 @@ import WebKit
           });
         }
         observer = new MutationObserver(function (records) {
-          if (document.hidden) return;   // visibilitychange rescans
           records.forEach(function (r) {
             if (r.type === 'attributes' || (lastOfferID && (r.type === 'characterData' || r.addedNodes.length))) forced = true;
             else if (!forced && r.type === 'childList') {
@@ -804,7 +803,7 @@ import WebKit
         }
         // Untrusted: anyone can dispatch it. It only asks for the same paced, bounded pass.
         listen(document, '\(shadowHintEvent)', function () {
-          if (paused || retired || document.hidden) return;
+          if (paused || retired) return;
           forced = true; changed = []; schedule();
         });
         // No style or class: pages animate through them constantly. Visibility is checked
@@ -860,7 +859,8 @@ import WebKit
             (Date.now() < revealUntil && passwords.some(function (el) { return wasShown.get(el) === false; }));
         }
         function watch() {
-          if (tickTimer !== null || paused || retired || document.hidden || !watching()) return;
+          // Hidden pages pause on visibilitychange; a page created hidden keeps the old behaviour.
+          if (tickTimer !== null || paused || retired || !watching()) return;
           tickTimer = setInterval(function () {
             if (!attachedDocument()) { dispose(); return; }
             if (!watching()) { clearInterval(tickTimer); tickTimer = null; return; }
