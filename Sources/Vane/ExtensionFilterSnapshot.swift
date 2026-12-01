@@ -88,7 +88,7 @@ enum ExtensionFilterSnapshot {
         """#
 
     /// Installs (once per background page) listeners for the storage keys the snapshot reads,
-    /// uBlock's cached list writes, and its filter-list reloads. Returns a change generation:
+    /// uBlock's cached list writes (until its filter-list reloads can be watched instead), and those reloads. Returns a change generation:
     /// at once when `since` is negative, otherwise after it moves and stays put for 2 s, or
     /// unchanged after 9 minutes so the caller re-arms before its own deadline.
     static let watchScript = #"""
@@ -100,7 +100,7 @@ enum ExtensionFilterSnapshot {
             const keys = new Set(['selectedFilterLists', 'user-filters', 'netWhitelist', 'data.whitelist', 'assetCacheRegistry']);
             const onChanged = (changes, area) => {
                 if (area !== undefined && area !== 'local') return;
-                if (Object.keys(changes ?? {}).some(key => keys.has(key) || key.startsWith('cache/'))) w.bump();
+                if (Object.keys(changes ?? {}).some(key => keys.has(key) || (!w.wrapped && key.startsWith('cache/')))) w.bump();
             };
             if (typeof api.storage.onChanged?.addListener === 'function') api.storage.onChanged.addListener(onChanged);
             else api.storage.local.onChanged.addListener(changes => onChanged(changes, undefined));
@@ -124,7 +124,8 @@ enum ExtensionFilterSnapshot {
             await Promise.race([changed, sleep(9*60*1000)]);
             w.waiters.delete(wake);
         }
-        for (let seen = since; seen !== w.generation;) { seen = w.generation; await sleep(2000); }
+        // Settle for 2 s, but never past 30 s: a burst of manual updates must not outlast the caller.
+        for (let seen = since, until = Date.now() + 30000; seen !== w.generation && Date.now() < until;) { seen = w.generation; await sleep(2000); }
         return w.generation;
         """#
 }

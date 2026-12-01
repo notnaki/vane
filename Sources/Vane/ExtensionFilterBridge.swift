@@ -133,19 +133,22 @@ import WebKit
         watchTask?.cancel()
         guard let web = background else { return }
         watchTask = Task { [weak self] in
-            var since = -1, delay: Duration = .seconds(5)
+            var since = -1, delay: Duration = .seconds(5), missed = false
             while !Task.isCancelled {
                 do {
                     let next = try await Self.waitForChange(web, since: since) { [weak self] in
                         guard self?.invalidated == false else { throw CancellationError() }
                     }
                     guard let self, !Task.isCancelled else { return }
-                    if since >= 0, next != since { schedule() }
-                    since = next; delay = .seconds(5)
+                    // A failed wait may have swallowed a notice: one refresh is cheap when the
+                    // digest comes back unchanged.
+                    if missed || (since >= 0 && next != since) { schedule() }
+                    since = next; delay = .seconds(5); missed = false
                 } catch {
                     guard !Task.isCancelled, self?.invalidated == false else { return }
                     // No notices yet (uBlock still starting, or the API differs): the safety
                     // poll covers it while this backs off and tries again.
+                    if since >= 0 { missed = true }
                     since = -1
                     try? await Task.sleep(for: delay)
                     delay = min(delay * 2, .seconds(600))
@@ -156,7 +159,10 @@ import WebKit
 
     private static func waitForChange(_ web: WKWebView, since: Int, check: @escaping @MainActor () throws -> Void) async throws -> Int {
         var reply: Int?
-        try await ExtensionBackgroundStartup.wait(timeout: .seconds(600), pollInterval: .seconds(30), start: { completion in
+        // The arming call returns at once; a short deadline covers a completion WebKit drops when
+        // the background page navigates. The monitor only has to enforce the deadline.
+        let timeout: Duration = since < 0 ? .seconds(15) : .seconds(600)
+        try await ExtensionBackgroundStartup.wait(timeout: timeout, pollInterval: timeout, start: { completion in
             web.callAsyncJavaScript(ExtensionFilterSnapshot.watchScript, arguments: ["since": since], in: nil, in: .page) { result in
                 switch result {
                 case .success(let value): reply = (value as? NSNumber)?.intValue; completion(nil)
