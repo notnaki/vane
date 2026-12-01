@@ -1938,10 +1938,18 @@ private struct MediaTile: View {
         .accessibilityActions { DownloadVerbs(item: item, downloads: downloads) }
         // Higher is read first, so the newest picture leads however the columns fell.
         .accessibilitySortPriority(Double(-order))
-        .task(id: item.url) {
+        // Keyed on pending too: if the cache evicts a visible tile's picture, the next redraw
+        // asks for it again instead of leaving a bare plate.
+        .task(id: ThumbnailRequest(url: item.url, pending: item.url.map(thumbnails.isPending) ?? false)) {
             if let url = item.url { await thumbnails.requestVisible(url) }
         }
     }
+}
+
+/// What a thumbnail's `.task` is keyed on, so an evicted picture is requested again.
+struct ThumbnailRequest: Equatable {
+    let url: URL?
+    let pending: Bool
 }
 
 /// Thumbnails for the media wall and for a downloaded picture's row.

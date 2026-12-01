@@ -21,7 +21,9 @@ struct Feel05DownloadThumbnail: View {
                 }
                 .frame(width: Look.libraryThumb, height: Look.libraryThumb)
                 .clipShape(.rect(cornerRadius: Look.captionGap))
-                .task(id: url) { await thumbnails.requestVisible(url) }
+                .task(id: ThumbnailRequest(url: url, pending: thumbnails.isPending(url))) {
+                    await thumbnails.requestVisible(url)
+                }
             } else {
                 DownloadIcon(item: item)
             }

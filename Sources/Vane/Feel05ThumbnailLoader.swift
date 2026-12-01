@@ -33,11 +33,17 @@ actor Feel05ThumbnailLoader {
         }
         guard !Task.isCancelled else { return cancelled }
         while decoding >= Self.decodeWidth { await withCheckedContinuation { waiting.append($0) } }
+        // Scrolled off while queued: hand the turn on rather than holding up visible tiles.
+        guard !Task.isCancelled else { wakeNext(); return cancelled }
         decoding += 1
         let result = await Self.decode(url, signature: signature)
         decoding -= 1
-        if !waiting.isEmpty { waiting.removeFirst().resume() }
+        wakeNext()
         return result
+    }
+
+    private func wakeNext() {
+        if decoding < Self.decodeWidth, !waiting.isEmpty { waiting.removeFirst().resume() }
     }
 
     @concurrent private static func decode(_ url: URL, signature: String) async -> Result {
