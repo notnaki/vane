@@ -12,8 +12,9 @@
   });
   syncTheme();
 
-  // Lazy pictures stay hidden until fully loaded and decoded, then fade in whole, so a
-  // half-arrived picture never paints as square chunks. Script-added, so without it they show as usual.
+  // Lazy pictures show a blurred preview until fully loaded and decoded, then switch to
+  // the sharp picture whole, so a half-arrived one never paints as square chunks.
+  // Script-added, so without it they load as usual.
   for (const img of document.querySelectorAll('img[loading="lazy"]')) {
     if (img.complete) continue;
     img.classList.add('pending');
