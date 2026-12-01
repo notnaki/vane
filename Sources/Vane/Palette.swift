@@ -1279,8 +1279,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
         // goes for a tab that renames itself or gets its favicon while the bar is up.
         .onChange(of: suggestionChanges) { refresh(reset: false, rebuildLocal: false) }
         // The extension's suggestions, and its default suggestion's words.
-        .onReceive(omnibox.$suggestions.dropFirst()) { _ in if keyword != nil { refresh(reset: false) } }
-        .onReceive(omnibox.$revision.dropFirst()) { _ in if keyword != nil { refresh(reset: false) } }
+        // `@Published` sends before it stores: refresh on the next turn, once the new list is there.
+        .onReceive(omnibox.$suggestions.dropFirst().receive(on: RunLoop.main)) { _ in if keyword != nil { refresh(reset: false) } }
+        .onReceive(omnibox.$revision.dropFirst().receive(on: RunLoop.main)) { _ in if keyword != nil { refresh(reset: false) } }
         // Tab content or the set of tabs changed (see `PaletteTabWatch`).
         .onChange(of: tabChanges) { refresh(reset: false) }
         .onChange(of: tabSpaceID) { refresh() }
