@@ -20,16 +20,25 @@ struct BackupSettings: View {
             if let status = controller.status { Footnote(status) }
             if let error = controller.error { errorRow(error) }
             SettingsRow("Automatic local recovery", icon: "clock.arrow.circlepath", tint: .green) {
-                Text("Hourly · Latest 10").font(Look.footnote).foregroundStyle(.secondary)
+                Picker("Automatic local recovery", selection: Binding(get: { controller.recoveryLimit },
+                    set: { limit in Task { await controller.setRecoveryLimit(limit) } })) {
+                    ForEach(BackupRecovery.limits, id: \.self) { limit in
+                        Text(limit == 0 ? "Off" : "Hourly · Latest \(limit)").tag(limit)
+                    }
+                }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                    .disabled(controller.busy)
             }
             if let point = controller.points.first(where: { $0.diagnostic == nil }) {
                 Footnote("Last usable point: \(point.date.formatted(date: .abbreviated, time: .shortened)).")
             } else { Footnote("No usable recovery point yet.") }
             if let error = controller.recoveryError {
-                VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 12) {
                     Text(error).foregroundStyle(.red).font(Look.footnote)
-                    Button("Retry Recovery Point") { Task { await controller.retryRecovery() } }
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("Retry") { Task { await controller.retryRecovery() } }
                         .disabled(controller.busy)
+                        .accessibilityLabel("Retry Recovery Point")
                 }.padding(Look.cardInset)
             }
             ForEach(controller.points) { point in
@@ -49,7 +58,7 @@ struct BackupSettings: View {
                         .accessibilityLabel("Preview recovery point from \(point.date.formatted())")
                 }.padding(Look.cardInset)
             }
-            Footnote("A recovery point is saved after startup and hourly when saved data changes, and before every restore. Local points are unencrypted and share this Mac's disk; export an encrypted backup to another disk for protection against disk loss. Erase Everything also removes local recovery points.")
+            Footnote("A recovery point is saved after startup and hourly when saved data changes, and before every restore. Lowering the count deletes the oldest points; Off keeps only the newest. When off, Vane still saves one point before a restore or turning on iCloud sync. Local points are unencrypted and share this Mac's disk; export an encrypted backup to another disk for protection against disk loss. Erase Everything also removes local recovery points.")
         }
         .onAppear { controller.reloadPoints() }
         .sheet(item: Binding(get: { controller.preview }, set: { if $0 == nil { controller.cancelPreview() } })) { candidate in
