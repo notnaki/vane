@@ -101,6 +101,7 @@ kbd { font-family: var(--body); }
 /* Grain: the hills and anything continuing them carry the same texture. */
 .grain { position: absolute; inset: -50%; pointer-events: none; background: url("grain.png"); opacity: 0.22; mix-blend-mode: overlay; }
 .tinted, .page-head, .site-footer.on-dark { position: relative; isolation: isolate; }
+.tinted { display: flow-root; } /* keeps the last panel's bottom margin inside the purple, not over the dark body */
 .tinted::before, .page-head::before, .site-footer.on-dark::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: url("grain.png"); opacity: 0.22; mix-blend-mode: overlay; }
 .site-footer.on-dark::before { -webkit-mask-image: linear-gradient(#000 20%, transparent 70vh); mask-image: linear-gradient(#000 20%, transparent 70vh); }
 .page-head::before { -webkit-mask-image: radial-gradient(130% 100% at 50% 0%, #000 25%, transparent 92%); mask-image: radial-gradient(130% 100% at 50% 0%, #000 25%, transparent 92%); }
@@ -186,6 +187,41 @@ html:not(.js) .rise-pin { position: relative; height: auto; min-height: 80vh; pa
 .spot::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; opacity: 0; transition: opacity 0.4s ease;
   background: radial-gradient(420px circle at var(--x, 50%) var(--y, 50%), color-mix(in srgb, var(--glow) 22%, transparent), transparent 60%); }
 .spot:hover::before { opacity: 1; }
+
+/* iPhone: a bento grid of the site's own cards (border, fill, glow as .cards-grid). The phones are finished images (media/vane-iphone-framed-*.webp, frame included); tiles crop them. */
+.ap-phone { display: block; width: 100%; height: auto; filter: drop-shadow(0 24px 40px var(--shade)); }
+.ap-bento-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 20px 40px; margin-bottom: clamp(28px, 4vw, 56px); }
+.ap-bento h2 { font-size: clamp(40px, 5.6vw, 88px); line-height: 1; margin-top: 14px; }
+.ap-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0; }
+.ap-links span { font-size: 14px; color: var(--muted); }
+.ap-grid { --pad: 28px; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; }
+.ap-tile { display: flex; flex-direction: column; height: clamp(500px, 42vw, 580px); padding: var(--pad) var(--pad) 0; overflow: hidden; border: 1px solid var(--line); border-radius: 22px; transition: transform 0.3s cubic-bezier(.2,.7,.1,1), border-color 0.3s ease; }
+.ap-tile:hover { transform: translateY(-4px); border-color: color-mix(in srgb, var(--glow) 40%, var(--line)); }
+.ap-tile h3 { margin-top: 12px; font-size: clamp(24px, 2.2vw, 32px); }
+.ap-tile-text { flex: none; }
+.ap-tile-text p:not(.label) { margin-top: 10px; max-width: 24em; color: var(--muted); font-size: 16px; }
+.ap-tile-dev { flex: none; width: min(270px, 76%); margin: 28px auto 0; }
+.ap-wide { grid-column: span 7; flex-direction: row; gap: var(--pad); }
+.ap-wide .ap-tile-text { flex: 1; align-self: flex-end; padding-bottom: var(--pad); }
+.ap-wide h3 { font-size: clamp(30px, 3vw, 46px); }
+.ap-wide .ap-tile-dev { width: min(330px, 50%); margin: 12px 0 0; }
+.ap-mid { grid-column: span 5; }
+.ap-third { grid-column: span 4; }
+.ap-top { padding: 0 var(--pad) var(--pad); justify-content: flex-end; }
+.ap-top .ap-tile-dev { position: relative; flex: 1; min-height: 0; margin: 0 auto 28px; }
+.ap-top .ap-phone { position: absolute; left: 0; bottom: 0; }
+.ap-type { height: auto; min-height: 200px; padding-bottom: var(--pad); justify-content: flex-end; }
+.ap-half { grid-column: span 6; }
+.ap-quarter { grid-column: span 3; }
+@media (max-width: 900px) {
+  .ap-tile, .ap-wide, .ap-mid, .ap-third { grid-column: span 12; height: auto; } /* grow with the text; the phone slot below has a fixed height and crops */
+  .ap-wide { flex-direction: column; gap: 0; }
+  .ap-wide .ap-tile-text { flex: none; align-self: auto; padding-bottom: 0; }
+  .ap-wide .ap-tile-dev, .ap-tile-dev { width: min(260px, 72%); height: 360px; overflow: hidden; margin: 28px auto 0; }
+  .ap-top .ap-tile-dev { flex: none; height: 300px; margin: 0 auto 28px; }
+  .ap-type, .ap-half, .ap-quarter { grid-column: span 12; height: auto; min-height: 0; padding-top: var(--pad); }
+}
+@media (min-width: 561px) and (max-width: 900px) { .ap-quarter { grid-column: span 6; } }
 
 /* Privacy: Vane's real starting switches */
 .privacy-grid { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: clamp(32px, 6vw, 96px); align-items: center; }
