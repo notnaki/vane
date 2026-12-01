@@ -4,7 +4,7 @@ import SwiftUI
 /// cache hits that need file-signature validation when a row reappears.
 struct Feel05DownloadThumbnail: View {
     @ObservedObject var item: Downloads.Item
-    @ObservedObject private var thumbnails = Thumbnails.shared
+    private var thumbnails: Thumbnails { .shared }
 
     var body: some View {
         Group {

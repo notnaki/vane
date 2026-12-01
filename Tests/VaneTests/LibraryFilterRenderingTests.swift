@@ -49,7 +49,7 @@ import XCTest
         Library.open(.downloads, in: store)
         let host = NSHostingView(rootView:
             VStack(spacing: 0) {
-                LibraryHead(section: .downloads, filtering: false, query: Binding(get: { library.query }, set: { library.query = $0 }),
+                LibraryHead(store: store, section: .downloads, filtering: false, query: Binding(get: { library.query }, set: { library.query = $0 }),
                             filter: { Toggle("Completed only", isOn: .constant(false)) },
                             actions: { Button("Clear Downloads") {} }, profiles: profiles)
                 Text("Today").font(Look.libraryGroupText.font).frame(maxWidth: .infinity, alignment: .leading)

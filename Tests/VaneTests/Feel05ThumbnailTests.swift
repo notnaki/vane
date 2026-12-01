@@ -146,6 +146,34 @@ final class Feel05ThumbnailTests: XCTestCase {
         XCTAssertTrue(result.unchanged, "Cancellation must skip metadata and ImageIO, not cache a missing-file result")
     }
 
+    @MainActor func testRequestWaitingForASlotLeavesAsSoonAsItIsCancelled() async throws {
+        let loader = Feel05ThumbnailLoader()
+        let thumbnails = Thumbnails(loader: loader)
+        let gate = Feel05DecodeGate()
+        let blocking = Task.detached { await loader.hold(gate) }
+        let entered = await Task.detached { gate.waitForEntry() }.value
+        XCTAssertEqual(entered, .success)
+        defer { gate.release.signal() }
+        // Fill every decode slot behind the blocked worker.
+        let busy = (0..<64).map { index in
+            Task { await thumbnails.requestVisible(URL(fileURLWithPath: "/nonexistent/busy-\(index).png")) }
+        }
+        for _ in 0..<20 { await Task.yield() }
+        var returned = false
+        let waiting = Task {
+            await thumbnails.requestVisible(URL(fileURLWithPath: "/nonexistent/waiting.png"))
+            returned = true
+        }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertFalse(returned, "No slot is free, so the request must wait")
+        waiting.cancel()
+        await waiting.value
+        XCTAssertTrue(returned, "Cancellation must release a waiting request without a slot freeing")
+        gate.release.signal()
+        await blocking.value
+        for task in busy { await task.value }
+    }
+
     @MainActor func testFireAndForgetRequestSurvivesAFullDecodeBacklog() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

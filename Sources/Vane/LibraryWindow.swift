@@ -78,19 +78,19 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
 /// What the Library is showing. App-wide rather than per window: which section you were last
 /// looking at is a preference, not a property of a window, and every window's Library opening
 /// on the section you left is what Arc does.
-@MainActor final class Library: ObservableObject {
+@MainActor @Observable final class Library {
     static let shared = Library()
 
     /// Never `.history`: that destination raises a window instead of changing the pane, so ⇧⌘L can
     /// never come back to a section that would raise it again.
-    @Published private(set) var section: LibrarySection = .archived
+    private(set) var section: LibrarySection = .archived
     /// The pane's search field, live as it is typed. One field for whichever section is
     /// showing: it is the same box in the same place, and a query left behind from the
     /// section before would silently hide rows.
-    @Published var query = ""
+    var query = ""
 
     /// Private searches belong to their originating window and never enter the normal query.
-    @Published private var privateQueries: [ObjectIdentifier: String] = [:]
+    private var privateQueries: [ObjectIdentifier: String] = [:]
 
     func query(in store: TabStore) -> String {
         store.isPrivate ? privateQueries[ObjectIdentifier(store), default: ""] : query
@@ -113,21 +113,21 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     }
     /// The filter panel's toggle on Archived Tabs: only the tabs that were archived out of
     /// a Little Vane window.
-    @Published var littleArcOnly = false
+    var littleArcOnly = false
     /// The filter panel's toggle on Downloads: only the rows that are a finished file.
-    @Published var completedOnly = false
+    var completedOnly = false
     /// An empty selection means all profiles. Each section keeps its own choices for this visit.
-    @Published var profileFilters: [LibrarySection: Set<UUID>] = [:]
-    @Published var filterSection: LibrarySection?
+    var profileFilters: [LibrarySection: Set<UUID>] = [:]
+    var filterSection: LibrarySection?
     /// The Space whose card should open its naming panel: set by the Library's own `+`, read
     /// and cleared by the card that turns up for it. `TabStore.editingSpace` cannot be used
     /// — its popover hangs off the sidebar's footer `+`, which is not in the tree while the
     /// Library stands where the sidebar does.
-    @Published var naming: UUID?
+    var naming: UUID?
     /// Bumped to put the keyboard in the pane's search field — on opening, and on ⌘F, which
     /// while the Library is up means this box rather than the find bar over a hidden page.
     /// Each explicit request is heard once, including consecutive requests in one section.
-    @Published private(set) var focusToken = 0
+    private(set) var focusToken = 0
 
     func focusSearch() {
         if filterSection != nil { filterSection = nil }
@@ -956,7 +956,7 @@ private struct LibraryPanelSurface: View {
     let ownsEscape: Bool
     let catalog: LibrarySpaceCatalog
     let managesCatalog: Bool
-    @ObservedObject private var library = Library.shared
+    @Bindable private var library = Library.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
 
@@ -1002,11 +1002,11 @@ private struct LibraryPanelSurface: View {
 
     @ViewBuilder private var content: some View {
         switch library.section {
-        case .media:     MediaPane(downloads: DownloadLibrary.library(for: store.profileID))
-        case .downloads: DownloadsPane(downloads: DownloadLibrary.library(for: store.profileID))
+        case .media:     MediaPane(store: store, downloads: DownloadLibrary.library(for: store.profileID))
+        case .downloads: DownloadsPane(store: store, downloads: DownloadLibrary.library(for: store.profileID))
         case .readingQueue where !store.isPrivate: ReadingQueueHost(origin: store)
         case .easels where !store.isPrivate: GlobalEaselsPane()
-        case .boosts where !store.isPrivate: BoostsPane()
+        case .boosts where !store.isPrivate: BoostsPane(store: store)
         case .spaces where !store.isPrivate: SpacesPane(catalog: catalog, managesCatalog: managesCatalog)
         // History never becomes the section, and Spaces is not offered in a private
         // window — either way the archive is what a Library with nothing else shows.
@@ -1019,7 +1019,7 @@ private struct LibraryPanelSurface: View {
 
 private struct LibraryRail: View {
     let store: TabStore
-    @ObservedObject private var library = Library.shared
+    @Bindable private var library = Library.shared
 
     private var sections: [LibrarySection] {
         LibrarySection.railSections(private: store.isPrivate)
@@ -1131,7 +1131,8 @@ private struct LibraryTile: View {
 
 /// Search gives way to inline filters, leaving the matching rows visible below.
 struct LibraryHead<Filter: View, Actions: View>: View {
-    @EnvironmentObject private var store: TabStore
+    /// Actions and identity only: a hidden Library must not redraw on every tab switch.
+    let store: TabStore
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let section: LibrarySection
     let filtering: Bool
@@ -1139,7 +1140,7 @@ struct LibraryHead<Filter: View, Actions: View>: View {
     @ViewBuilder let filter: () -> Filter
     @ViewBuilder let actions: () -> Actions
     @ObservedObject var profiles: ProfileManager = .shared
-    @ObservedObject private var library = Library.shared
+    @Bindable private var library = Library.shared
 
     private var expanded: Bool { library.filterSection == section }
     private var selectedProfiles: Set<UUID> { library.profileFilters[section, default: []] }
@@ -1353,7 +1354,11 @@ private struct LibraryRow<Leading: View, Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
     let open: () -> Void
     @State private var hovering = false
+    @State private var armed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// ponytail: the borderless "…" menu's fitting size at `Look.caption`, measured on
+    /// macOS 26. If AppKit's menu metrics change, re-measure (NSHostingView.fittingSize).
+    private static var menuSize: CGSize { CGSize(width: 20, height: 14) }
 
     var body: some View {
         HStack(spacing: Look.rowInset + 2) {
@@ -1368,13 +1373,21 @@ private struct LibraryRow<Leading: View, Actions: View>: View {
             Spacer(minLength: Look.captionGap)
             // Always in the layout at its own fixed size, drawn only when the pointer is on
             // the row: opacity costs no space, so a title never shortens as the pointer
-            // arrives and no row ever changes shape under it.
-            Menu { actions() } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton).tint(Look.inkSecondary)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .font(Look.caption).foregroundStyle(Look.inkSecondary)
-                .opacity(hovering ? 1 : 0)
+            // arrives and no row ever changes shape under it. The slot is reserved by an
+            // empty frame; the real menu (an AppKit control) is built on the row's first
+            // hover and then kept, so an open menu is never torn down by a hover change.
+            Color.clear
+                .frame(width: Self.menuSize.width, height: Self.menuSize.height)
+                .overlay {
+                    if armed {
+                        Menu { actions() } label: { Image(systemName: "ellipsis") }
+                            .menuStyle(.borderlessButton).tint(Look.inkSecondary)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .font(Look.caption).foregroundStyle(Look.inkSecondary)
+                            .opacity(hovering ? 1 : 0)
+                    }
+                }
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, Look.inset)
@@ -1383,7 +1396,7 @@ private struct LibraryRow<Leading: View, Actions: View>: View {
         .background(hovering ? chromeTheme.hovered : .clear, in: .rect(cornerRadius: Look.cardRadius))
         .animation(reduceMotion ? nil : Look.quick, value: hovering)
         .contentShape(.rect)
-        .onHover { hovering = $0 }
+        .onHover { hovering = $0; if $0 && !armed { armed = true } }
         .onTapGesture(perform: open)
         .contextMenu { actions() }
         .accessibilityElement(children: .ignore)
@@ -1439,7 +1452,7 @@ private struct ArchivedTabsPane: View {
     // the action target must not subscribe every hidden archive row to TabStore.
     let store: TabStore
     @ObservedObject var archives: ArchiveLibrary
-    @ObservedObject private var library = Library.shared
+    @Bindable private var library = Library.shared
 
     @State private var groups: Feel05ArchiveSearch.Groups = []
     @State private var searching = true
@@ -1458,7 +1471,7 @@ private struct ArchivedTabsPane: View {
 
     var body: some View {
         LibraryColumn {
-            LibraryHead(section: .archived, filtering: library.littleArcOnly,
+            LibraryHead(store: store, section: .archived, filtering: library.littleArcOnly,
                         query: library.queryBinding(in: store)) {
                 Toggle("Little Vane only", isOn: $library.littleArcOnly)
                     .help("Only tabs archived from a Little Vane window")
@@ -1468,10 +1481,11 @@ private struct ArchivedTabsPane: View {
         } content: {
             LibraryList(groups: groups, id: \ArchiveLibrary.Entry.id) { row in
                 if let archive = archives.owner(of: row) {
+                    // The gate is asked at click time, not handed down: a refresh flips it
+                    // twice per archive revision, and every row would redraw both times.
                     ArchivedRow(store: store, entry: row.entry, profile: row.profile, archive: archive,
-                                current: rowsAreCurrent)
+                                canAct: { rowsAreCurrent })
                         .equatable()
-                        .disabled(!rowsAreCurrent)
                 }
             }
             .overlay {
@@ -1519,23 +1533,24 @@ private struct ArchivedTabsPane: View {
 /// One archived tab. Its own view so the hover state belongs to the row: held in the pane,
 /// every pointer move redrew the whole list.
 ///
-/// Equatable, and handed a Bool rather than a closure: the pane redraws on every
-/// `Library.shared` publication (opening bumps `focusToken`), and rows SwiftUI cannot
-/// compare all rebuilt with it — most of the main thread on the frame the Library opens.
+/// Equatable, comparing its data and not its gate: the pane redraws on every search and
+/// refresh, and rows SwiftUI cannot compare all rebuilt with it — most of the main thread
+/// on the frame the Library opens. The gate closure reads live state, so a kept row's
+/// older closure still answers for now.
 private struct ArchivedRow: View, Equatable {
     let store: TabStore
     let entry: Archive.Entry
     let profile: Profile
     @ObservedObject var archive: Archive
-    let current: Bool
+    /// Whether the rows on screen still answer the current search. Read when acted on.
+    let canAct: @MainActor () -> Bool
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         MainActor.assumeIsolated {
-            a.store === b.store && a.archive === b.archive && a.current == b.current
+            a.store === b.store && a.archive === b.archive
                 && a.entry == b.entry && a.profile == b.profile
         }
     }
-    private func canAct() -> Bool { current }
 
     /// The address, as much of it as a 246pt column shows: host and path, the way Arc's
     /// archive rows read. The time and the Little Vane flag are what the row is *sorted* and
@@ -1590,8 +1605,8 @@ private struct ArchivedRow: View, Equatable {
 // MARK: - Boosts
 
 private struct BoostsPane: View {
-    @EnvironmentObject private var store: TabStore
-    @ObservedObject private var library = Library.shared
+    let store: TabStore
+    @Bindable private var library = Library.shared
     @ObservedObject private var changes = SiteChanges.shared
     @ObservedObject private var profiles = ProfileManager.shared
     @State private var deleting: BoostsLibrary.Entry?
@@ -1605,7 +1620,7 @@ private struct BoostsPane: View {
         let entries = entries
         let filtered = entries.filter { Library.matches([$0.origin, $0.profileName], library.query(in: store)) }
         LibraryColumn {
-            LibraryHead(section: .boosts, filtering: false, query: library.queryBinding(in: store)) {
+            LibraryHead(store: store, section: .boosts, filtering: false, query: library.queryBinding(in: store)) {
                 EmptyView()
             } actions: { EmptyView() }
         } content: {
@@ -1675,14 +1690,15 @@ private struct BoostsPane: View {
 // MARK: - Downloads
 
 private struct DownloadsPane: View {
-    @EnvironmentObject private var store: TabStore
+    let store: TabStore
     let downloads: DownloadLibrary
-    @ObservedObject private var library = Library.shared
+    @Bindable private var library = Library.shared
 
     @ObservedObject private var presentation: Feel05DownloadPresentation
     @State private var groups: [(title: String, items: [Downloads.Item])] = []
 
-    init(downloads: DownloadLibrary) {
+    init(store: TabStore, downloads: DownloadLibrary) {
+        self.store = store
         self.downloads = downloads
         presentation = Feel05DownloadPresentation.shared(for: downloads)
     }
@@ -1694,7 +1710,7 @@ private struct DownloadsPane: View {
 
     var body: some View {
         LibraryColumn {
-            LibraryHead(section: .downloads, filtering: library.completedOnly,
+            LibraryHead(store: store, section: .downloads, filtering: library.completedOnly,
                         query: library.queryBinding(in: store)) {
                 Toggle("Completed only", isOn: $library.completedOnly)
                     .help("Hide the downloads that are still arriving or went wrong")
@@ -1807,14 +1823,15 @@ private struct DownloadVerbs: View {
 /// second thing to keep in step for no answer it could give that this cannot. Ceiling: an
 /// image the user looked at but never downloaded is not here.
 private struct MediaPane: View {
-    @EnvironmentObject private var store: TabStore
+    let store: TabStore
     let downloads: DownloadLibrary
-    @ObservedObject private var library = Library.shared
+    @Bindable private var library = Library.shared
     @ObservedObject private var presentation: Feel05DownloadPresentation
     @State private var items: [Downloads.Item] = []
     @State private var wall: [[Cell]] = []
 
-    init(downloads: DownloadLibrary) {
+    init(store: TabStore, downloads: DownloadLibrary) {
+        self.store = store
         self.downloads = downloads
         presentation = Feel05DownloadPresentation.shared(for: downloads)
     }
@@ -1830,7 +1847,7 @@ private struct MediaPane: View {
 
     var body: some View {
         LibraryColumn {
-            LibraryHead(section: .media, filtering: false, query: library.queryBinding(in: store)) {
+            LibraryHead(store: store, section: .media, filtering: false, query: library.queryBinding(in: store)) {
                 EmptyView()
             } actions: {
                 EmptyView()
@@ -1892,7 +1909,7 @@ private struct MediaTile: View {
     /// Where this picture came in the list. VoiceOver reads by sort priority, so the two
     /// columns are read newest-first across both rather than down one and then the other.
     let order: Int
-    @ObservedObject private var thumbnails = Thumbnails.shared
+    private var thumbnails: Thumbnails { .shared }
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1961,14 +1978,29 @@ struct ThumbnailRequest: Equatable {
 ///
 /// So: the decode runs off the actor and the result lands in an `NSCache` with a cost limit,
 /// which is the one collection AppKit will empty under pressure. Views ask `image(for:)` for
-/// what is already there and request decoding from visible rows/tiles. `revision` redraws
-/// those previews when a result arrives; tile geometry stays reserved.
+/// what is already there and request decoding from visible rows/tiles. A view that asked
+/// for a url redraws when that url's result arrives, and no other; tile geometry stays
+/// reserved. `revision` counts every result, for tests.
 ///
 /// Visible requests validate a file signature off the main actor. Replacing or removing
 /// a file invalidates its thumbnail, and failed decodes are cached until the file changes.
-@MainActor final class Thumbnails: ObservableObject {
+@MainActor final class Thumbnails {
     static let shared = Thumbnails()
-    @Published private(set) var revision = 0
+    private(set) var revision = 0
+
+    /// One per url a view has asked about: reading `image(for:)` in a body observes only it.
+    /// ponytail: never pruned — a few bytes per picture ever shown; prune with the cache if
+    /// that list ever grows without bound.
+    @Observable fileprivate final class Arrivals { var count = 0 }
+    private var arrivals: [String: Arrivals] = [:]
+    private func arrivals(_ key: String) -> Arrivals {
+        if let hit = arrivals[key] { return hit }
+        let made = Arrivals()
+        arrivals[key] = made
+        return made
+    }
+    /// Requests waiting for a free decode slot or for the same url's decode to end.
+    private var waiters: [(id: UUID, resume: CheckedContinuation<Void, Never>)] = []
 
     private final class Record {
         let image: NSImage?
@@ -1992,16 +2024,23 @@ struct ThumbnailRequest: Equatable {
     }
 
     /// Pure cache lookup: no file access or scheduling during view evaluation.
-    func image(for url: URL) -> NSImage? { cache.object(forKey: url.path as NSString)?.image }
+    func image(for url: URL) -> NSImage? {
+        _ = arrivals(url.path).count
+        return cache.object(forKey: url.path as NSString)?.image
+    }
     /// No decode result yet, failed or not: the tile waits on a plain plate.
-    func isPending(_ url: URL) -> Bool { cache.object(forKey: url.path as NSString) == nil }
+    func isPending(_ url: URL) -> Bool {
+        _ = arrivals(url.path).count
+        return cache.object(forKey: url.path as NSString) == nil
+    }
 
     /// Keep decode work inside the visible view's task. Cancellation also follows the
     /// hop to the loader, so scrolled-off requests skip queued file work.
     func requestVisible(_ url: URL) async {
         let key = url.path
         while loading.count >= 64 || loading.contains(key) {
-            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            guard !Task.isCancelled else { return }
+            await waitForSlot()
         }
         guard !Task.isCancelled else { return }
         loading.insert(key)
@@ -2026,9 +2065,31 @@ struct ThumbnailRequest: Equatable {
         }
     }
 
+    /// Parks until a decode ends, or until the waiting task is cancelled.
+    private func waitForSlot() async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() } else { waiters.append((id, continuation)) }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let index = self.waiters.firstIndex(where: { $0.id == id }) else { return }
+                self.waiters.remove(at: index).resume.resume()
+            }
+        }
+    }
+
     private func loadAndPublish(_ url: URL) async {
         let key = url.path
-        defer { loading.remove(key) }
+        defer {
+            loading.remove(key)
+            // ponytail: wakes every waiter to re-check its own condition; a per-url queue if
+            // hundreds ever wait at once.
+            let woken = waiters
+            waiters.removeAll()
+            woken.forEach { $0.resume.resume() }
+        }
         let previous = cache.object(forKey: key as NSString)
         let result = await loader.load(url, knownSignature: previous?.signature)
         guard !Task.isCancelled else { return }
@@ -2038,6 +2099,7 @@ struct ThumbnailRequest: Equatable {
         }
         cache.setObject(Record(result), forKey: key as NSString, cost: max(1, result.bytes))
         revision &+= 1
+        arrivals(key).count &+= 1
     }
 
 }
@@ -2067,7 +2129,7 @@ private struct SpacesPane: View {
                     ProgressView().accessibilityLabel("Loading Spaces")
                         .frame(width: Look.spaceCard)
                 }
-                NewSpaceCard()
+                NewSpaceCard(store: store)
             }
             .padding(Look.spaceCardGap)
             .padding(.top, Look.libraryHead)
@@ -2105,8 +2167,8 @@ private struct SpacesPane: View {
 /// card instead; see `SpaceCard.editing`.
 private struct NewSpaceCard: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
-    @EnvironmentObject var store: TabStore
-    @ObservedObject private var library = Library.shared
+    let store: TabStore
+    @Bindable private var library = Library.shared
     @State private var hovering = false
 
     var body: some View {
@@ -2136,7 +2198,7 @@ private struct SpaceCard: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @EnvironmentObject var store: TabStore
     @EnvironmentObject var profiles: ProfileManager
-    @ObservedObject private var library = Library.shared
+    @Bindable private var library = Library.shared
     @Environment(\.colorScheme) private var scheme
     let space: Space
     let snapshot: LibrarySpaceCatalog.Entry?
@@ -2158,19 +2220,34 @@ private struct SpaceCard: View {
     /// The Pinned section, folders and all, then the Today pages under it — the card is a
     /// miniature of that Space's own sidebar. A live Space's shape is already in memory; a
     /// shut one's shapes arrive together from the catalog's worker.
-    private var pinned: [CardRow] {
+    /// One pass over the live owner's tabs per body: rows, occurrences and titles all
+    /// index into these instead of re-filtering the strip per row.
+    @MainActor private struct LiveTabs {
+        let store: TabStore
+        let pinned: [Tab]
+        let today: [Tab]
+        let accessible: [UUID: Tab]
+        init(_ store: TabStore) {
+            self.store = store
+            pinned = store.tabs.filter { $0.kind == .pinned && $0.currentURL != nil }
+            today = store.tabs.filter { $0.kind == .today }
+            accessible = Dictionary(store.accessibleTabs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
+    private func pinnedRows(_ live: LiveTabs?) -> [CardRow] {
         if let live {
-            let tabs = live.tabs.filter { $0.kind == .pinned && $0.currentURL != nil }
-            return Library.cardRows(shape: live.pins, urls: tabs.compactMap(\.currentURL), tabIDs: tabs.map(\.id))
+            return Library.cardRows(shape: live.store.pins, urls: live.pinned.compactMap(\.currentURL),
+                                    tabIDs: live.pinned.map(\.id))
         }
         guard let snapshot else { return [] }
         return Library.cardRows(space: snapshot.space, kind: .pinned, shape: snapshot.pinned)
     }
 
-    private var today: [CardRow] {
+    private func todayRows(_ live: LiveTabs?) -> [CardRow] {
         if let live {
-            return live.tabs.filter { $0.kind == .today }.enumerated().compactMap { index, tab in
-                guard !live.isTabLocked(tab.id), let url = tab.currentURL else { return nil }
+            return live.today.enumerated().compactMap { index, tab in
+                guard !live.store.isTabLocked(tab.id), let url = tab.currentURL else { return nil }
                 return CardRow(id: tab.id.uuidString, url: url, sourceIndex: index)
             }
         }
@@ -2178,10 +2255,10 @@ private struct SpaceCard: View {
         return Library.cardRows(space: snapshot.space, kind: .today, shape: snapshot.today).filter { $0.url != nil }
     }
 
-    private func occurrence(for row: CardRow, kind: TabKind) -> LibraryOccurrence? {
+    private func occurrence(for row: CardRow, kind: TabKind, live: LiveTabs?) -> LibraryOccurrence? {
         guard let index = row.sourceIndex else { return nil }
         if let live {
-            let tabs = live.tabs.filter { $0.kind == kind && (kind != .pinned || $0.currentURL != nil) }
+            let tabs = kind == .pinned ? live.pinned : live.today
             guard tabs.indices.contains(index) else { return nil }
             return .live(tabs[index].id)
         }
@@ -2190,7 +2267,17 @@ private struct SpaceCard: View {
                       shape: kind == .pinned ? snapshot.pinned : snapshot.today)
     }
 
-    private var waitingForSavedRows: Bool { live == nil && snapshot == nil }
+    /// `Library.cardTitle`, with the live lookup served from the card's one pass.
+    private func title(_ url: URL, kind: TabKind, occurrence: LibraryOccurrence?, live: LiveTabs?) -> String {
+        guard let live, case .live(let id) = occurrence else {
+            return Library.cardTitle(url, kind: kind, occurrence: occurrence, in: live?.store)
+        }
+        if let tab = live.accessible[id], tab.kind == kind, tab.currentURL == url,
+           !live.store.isTabLocked(id), !tab.title.isEmpty {
+            return TidyTitles.title(for: tab)
+        }
+        return Library.label(for: url)
+    }
 
     /// Render the Space's own base and overlay colours. Cards remain opaque so the
     /// current window's wash cannot leak into a different Space's preview.
@@ -2207,8 +2294,9 @@ private struct SpaceCard: View {
     }
 
     var body: some View {
-        let pinned = Library.visible(pinned, shut: shut)
-        let today = today
+        let live = self.live.map(LiveTabs.init)
+        let pinned = Library.visible(pinnedRows(live), shut: shut)
+        let today = todayRows(live)
         VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView {
@@ -2218,8 +2306,11 @@ private struct SpaceCard: View {
                             FolderCardRow(folder: folder, depth: row.depth,
                                           shut: shut.contains(folder.id)) { toggle(folder) }
                         } else if let url = row.url {
-                            PageRow(space: space, url: url, pinned: true, destinations: destinations,
-                                    occurrence: occurrence(for: row, kind: .pinned), depth: row.depth)
+                            let occurrence = occurrence(for: row, kind: .pinned, live: live)
+                            PageRow(store: store, space: space, url: url, pinned: true, destinations: destinations,
+                                    occurrence: occurrence,
+                                    title: title(url, kind: .pinned, occurrence: occurrence, live: live),
+                                    depth: row.depth)
                         }
                     }
                     if !pinned.isEmpty && !today.isEmpty {
@@ -2229,12 +2320,15 @@ private struct SpaceCard: View {
                     // Space, and two rows sharing an id is a list that scrolls to nowhere.
                     ForEach(today) { row in
                         if let url = row.url {
-                            PageRow(space: space, url: url, pinned: false, destinations: destinations,
-                                    occurrence: occurrence(for: row, kind: .today), depth: 0)
+                            let occurrence = occurrence(for: row, kind: .today, live: live)
+                            PageRow(store: store, space: space, url: url, pinned: false, destinations: destinations,
+                                    occurrence: occurrence,
+                                    title: title(url, kind: .today, occurrence: occurrence, live: live),
+                                    depth: 0)
                         }
                     }
                     if pinned.isEmpty && today.isEmpty {
-                        if waitingForSavedRows {
+                        if live == nil && snapshot == nil {
                             ProgressView().accessibilityLabel("Loading pages")
                                 .frame(height: Look.cardRow)
                         } else {
@@ -2450,23 +2544,20 @@ private struct FolderCardRow: View {
 /// a second line of grey under it would be one page filling a fifth of the card.
 private struct PageRow: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
-    @EnvironmentObject var store: TabStore
+    let store: TabStore
     let space: Space
     let url: URL
     let pinned: Bool
     let destinations: [Space]
     let occurrence: LibraryOccurrence?
+    /// An open tab knows what it is called; a url in spaces.json does not — and neither does
+    /// a pinned tab that has been restored but not loaded, which is most of them in a window
+    /// that has just come up. Either way the address is what the row falls back to. The card
+    /// works it out for every row in one pass.
+    let title: String
     var depth: Int = 0
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// An open tab knows what it is called; a url in spaces.json does not — and neither does
-    /// a pinned tab that has been restored but not loaded, which is most of them in a window
-    /// that has just come up. Either way the address is what the row falls back to.
-    private var title: String {
-        Library.cardTitle(url, kind: pinned ? .pinned : .today, occurrence: occurrence,
-                          in: Library.owner(of: space.id))
-    }
 
     // Display is gated by the catalog's protection revocation; the actions below
     // recheck current protection when they run.

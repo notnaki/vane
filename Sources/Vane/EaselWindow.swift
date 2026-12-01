@@ -1049,7 +1049,7 @@ private struct EaselLibraryContent: View {
     let open: (EaselLibraryEntry) -> Void
     let delete: @MainActor (EaselLibraryEntry) async throws -> Void
     let retry: (UUID) -> Void
-    @ObservedObject private var library = Library.shared
+    @Bindable private var library = Library.shared
     @FocusState private var searchFocused: Bool
     @State private var deleting: EaselLibraryEntry?
     @State private var deletionError: String?

@@ -563,7 +563,7 @@ private struct BrowserWindowContent: View {
         nonmutating set { store.sidebarPeeking = newValue }
     }
     @State private var peekTask: Task<Void, Never>?
-    @ObservedObject private var library = Library.shared
+    @Bindable private var library = Library.shared
     /// Available chrome width, capped once both navigation columns fit. The page
     /// still receives exact native geometry without republishing every window pixel.
     @State private var windowWidth: CGFloat = 0

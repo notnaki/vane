@@ -24,7 +24,7 @@ enum ReadingQueueSearch {
 }
 
 struct ReadingQueueHost: View {
-    @ObservedObject var origin: TabStore
+    let origin: TabStore
     var body: some View {
         if origin.isPrivate { Text("Offline saving is unavailable in private browsing.").padding() }
         else { ReadingQueuePane(origin: origin) }
@@ -34,8 +34,8 @@ struct ReadingQueueHost: View {
 struct ReadingQueuePane: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @StateObject private var collection = ReadingQueueCollection()
-    @ObservedObject var origin: TabStore
-    @ObservedObject private var library = Library.shared
+    let origin: TabStore
+    @Bindable private var library = Library.shared
     @StateObject private var preparation = Feel07ArticlePreparation()
     @ObservedObject private var batterySaver = BatterySaver.shared
     @State private var hoveredArticle: ReadingQueueIdentity?
@@ -64,7 +64,7 @@ struct ReadingQueuePane: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: Look.inset) {
-            LibraryHead(section: .readingQueue, filtering: filter != .all, query: $library.query) {
+            LibraryHead(store: origin, section: .readingQueue, filtering: filter != .all, query: $library.query) {
                 Picker("Show", selection: $filter) { ForEach(ReadingQueueFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                     .pickerStyle(.menu)
             } actions: { Button("Retry / Refresh") { collection.reload(); message = nil } }

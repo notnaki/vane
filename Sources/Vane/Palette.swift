@@ -42,6 +42,25 @@ enum Palette {
         return hits.map(\.item)
     }
 
+    /// `rankPages(...).prefix(limit)` over fields already passed through `SearchMatch.fold`,
+    /// keeping only the best `limit` instead of sorting every hit. Same order, ties included.
+    static func topPages<T>(_ query: String, _ items: [T], limit: Int,
+                            foldedTitle: (T) -> String, foldedURL: (T) -> String) -> [T] {
+        guard limit > 0 else { return [] }
+        let match = SearchMatch(query)
+        var best: [(score: Int, item: T)] = []
+        best.reserveCapacity(limit + 1)
+        for item in items {
+            guard let score = match.page(foldedTitle: foldedTitle(item), foldedURL: foldedURL(item)),
+                  best.count < limit || score > best[best.count - 1].score else { continue }
+            // After every equal score: earlier input stays ahead, as the stable sort keeps it.
+            let at = best.firstIndex { $0.score < score } ?? best.count
+            best.insert((score, item), at: at)
+            if best.count > limit { best.removeLast() }
+        }
+        return best.map(\.item)
+    }
+
     static func tabSourceAllowed(profileID: UUID, isPrivate: Bool, ownWindow: Bool,
                                  sourceProfileID: UUID, sourcePrivate: Bool, sourceLittle: Bool) -> Bool {
         ownWindow || (!isPrivate && !sourcePrivate && !sourceLittle && profileID == sourceProfileID)
@@ -1123,6 +1142,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// Every open tab, in every window: a title or favicon arriving redraws the row for it.
     /// Observed by `PaletteTabWatch`, not here, so a tab's progress never re-runs this body.
     @State private var tabs = ChangeWatch()
+    @State private var placeCache = PlaceCache()
     @State private var tabChanges = 0
     @State private var suggestionChanges = 0
     // `.vane`, the store Search Settings writes through, so a `VANE_DATA_DIR` instance
@@ -1647,7 +1667,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
     // MARK: The list
 
     private func refresh(reset: Bool = true, rebuildLocal: Bool = true) {
-        let completed = inlineCompletion()
+        // Listed once per refresh: completion and ranking both read it.
+        let sources = tabSources()
+        let completed = inlineCompletion(tabs: sources)
         // The typed row is local: a completion arriving with history has to rebuild it.
         let rebuildLocal = rebuildLocal || completed != completion
         completion = completed
@@ -1657,7 +1679,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             var fresh = Feel03PaletteLayout<PaletteRow>()
             // Ranked as tabs; only the rows that can be shown are built.
             func matchingTabs() -> [TabSource] {
-                Palette.rankPages(query, tabSources(), title: \.tab.title, url: \.tab.address)
+                Palette.rankPages(query, sources, title: \.tab.title, url: \.tab.address)
             }
             if actionsOnly {
                 // ⇥: the catalogue and nothing else, so the bar reads as one list of verbs.
@@ -1678,8 +1700,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // they are always *there*, from the first character on. Archived tabs and Spaces
                 // are places, so they are searched the moment there is something to search with.
                 // Ranked as places; rows are built only for those the 24-row tail can show.
-                let places = Palette.rankPages(typed, placeSources(), title: \.title, url: \.url)
-                    .prefix(24).map(placeRow)
+                let places = rankedPlaces().map(placeRow)
                 // Only a strong match leads, and only one: a search is what two typed letters
                 // mean far more often than "Switch to Tab", so the tabs that merely fuzz-match
                 // wait until after what the engine completes the words to.
@@ -1743,12 +1764,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
         completionAllowed && mode != .tabs && !actionsOnly && activeBang == nil && query == typed
     }
 
-    private func inlineCompletion() -> Palette.HostCompletion? {
+    private func inlineCompletion(tabs: [TabSource]) -> Palette.HostCompletion? {
         guard completesInline else { return nil }
         let urls = Palette.completionSources(
             typed: typed, history: store.suggestions.filter { !$0.completion }.map(\.url),
             held: store.suggestionsPending ? heldSuggestions.map(\.detail) : [],
-            firstLetter: firstLetterVisits, tabs: tabSources().map(\.tab.address))
+            firstLetter: firstLetterVisits, tabs: tabs.map(\.tab.address))
         return Palette.completeHost(typed, urls: urls)
     }
 
@@ -1953,11 +1974,40 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// strip is. Arc switches Space from the bar, and typing the name of the Space you want
     /// is faster than counting ⌃1…⌃9. A private window has no archive and no strip; a
     /// Little Arc has no Space to leave.
-    private func placeSources() -> [PlaceSource] {
+    private func rankedPlaces() -> [PlaceSource] {
         guard !store.isPrivate else { return [] }
-        let archived = Archive.shared(for: store.profileID).entries.map(PlaceSource.archived)
-        guard !store.isLittle else { return archived }
-        return archived + catalogStrip.filter { $0.id != store.currentSpaceID }.map(PlaceSource.space)
+        let archived = Archive.shared(for: store.profileID).entries
+        let spaces = store.isLittle ? [] : catalogStrip.filter { $0.id != store.currentSpaceID }
+        return placeCache.places(typed, archived: archived, spaces: spaces)
+    }
+
+    /// The best 24 places for a query, kept while only tabs or suggestions change, and the
+    /// archive's fields folded once per archive change rather than on every keystroke. A
+    /// reference so filling it never re-renders the bar.
+    @MainActor private final class PlaceCache {
+        private var archived: [Archive.Entry] = []
+        private var folded: [(title: String, url: String)] = []
+        private var key: (typed: String, spaces: [Space])?
+        private var ranked: [PlaceSource] = []
+
+        func places(_ typed: String, archived: [Archive.Entry], spaces: [Space]) -> [PlaceSource] {
+            // Array equality is an identity check first, so an unchanged archive costs nothing.
+            let archiveChanged = archived != self.archived
+            if !archiveChanged, let key, key.typed == typed, key.spaces == spaces { return ranked }
+            if archiveChanged {
+                self.archived = archived
+                folded = archived.map { entry in
+                    (SearchMatch.fold(PlaceSource.archived(entry).title), SearchMatch.fold(entry.url))
+                }
+            }
+            let items = folded.indices.map { ($0, PlaceSource.archived(archived[$0])) }
+                + spaces.map { (-1, PlaceSource.space($0)) }
+            ranked = Palette.topPages(typed, items, limit: 24,
+                foldedTitle: { $0.0 >= 0 ? self.folded[$0.0].title : SearchMatch.fold($0.1.title) },
+                foldedURL: { $0.0 >= 0 ? self.folded[$0.0].url : SearchMatch.fold($0.1.url) }).map(\.1)
+            key = (typed, spaces)
+            return ranked
+        }
     }
 
     /// Return on an archived tab puts it back where it was, which is what the Library's

@@ -49,7 +49,7 @@ extension Downloads.Item {
 struct DownloadIcon: View {
     @ObservedObject var item: Downloads.Item
     var size: CGFloat = Look.libraryThumb
-    @ObservedObject private var thumbnails = Thumbnails.shared
+    private var thumbnails: Thumbnails { .shared }
 
     var body: some View {
         if item.status.isLive || item.retryPending {

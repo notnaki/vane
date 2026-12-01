@@ -21,6 +21,8 @@ import Foundation
     private let source: DownloadLibrary
     private var subscription: AnyCancellable?
     private var refreshPending = false
+    /// UTType lookups by file name: a list rebuild asks for every row.
+    private var images: [String: Bool] = [:]
     private static var retained: [(ObjectIdentifier, Feel05DownloadPresentation)] = []
 
     static func shared(for source: DownloadLibrary) -> Feel05DownloadPresentation {
@@ -35,9 +37,9 @@ import Foundation
     init(_ source: DownloadLibrary) {
         self.source = source
         refresh()
-        // Aggregate notifications precede row mutations. Coalesce each main-turn burst
-        // (bytes, rate and fraction) before reading structural fields.
-        subscription = source.objectWillChange.sink { [weak self] _ in
+        // Only structural changes: progress ticks never reach here. Notifications precede
+        // the mutation, so coalesce each main-turn burst before reading the fields.
+        subscription = source.structureChanges.sink { [weak self] _ in
             guard let self, !self.refreshPending else { return }
             self.refreshPending = true
             DispatchQueue.main.async { [weak self] in
@@ -52,9 +54,16 @@ import Foundation
         let next = source.ownedItems.map { item, profileID in
             Row(item: item, profileID: profileID, name: item.name, source: item.source?.absoluteString ?? "",
                 done: item.status == .done, completed: item.completed,
-                image: Library.isImage(name: item.name))
+                image: isImage(item.name))
         }
         if next != rows { rows = next }
+    }
+
+    private func isImage(_ name: String) -> Bool {
+        if let hit = images[name] { return hit }
+        let image = Library.isImage(name: name)
+        images[name] = image
+        return image
     }
 
     func groups(query: String, completedOnly: Bool, profileIDs: Set<UUID> = []) -> [(title: String, items: [Downloads.Item])] {

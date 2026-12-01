@@ -17,11 +17,21 @@ import XCTest
             }
             observe(store.libraryOpenPublisher, "open")
             observe(store.$findOpen, "find")
-            observe(library.$section, "section")
-            observe(library.$query, "query")
-            observe(library.$littleArcOnly, "little")
-            observe(library.$completedOnly, "completed")
-            observe(library.$focusToken, "focus")
+            track("section") { _ = library.section }
+            track("query") { _ = library.query }
+            track("little") { _ = library.littleArcOnly }
+            track("completed") { _ = library.completedOnly }
+            track("focus") { _ = library.focusToken }
+        }
+        /// Observation fires once per registration, so each change re-registers to hear the
+        /// next one. Library is @Observable: every set is a publication, as `$` was.
+        private func track(_ key: String, _ read: @escaping @MainActor () -> Void) {
+            withObservationTracking(read) { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.values[key, default: 0] += 1
+                    self?.track(key, read)
+                }
+            }
         }
         func reset() { values.removeAll() }
     }
