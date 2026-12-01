@@ -163,7 +163,10 @@ import WebKit
           if (e.type === 'checkbox' || e.type === 'radio') return 'checked';
           return 'value';
         }
-        if (e.isContentEditable && !e.parentElement?.isContentEditable) return 'html';
+        // isContentEditable computes style. Only an attribute or designMode can start an
+        // editing host, so plain added elements never pay for it.
+        if ((e.hasAttribute('contenteditable') || document.designMode === 'on') &&
+            e.isContentEditable && !e.parentElement?.isContentEditable) return 'html';
         return null;
       }
       const value = (e, k) => k === 'html' ? e.innerHTML : k === 'checked' ? e.checked : e.value;
@@ -210,12 +213,17 @@ import WebKit
         if (!alive) return;
         flushDiscovery(); markRich(event, true);
       }
-      function dirty() {
+      // Edits report a held state: an edited editor counts as dirty without re-serialising
+      // it every frame. Only check(), at navigation or close, compares its markup.
+      function dirty(full) {
         let result = false;
         for (const [e, original] of originals) {
-          if (original.kind === 'html' && !original.edited) {
-            if (!e.isConnected) originals.delete(e);
-            continue;
+          if (original.kind === 'html') {
+            if (!original.edited) {
+              if (!e.isConnected) originals.delete(e);
+              continue;
+            }
+            if (!full) { result = true; continue; }
           }
           if (value(e, original.kind) !== original.initial) result = true;
           else if (!e.isConnected) originals.delete(e);
@@ -305,7 +313,7 @@ import WebKit
         for (const [e, original] of originals) {
           if (original.kind === 'html' && !original.edited) original.initial = e.innerHTML;
         }
-        return {token, dirty:dirty(), children:window.length};
+        return {token, dirty:dirty(true), children:window.length};
       }};
       scan(document);
       send();

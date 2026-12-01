@@ -67,7 +67,7 @@ import WebKit
         var origin = candidate.origin;
         return origin !== 'null' && origin === topOrigin;
       }
-      function install(window) {
+      function install(window, quiet) {
         var document;
         try {
           if (!accessibleWindow(window)) return;
@@ -77,7 +77,7 @@ import WebKit
           document = window.document;
         } catch (_) { return; }
         if (!document) return;
-        if (contexts.has(document)) { contexts.get(document).ready(); return; }
+        if (contexts.has(document)) { if (!quiet) contexts.get(document).ready(); return; }
         var documentID = Array.from(topWindow.crypto.getRandomValues(new Uint32Array(4))).join('-'), fields = new WeakMap(), fieldSerial = 0;
         var retired = false, observer = null, discoveryTimer = null, rootTimer = null;
         var shadowListeners = new Map(), credentialListeners = [];
@@ -90,7 +90,7 @@ import WebKit
           if (observer) observer.disconnect();
           if (discoveryTimer !== null) clearTimeout(discoveryTimer);
           if (rootTimer !== null) clearInterval(rootTimer);
-          rootTimer = null; discoveryTimer = null; pending = false;
+          rootTimer = null; discoveryTimer = null; pending = false; changed = []; forced = false;
           shadowListeners.forEach(function (entries, root) {
             entries.forEach(function (entry) { root.removeEventListener(entry[0], entry[1], true); });
           });
@@ -696,7 +696,7 @@ import WebKit
         var context = { window: window, fill: fill, anchor: anchor, pair: targetPair, token: token, live: liveDocument, attached: attachedDocument, ready: ready, dispose: dispose,
           generate: generate, generation: function () { return generationToken(lastGeneration && generationFor(lastGeneration.field)); } };
         contexts.set(document, context);
-        function discoverFrames(elements) {
+        function discoverFrames(elements, quiet) {
           // Admit the actual WindowProxy before reading any protected properties,
           // including for redirects and CSP sandboxing absent from iframe attributes.
           // Root discovery already admitted these elements, including shadow frames.
@@ -704,7 +704,7 @@ import WebKit
           (elements || deepQuery(document, '*')).forEach(function (frame) {
             var name = frame.localName;
             if (name !== 'iframe' && name !== 'frame') return;
-            try { install(frame.contentWindow); } catch (_) {}
+            try { install(frame.contentWindow, quiet); } catch (_) {}
           });
           // Remove navigated/detached documents rather than retaining their DOM and accounts.
           contexts.forEach(function (ctx, doc) { if (!ctx.attached()) { ctx.dispose(); contexts.delete(doc); if (recentContext === ctx) recentContext = null; } });
@@ -712,16 +712,40 @@ import WebKit
         listen(document, 'load', function (e) {
           if (e.target.tagName === 'IFRAME' || e.target.tagName === 'FRAME') discoverFrames();
         }, true);
+        // Only nodes that can hold a login, a frame or a shadow root warrant a pass. Feeds
+        // and animations add and remove plenty of other nodes. Nodes are only collected
+        // here; they are searched in the paced pass, never in the page's microtasks.
+        var changed = [], forced = false, credentialNames = { input: 1, iframe: 1, frame: 1, form: 1, slot: 1 };
+        function credentialNode(el) { return !!el.shadowRoot || credentialNames[el.localName] === 1; }
+        function credentialChange(nodes) {
+          var budget = 20000;   // one document's worth; beyond it, a full pass decides
+          return nodes.some(function (node) {
+            if (node.nodeType !== 1) return false;
+            if (credentialNode(node)) return true;
+            var elements = deepQuery(node, '*');
+            budget -= elements.length;
+            return budget < 0 || !elements.complete || elements.some(credentialNode);
+          });
+        }
         observer = new MutationObserver(function (records) {
-          if (pending || !records.some(function (r) {
-            return r.type === 'attributes' || (lastOfferID && (r.type === 'characterData' || r.addedNodes.length)) || r.removedNodes.length || Array.from(r.addedNodes).some(function (n) {
-              return n.nodeType === 1;
-            });
-          })) return;
+          if (document.hidden) return;   // visibilitychange rescans
+          records.forEach(function (r) {
+            if (r.type === 'attributes' || (lastOfferID && (r.type === 'characterData' || r.addedNodes.length))) forced = true;
+            else if (!forced && r.type === 'childList') {
+              changed.push.apply(changed, r.addedNodes);
+              changed.push.apply(changed, r.removedNodes);
+              if (changed.length > 1000) forced = true;
+            }
+          });
+          if (forced) changed = [];
+          if (pending || (!forced && !changed.length)) return;
           pending = true;
           discoveryTimer = setTimeout(function () {
             discoveryTimer = null; pending = false;
+            var nodes = changed, force = forced;
+            changed = []; forced = false;
             if (!attachedDocument()) { dispose(); return; }
+            if (!force && !credentialChange(nodes)) return;
             discoverFrames(discoverRoots());
             rejectFailedAttempt();
             var cached = lastPair;
@@ -730,11 +754,13 @@ import WebKit
             ready();
           }, 80);
         });
+        // No style or class: pages animate through them constantly. Visibility is checked
+        // when a field is focused or filled, and by the paced fallback below.
         var observation = { childList: true, subtree: true, attributes: true, characterData: true,
-          attributeFilter: ['type', 'autocomplete', 'name', 'id', 'disabled', 'readonly', 'hidden', 'style', 'class', 'inert',
+          attributeFilter: ['type', 'autocomplete', 'name', 'id', 'disabled', 'readonly', 'hidden', 'inert',
             'aria-hidden', 'aria-invalid', 'aria-labelledby', 'role', 'slot', 'form', 'action', 'formaction'] };
-        function discoverRoots() {
-          var elements = deepQuery(document, '*');
+        function discoverRoots(elements) {
+          elements = elements || deepQuery(document, '*');
           var roots = new Set(elements.filter(function (el) { return el.shadowRoot; })
             .map(function (el) { return el.shadowRoot; }));
           // Disconnect first to stop observing detached trees; then re-admit only live roots.
@@ -756,13 +782,36 @@ import WebKit
         function observe() {
           var elements = discoverRoots();
           // attachShadow on an already-connected host is invisible to MutationObserver
-          // in an isolated world. A single paced scan covers that case without page hooks.
-          if (rootTimer === null) rootTimer = setInterval(function () {
+          // in an isolated world. A paced walk covers that case without page hooks. It
+          // re-observes, re-searches and re-measures only when the set of roots changed.
+          if (rootTimer === null && !document.hidden) rootTimer = setInterval(function () {
             if (!attachedDocument()) { dispose(); return; }
-            discoverFrames(discoverRoots()); ready();
+            var elements = deepQuery(document, '*');
+            var hosts = elements.filter(function (el) { return el.shadowRoot; });
+            if (hosts.length !== shadowListeners.size || hosts.some(function (el) { return !shadowListeners.has(el.shadowRoot); })) {
+              discoverFrames(discoverRoots(elements)); ready(); return;
+            }
+            // A shadow-root frame's load never reaches the document listener: admit only
+            // documents without a context. Then re-check known fields alone, for changes
+            // that no observed mutation reports (a style or class revealing or hiding them).
+            discoverFrames(elements, true);
+            rejectFailedAttempt();
+            if (listOpen && !(lastGeneration && generationFor(lastGeneration.field)) && !visible(lastPair)) send({ dismiss: 'navigate' });
+            if (elements.some(function (el) {
+              return el.localName === 'input' && el.type === 'password' && !seen.has(el) && shown(el);
+            })) ready();
           }, 1000);
           return elements;
         }
+        // A hidden page gets no input and shows no list: stop until it is shown again.
+        listen(document, 'visibilitychange', function () {
+          if (retired || !attachedDocument()) return;
+          if (!document.hidden) { discoverFrames(observe()); ready(); return; }
+          if (observer) observer.disconnect();
+          if (discoveryTimer !== null) clearTimeout(discoveryTimer);
+          if (rootTimer !== null) clearInterval(rootTimer);
+          rootTimer = null; discoveryTimer = null; pending = false; changed = []; forced = false;
+        });
         discoverFrames(observe()); ready();
       }
       function currentContext(target) {
