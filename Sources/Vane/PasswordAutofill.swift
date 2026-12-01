@@ -7,6 +7,35 @@ import WebKit
     /// keeps whatever it is handed, and cannot post its own messages to `vanepw`.
     static let world = WKContentWorld.world(name: "vane-passwords")
 
+    /// Fired on `document` after the page attaches an open shadow root. Only a rescan hint.
+    static let shadowHintEvent = "vane-shadow-root"
+
+    /// Page world, every frame, at document start. An isolated world's MutationObserver
+    /// cannot see `attachShadow` on an already-connected host, so this wrapper reports it,
+    /// once per microtask, instead of the isolated script walking the DOM on a timer.
+    /// Arguments, return value and exceptions pass through untouched.
+    static let shadowHint = """
+    (function () {
+      var proto = Element.prototype, descriptor = Object.getOwnPropertyDescriptor(proto, 'attachShadow');
+      if (!descriptor || typeof descriptor.value !== 'function') return;
+      var original = descriptor.value, source = Function.prototype.toString.call(original);
+      var mode = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'mode').get;
+      var dispatch = EventTarget.prototype.dispatchEvent, Hint = Event, later = queueMicrotask;
+      var target = document, queued = false;
+      function hint() { queued = false; dispatch.call(target, new Hint('\(shadowHintEvent)')); }
+      // Method syntax: not constructible and length 1, like the native function.
+      var wrapper = ({ attachShadow(init) {
+        var root = original.apply(this, arguments);
+        if (!queued && mode.call(root) === 'open') { queued = true; later(hint); }
+        return root;
+      } }).attachShadow;
+      // On the wrapper only: Function.prototype stays untouched.
+      Object.defineProperty(wrapper, 'toString', { value: function toString() { return source; }, writable: true, configurable: true });
+      descriptor.value = wrapper;
+      Object.defineProperty(proto, 'attachShadow', descriptor);
+    })();
+    """
+
     /// Main-frame bridge; listeners also attach to accessible same-origin documents.
     /// Cross-origin and opaque sandbox frames cannot enter this registry.
     static let script = """
@@ -67,7 +96,7 @@ import WebKit
         var origin = candidate.origin;
         return origin !== 'null' && origin === topOrigin;
       }
-      function install(window, quiet) {
+      function install(window) {
         var document;
         try {
           if (!accessibleWindow(window)) return;
@@ -77,9 +106,9 @@ import WebKit
           document = window.document;
         } catch (_) { return; }
         if (!document) return;
-        if (contexts.has(document)) { if (!quiet) contexts.get(document).ready(); return; }
+        if (contexts.has(document)) { contexts.get(document).ready(); return; }
         var documentID = Array.from(topWindow.crypto.getRandomValues(new Uint32Array(4))).join('-'), fields = new WeakMap(), fieldSerial = 0;
-        var retired = false, observer = null, discoveryTimer = null, rootTimer = null;
+        var retired = false, paused = false, observer = null, discoveryTimer = null, tickTimer = null;
         var shadowListeners = new Map(), credentialListeners = [];
         var listeners = [];
         function listen(target, name, fn, capture) {
@@ -87,10 +116,11 @@ import WebKit
           listeners.push([target, name, fn, capture]);
         }
         function pauseDiscovery() {
+          paused = true;
           if (observer) observer.disconnect();
           if (discoveryTimer !== null) clearTimeout(discoveryTimer);
-          if (rootTimer !== null) clearInterval(rootTimer);
-          rootTimer = null; discoveryTimer = null; pending = false; changed = []; forced = false;
+          if (tickTimer !== null) clearInterval(tickTimer);
+          tickTimer = null; discoveryTimer = null; pending = false; changed = []; forced = false;
           shadowListeners.forEach(function (entries, root) {
             entries.forEach(function (entry) { root.removeEventListener(entry[0], entry[1], true); });
           });
@@ -104,7 +134,7 @@ import WebKit
             if (l[0] === window && !accessibleWindow(window)) return;
             l[0].removeEventListener(l[1], l[2], l[3]);
           });
-          listeners = []; lastPair = lastCapturePair = lastGeneration = usernameStep = submittedAttempt = null;
+          listeners = []; passwords = []; lastPair = lastCapturePair = lastGeneration = usernameStep = submittedAttempt = null;
           selectedAccounts = new WeakMap();
         }
         function attachedDocument() {
@@ -191,7 +221,10 @@ import WebKit
             (el.type === 'email' || hasRole(el, 'username') || /user|login|email|account|identifier/i.test(el.name + ' ' + el.id));
         }
         // Bound each scan; exhausting a budget refuses discovery rather than pairing
-        // controls from a partial tree. No prototype patches in the page's world.
+        // controls from a partial tree. No prototype patches in the page's world, with one
+        // narrow exception: Autofill.shadowHint wraps attachShadow, which no isolated-world
+        // observer can see. Its hint is untrusted and only schedules the paced pass below, so
+        // a page faking it gets one bounded scan, as any attribute change already causes.
         function deepQuery(root, selector) {
           var result = [], nodes = 0, roots = 0, exceeded = false;
           function visit(scope, depth) {
@@ -357,6 +390,7 @@ import WebKit
           }
           usernameStep = { field: p.user, account: p.user.value, root: root,
             parent: root.parentNode, before: root.previousSibling, after: root.nextSibling, at: Date.now() };
+          watch();
         }
         function linkedStepUser(p) {
           var step = usernameStep, pass = p && p.pass;
@@ -487,6 +521,7 @@ import WebKit
           if (m.focus) recentContext = context;
           if (m.focus || m.generate) listOpen = true;
           if (m.dismiss) listOpen = false;
+          watch();
           topWindow.webkit.messageHandlers.vanepw.postMessage(m);
         }
         function ours(el) { return !!pairFor(el) || !!generationFor(el); }
@@ -522,7 +557,7 @@ import WebKit
             var field = eventField(e), tree = field.getRootNode && field.getRootNode();
             // Focus/click can arrive before the paced attachShadow scan. Admit its
             // public roots now so an immediate local submit/input is not missed.
-            if (rootTimer !== null && tree && tree.host && !shadowListeners.has(tree)) discoverRoots();
+            if (!paused && tree && tree.host && !shadowListeners.has(tree)) discoverRoots();
             fn(e);
           };
           credentialListeners.push([name, handler]);
@@ -685,7 +720,7 @@ import WebKit
           });
           if (invalid) { send({ rejectedAttempt: lastOfferID }); lastOfferID = null; }
         }
-        var seen = new WeakMap(), pending = false;
+        var seen = new WeakMap(), pending = false, passwords = [], wasShown = new WeakMap();
         function ready() {
           var p = targetPair(), field = p && (p.pass || p.user);
           if (!field || seen.get(field) === token(p)) return;
@@ -696,7 +731,7 @@ import WebKit
         var context = { window: window, fill: fill, anchor: anchor, pair: targetPair, token: token, live: liveDocument, attached: attachedDocument, ready: ready, dispose: dispose,
           generate: generate, generation: function () { return generationToken(lastGeneration && generationFor(lastGeneration.field)); } };
         contexts.set(document, context);
-        function discoverFrames(elements, quiet) {
+        function discoverFrames(elements) {
           // Admit the actual WindowProxy before reading any protected properties,
           // including for redirects and CSP sandboxing absent from iframe attributes.
           // Root discovery already admitted these elements, including shadow frames.
@@ -704,14 +739,15 @@ import WebKit
           (elements || deepQuery(document, '*')).forEach(function (frame) {
             var name = frame.localName;
             if (name !== 'iframe' && name !== 'frame') return;
-            try { install(frame.contentWindow, quiet); } catch (_) {}
+            try { install(frame.contentWindow); } catch (_) {}
           });
           // Remove navigated/detached documents rather than retaining their DOM and accounts.
           contexts.forEach(function (ctx, doc) { if (!ctx.attached()) { ctx.dispose(); contexts.delete(doc); if (recentContext === ctx) recentContext = null; } });
         }
-        listen(document, 'load', function (e) {
+        // Also on each shadow root: a frame's load inside one never reaches the document.
+        credentialListener('load', function (e) {
           if (e.target.tagName === 'IFRAME' || e.target.tagName === 'FRAME') discoverFrames();
-        }, true);
+        });
         // Only nodes that can hold a login, a frame or a shadow root warrant a pass. Feeds
         // and animations add and remove plenty of other nodes. Nodes are only collected
         // here; they are searched in the paced pass, never in the page's microtasks.
@@ -738,7 +774,10 @@ import WebKit
             }
           });
           if (forced) changed = [];
-          if (pending || (!forced && !changed.length)) return;
+          if (forced || changed.length) schedule();
+        });
+        function schedule() {
+          if (pending) return;
           pending = true;
           discoveryTimer = setTimeout(function () {
             discoveryTimer = null; pending = false;
@@ -753,19 +792,25 @@ import WebKit
                 (!visible(cached) || token(targetPair()) !== token(cached))) send({ dismiss: 'navigate' });
             ready();
           }, 80);
+        }
+        // Untrusted: anyone can dispatch it. It only asks for the same paced, bounded pass.
+        listen(document, '\(shadowHintEvent)', function () {
+          if (paused || retired || document.hidden) return;
+          forced = true; changed = []; schedule();
         });
         // No style or class: pages animate through them constantly. Visibility is checked
-        // when a field is focused or filled, and by the paced fallback below.
+        // when a field is focused or filled, and by the watch below.
         var observation = { childList: true, subtree: true, attributes: true, characterData: true,
           attributeFilter: ['type', 'autocomplete', 'name', 'id', 'disabled', 'readonly', 'hidden', 'inert',
             'aria-hidden', 'aria-invalid', 'aria-labelledby', 'role', 'slot', 'form', 'action', 'formaction'] };
-        function discoverRoots(elements) {
-          elements = elements || deepQuery(document, '*');
+        function discoverRoots() {
+          var elements = deepQuery(document, '*');
           var roots = new Set(elements.filter(function (el) { return el.shadowRoot; })
             .map(function (el) { return el.shadowRoot; }));
           // Disconnect first to stop observing detached trees; then re-admit only live roots.
           observer.disconnect();
-          observer.observe(document.documentElement, observation);
+          // The document itself: document.open() replaces <html>, never the document.
+          observer.observe(document, observation);
           shadowListeners.forEach(function (entries, root) {
             if (roots.has(root)) return;
             entries.forEach(function (entry) { root.removeEventListener(entry[0], entry[1], true); });
@@ -777,40 +822,49 @@ import WebKit
             credentialListeners.forEach(function (entry) { root.addEventListener(entry[0], entry[1], true); });
             shadowListeners.set(root, credentialListeners.slice());
           });
+          passwords = elements.filter(function (el) { return el.localName === 'input' && el.type === 'password'; });
+          passwords.forEach(function (el) { if (!wasShown.has(el)) wasShown.set(el, shown(el)); });
           return elements;
         }
         function observe() {
+          paused = false;
           var elements = discoverRoots();
-          // attachShadow on an already-connected host is invisible to MutationObserver
-          // in an isolated world. A paced walk covers that case without page hooks. It
-          // re-observes, re-searches and re-measures only when the set of roots changed.
-          if (rootTimer === null && !document.hidden) rootTimer = setInterval(function () {
-            if (!attachedDocument()) { dispose(); return; }
-            var elements = deepQuery(document, '*');
-            var hosts = elements.filter(function (el) { return el.shadowRoot; });
-            if (hosts.length !== shadowListeners.size || hosts.some(function (el) { return !shadowListeners.has(el.shadowRoot); })) {
-              discoverFrames(discoverRoots(elements)); ready(); return;
-            }
-            // A shadow-root frame's load never reaches the document listener: admit only
-            // documents without a context. Then re-check known fields alone, for changes
-            // that no observed mutation reports (a style or class revealing or hiding them).
-            discoverFrames(elements, true);
-            rejectFailedAttempt();
-            if (listOpen && !(lastGeneration && generationFor(lastGeneration.field)) && !visible(lastPair)) send({ dismiss: 'navigate' });
-            if (elements.some(function (el) {
-              return el.localName === 'input' && el.type === 'password' && !seen.has(el) && shown(el);
-            })) ready();
-          }, 1000);
+          watch();
           return elements;
         }
+        // A class or style can reveal a field, show an error or hide the list without any
+        // observed mutation. Re-measure only the known fields, and only while something
+        // waits on them: an open list, an unresolved attempt or a username step.
+        function watching() {
+          return listOpen || !!(lastOfferID && submittedAttempt && submittedAttempt.form.isConnected) ||
+            !!(usernameStep && Date.now() - usernameStep.at < 120000);
+        }
+        function watch() {
+          if (tickTimer !== null || paused || retired || document.hidden || !watching()) return;
+          tickTimer = setInterval(function () {
+            if (!attachedDocument()) { dispose(); return; }
+            if (!watching()) { clearInterval(tickTimer); tickTimer = null; return; }
+            rejectFailedAttempt();
+            if (listOpen && !(lastGeneration && generationFor(lastGeneration.field)) && !visible(lastPair)) send({ dismiss: 'navigate' });
+            // Announce a field once per hidden-to-shown change, not every second it stays shown.
+            var revealed = false;
+            passwords.forEach(function (el) {
+              var now = shown(el);
+              if (now && wasShown.get(el) === false) revealed = true;
+              wasShown.set(el, now);
+            });
+            if (revealed) ready();
+          }, 1000);
+        }
         // A hidden page gets no input and shows no list: stop until it is shown again.
-        listen(document, 'visibilitychange', function () {
-          if (retired || !attachedDocument()) return;
+        listen(document, 'visibilitychange', function (e) {
+          if (!e.isTrusted || retired || !attachedDocument()) return;
           if (!document.hidden) { discoverFrames(observe()); ready(); return; }
+          paused = true;
           if (observer) observer.disconnect();
           if (discoveryTimer !== null) clearTimeout(discoveryTimer);
-          if (rootTimer !== null) clearInterval(rootTimer);
-          rootTimer = null; discoveryTimer = null; pending = false; changed = []; forced = false;
+          if (tickTimer !== null) clearInterval(tickTimer);
+          tickTimer = null; discoveryTimer = null; pending = false; changed = []; forced = false;
         });
         discoverFrames(observe()); ready();
       }

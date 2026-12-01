@@ -917,6 +917,9 @@ struct TitleReveal: Equatable, Sendable {
             WKUserScript(source: Autofill.script, injectionTime: .atDocumentEnd,
                          forMainFrameOnly: true, in: Autofill.world))
         c.addUserScript(
+            WKUserScript(source: Autofill.shadowHint, injectionTime: .atDocumentStart,
+                         forMainFrameOnly: false, in: .page))
+        c.addUserScript(
             WKUserScript(source: Previews.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true,
                          in: Previews.world))
         // All frames, unlike the password script: an embedded player lives in an iframe.
