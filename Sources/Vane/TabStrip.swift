@@ -42,10 +42,11 @@ import SwiftUI
             if on && !enabled { UserDefaults.vane.set(true, forKey: prefKey) }
             rebuild()
         }
-        if on, enabled,
+        // Off too: that cancels a focus-on still waiting to paint.
+        if enabled,
            let store = TabStore.all.first(where: { $0.window === NSApp.keyWindow && $0.profileVisible }),
            !store.sidebarShown, let window = store.window as? VaneWindow,
-           window.prepareTallerPage(store, by: height - gap, sliding: false,
+           window.prepareTallerPage(store, owner: "focus", by: height - gap, sliding: MainToolbar.sliding,
                                     still: { !focused }, commit: flip) { return }
         flip()
     }

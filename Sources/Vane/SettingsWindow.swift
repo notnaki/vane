@@ -1575,8 +1575,8 @@ private struct AdvancedPane: View {
     @State private var afterCrash = Prefs.afterCrash
     @State private var toastSeconds = Prefs.toastSeconds
     @State private var stackSplits = Prefs.stackSplits
-    @AppStorage(TabStrip.prefKey) private var tabStrip = false
-    @AppStorage(TabStrip.focusKey) private var tabStripFocus = false
+    @AppStorage(TabStrip.prefKey, store: .vane) private var tabStrip = false
+    @AppStorage(TabStrip.focusKey, store: .vane) private var tabStripFocus = false
 
     var body: some View {
         Pane(spacing: Look.inset / 2) {

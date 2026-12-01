@@ -80,6 +80,7 @@ final class VaneWindow: NSWindow {
     }
 
     private var toolbarResizePreparation: SidebarPageResizePreparation?
+    private var tallerPageOwner = ""
 
     /// Hiding View › Show Toolbar raises the page's top edge by `MainToolbar.height`. Paint the
     /// page at its new height under the card's clip first, exactly as a sidebar close does,
@@ -88,16 +89,19 @@ final class VaneWindow: NSWindow {
     /// card's foot bare. A second toggle while the first is still waiting for paint cancels
     /// it; anything else that ends the wait still flips the setting.
     func prepareToolbarToggle(_ store: TabStore, commit: @escaping @MainActor () -> Void) -> Bool {
-        prepareTallerPage(store, by: MainToolbar.height, sliding: MainToolbar.sliding,
+        prepareTallerPage(store, owner: "toolbar", by: MainToolbar.height, sliding: MainToolbar.sliding,
                           still: { MainToolbar.shown }, commit: commit)
     }
 
     /// The same for any change that raises the page's top edge by `height` while `still`
     /// holds: the toolbar going, or the tab strip's focus mode coming on.
-    func prepareTallerPage(_ store: TabStore, by height: CGFloat, sliding: Bool,
+    /// `owner` keeps one feature's second press from silently cancelling the other's: only
+    /// the same owner undoes a waiting preparation; another lets it commit, then prepares.
+    func prepareTallerPage(_ store: TabStore, owner: String, by height: CGFloat, sliding: Bool,
                            still: @escaping @MainActor () -> Bool,
                            commit: @escaping @MainActor () -> Void) -> Bool {
-        if toolbarResizePreparation?.awaitingPaint == true {
+        defer { if toolbarResizePreparation != nil { tallerPageOwner = owner } }
+        if toolbarResizePreparation?.awaitingPaint == true, tallerPageOwner == owner {
             toolbarResizePreparation?.commitsOnCancel = false
             toolbarResizePreparation?.cancel()
             toolbarResizePreparation = nil
