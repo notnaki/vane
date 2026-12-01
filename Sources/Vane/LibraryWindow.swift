@@ -1901,6 +1901,11 @@ private struct MediaTile: View {
             if let image = item.url.flatMap(thumbnails.image(for:)) {
                 Image(nsImage: image).resizable().interpolation(.high)
                     .aspectRatio(contentMode: .fill)
+                    .transition(.opacity)
+            } else if item.url.map(thumbnails.isPending) ?? false {
+                // Still decoding: a quiet plate the picture fades over, not a placeholder
+                // icon that flashes before it.
+                chromeTheme.controlFill
             } else {
                 // The file has gone, or is not a picture the decoder knows. A grey plate
                 // beats a torn image or a blank hole.
@@ -1911,6 +1916,7 @@ private struct MediaTile: View {
             }
         }
         .frame(width: Look.mediaColumn, height: height)
+        .animation(reduceMotion ? nil : Look.quick, value: item.url.flatMap(thumbnails.image(for:)) != nil)
         .clipShape(.rect(cornerRadius: Look.cardRadius))
         // Over the picture, not around it: a plate behind would have to inset the image and
         // the column would stop being one clean edge.
@@ -1982,6 +1988,8 @@ private struct MediaTile: View {
 
     /// Pure cache lookup: no file access or scheduling during view evaluation.
     func image(for url: URL) -> NSImage? { cache.object(forKey: url.path as NSString)?.image }
+    /// No decode result yet, failed or not: the tile waits on a plain plate.
+    func isPending(_ url: URL) -> Bool { cache.object(forKey: url.path as NSString) == nil }
 
     /// Keep decode work inside the visible view's task. Cancellation also follows the
     /// hop to the serial loader, so scrolled-off requests skip queued file work.
