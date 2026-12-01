@@ -32,10 +32,13 @@ struct BackupSettings: View {
                 Footnote("Last usable point: \(point.date.formatted(date: .abbreviated, time: .shortened)).")
             } else { Footnote("No usable recovery point yet.") }
             if let error = controller.recoveryError {
-                VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 12) {
                     Text(error).foregroundStyle(.red).font(Look.footnote)
-                    Button("Retry Recovery Point") { Task { await controller.retryRecovery() } }
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("Retry") { Task { await controller.retryRecovery() } }
                         .disabled(controller.busy)
+                        .accessibilityLabel("Retry Recovery Point")
                 }.padding(Look.cardInset)
             }
             ForEach(controller.points) { point in
