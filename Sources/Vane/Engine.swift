@@ -5494,7 +5494,7 @@ struct SpaceFingerprint: Equatable, Sendable {
     let tabURLs: [URL]
     let pinnedTabURLs: [URL]
     let shapes: [Data?]
-    /// By address, as the string it replaced compared them.
+    /// By value (URL strings and shape bytes), as strictly as the joined string it replaced.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.shapes == rhs.shapes
             && lhs.tabURLs.map(\.absoluteString) == rhs.tabURLs.map(\.absoluteString)

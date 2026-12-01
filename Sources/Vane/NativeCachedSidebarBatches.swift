@@ -1128,7 +1128,7 @@ private final class NativeBatchMouseObservation {
     private var anchors: [String: WeakAnchor] = [:]
     private var content: ((SidebarRows.Row, Int, Int) -> Content)?
     private var inherited = EnvironmentValues()
-    private let sharedEnvironment = NativeSidebarInheritedEnvironment()
+    private var sharedEnvironment = NativeSidebarInheritedEnvironment()
     private var transaction = Transaction()
     private var disclosureSample: NativeSidebarDisclosureSample?
     private var disclosureLayout: NativeSidebarDisclosureLayout?
@@ -1363,6 +1363,11 @@ private final class NativeBatchMouseObservation {
             }
         }
         cache.removeAll(); mounted.removeAll(); groups.removeAll(); ownership.removeAll(); anchors.removeAll()
+        // Parked roots keep the old box, frozen; a drag or theme change here must not
+        // invalidate other Spaces' rows. Reactivated roots are rebuilt with this one.
+        let fresh = NativeSidebarInheritedEnvironment()
+        fresh.values = sharedEnvironment.values
+        sharedEnvironment = fresh
         disclosureLayout = nil; disclosureFrame = nil; disclosureRest = nil; disclosureRestSample = nil
         disclosureKnownRows.removeAll()
         interactions.removeAll(); pressedRows.removeAll(); menuRows.removeAll(); requestedProtection.removeAll()
