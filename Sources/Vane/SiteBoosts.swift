@@ -98,7 +98,17 @@ extension SiteBoost {
         func persist(_ table: [String: SiteBoost], profile: UUID, key: String, generation: Int) -> Bool {
             do {
                 let data = table.isEmpty ? nil : try JSONEncoder().encode(table)
-                if data != defaults.data(forKey: key) {
+                let previous = defaults.data(forKey: key)
+                // A table this build can't decode (a newer Vane's, or damaged) is kept
+                // under its own key before the first edit replaces it. Nothing reads these
+                // keys back, so a restored copy can never run a script. Reset keeps one too;
+                // only deleting the profile deletes them (`forget(profile:deleting:)`).
+                if let previous, (try? JSONDecoder().decode([String: SiteBoost].self, from: previous)) == nil {
+                    let copy = key + ".unreadable-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8))"
+                    defaults.set(previous, forKey: copy)
+                    NSLog("Vane: could not read Boosts; kept a copy under %@", copy)
+                }
+                if data != previous {
                     if let data { defaults.set(data, forKey: key) }
                     else { defaults.removeObject(forKey: key) }
                 }
@@ -200,7 +210,22 @@ extension SiteBoost {
         return true
     }
 
-    func forget(profile: UUID) { update([:], profile: profile) }
+    /// `deleting`: the profile is going, so the copies of unreadable tables go too. They
+    /// are removed on the writer's serial queue after the empty write, so no write
+    /// queued before this can add one back. Never `lane.sync` here: a queued write posts
+    /// a defaults notification whose main-queue observer would wait on this thread.
+    func forget(profile: UUID, deleting: Bool = false) {
+        update([:], profile: profile)
+        guard deleting else { return }
+        submit(profile)
+        let copies = Self.key(profile) + ".unreadable-", writer = writer
+        lane.enqueue(file: URL(fileURLWithPath: "/siteBoosts/" + profile.uuidString)) {
+            for key in writer.defaults.dictionaryRepresentation().keys where key.hasPrefix(copies) {
+                writer.defaults.removeObject(forKey: key)
+            }
+            return true
+        }
+    }
 }
 
 @MainActor enum SiteBoosts {
@@ -429,8 +454,8 @@ extension SiteBoost {
         for origin in matching { set(SiteBoost(), origin: origin, tab: tab) }
     }
 
-    static func forget(profile: UUID) {
-        store.forget(profile: profile)
+    static func forget(profile: UUID, deleting: Bool = false) {
+        store.forget(profile: profile, deleting: deleting)
         for doc in documents.values where doc.tab?.profileID == profile {
             if let tab = doc.tab { apply(to: tab, document: doc) }
         }

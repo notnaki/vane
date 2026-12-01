@@ -60,6 +60,7 @@ import Darwin
         }
         cache[id] = nil
         try? FileManager.default.removeItem(at: listURL(for: id, in: dir))
+        SnapshotPersistence.removeUnreadableCopies(of: listURL(for: id, in: dir))
         try? FileManager.default.removeItem(at: resumeDir(for: id, in: dir))
         try? FileManager.default.removeItem(at: captureDirectory(for: id, in: dir))
     }
@@ -395,10 +396,17 @@ import Darwin
 
     // MARK: Load and save
 
+    /// The index exists but could not be read; the first save copies it aside first.
+    private var listUnreadable = false
+
     private func load() {
         guard profileID != Profile.incognito.id else { return }
-        guard let data = try? Data(contentsOf: Self.listURL(for: profileID, in: directory)),
-              let records = try? JSONDecoder().decode([Record].self, from: data) else { return }
+        let url = Self.listURL(for: profileID, in: directory)
+        guard let data = try? Data(contentsOf: url),
+              let records = try? JSONDecoder().decode([Record].self, from: data) else {
+            listUnreadable = SnapshotPersistence.isFile(url)
+            return
+        }
         var upgraded = false
         items = records.map { r in
             var r = r
@@ -562,7 +570,12 @@ import Darwin
         guard profileID != Profile.incognito.id else { return }
         guard let data = try? JSONEncoder().encode(keep.map(\.record)) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: Self.listURL(for: profileID, in: directory), options: .atomic)
+        let url = Self.listURL(for: profileID, in: directory)
+        if listUnreadable {
+            guard SnapshotPersistence.keepUnreadable(url) != nil else { return }
+            listUnreadable = false
+        }
+        try? data.write(to: url, options: .atomic)
     }
 
     private var lastSave = Date.distantPast
@@ -2555,6 +2568,10 @@ extension Downloads {
         let file = listURL(for: profileID, in: directory)
         if let manager = cache[profileID], manager.directory.standardizedFileURL == directory.standardizedFileURL {
             guard !manager.invalidated else { throw CocoaError(.fileWriteUnknown) }
+            if manager.listUnreadable {
+                guard SnapshotPersistence.keepUnreadable(file) != nil else { throw CocoaError(.fileWriteUnknown) }
+                manager.listUnreadable = false
+            }
             let records = manager.items.map(\.record)
             let bytes = try JSONEncoder().encode(records)
             try bytes.write(to: file, options: .atomic)
