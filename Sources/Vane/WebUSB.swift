@@ -15,7 +15,7 @@ import WebKit
     typealias Scope = SitePermissions.Scope
     static let messageName = "vaneUSB"
     static let gestureName = "vaneUSBGesture"
-    static let gestureWorld = WKContentWorld.world(name: "vane-usb")
+    static let gestureWorld = WKContentWorld.vane
     static let gestureEvent = "vane-usb-request"
     static let gestureScript = DeviceAccess.gestureScript(event: gestureEvent, handler: gestureName)
 

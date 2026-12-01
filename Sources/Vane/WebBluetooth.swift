@@ -15,7 +15,7 @@ import WebKit
     typealias Scope = SitePermissions.Scope
     static let messageName = "vaneBluetooth"
     static let gestureName = "vaneBluetoothGesture"
-    static let gestureWorld = WKContentWorld.world(name: "vane-bluetooth")
+    static let gestureWorld = WKContentWorld.vane
     static let gestureEvent = "vane-bluetooth-request"
     static let gestureScript = DeviceAccess.gestureScript(event: gestureEvent, handler: gestureName)
 

@@ -18,7 +18,7 @@ import WebKit
 @MainActor final class WebNotifications: NSObject, UNUserNotificationCenterDelegate {
     static let shared = WebNotifications()
     nonisolated static let messageName = "vaneNotifications"
-    static let world = WKContentWorld.world(name: "vane-notifications")
+    static let world = WKContentWorld.vane
     nonisolated static let attribute = "data-vane-notification-permission"
 
     /// The answer as the page names it.

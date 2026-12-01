@@ -23,7 +23,7 @@ import WebKit
     static let messageName = "vaneFileAccess"
     static let gestureName = "vaneFileAccessGesture"
     /// Page code cannot reach this world, so "the user just clicked" is not the page's to claim.
-    static let gestureWorld = WKContentWorld.world(name: "vane-file-access")
+    static let gestureWorld = WKContentWorld.vane
     static let gestureEvent = "vane-file-access-request"
     /// Bytes per message each way. Base64 makes each about 5.6 MB of text.
     nonisolated static let chunk = 4 * 1024 * 1024

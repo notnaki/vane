@@ -1,6 +1,15 @@
 import AppKit
 import WebKit
 
+extension WKContentWorld {
+    /// The one isolated world Vane's own page scripts share. WebKit builds a separate JS
+    /// global for every world in every frame (about 0.25 MB each, measured), so fifteen
+    /// worlds cost a few MB per tab plus about 1 MB per iframe. Scripts here keep their
+    /// state in closures and `__vane…` names, and each handler name is unique. Autofill,
+    /// Boosts and the Chrome Web Store page keep their own worlds on purpose.
+    static let vane = WKContentWorld.world(name: "vane")
+}
+
 /// Picture-in-picture. WebKit already puts a PiP button in its own media controls, so this
 /// exists for the two things the page's controls cannot do: put it on a menu item and a
 /// rebindable key, and let the rest of the app know a tab is playing in a detached window.
@@ -213,7 +222,7 @@ import WebKit
     /// The script and its message handler live in their own content world, so `__vanePiP`
     /// is not on the page's `window` at all: a page cannot replace it, and a page's own
     /// `__vanePiP` cannot reach us. The media bridge cannot do this — see MediaPlayer.swift.
-    static let world = WKContentWorld.world(name: "vane")
+    static let world = WKContentWorld.vane
 
     struct Playback: Equatable {
         let playing: Bool
