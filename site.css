@@ -152,7 +152,7 @@ html:not(.js) .rise-pin { position: relative; height: auto; min-height: 80vh; pa
 
 /* Manifesto: fills in word by word while it holds still. */
 .manifesto { padding-block: clamp(64px, 10vw, 140px); }
-.fill-in { max-width: 22ch; margin-inline: auto; font: 400 clamp(30px, min(4.6vw, (100vh - 118px) / 11), 72px)/1.08 var(--display); letter-spacing: -0.02em; text-wrap: balance; }
+.fill-in { max-width: 22ch; margin-inline: auto; font: 400 clamp(30px, min(4.6vw, (100vh - 118px) / 11), 72px)/1.08 var(--display); letter-spacing: -0.02em; text-wrap: pretty; /* balance wraps differently per engine: Chromium skips it past 6 lines, WebKit does not */ }
 .js .manifesto { height: 260vh; padding: 0; }
 .js .manifesto .pin { position: sticky; top: 0; height: 100vh; padding-top: 70px; display: grid; place-items: center; } /* centres below the floating header (14px + 56px), equal gaps above and below */
 .fill-in span { opacity: clamp(0.16, calc(var(--p, 1) * var(--n) * 1.25 - var(--i)), 1); transition: opacity 0.15s linear; }
