@@ -735,7 +735,7 @@ import WebKit
 
     static let messageName = "vanepreview"
     /// Isolated so the page can neither post on the channel nor see the hover tracker.
-    static let world = WKContentWorld.world(name: "VanePreviewHover")
+    static let world = WKContentWorld.vane
 
     /// Automatic previews are limited to result/content links on Arc Max's supported
     /// discovery surfaces. Shift explicitly requests other destinations. Filters run

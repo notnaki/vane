@@ -3,7 +3,7 @@ import WebKit
 /// Only frame handles, random document tokens and dirty flags cross the bridge.
 /// Baselines stay in the document's isolated world and disappear with its process.
 @MainActor final class DraftProtection: NSObject, WKScriptMessageHandler {
-    static let world = WKContentWorld.world(name: "vane-drafts")
+    static let world = WKContentWorld.vane
     static let messageName = "vanedraft"
     private weak var web: WKWebView?
     private var frames: [String: WKFrameInfo] = [:]
