@@ -306,6 +306,8 @@ separate from link previews.
   1Password's), developer-tools panels, replacement new-tab pages, omnibox keywords,
   Chrome's Google-account sign-in (`identity.getAuthToken` and `oauth2`),
   `chrome.offscreen`, and ZIP or CRX files from disk.
+  [Chrome features in a WebKit browser](CHROMIUM-GAPS.md) explains which gaps Vane fills
+  and which it can't.
 - **Apple's iCloud Passwords extension** can't run: macOS only starts its helper for
   Apple-approved browsers. See [Password manager](PASSWORD-MANAGER.md) and the
   [investigation](EXTENSION-VALIDATION.md#icloud-passwords-investigation--2026-11-22).

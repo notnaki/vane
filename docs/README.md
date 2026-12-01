@@ -12,6 +12,7 @@ website's [field guide](https://vane.so/docs.html).
 | [Reading and customization](FEATURES.md) | Reader, saved articles, Easels, capture, Boosts, Space templates, themes, and Battery Saver. |
 | [Profiles, data, and privacy](DATA-AND-PRIVACY.md) | Passwords, passkeys, imports, exports, backups, website data, iCloud, and private browsing. |
 | [Extensions and integrations](INTEGRATIONS.md) | Extensions, content blocking, site permissions, AI connections, and GitHub Live Folders. |
+| [Chrome features in a WebKit browser](CHROMIUM-GAPS.md) | What Vane adds that Chrome has, what it can't add and why, Widevine, and Act as Chrome. |
 | [Privacy policy](../PRIVACY.md) | What Vane stores, what it sends, and how to control it. |
 
 When something goes wrong:
@@ -20,6 +21,7 @@ When something goes wrong:
 - You're worried about losing form text: [draft protection](DRAFT-PROTECTION.md).
 - A download stopped: [downloads](DOWNLOAD-RELIABILITY.md#behavior-and-limits).
 - A site doesn't work: [site compatibility](REAL-SITE-COMPATIBILITY.md).
+- A site wants Chrome, or a video won't play: [Chrome features](CHROMIUM-GAPS.md).
 
 ## Reference
 
