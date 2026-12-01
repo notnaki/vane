@@ -3,9 +3,9 @@
 [Documentation index](README.md) · [Project README](../README.md)
 
 The public site uses **https://vane.so/**, set by the root `CNAME` on the
-[`website` branch](https://github.com/notnaki/vane/tree/website). Its five primary
+[`website` branch](https://github.com/notnaki/vane/tree/website). Its six primary
 pages are static HTML at that branch’s root: the homepage, features, guide, download page,
-and privacy policy. Keep the download destination on published GitHub releases;
+privacy policy, and release notes (one section per stable tag). Keep the download destination on published GitHub releases;
 the guide and feature descriptions follow current `main` and say when published
 builds can differ. Updating this site does not publish an app release.
 
@@ -24,7 +24,7 @@ for an app-only shallow checkout. Existing Git history is not rewritten.
 - The homepage includes `WebSite` and `SoftwareApplication` JSON-LD describing
   Vane as the free, open-source native Mac browser. No ratings, review counts,
   release version, or shipping date are invented for search markup.
-- `sitemap.xml` lists the five canonical pages; `robots.txt` announces it and
+- `sitemap.xml` lists the six canonical pages; `robots.txt` announces it and
   leaves the main site and its image assets crawlable. Archived designs, tests,
   and rendering-source pages are outside the advertised public navigation.
   Robots rules are crawler guidance, not access control or guaranteed removal.
@@ -46,7 +46,7 @@ and [sitemap guidance](https://developers.google.com/search/docs/crawling-indexi
 
 ## Messages and social previews
 
-All five pages provide `og:title`, `og:description`, a page-specific `og:url`, and
+All six pages provide `og:title`, `og:description`, a page-specific `og:url`, and
 the absolute HTTPS share-image URL directly in their original HTML. They also
 provide a large-image Twitter card and the 180px Apple touch icon. Preview
 clients do not need JavaScript, login, or a special user agent.
@@ -55,7 +55,7 @@ clients do not need JavaScript, login, or a special user agent.
 Vane lettering, original app icon, and a genuine native browser capture. The
 editable HTML source is `media/share-card.html`; its product image keeps the
 native window shape. Render that source at 1200 × 630 with device scale 1 and
-the self-hosted fonts loaded. Update the dated image URL in all five pages when
+the self-hosted fonts loaded. Update the dated image URL in all six pages when
 replacing the banner, so clients can distinguish it from an older cached image.
 Check `media/README.md` for the capture and font provenance.
 
