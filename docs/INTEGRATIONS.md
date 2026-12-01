@@ -305,9 +305,14 @@ separate from link previews.
 - **Not available:** real native messaging (so desktop-app bridges such as Claude Desktop's or
   1Password's), developer-tools panels, replacement new-tab pages, omnibox keywords,
   Chrome's Google-account sign-in (`identity.getAuthToken` and `oauth2`),
-  `chrome.offscreen`, and ZIP or CRX files from disk.
+  and ZIP or CRX files from disk.
   [Chrome features in a WebKit browser](CHROMIUM-GAPS.md) explains which gaps Vane fills
   and which it can't.
+- **`chrome.offscreen`** runs one hidden document per extension until it's closed or the
+  extension reloads; one kept only for audio closes after 30 silent seconds, as in Chrome.
+  The hidden page is never suspended, as in Chrome; idle, it uses next to no CPU. It gets every extension
+  API, not only `runtime`. Camera, microphone, screen and location requests are denied
+  there, though `USER_MEDIA`, `DISPLAY_MEDIA` and `GEOLOCATION` are accepted reasons.
 - **Apple's iCloud Passwords extension** can't run: macOS only starts its helper for
   Apple-approved browsers. See [Password manager](PASSWORD-MANAGER.md) and the
   [investigation](EXTENSION-VALIDATION.md#icloud-passwords-investigation--2026-11-22).
