@@ -392,7 +392,7 @@ extension SiteControlModel {
             location = SitePermissions.effective(scope: permissionScope, type: .location, tabID: tab.id)
             locationOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .location, tabID: tab.id)
             microphoneOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .microphone, tabID: tab.id)
-            popups = SitePermissions.remembered(scope: permissionScope, type: .popups)
+            popups = SitePermissions.effective(scope: permissionScope, type: .popups)
             notifications = SitePermissions.effective(scope: permissionScope, type: .notifications, tabID: tab.id)
             notificationsOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .notifications, tabID: tab.id)
         }
