@@ -136,11 +136,14 @@ import WebKit
               const owners = ['runtime', 'storage', 'tabs', 'declarativeNetRequest', 'webRequest', 'scripting', 'webNavigation', 'alarms', 'action']
                 .map(key => api[key]).filter(Boolean);
               const marker = '\#(marker)';
-              const ask = (op, args = {}) => api.tabs.create({url: api.runtime.getURL('\#(bridgePath)?' + new URLSearchParams({op, args: JSON.stringify(args)})), active: false}).then(
+              // `tabId`: a tab the host gets as WebKit resolved it (`openerTabId`), or WebKit's error.
+              const ask = (op, args = {}, tabId) => api.tabs.create({url: api.runtime.getURL('\#(bridgePath)?' + new URLSearchParams({op, args: JSON.stringify(args)})), active: false,
+                                                                    ...(Number.isInteger(tabId) ? {openerTabId: tabId} : {})}).then(
                 () => { throw new Error('Vane could not answer ' + op + '.'); },
                 error => {
                   const message = String(error?.message ?? error), at = message.indexOf(marker);
-                  if (at < 0) throw error;
+                  // WebKit's own refusal, such as a tab id it does not know.
+                  if (at < 0) throw new Error(message.replace(/^Invalid call to tabs\.create\(\)\. /, ''));
                   const reply = JSON.parse(message.slice(at + marker.length, message.lastIndexOf('}') + 1));
                   if ('error' in reply) throw new Error(reply.error);
                   return reply.value;
@@ -270,6 +273,10 @@ import WebKit
               // Everything below is Chrome's API.
               if (safari) continue;
               \#(ExtensionDownloadsAPI.script)
+              \#(ExtensionManagementAPI.script)
+              \#(ExtensionExtrasAPI.script)
+              \#(ExtensionOmniboxAPI.script)
+              \#(ExtensionUserScriptsAPI.script)
               // Outside a tab WebKit answers getCurrent with null; Chrome with undefined, which
               // extensions test for (`getCurrent() === undefined` means a side panel or popup).
               if (typeof api.tabs?.getCurrent === 'function') {

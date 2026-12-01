@@ -950,6 +950,8 @@ struct TitleReveal: Equatable, Sendable {
         // Document start, so its `dragstart` listener is ahead of any the page adds.
         c.addUserScript(WKUserScript(source: ExtensionDebuggerAPI.dragGuard, injectionTime: .atDocumentStart,
                                     forMainFrameOnly: true, in: .defaultClient))
+        // Extensions' registered user scripts (`chrome.userScripts`), as they stand now.
+        ExtensionHost.host(for: profileID).userScripts.install(on: c)
         // A tab built around WebKit's own configuration never went through
         // `Tab.configuration`, so the blocker is attached here rather than there.
         // Keep this last: its scriptlets patch page globals, and page-world scripts added

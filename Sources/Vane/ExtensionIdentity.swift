@@ -4,8 +4,8 @@ import WebKit
 
 /// `chrome.identity`'s web sign-in for system WebKit, which has no such API:
 /// `getRedirectURL()` and `launchWebAuthFlow()`. The flow runs in a Vane window with
-/// its own web view on the profile's data store. `getAuthToken` and the rest of
-/// Chrome's Google-account sign-in stay undefined: there is no Google account to ask.
+/// its own web view on the profile's data store. Chrome's Google-account calls answer as a
+/// Chrome with nobody signed in does: there is no Google account to ask.
 @MainActor enum ExtensionIdentityAPI {
     /// Never a resource: the host consumes this URL before anything can load it.
     nonisolated static let bridgePath = "/__vane_identity__"
@@ -60,6 +60,10 @@ import WebKit
               const base = 'https://' + (/^[a-p]{32}$/.test(runtime.id) ? runtime.id : chromeID(manifest.key) ?? runtime.id.toLowerCase()) + '.chromiumapp.org/';
               const marker = '[vane-identity] ';
               const event = Object.freeze({addListener() {}, removeListener() {}, hasListener: () => false, hasListeners: () => false});
+              const settle = (promise, callback) => {
+                if (typeof callback !== 'function') return promise;
+                promise.then(callback, error => { console.error(error); callback(); });
+              };
               Object.defineProperty(api, 'identity', {configurable: true, value: Object.freeze({
                 AccountStatus: Object.freeze({ANY: 'ANY', SYNC: 'SYNC'}),
                 getRedirectURL(path) { return base + String(path ?? '').replace(/^\/?/, ''); },
@@ -79,6 +83,19 @@ import WebKit
                   if (typeof callback !== 'function') return promise;
                   promise.then(callback, error => { console.error(error); callback(); });
                 },
+                // Signed out: no profile, no token, and no cached token to forget.
+                getProfileUserInfo(details, callback) {
+                  if (typeof details === 'function') callback = details;
+                  return settle(Promise.resolve({email: '', id: ''}), callback);
+                },
+                getAuthToken(details, callback) {
+                  if (typeof details === 'function') callback = details;
+                  const scopes = Array.isArray(details?.scopes) ? details.scopes : manifest.oauth2?.scopes;
+                  return settle(Promise.reject(new Error(!manifest.oauth2?.client_id ? 'Invalid OAuth2 Client ID.'
+                    : !scopes?.length ? 'Invalid OAuth2 scopes.' : 'The user is not signed in.')), callback);
+                },
+                removeCachedAuthToken(details, callback) { return settle(Promise.resolve(), callback); },
+                clearAllCachedAuthTokens(callback) { return settle(Promise.resolve(), callback); },
                 onSignInChanged: event
               })});
             } catch (error) { console.error(error); }

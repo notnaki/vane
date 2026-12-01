@@ -96,7 +96,11 @@ These extensions were checked with unmodified packages; see
 | `chrome.debugger` | An extension that asks for it can read, click, type in and screenshot pages it has access to. A pill reads "*Extension* is controlling this tab" with **Stop**, and the tab's sidebar row shows a pointer. Only the tab on screen can be driven. |
 | `chrome.tabGroups` | A group is a folder in Today. Extensions can read your folders but change only folders an extension made. Pinned tabs and Favourites can't be grouped. |
 | `chrome.downloads` | Extensions that ask for it save files (web, `data:` and their own `blob:` links, with the profile's cookies) into your downloads folder, and they show in the Library. They can list, pause, resume, cancel, erase, show and open the profile's downloads and hear when they change. Opening a file needs `downloads.open` and, in the last 5 seconds, a click on the extension's button or a click or key press that went to one of its own pages; typing in a website doesn't count, even if an extension page takes focus right after. `overwrite` replaces the old file only once the new one has finished, and never a file another download, running or paused, is still writing, even under a name that differs only in case. Tidy Downloads leaves names an extension chose alone. Private-window downloads stay hidden. |
-| `chrome.identity` | `launchWebAuthFlow` opens a sign-in window titled with the extension's name and the site, using the profile's cookies. |
+| `chrome.identity` | `launchWebAuthFlow` opens a sign-in window titled with the extension's name and the site, using the profile's cookies. Google-account calls answer as Chrome does with nobody signed in. |
+| `chrome.management` | Extensions that ask for it can list your extensions and turn them on or off. Removing another extension always asks you first; turning one back on asks only after a click. |
+| `chrome.omnibox` | Type an extension's keyword and a space in the command bar to search with it. Its suggestions show as rows; Return sends the text to it, and Escape or Backspace in an empty field leaves. Suggestion styling shows as plain text. |
+| `chrome.userScripts` | Off until you turn on **Allow User Scripts** in the extension's details. Its scripts then run on new pages of sites it can access. They can't message the extension. |
+| Smaller additions | `tabs.discard` unloads a tab, `tabs.highlight` selects tabs in the sidebar, `action.setBadgeTextColor` colours the badge text, and `permissions.addHostAccessRequest` shows "Asks for access to this site" in Site Controls. |
 | `chrome.notifications` | `create`, `update`, `clear`, `getAll` and `getPermissionLevel` show text notifications in Notification Center under the extension's name; `getPermissionLevel` says `denied` when macOS notifications are off for Vane. `onClicked`, `onClosed` and up to two buttons (`onButtonClicked`) reach the background worker. Needs the `notifications` permission. |
 | Chromium-only names | `idle`, `management.getSelf`, `alarms` promises and others exist so extensions start. Chrome's enums and constants are filled in too. |
 | Native messaging | Extensions that declare `nativeMessaging` get Chrome's "Specified native messaging host not found." error, so ones that expect a desktop app (like Bitwarden) carry on. No desktop app is contacted. Turn it off with **Disable Error-Only Mode** in Manage Extensions → Compatibility. |
@@ -303,7 +307,7 @@ separate from link previews.
 ## Limits
 
 - **Not available:** real native messaging (so desktop-app bridges such as Claude Desktop's or
-  1Password's), developer-tools panels, replacement new-tab pages, omnibox keywords,
+  1Password's), developer-tools panels, replacement new-tab pages,
   Chrome's Google-account sign-in (`identity.getAuthToken` and `oauth2`),
   `chrome.offscreen`, and ZIP or CRX files from disk.
   [Chrome features in a WebKit browser](CHROMIUM-GAPS.md) explains which gaps Vane fills

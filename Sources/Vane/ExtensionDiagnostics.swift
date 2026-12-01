@@ -29,12 +29,19 @@ import WebKit
         let mv3 = manifest["manifest_version"] as? Int == 3
         let required = mv3 ? Set(manifest["permissions"] as? [String] ?? []) : []
         var issues = missing.subtracting([ExtensionSidePanelAPI.permission, ExtensionIdentityAPI.permission, ExtensionDebuggerAPI.permission,
-                                          ExtensionTabGroupsAPI.permission] + (mv3 ? ["management"] : []))
+                                          ExtensionTabGroupsAPI.permission] + (mv3 ? ["management", ExtensionUserScriptsAPI.permission] : []))
             .subtracting(required.intersection(["idle", ExtensionDownloadsAPI.permission, ExtensionDownloadsAPI.openPermission])).sorted().map {
             "\($0): \(unrecognized)"
         }
         if missing.contains("idle"), required.contains("idle") { issues.append("idle: Vane always reports the user as active; state changes never fire.") }
-        if mv3, missing.contains("management") { issues.append("management: Vane answers getSelf only.") }
+        if mv3, missing.contains("management") {
+            issues.append(required.contains("management")
+                ? "management: Vane lists, turns off and removes extensions, asking you first as Chrome does. App functions fail: Vane has no apps."
+                : "management: " + notProvided + "management in optional_permissions; Vane answers getSelf, uninstallSelf and getPermissionWarningsByManifest only.")
+        }
+        if mv3, declared.contains(ExtensionUserScriptsAPI.permission) {
+            issues.append("userScripts: off until you turn on Allow User Scripts for this extension. Scripts cannot message the extension, a world's CSP is not applied, and execute runs in the top frame only.")
+        }
         if declared.contains(ExtensionSidePanelAPI.permission) {
             issues.append("sidePanel: Vane docks the panel beside the page. Its options last until the extension reloads; panel events are unavailable.")
         }
@@ -42,7 +49,7 @@ import WebKit
             issues.append("debugger: Vane answers part of the DevTools protocol for the tab on screen: Runtime.evaluate, Page.captureScreenshot, mouse, key and text input, Page.navigate and Page.reload. Console, network and dialog events are not sent, and other commands fail.")
         }
         if ExtensionIdentityAPI.declared(manifest) {
-            issues.append("identity: Vane runs web sign-in (launchWebAuthFlow) in its own window. Google account tokens (getAuthToken) are unavailable.")
+            issues.append("identity: Vane runs web sign-in (launchWebAuthFlow) in its own window. Vane has no browser account, so getAuthToken answers that the user is not signed in.")
         } else if declared.contains(ExtensionIdentityAPI.permission) {
             // WebKit cannot grant a permission it does not know, so there is no grant to honour.
             issues.append("identity: " + notProvided + "web sign-in for identity in optional_permissions; only required permissions get it.")
@@ -72,7 +79,7 @@ import WebKit
             ("devtools_page", "extension developer-tools panels"),
             ("omnibox", "extension search keywords"),
             ("oauth2", "Chrome identity integration")
-        ] where manifest[key] != nil {
+        ] where manifest[key] != nil && !(key == "omnibox" && ExtensionOmniboxAPI.keyword(manifest) != nil) {
             issues.append("\(key): \(notProvided)\(detail).")
         }
         return issues
