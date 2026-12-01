@@ -523,10 +523,11 @@ extension Release {
         defaults.set(running, forKey: Self.lastLaunchedKey)
         guard Self.isBundled, let tag = Release.releaseNotesTag(running: running, lastLaunched: last),
               let url = URL(string: "#\(tag)", relativeTo: Self.releaseNotesPage)?.absoluteURL else { return }
-        // Not over a toast the user can still act on, such as a crash-restore offer.
+        // Not over a toast the user can still act on, such as a crash-restore offer. Every window, like
+        // the updater's own toasts: whichever is in front five seconds in may be closed.
         Toasts.show("Updated to Vane **\(tag)**",
                     action: ("Release Notes", { (Windows.current ?? Windows.open()).newTab(url) }),
-                    replacingCurrent: false)
+                    in: nil, replacingCurrent: false)
     }
 
     /// Describe actual transport failures; a timeout or a server error does not prove
