@@ -412,7 +412,8 @@ struct UpdateReadyPill: View {
     let toast: Toasts.Toast
     let tint: Color
     @ObservedObject private var toasts = Toasts.shared
-    @AppStorage("checkForUpdates") private var autoUpdate = true
+    // The same store `Prefs.checkForUpdates` reads; the main window sets no `defaultAppStorage`.
+    @AppStorage("checkForUpdates", store: .vane) private var autoUpdate = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     @State private var expanded: Bool
