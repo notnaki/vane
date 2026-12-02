@@ -52,7 +52,9 @@ import XCTest
         defer {
             window.orderOut(nil); window.contentView = nil; store.window = nil; window.close()
             store.spaceGesture.monitor.remove(); store.librarySwipeMonitor.remove()
+            let tabs = store.tabs
             store.dropStashes(); TabStore.all.removeAll { $0 === store }
+            SharedTabs.release(tabs); tabs.forEach { $0.tearDown() }
         }
         try await compatibilityWait {
             host.layoutSubtreeIfNeeded()

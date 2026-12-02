@@ -131,9 +131,13 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                         // installed, including split panes rounded to whole pixels.
                         // Phases that share a laid-out edge are accepted at once; only
                         // the one resize at an endpoint waits for the page's paint.
+                        // Mid sidebar slide the page stays on its widest edge, so a
+                        // Library phase then shares that edge and needs no paint.
                         LibraryPaintBridge(paint: paint, target: targetProgress,
-                            startLeading: pageLeading(at: 0), endLeading: pageLeading(at: 1),
-                            targetLeading: layoutLeading(at: targetProgress), currentLeading: laidOut,
+                            startLeading: pageLeading(at: 0, sidebar: sidebarLeading),
+                            endLeading: pageLeading(at: 1, sidebar: sidebarLeading),
+                            targetLeading: sidebarSliding ? laidOut : layoutLeading(at: targetProgress),
+                            currentLeading: laidOut, sidebarSliding: sidebarSliding,
                             animating: targetProgress != (gesture.progress ?? (libraryOpen ? 1 : 0)))
                             .frame(width: 0, height: 0)
                     }
