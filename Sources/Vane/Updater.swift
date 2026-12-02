@@ -524,7 +524,7 @@ extension Release {
         guard Self.isBundled, let tag = Release.releaseNotesTag(running: running, lastLaunched: last),
               let url = URL(string: "#\(tag)", relativeTo: Self.releaseNotesPage)?.absoluteURL else { return }
         // Not over a toast the user can still act on, such as a crash-restore offer. Every window, like
-        // the updater's own toasts: whichever is in front five seconds in may be closed.
+        // the updater's own toasts: whichever is in front a second in may be closed.
         Toasts.show("Updated to Vane \(tag)",
                     action: ("See What’s New", { (Windows.current ?? Windows.open()).newTab(url) }),
                     in: nil, replacingCurrent: false, updateComplete: true)

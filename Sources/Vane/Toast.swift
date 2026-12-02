@@ -554,7 +554,7 @@ struct UpdateCompleteCard: View {
             guard !reduced else { return }
             // Let the card land before the verb catches the light.
             try? await Task.sleep(for: .milliseconds(350))
-            withAnimation(.easeInOut(duration: 0.9).repeatCount(3, autoreverses: false)) { sweep = 2 }
+            withAnimation(.easeInOut(duration: 0.9).repeatCount(2, autoreverses: false)) { sweep = 2 }
         }
         .vaneMotionPolicy()
         .accessibilityElement(children: .contain)
@@ -582,7 +582,10 @@ struct UpdateCompleteCard: View {
 @MainActor final class UpdateSheenTrigger: ObservableObject {
     static let shared = UpdateSheenTrigger()
     @Published private(set) var run: UUID?
-    func play() { run = UUID() }
+    /// A window opened later in the session must not replay it: only a page already on
+    /// screen when the update was announced gets the sweep.
+    private(set) var playedAt: Date?
+    func play() { playedAt = Date(); run = UUID() }
 }
 
 struct UpdateSheen: View {
@@ -601,11 +604,11 @@ struct UpdateSheen: View {
                     .offset(y: position * proxy.size.height)
             }
         }
-        .clipped()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task(id: trigger.run) {
-            guard trigger.run != nil, !(reduceMotion || batterySaver.isActive) else { return }
+            guard let playedAt = trigger.playedAt, Date().timeIntervalSince(playedAt) < 1,
+                  !(reduceMotion || batterySaver.isActive) else { return }
             position = -0.6
             withAnimation(.easeInOut(duration: 0.7)) { position = 1 }
             try? await Task.sleep(for: .milliseconds(750))

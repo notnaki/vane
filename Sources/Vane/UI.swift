@@ -603,7 +603,6 @@ private struct BrowserWindowContent: View {
                 panelWidth: libraryWidth, palettePresented: store.palette != nil,
                 monitor: store.librarySwipeMonitor,
                 page: WebCard()
-                    .overlay { UpdateSheen() }
                     .modifier(SidebarPageResizeMetadata(sidebarShown: store.sidebarShown,
                         layout: PageResizeLayout(librarySection: store.libraryOpen ? library.section : nil,
                             spaces: spaceCount, isPrivate: store.isPrivate,
@@ -963,6 +962,7 @@ struct WebCard: View {
         }
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
         .modifier(BrowserPageSurface(radius: radius, edgeToEdge: edgeToEdge))
+        .overlay { UpdateSheen().clipShape(.rect(cornerRadius: edgeToEdge ? 0 : radius)) }
         // Arc's pill sits in the margin above the card, centred on it, clear of the page.
         .overlay(alignment: .top) {
             if !edgeToEdge, let tab = store.active {
