@@ -525,9 +525,10 @@ extension Release {
               let url = URL(string: "#\(tag)", relativeTo: Self.releaseNotesPage)?.absoluteURL else { return }
         // Not over a toast the user can still act on, such as a crash-restore offer. Every window, like
         // the updater's own toasts: whichever is in front five seconds in may be closed.
-        Toasts.show("Updated to Vane **\(tag)**",
-                    action: ("Release Notes", { (Windows.current ?? Windows.open()).newTab(url) }),
-                    in: nil, replacingCurrent: false)
+        Toasts.show("Updated to Vane \(tag)",
+                    action: ("See What’s New", { (Windows.current ?? Windows.open()).newTab(url) }),
+                    in: nil, replacingCurrent: false, updateComplete: true)
+        UpdateSheenTrigger.shared.play()
     }
 
     /// Describe actual transport failures; a timeout or a server error does not prove
@@ -633,12 +634,16 @@ extension Release {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Updater.shared.reschedule() }
         }
+        // As the window comes up, like Arc's welcome back — not with the first check.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.announceUpdate()
+        }
         // Not `poll`: an activation check in the first seconds reschedules that one.
         Task { [weak self] in
             // Not at launch: the first seconds belong to restoring windows and loading pages.
             try? await Task.sleep(for: .seconds(5))
             guard let self else { return }
-            announceUpdate()
             tick(.launch)
             reschedule()
         }

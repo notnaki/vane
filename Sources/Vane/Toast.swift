@@ -31,6 +31,8 @@ import SwiftUI
         /// The updater's finished install: drawn as Arc's "New Version Available" pill,
         /// which a resting pointer opens into a card with the relaunch button.
         var updateReady = false
+        /// The first launch after an update: Arc's "Update Complete" card, whose verb shimmers.
+        var updateComplete = false
         /// The window it happened in, so only that window draws it. On the toast
         /// rather than the store: a toast from a second window must not drag the one
         /// already showing into the wrong sidebar. `nil` means every window, which is what a
@@ -92,9 +94,11 @@ import SwiftUI
     /// Automatic page notices may fill an empty ordinary slot, but must not replace an
     /// action the user can still take — including one held past its expiry by hovering.
     static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
-                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false) {
+                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false,
+                     updateComplete: Bool = false) {
         guard replacingCurrent || shared.queue.latest == nil else { return }
-        shared.put(Toast(text: text, action: action, wraps: wraps, owner: store.map(ObjectIdentifier.init)))
+        shared.put(Toast(text: text, action: action, wraps: wraps, updateComplete: updateComplete,
+                         owner: store.map(ObjectIdentifier.init)))
     }
 
     /// Up it goes, and whatever was showing goes with it — clock, hover and all. Dropping
@@ -259,6 +263,8 @@ struct ToastHost: View {
             ForEach(mine, id: \.sticky) { toast in
                 if toast.updateReady {
                     UpdateReadyPill(toast: toast, tint: tint)
+                } else if toast.updateComplete {
+                    UpdateCompleteCard(toast: toast)
                 } else {
                     ToastPill(toast: toast, tint: tint)
                 }
@@ -498,6 +504,112 @@ struct UpdateReadyPill: View {
         guard value != expanded else { return }
         withAnimation(reduced ? nil : .spring(duration: UIAnimation.surfaces.duration(0.24), bounce: 0.1)) {
             expanded = value
+        }
+    }
+}
+
+/// Arc's "Update Complete": on the first launch after an update the card rises out of the
+/// footer already open, and its one verb shimmers a few times so the eye finds it. An
+/// ordinary toast underneath — it times out, and a resting pointer holds it.
+struct UpdateCompleteCard: View {
+    let toast: Toasts.Toast
+    @ObservedObject private var toasts = Toasts.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
+    @State private var sweep: CGFloat = -1
+    private var reduced: Bool { reduceMotion || batterySaver.isActive }
+    private let radius = Look.toastHeight / 2.4
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Update Complete")
+                .font(Look.Typography.secondary.font)
+                .foregroundStyle(Look.barSelectedText)
+                .frame(maxWidth: .infinity, minHeight: Look.toastHeight)
+            Rectangle().fill(Look.barStroke).frame(height: 1)
+            Button { toasts.act(toast) } label: {
+                Label(toast.action?.title ?? "See What’s New", systemImage: "heart.circle.fill")
+                    .font(Look.Typography.secondary.font)
+                    .foregroundStyle(Look.barText)
+                    .overlay { shimmer }
+                    .frame(maxWidth: .infinity, minHeight: Look.control, alignment: .leading)
+                    .padding(.horizontal, Look.inset / 2)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(TactileButtonStyle(scales: false))
+            .padding(Look.inset / 2)
+        }
+        .background(Color.black, in: .rect(cornerRadius: radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: radius)
+                .strokeBorder(Look.barStroke, lineWidth: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
+        .onHover { toasts.hover(toast, $0) }
+        .onDisappear { toasts.hover(toast, false) }
+        .transition(reduced ? .identity : .move(edge: .bottom).combined(with: .opacity))
+        .task {
+            guard !reduced else { return }
+            // Let the card land before the verb catches the light.
+            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation(.easeInOut(duration: 0.9).repeatCount(3, autoreverses: false)) { sweep = 2 }
+        }
+        .vaneMotionPolicy()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Toasts.spoken(toast.text))
+    }
+
+    /// A band of white swept across the verb, masked to its glyphs.
+    private var shimmer: some View {
+        GeometryReader { proxy in
+            LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: proxy.size.width * 0.5)
+                .offset(x: sweep * proxy.size.width)
+        }
+        .mask {
+            Label(toast.action?.title ?? "See What’s New", systemImage: "heart.circle.fill")
+                .font(Look.Typography.secondary.font)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Arc's welcome back after an update: as the window comes up, a pale sheen runs down
+/// the page card once, top to bottom, and is gone.
+@MainActor final class UpdateSheenTrigger: ObservableObject {
+    static let shared = UpdateSheenTrigger()
+    @Published private(set) var run: UUID?
+    func play() { run = UUID() }
+}
+
+struct UpdateSheen: View {
+    @ObservedObject private var trigger = UpdateSheenTrigger.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
+    /// -1 is above the card, 1 below it; nil when idle.
+    @State private var position: CGFloat?
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let position {
+                LinearGradient(colors: [.white.opacity(0), .white.opacity(0.35), .white.opacity(0)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: proxy.size.height * 0.6)
+                    .offset(y: position * proxy.size.height)
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: trigger.run) {
+            guard trigger.run != nil, !(reduceMotion || batterySaver.isActive) else { return }
+            position = -0.6
+            withAnimation(.easeInOut(duration: 0.7)) { position = 1 }
+            try? await Task.sleep(for: .milliseconds(750))
+            position = nil
         }
     }
 }
