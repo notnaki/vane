@@ -557,6 +557,30 @@ private struct BrowserWindowContent: View {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @ProfileChromeObserved var profiles = ProfileManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(TabStrip.prefKey, store: .vane) private var tabStripOn = false
+    @AppStorage(TabStrip.focusKey, store: .vane) private var stripFocus = false
+    /// The sidebar opened only to name something, so the bar returns afterwards.
+    @State private var openedForNaming = false
+
+    private func namingInSidebar(_ naming: Bool) {
+        if naming && stripShown {
+            openedForNaming = true
+            // Past the Library, or ending the name would close the Library instead.
+            if store.libraryOpen { Library.close(store) }
+            store.sidebarShown = true
+        } else if !naming && openedForNaming && store.editingSpace == nil && store.renamingTab == nil {
+            openedForNaming = false
+            if tabStripOn && store.sidebarShown { store.toggleSidebar() }
+        }
+    }
+    /// Focus mode's bar is down: hovered, held or in use. See `CompactBarStack`.
+    @State private var stripBarShown = true
+    /// Focus mode takes the lights with the bar, except where the sidebar or Library has them.
+    private var stripLightsHidden: Bool {
+        stripShown && stripFocus && !stripBarShown && !peeking && !store.libraryOpen
+    }
+    /// Tabs across the top stand in for a hidden sidebar. See `TabStrip`.
+    private var stripShown: Bool { tabStripOn && !store.sidebarShown && !store.isLittle }
     /// The sidebar sliding in over the page because the pointer went to the window's edge.
     private var peeking: Bool {
         get { store.sidebarPeeking }
@@ -602,14 +626,38 @@ private struct BrowserWindowContent: View {
                 floating: store.sidebarFloatingChrome,
                 panelWidth: libraryWidth, palettePresented: store.palette != nil,
                 monitor: store.librarySwipeMonitor,
-                page: WebCard()
+                page: CompactBarStack(hides: stripShown && stripFocus,
+                                      shownChanged: { stripBarShown = $0 }) {
+                    if stripShown {
+                        TabStripBar(store: store)
+                            .padding(.leading, store.libraryOpen ? TabStrip.gap : TabStrip.lightsClearance)
+                            // The lights' corner and a scrolling row still move the window.
+                            .background(WindowDragArea())
+                            // Over the page it needs a ground of its own; above it, the window's shows.
+                            .background { if stripFocus { ZStack { WindowGlass(); SpaceGround() } } }
+                            // Drops in a beat behind the sidebar's exit, so the two read as one
+                            // hand-off rather than a swap; leaves at once when the sidebar returns.
+                            .transition(Motion.reduced ? .opacity : .asymmetric(
+                                insertion: .offset(y: -TabStrip.height / 2).combined(with: .opacity)
+                                    .animation(Look.sidebarAnimation.delay(0.05)),
+                                removal: .opacity.animation(Look.quick)))
+                    }
+                } page: {
+                    WebCard(topGap: !stripShown ? Look.cardGap : stripFocus ? TabStrip.gap : 0,
+                            gap: stripShown ? TabStrip.gap : Look.cardGap,
+                            cornerRadius: stripShown ? TabStrip.pageRadius : Look.pageRadius)
+                }
+                    // Focus mode on or off slides the page with the bar; turning it on is
+                    // painted at the taller size first (`TabStrip.toggleFocus`).
+                    .animation(reduceMotion || batterySaver.isActive ? nil : Look.sidebarAnimation, value: stripFocus)
                     .modifier(SidebarPageResizeMetadata(sidebarShown: store.sidebarShown,
                         layout: PageResizeLayout(librarySection: store.libraryOpen ? library.section : nil,
                             spaces: spaceCount, isPrivate: store.isPrivate,
                             enabled: store.libraryGesture.progress == nil && !store.spaceGesture.swiping,
                             libraryNavigationEnabled: !store.spaceGesture.swiping)))
                     .anchorPreference(key: ToastBounds.self, value: .bounds) { [.page: $0] },
-                sidebar: sidebarSurface, panel: LibraryPanel())
+                sidebar: sidebarSurface, panel: LibraryPanel(),
+                hiddenLeading: stripShown ? TabStrip.gap : Look.cardGap)
             edgeStrip
             // On the seam, over the card: the sidebar's own trailing edge is what Arc's
             // resize handle is, and it has to be above the web view to see a drag at all.
@@ -674,14 +722,42 @@ private struct BrowserWindowContent: View {
         .animation(reduceMotion || batterySaver.isActive ? nil
                    : Look.floatingSidebarAnimation, value: peeking)
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.appear, value: store.libraryOpen)
-        .onChange(of: store.sidebarShown) { peekTask?.cancel() }
+        .onChange(of: store.sidebarShown) {
+            peekTask?.cancel()
+            // Closed by hand mid-name: a later reopen is the user's, not ours to undo.
+            if !store.sidebarShown { openedForNaming = false }
+        }
+        // A new Space and a renamed tab are named in the sidebar, which the bar has no room for.
+        // The bar comes back once the name is in, unless something else needs the sidebar.
+        .onChange(of: store.editingSpace) { _, id in namingInSidebar(id != nil) }
+        .onChange(of: store.renamingTab) { _, id in namingInSidebar(id != nil) }
+        // Only the mounted profile owns the window's lights; a parked one must not hide them.
+        .onChange(of: stripLightsHidden, initial: true) { _, hidden in
+            if store.profileVisible { (store.window as? VaneWindow)?.lightsHiddenByBar = hidden }
+        }
+        .onChange(of: store.profileVisible) { _, visible in
+            if visible { (store.window as? VaneWindow)?.lightsHiddenByBar = stripLightsHidden }
+        }
+        // Turning the bar on folds the sidebar away; turning it off brings it back, past
+        // the Library if it is open (toggling there would only close the Library).
+        .onChange(of: tabStripOn) { _, on in
+            guard !store.isLittle else { return }
+            if on {
+                if store.sidebarShown { store.toggleSidebar() }
+            } else if !store.sidebarShown {
+                if store.libraryOpen { Library.close(store) }
+                store.sidebarShown = true
+            }
+        }
         // Opening the Library ends any peek in flight, for the same reason: the lights
         // belong to the rail's row now, not to a panel sliding in behind it.
         .onChange(of: store.libraryOpen) {
             if store.libraryOpen { peekTask?.cancel(); peeking = false }
         }
         .librarySwipe(store)
-        .onAppear { store.applySpaceAppearance() }
+        .onAppear {
+            store.applySpaceAppearance()
+        }
         .environmentObject(store.spaceGesture)
         // A cached profile adopts the window's current presentation at rest. The
         // revision survives detachment, unlike the transaction used to write the model.
@@ -725,7 +801,7 @@ private struct BrowserWindowContent: View {
             .accessibilityHidden(!visible || store.palette != nil || store.libraryOpen)
             .modifier(SidebarSurfaceLayout(store: store, visible: visible, floating: floating,
                 libraryOpen: store.libraryOpen, peeking: !store.sidebarShown && peeking,
-                toolbar: showsToolbar && !store.isLittle))
+                strip: stripShown, toolbar: showsToolbar && !store.isLittle && !stripShown))
             .allowsHitTesting(visible && !store.libraryOpen)
             // Above the page during edge reveal and dismissal; below the resize handle.
             .zIndex(1)
@@ -760,6 +836,7 @@ private struct SidebarSurfaceLayout: ViewModifier {
     let floating: Bool
     let libraryOpen: Bool
     let peeking: Bool
+    let strip: Bool
     /// View › Show Toolbar keeps the lights on its row whether or not the sidebar is there.
     var toolbar = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -788,9 +865,9 @@ private struct SidebarSurfaceLayout: ViewModifier {
                 inset: floating ? Look.floatingSidebarGap : 0,
                 // Lights that stay follow the peeking panel only while it is out: the panel
                 // keeps its gap while it slides away, but the lights go back to the row.
-                lightsInset: (toolbar ? peeking : floating) ? Look.floatingSidebarGap : 0,
+                lightsInset: (toolbar || strip ? peeking : floating) ? Look.floatingSidebarGap : 0,
                 visibility: visible ? 1 : 0, libraryOpen: libraryOpen, peeking: peeking,
-                stay: toolbar ? 1 : 0))
+                stay: toolbar ? 1 : 0, strip: strip, lift: strip && !peeking && !libraryOpen ? TabStrip.lightsLift : 0))
             // With the strip's own slide, so the lights arrive and leave with it.
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
     }
@@ -941,9 +1018,13 @@ struct WebCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Clearance between the chrome and the page; Little Vane uses no gap.
     var topGap: CGFloat = Look.cardGap
+    /// The other three sides. The tab strip keeps them tight.
+    var gap: CGFloat = Look.cardGap
     /// Little Vane's document meets the native window edges beneath its toolbar.
     var edgeToEdge = false
-    private var radius: CGFloat { edgeToEdge ? 0 : Look.pageRadius }
+    /// The card's corner. The tab strip's tight margin wants one concentric with the window's.
+    var cornerRadius: CGFloat = Look.pageRadius
+    private var radius: CGFloat { edgeToEdge ? 0 : cornerRadius }
     @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
     /// View › Show Toolbar belongs to the browser window; Little Vane has its own bar.
     private var toolbar: Bool { showsToolbar && !edgeToEdge && !store.isLittle }
@@ -976,9 +1057,9 @@ struct WebCard: View {
         // No inset on the leading edge while the sidebar is docked — its own padding
         // already leaves the gap, and doubling it reads as a misaligned card. The Library's
         // column stands in the same place and leaves the same gap.
-        .padding(.leading, edgeToEdge ? 0 : libraryPageLeadingInset ?? (store.sidebarShown || store.libraryOpen ? 0 : Look.cardGap))
+        .padding(.leading, edgeToEdge ? 0 : libraryPageLeadingInset ?? (store.sidebarShown || store.libraryOpen ? 0 : gap))
         .padding(.top, topGap)
-        .padding([.trailing, .bottom], edgeToEdge ? 0 : Look.cardGap)
+        .padding([.trailing, .bottom], edgeToEdge ? 0 : gap)
     }
 
     private var page: some View {
@@ -1749,11 +1830,13 @@ struct MainToolbarBar: View {
     let tab: Tab?
     /// Whether this strip is in the window's top-leading corner, where the lights go.
     var leads = true
+    @AppStorage(TabStrip.prefKey, store: .vane) private var tabStrip = false
 
     var body: some View {
         MainToolbarRow(spacing: Look.inset) {
             HStack(spacing: Look.inset) {
-                if leads && !store.sidebarShown && !store.libraryOpen {
+                // Under tabs across the top, the bar holds the lights.
+                if leads && !store.sidebarShown && !store.libraryOpen && !tabStrip {
                     TopRow(showsNavigation: false).fixedSize().transition(.opacity)
                 }
                 NavButtons(tab: tab)

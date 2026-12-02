@@ -42,6 +42,44 @@ you can drag it to move the window. The setting applies to every window.
 Little Vane and Peek keep their own bar. To hide it until you point at the top edge, turn
 on **Settings → Links → Auto-hide toolbar in Little Vane and Peek**.
 
+## Tabs across the top
+
+Set **Settings → Advanced → Interface → Tabs** to **Across the top**, choose **View → Tabs Across the
+Top**, or press <kbd>⌥⌘S</kbd> to show tabs in a compact bar beside the window buttons instead of
+in the sidebar. The setting applies to every window; Little Vane keeps its own toolbar.
+The page keeps a narrower margin around it than it does beside the sidebar.
+
+- The bar starts with a pill showing the current Space's icon and name, with the
+  profile's colour when you have more than one profile. Click it to switch to any Space,
+  grouped by profile, or to create a Space. Creating one opens the sidebar to name it, then the bar returns.
+- Favourites and pinned tabs appear as icons, followed by a divider and Today tabs with
+  their titles. Titles widen to use spare room and narrow as tabs are added; when even
+  narrow tabs no longer fit, the row scrolls and follows the selected tab. Hover a Today
+  tab to show its close button; right-click any tab for the same menu as the sidebar.
+  **+** opens a new tab.
+- Swipe horizontally over the bar to move one Space left or right. <kbd>⌃1</kbd>–<kbd>⌃9</kbd> and
+  <kbd>⌥⌘←</kbd>/<kbd>⌥⌘→</kbd> also switch Spaces. With the bar, Spaces change without the sidebar's
+  slide; the bar's tabs slide in from the side you moved toward.
+- <kbd>⌘S</kbd> still shows the sidebar; the bar steps aside while the sidebar is open. Hovering
+  the window's leading edge peeks the sidebar, and Library opens as usual.
+- **View → Show Toolbar** still works: its strip sits at the top of the page, below the
+  bar, and the window buttons stay in the bar.
+
+**Focus mode.** Choose **Top, hidden until hover** (Settings → Advanced → Interface → Tabs), **View → Hide
+Tabs Until Hover**, or <kbd>⇧⌥⌘S</kbd> to let the page fill the window. Move the pointer to the top
+edge to slide the bar down over the page, with the window buttons; it hides again
+shortly after the pointer leaves, and stays while one of its menus is open or the
+search bar is up. Turning focus mode on also turns on the bar.
+
+**Not in the bar.** These stay in the sidebar (<kbd>⌘S</kbd>):
+
+- Folders: pinned folders' tabs show in order, without the folder.
+- Split View: each pane shows as its own tab.
+- Dragging tabs to reorder, pin, or favourite them, and dropping links or files.
+- Renaming: **Rename** in a tab's menu opens the sidebar to name it, then the bar returns.
+- Live folders, Tidy Tabs, and the sidebar's Space footer, downloads and extension
+  buttons.
+
 ## Site Controls
 
 Click the Site Controls button in the address pill for quick actions on the current site:
@@ -271,6 +309,8 @@ every Space.
 | Library | <kbd>⇧⌘L</kbd> |
 | Toggle sidebar | <kbd>⌘S</kbd> |
 | Show toolbar | <kbd>⇧⌘D</kbd> |
+| Tabs across the top | <kbd>⌥⌘S</kbd> |
+| Hide tabs until hover | <kbd>⇧⌥⌘S</kbd> |
 | Copy clean link | <kbd>⇧⌘C</kbd> |
 | Capture part of the page | <kbd>⇧⌘2</kbd> |
 | Picture in Picture | <kbd>⌥⌘P</kbd> |

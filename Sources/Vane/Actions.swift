@@ -183,6 +183,8 @@ extension PaletteCommand {
             out.append(PaletteCommand(.toggleSidebar, icon: "sidebar.left"))
             out.append(PaletteCommand(MainToolbar.shown ? "Hide Toolbar" : "Show Toolbar",
                                       icon: "menubar.rectangle", command: .toggleToolbar))
+            out.append(PaletteCommand(.toggleTabStrip, icon: "rectangle.topthird.inset.filled"))
+            out.append(PaletteCommand(.toggleTabStripFocus, icon: "rectangle.dashed"))
             if active != nil {
                 out += [
                     PaletteCommand(active?.kind == .pinned ? "Unpin Tab" : "Pin Tab",
@@ -318,7 +320,7 @@ extension PaletteCommand {
         .copyPageURL, .reload, .hardReload, .find, .closeTab, .back, .forward,
         .showReader, .translatePage, .pictureInPicture, .muteTab, .pauseAllMedia, .zoomIn, .zoomOut, .actualSize,
         .sharePage, .savePageAs, .capturePage, .captureFullPage, .showWebInspector,
-        .toggleSidebar, .toggleToolbar, .pinTab, .favouriteTab, .addSplit, .removeSplit, .nextPane,
+        .toggleSidebar, .toggleToolbar, .toggleTabStrip, .toggleTabStripFocus, .pinTab, .favouriteTab, .addSplit, .removeSplit, .nextPane,
         .tidyTabs, .clearTabs, .newSpace, .nextSpace, .previousSpace,
         .showLibrary, .viewArchive, .viewHistory, .showDownloads,
         .settings, .keyboardShortcutsHelp, .vaneHelp,
