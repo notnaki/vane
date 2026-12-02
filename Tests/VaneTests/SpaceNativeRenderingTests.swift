@@ -298,11 +298,13 @@ import XCTest
 
     func testRevokedCurrentVisitCannotBeArchivedByLaterSameScopeUpdates() async throws {
         let (store, spaces, _, monitor, host) = try await warmOwnerFixture()
-        let updates = warmOwnerReports(in: host).reduce(0) { $0 + $1.batchCounts.rootUpdates }
-        store.folderAuthentication.lock(UUID(), profile: store.profileID)
-        try await compatibilityWait {
-            self.warmOwnerReports(in: host).reduce(0) { $0 + $1.batchCounts.rootUpdates } > updates
+        // An environment-only update reaches the roots without replacing them; count both.
+        func updates() -> Int {
+            warmOwnerReports(in: host).reduce(0) { $0 + $1.batchCounts.rootUpdates + $1.batchCounts.environmentConfigures }
         }
+        let before = updates()
+        store.folderAuthentication.lock(UUID(), profile: store.profileID)
+        try await compatibilityWait { updates() > before }
         try await visitWarmSpace(spaces[1], store: store, monitor: monitor, host: host)
         XCTAssertEqual(warmOwnerReports(in: host).reduce(0) { $0 + $1.inactiveGraphCount }, 0,
                        "An ordinary configure must not reauthorize a critically revoked visit for archiving")

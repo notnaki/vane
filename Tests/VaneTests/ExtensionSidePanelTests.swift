@@ -304,7 +304,7 @@ import XCTest
 
             // A Space swiped away keeps its tabs alive in a stash, and their panels with them.
             let space = UUID()
-            store.stashes[space] = Stash(tabs: [tab], pins: Pins(), todayShape: Pins(), splits: [], current: tab.id, fingerprint: "")
+            store.stashes[space] = Stash(tabs: [tab], pins: Pins(), todayShape: Pins(), splits: [], current: tab.id, fingerprint: nil)
             store.tabs = []
             store.current = nil
             host.sync()

@@ -1145,7 +1145,7 @@ extension TabStore {
         }
         if currentSpaceID == space.id {
             return Stash(tabs: tabs.filter { $0.kind != .favourite }, pins: pins, todayShape: todayShape,
-                         splits: splits, current: current, fingerprint: "")
+                         splits: splits, current: current, fingerprint: nil)
         }
         if var shared = SharedTabs.state(for: self, space: space.id) {
             if let remembered = stashes[space.id] {

@@ -270,6 +270,8 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         config.userContentController.add(capture, contentWorld: Autofill.world, name: "vanepw")
         config.userContentController.addUserScript(WKUserScript(source: Autofill.script,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Autofill.world))
+        config.userContentController.addUserScript(WKUserScript(source: Autofill.shadowHint,
+            injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
         let window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

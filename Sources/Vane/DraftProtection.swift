@@ -157,18 +157,22 @@ import WebKit
       let last = null;
       let alive = true;
       const ignored = new Set(['hidden','submit','button','reset','image']);
-      function kind(e) {
+      function kind(e, edited) {
         if (e.tagName === 'TEXTAREA') return 'value';
         if (e.tagName === 'INPUT' && !ignored.has(e.type)) {
           if (e.type === 'checkbox' || e.type === 'radio') return 'checked';
           return 'value';
         }
-        if (e.isContentEditable && !e.parentElement?.isContentEditable) return 'html';
+        // isContentEditable computes style. Only an attribute or designMode can start an
+        // editing host, so plain added elements never pay for it. A host made editable by
+        // -webkit-user-modify alone is admitted by its first edit (beforeinput), instead.
+        if ((edited || e.hasAttribute('contenteditable') || document.designMode === 'on') &&
+            e.isContentEditable && !e.parentElement?.isContentEditable) return 'html';
         return null;
       }
       const value = (e, k) => k === 'html' ? e.innerHTML : k === 'checked' ? e.checked : e.value;
-      function remember(e) {
-        const k = kind(e);
+      function remember(e, edited) {
+        const k = kind(e, edited);
         if (!k || originals.has(e)) return;
         // Standard controls expose their initial state even after script-driven edits.
         const initial = k === 'html' ? e.innerHTML : k === 'checked' ? e.defaultChecked : e.defaultValue;
@@ -196,7 +200,7 @@ import WebKit
       }
       function markRich(event, beforeEdit) {
         for (const e of event.composedPath()) if (e instanceof Element) {
-          remember(e);
+          remember(e, true);
           const original = originals.get(e);
           if (original?.kind === 'html' && !original.edited) {
             // Editor frameworks hydrate saved content asynchronously. Freeze the
@@ -210,12 +214,17 @@ import WebKit
         if (!alive) return;
         flushDiscovery(); markRich(event, true);
       }
-      function dirty() {
+      // Edits report a held state: an edited editor counts as dirty without re-serialising
+      // it every frame. Only check(), at navigation or close, compares its markup.
+      function dirty(full) {
         let result = false;
         for (const [e, original] of originals) {
-          if (original.kind === 'html' && !original.edited) {
-            if (!e.isConnected) originals.delete(e);
-            continue;
+          if (original.kind === 'html') {
+            if (!original.edited) {
+              if (!e.isConnected) originals.delete(e);
+              continue;
+            }
+            if (!full) { result = true; continue; }
           }
           if (value(e, original.kind) !== original.initial) result = true;
           else if (!e.isConnected) originals.delete(e);
@@ -305,7 +314,7 @@ import WebKit
         for (const [e, original] of originals) {
           if (original.kind === 'html' && !original.edited) original.initial = e.innerHTML;
         }
-        return {token, dirty:dirty(), children:window.length};
+        return {token, dirty:dirty(true), children:window.length};
       }};
       scan(document);
       send();

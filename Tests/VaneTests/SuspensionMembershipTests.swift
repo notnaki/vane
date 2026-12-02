@@ -35,7 +35,7 @@ import XCTest
     }
 
     private func stash(_ tabs: [vane.Tab]) -> Stash {
-        Stash(tabs: tabs, pins: Pins(), todayShape: Pins(), splits: [], current: nil, fingerprint: "")
+        Stash(tabs: tabs, pins: Pins(), todayShape: Pins(), splits: [], current: nil, fingerprint: nil)
     }
 
     func testMembershipDeduplicatesObjectsWithoutConflatingRestoredIDs() {

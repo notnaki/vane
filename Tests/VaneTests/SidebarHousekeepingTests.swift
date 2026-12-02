@@ -106,7 +106,7 @@ import XCTest
                 .init(row: .folder(protected)),
                 .init(row: .tab(tabs[7].id.uuidString), parent: protected.id)
             ]), splits: [Split(tabs: [tabs[5].id, tabs[6].id, tabs[7].id])!],
-            current: tabs[5].id, fingerprint: "")
+            current: tabs[5].id, fingerprint: nil)
         let archive = Archive.shared(for: store.profileID)
         var archives = 0, outlines: [[UUID]] = []
         let subscriptions = [
@@ -205,7 +205,7 @@ import XCTest
         peer.syncShapes()
         let stashedSpace = UUID()
         peer.stashes[stashedSpace] = Stash(tabs: tabs, pins: Pins(), todayShape: peer.todayShape,
-                                          splits: [], current: tabs[0].id, fingerprint: "")
+                                          splits: [], current: tabs[0].id, fingerprint: nil)
         addTeardownBlock { @MainActor in
             peer.dropStashes()
             TabStore.all.removeAll { $0 === peer }

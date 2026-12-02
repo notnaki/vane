@@ -9,12 +9,13 @@ import XCTest
     }
     private struct Headers: View {
         @ObservedObject var state: State
+        let store: TabStore
         var body: some View {
             VStack {
-                LibraryHead(section: .downloads, filtering: false, query: .constant(""),
+                LibraryHead(store: store, section: .downloads, filtering: false, query: .constant(""),
                             filter: { EmptyView() }, actions: { EmptyView() })
                 if state.mountsOutgoing {
-                    LibraryHead(section: .archived, filtering: false, query: .constant(""),
+                    LibraryHead(store: store, section: .archived, filtering: false, query: .constant(""),
                                 filter: { EmptyView() }, actions: { EmptyView() })
                 }
             }
@@ -56,7 +57,7 @@ import XCTest
         }
         try await LibraryFocusFixture.admitForeground(window)
         Library.open(.downloads, in: store)
-        let host = NSHostingView(rootView: Headers(state: state).environmentObject(store))
+        let host = NSHostingView(rootView: Headers(state: state, store: store).environmentObject(store))
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         func prompt() -> String? {

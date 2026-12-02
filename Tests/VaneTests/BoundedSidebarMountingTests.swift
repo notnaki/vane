@@ -778,7 +778,7 @@ import XCTest
         let regular = store.tabs.filter { $0.kind != .favourite }
         let favorites = store.tabs.filter { $0.kind == .favourite }
         let state = Stash(tabs: regular, pins: store.pins, todayShape: store.todayShape,
-                          splits: store.splits, current: nil, fingerprint: "")
+                          splits: store.splits, current: nil, fingerprint: nil)
         return SpacePreviewList(space: space, liveTabs: regular, state: state,
             favorites: favorites.compactMap(\.pinnedURL), pinnedCollapsed: true,
             renderStore: store, favoriteTabs: favorites, unlocked: store.unlockedFolders)

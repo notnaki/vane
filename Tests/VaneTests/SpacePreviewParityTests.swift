@@ -40,7 +40,7 @@ import XCTest
         func preview(current: UUID) -> SpacePreviewList {
             SpacePreviewList(space: space, liveTabs: tabs,
                 state: Stash(tabs: tabs, pins: Pins(), todayShape: shape,
-                             splits: [], current: current, fingerprint: ""))
+                             splits: [], current: current, fingerprint: nil))
         }
         let firstPixels = try pixels(preview(current: first.id))
         let secondPixels = try pixels(preview(current: second.id))

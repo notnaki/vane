@@ -1058,7 +1058,7 @@ enum Spaces {
 
         // The fingerprint: what says whether the stash still describes the Space on disk.
         let folders = Data(#"{"entries":[]}"#.utf8)
-        func mark(_ today: [URL], _ pinned: [URL], _ shapes: [Data?] = [folders, nil]) -> String {
+        func mark(_ today: [URL], _ pinned: [URL], _ shapes: [Data?] = [folders, nil]) -> SpaceFingerprint {
             TabStore.fingerprint(tabURLs: today, pinnedTabURLs: pinned, shapes: shapes)
         }
         let asLeft = mark([u("t1"), u("t2")], [u("p1")])

@@ -120,7 +120,7 @@ import XCTest
         try await edit(tab, "field.value='draft'")
         first.current = nil
         let space = UUID()
-        first.stashes[space] = Stash(tabs: [tab], pins: Pins(), todayShape: Pins(), splits: [], current: tab.id, fingerprint: "")
+        first.stashes[space] = Stash(tabs: [tab], pins: Pins(), todayShape: Pins(), splits: [], current: tab.id, fingerprint: nil)
         first.tabs = []
         SharedTabs.release([tab], excluding: first)
         XCTAssertTrue(tab.existingWeb === web)
@@ -333,7 +333,7 @@ import XCTest
         tab.kind = .pinned
         let peer = TabStore(profileID: store.profileID, session: [])
         peer.sharingReady = false
-        peer.stashes[UUID()] = Stash(tabs: [tab], pins: Pins(), todayShape: Pins(), splits: [], current: nil, fingerprint: "")
+        peer.stashes[UUID()] = Stash(tabs: [tab], pins: Pins(), todayShape: Pins(), splits: [], current: nil, fingerprint: nil)
         addTeardownBlock { @MainActor in TabStore.all.removeAll { $0 === peer } }
         await Suspension.suspendIfEligible(tab, underPressure: true, draftCheck: { _ in false })
         XCTAssertFalse(tab.suspended)

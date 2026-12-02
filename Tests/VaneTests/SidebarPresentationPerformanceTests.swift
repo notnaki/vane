@@ -236,11 +236,11 @@ import XCTest
                 profileID: profile, in: Store.directory))
             let snapshot = SpacePreviewList(space: neighbour, liveTabs: store.tabs,
                 state: Stash(tabs: store.tabs, pins: store.pins, todayShape: store.todayShape,
-                             splits: [], current: store.current, fingerprint: ""), renderStore: store)
+                             splits: [], current: store.current, fingerprint: nil), renderStore: store)
             try await measure("preview-capture") {
                 let preview = SpacePreviewList(space: neighbour, liveTabs: store.tabs,
                     state: Stash(tabs: store.tabs, pins: store.pins, todayShape: store.todayShape,
-                                 splits: [], current: store.current, fingerprint: ""), renderStore: store)
+                                 splits: [], current: store.current, fingerprint: nil), renderStore: store)
                 XCTAssertEqual(preview.rows.pinned.count + preview.rows.today.count, count)
             }
             var diskNeighbour = neighbour

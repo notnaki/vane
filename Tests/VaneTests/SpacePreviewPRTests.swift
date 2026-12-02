@@ -80,7 +80,7 @@ import XCTest
     private func preview(_ store: TabStore, live: LiveFolders, space: Space) -> SpacePreviewList {
         let state = Stash(tabs: store.tabs.filter { $0.kind != .favourite }, pins: store.pins,
                           todayShape: store.todayShape, splits: store.splits,
-                          current: store.current, fingerprint: "")
+                          current: store.current, fingerprint: nil)
         return SpacePreviewList(space: space, liveTabs: state.tabs, state: state, live: live)
     }
 
