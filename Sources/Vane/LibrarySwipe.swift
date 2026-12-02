@@ -114,7 +114,10 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
         // A sidebar show/hide slides the page the same way: laid out at its widest
         // (the hidden sidebar's edge) and moved by `offset`, so the web view resizes
         // once as an open lands, not every frame. A close's wide paint is prepared first.
-        let sidebarSliding = abs(sidebarLeading - (sidebarShown ? sidebarWidth : Look.cardGap)) > 0.01
+        // Only with the Library fully closed: a Library phase in flight (⌘S or F6 closing
+        // it with the sidebar) keeps its own layout and waits for its paint.
+        let sidebarSliding = progress == 0 && targetProgress == 0
+            && abs(sidebarLeading - (sidebarShown ? sidebarWidth : Look.cardGap)) > 0.01
         let laidOut = sidebarSliding ? Look.cardGap : layoutLeading(at: progress)
         ZStack(alignment: .leading) {
             HStack(spacing: 0) {

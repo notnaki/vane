@@ -366,5 +366,8 @@ struct LibraryPaintBridge: NSViewRepresentable {
         paint.request(target, marker: view, startLeading: startLeading, endLeading: endLeading, targetLeading: targetLeading, currentLeading: currentLeading, animating: animating)
     }
     func makeCoordinator() -> LibraryNavigationPaint { paint }
-    static func dismantleNSView(_ view: LibraryPaintView, coordinator: LibraryNavigationPaint) { coordinator.cancel() }
+    static func dismantleNSView(_ view: LibraryPaintView, coordinator: LibraryNavigationPaint) {
+        (view.window as? VaneWindow)?.sidebarPageSliding = false
+        coordinator.cancel()
+    }
 }
