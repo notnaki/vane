@@ -69,12 +69,14 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     let page: Page
     let sidebar: Sidebar
     let panel: Panel
+    /// The sidebar's share of the page's leading edge, interpolated by its show/hide.
+    var sidebarLeading: CGFloat
     @Environment(\.displayScale) private var displayScale
     @StateObject private var paint: LibraryNavigationPaint
 
-    var animatableData: CGFloat {
-        get { targetProgress }
-        set { targetProgress = newValue }
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(targetProgress, sidebarLeading) }
+        set { targetProgress = newValue.first; sidebarLeading = newValue.second }
     }
 
     init(gesture: LibraryGesture, targetProgress: CGFloat, libraryOpen: Bool, sidebarShown: Bool,
@@ -84,11 +86,12 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
         self.libraryOpen = libraryOpen; self.sidebarShown = sidebarShown; self.floating = floating
         self.sidebarWidth = sidebarWidth; self.panelWidth = panelWidth; self.palettePresented = palettePresented
         self.monitor = monitor; self.page = page; self.sidebar = sidebar; self.panel = panel
+        sidebarLeading = sidebarShown ? sidebarWidth : Look.cardGap
         _paint = StateObject(wrappedValue: LibraryNavigationPaint(progress: targetProgress))
     }
 
-    private func pageLeading(at progress: CGFloat) -> CGFloat {
-        let leading = (sidebarShown ? sidebarWidth : Look.cardGap) * (1 - progress)
+    private func pageLeading(at progress: CGFloat, sidebar: CGFloat? = nil) -> CGFloat {
+        let leading = (sidebar ?? (sidebarShown ? sidebarWidth : Look.cardGap)) * (1 - progress)
             + panelWidth * progress
         return (leading * displayScale).rounded() / displayScale
     }
@@ -107,8 +110,15 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
 
     var body: some View {
         let progress = min(1, max(0, paint.progress))
-        let leading = pageLeading(at: progress)
-        let laidOut = layoutLeading(at: progress)
+        let leading = pageLeading(at: progress, sidebar: sidebarLeading)
+        // A sidebar show/hide slides the page the same way: laid out at its widest
+        // (the hidden sidebar's edge) and moved by `offset`, so the web view resizes
+        // once as an open lands, not every frame. A close's wide paint is prepared first.
+        // Only with the Library fully closed: a Library phase in flight (⌘S or F6 closing
+        // it with the sidebar) keeps its own layout and waits for its paint.
+        let sidebarSliding = progress == 0 && targetProgress == 0
+            && abs(sidebarLeading - (sidebarShown ? sidebarWidth : Look.cardGap)) > 0.01
+        let laidOut = sidebarSliding ? Look.cardGap : layoutLeading(at: progress)
         ZStack(alignment: .leading) {
             HStack(spacing: 0) {
                 Color.clear.frame(width: laidOut)
@@ -124,14 +134,21 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                         // installed, including split panes rounded to whole pixels.
                         // Phases that share a laid-out edge are accepted at once; only
                         // the one resize at an endpoint waits for the page's paint.
+                        // Mid sidebar slide the page stays on its widest edge, so a
+                        // Library phase then shares that edge and needs no paint.
                         LibraryPaintBridge(paint: paint, target: targetProgress,
-                            startLeading: pageLeading(at: 0), endLeading: pageLeading(at: 1),
-                            targetLeading: layoutLeading(at: targetProgress), currentLeading: laidOut,
+                            startLeading: pageLeading(at: 0, sidebar: sidebarLeading),
+                            endLeading: pageLeading(at: 1, sidebar: sidebarLeading),
+                            targetLeading: sidebarSliding ? laidOut : layoutLeading(at: targetProgress),
+                            currentLeading: laidOut, sidebarSliding: sidebarSliding,
                             animating: targetProgress != (gesture.progress ?? (libraryOpen ? 1 : 0)))
                             .frame(width: 0, height: 0)
                     }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // The edge and offset above are already interpolated; animating them
+            // again would resize the page every frame.
+            .transaction(value: sidebarShown) { $0.animation = nil }
             .disabled(palettePresented)
             .accessibilityHidden(palettePresented)
             // Adjacent surfaces follow the same translation, clipped at the page seam.

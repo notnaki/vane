@@ -356,13 +356,18 @@ struct LibraryPaintBridge: NSViewRepresentable {
     let endLeading: CGFloat
     let targetLeading: CGFloat
     let currentLeading: CGFloat
+    var sidebarSliding = false
     /// The slide is interpolating toward its model value, rather than following fingers.
     let animating: Bool
     func makeNSView(context: Context) -> LibraryPaintView { LibraryPaintView() }
     func updateNSView(_ view: LibraryPaintView, context: Context) {
         view.paint = paint; view.target = min(1, max(0, target))
+        (view.window as? VaneWindow)?.sidebarPageSliding = sidebarSliding
         paint.request(target, marker: view, startLeading: startLeading, endLeading: endLeading, targetLeading: targetLeading, currentLeading: currentLeading, animating: animating)
     }
     func makeCoordinator() -> LibraryNavigationPaint { paint }
-    static func dismantleNSView(_ view: LibraryPaintView, coordinator: LibraryNavigationPaint) { coordinator.cancel() }
+    static func dismantleNSView(_ view: LibraryPaintView, coordinator: LibraryNavigationPaint) {
+        (view.window as? VaneWindow)?.sidebarPageSliding = false
+        coordinator.cancel()
+    }
 }

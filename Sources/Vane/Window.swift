@@ -59,8 +59,12 @@ final class VaneWindow: NSWindow {
         super.orderOut(sender)
     }
 
+    /// Mid sidebar slide the page is already laid out at its widest edge
+    /// (`PaintedLibraryNavigation`); a close then needs no wider paint.
+    var sidebarPageSliding = false
+
     func prepareSidebarClose(_ store: TabStore) -> Bool {
-        guard isVisible, !isPreparingPageResize, !inLiveResize, let root = contentView,
+        guard !sidebarPageSliding, isVisible, !isPreparingPageResize, !inLiveResize, let root = contentView,
               store.sidebarShown, !store.libraryOpen else { return false }
         let expansion = SidebarWidth.inWindow(store) - Look.cardGap
         let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size,
