@@ -962,7 +962,8 @@ struct WebCard: View {
         }
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
         .modifier(BrowserPageSurface(radius: radius, edgeToEdge: edgeToEdge))
-        .overlay { UpdateSheen().clipShape(.rect(cornerRadius: edgeToEdge ? 0 : radius)) }
+        // Not in Little Vane: Arc's welcome back belongs to the browser window.
+        .overlay { if !edgeToEdge { UpdateSheen().clipShape(.rect(cornerRadius: radius)) } }
         // Arc's pill sits in the margin above the card, centred on it, clear of the page.
         .overlay(alignment: .top) {
             if !edgeToEdge, let tab = store.active {

@@ -581,38 +581,34 @@ struct UpdateCompleteCard: View {
 /// the page card once, top to bottom, and is gone.
 @MainActor final class UpdateSheenTrigger: ObservableObject {
     static let shared = UpdateSheenTrigger()
+    /// Watched with `onChange`, which never fires on first appearance: a window opened
+    /// later in the session must not replay it.
     @Published private(set) var run: UUID?
-    /// A window opened later in the session must not replay it: only a page already on
-    /// screen when the update was announced gets the sweep.
-    private(set) var playedAt: Date?
-    func play() { playedAt = Date(); run = UUID() }
+    func play() { run = UUID() }
 }
 
 struct UpdateSheen: View {
     @ObservedObject private var trigger = UpdateSheenTrigger.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
-    /// -1 is above the card, 1 below it; nil when idle.
-    @State private var position: CGFloat?
+    /// Where the band's top edge is, in card heights: parked above the card at rest.
+    private static let parked: CGFloat = -0.6
+    @State private var position = UpdateSheen.parked
 
     var body: some View {
         GeometryReader { proxy in
-            if let position {
-                LinearGradient(colors: [.white.opacity(0), .white.opacity(0.35), .white.opacity(0)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: proxy.size.height * 0.6)
-                    .offset(y: position * proxy.size.height)
-            }
+            LinearGradient(colors: [.white.opacity(0), .white.opacity(0.35), .white.opacity(0)],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: proxy.size.height * -UpdateSheen.parked)
+                .offset(y: position * proxy.size.height)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .task(id: trigger.run) {
-            guard let playedAt = trigger.playedAt, Date().timeIntervalSince(playedAt) < 1,
-                  !(reduceMotion || batterySaver.isActive) else { return }
-            position = -0.6
-            withAnimation(.easeInOut(duration: 0.7)) { position = 1 }
-            try? await Task.sleep(for: .milliseconds(750))
-            position = nil
+        .onChange(of: trigger.run) {
+            guard !(reduceMotion || batterySaver.isActive) else { return }
+            withAnimation(.easeInOut(duration: 0.7)) { position = 1 } completion: {
+                Motion.instant { position = UpdateSheen.parked }
+            }
         }
     }
 }
