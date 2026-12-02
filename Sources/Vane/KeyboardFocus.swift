@@ -412,15 +412,25 @@ private struct KeyboardAction: ViewModifier {
                 previewAction()
                 return .handled
             }
-            .overlay {
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(Color.accentColor, lineWidth: 2)
-                    .opacity(showsOutline ? 1 : 0)
-                    .padding(1)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            .overlay { if showsOutline { KeyboardFocusOutline(radius: radius) } }
             .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: showsOutline)
+    }
+}
+
+/// Drawn only in the key window, as AppKit's focus rings are: a row keeps focus while
+/// the user types into a child panel (a folder's hover search), and that typing must
+/// not ring the row behind it. Mounted only while focused, so other rows never read activation.
+private struct KeyboardFocusOutline: View {
+    let radius: CGFloat
+    @Environment(\.controlActiveState) private var activeState
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius)
+            .strokeBorder(Color.accentColor, lineWidth: 2)
+            .opacity(activeState == .key ? 1 : 0)
+            .padding(1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
