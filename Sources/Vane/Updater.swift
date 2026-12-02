@@ -1131,7 +1131,7 @@ extension Release {
 
     private func set(_ p: Phase) {
         phase = p
-        Toasts.stick(Self.text(for: p), id: toastID, action: Self.action(for: p))
+        Toasts.stick(Self.text(for: p), id: toastID, action: Self.action(for: p), updateReady: p == .ready)
     }
 
     /// What the pill says, as a function of the phase — so the wording is provable without
@@ -1143,7 +1143,7 @@ extension Release {
         case let .available(tag):   return "Vane **\(tag)**"
         case let .downloading(f):   return "Downloading… \(Int((f * 100).rounded()))%"
         case .installing:           return "Installing…"
-        case .ready:                return "Restart to update"
+        case .ready:                return "New Vane Version Available"
         case .failed:               return "Update failed"
         case .downloadFailed(let issue): return issue.downloadMessage
         }
@@ -1156,7 +1156,7 @@ extension Release {
         case .downloading, .installing:
             return nil                                  // nothing to press while it works
         case .ready:
-            return ("Restart", { Updater.shared.restart() })
+            return ("Restart and Update", { Updater.shared.restart() })
         case .failed(nil), .downloadFailed:
             return ("Retry", { Updater.shared.startDownload() })
         case .failed:

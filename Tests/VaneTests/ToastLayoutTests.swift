@@ -33,7 +33,7 @@ import XCTest
 
     func testShortUpdatePromptsStayOneRow() throws {
         for width in [220, SidebarWidth.standard, 249, SidebarWidth.maximum] {
-            for phase in [Updater.Phase.available("v0.0.23"), .available("v0.23.123"), .ready, .failed(nil)] {
+            for phase in [Updater.Phase.available("v0.0.23"), .available("v0.23.123"), .failed(nil)] {
                 let message = Updater.text(for: phase)
                 let action = try XCTUnwrap(Updater.action(for: phase)).title
                 let image = try render(message, action: action, width: width, sticky: true)
@@ -95,4 +95,38 @@ import XCTest
         }
     }
 
+    /// Arc's update pill: one row closed, and the open card keeps its checkbox and
+    /// relaunch button inside the sidebar's width.
+    func testUpdateReadyPillFitsClosedAndOpen() throws {
+        TestEnvironment.prepare()
+        let phase = Updater.Phase.ready
+        let toast = Toasts.Toast(text: Updater.text(for: phase), action: Updater.action(for: phase),
+                                 sticky: true, updateReady: true)
+        for width in [SidebarWidth.minimum, SidebarWidth.standard] {
+            for open in [false, true] {
+                let host = NSHostingView(rootView: UpdateReadyPill(toast: toast, tint: .green, expanded: open)
+                    .frame(width: width - Look.inset * 2)
+                    .padding(Look.inset)
+                    .background(Color(white: 0.13))
+                    .environment(\.colorScheme, .dark))
+                host.appearance = NSAppearance(named: .darkAqua)
+                host.frame.size = host.fittingSize
+                host.layoutSubtreeIfNeeded()
+                let pill = host.fittingSize.height - Look.inset * 2
+                if open {
+                    XCTAssertGreaterThan(pill, Look.toastHeight + Look.control)
+                } else {
+                    XCTAssertEqual(pill, Look.toastHeight, accuracy: 1)
+                }
+                if let directory = ProcessInfo.processInfo.environment["VANE_UPDATE_PILL_SNAPSHOTS"] {
+                    let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    let root = URL(fileURLWithPath: directory)
+                    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                    try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                        .write(to: root.appendingPathComponent("\(Int(width))-\(open ? "open" : "closed").png"))
+                }
+            }
+        }
+    }
 }
