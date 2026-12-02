@@ -87,11 +87,25 @@ import XCTest
         XCTAssertEqual(store.tabs.count, 3, "Bridge requests never become tabs")
 
         let id = try XCTUnwrap(parts.last)
-        let unsplit = try await run("""
-            await chrome.tabs.unsplit(\(id));
-            return await chrome.tabs.unsplit(\(id)).then(() => 'resolved', error => error.message);
+        // The user remakes it with another tab: that split is theirs, not the extension's to undo.
+        store.separateSplit(try XCTUnwrap(store.splits.first))
+        store.splits = [try XCTUnwrap(Split(tabs: [a.id, c.id]))]
+        let theirs = try await run("return await chrome.tabs.unsplit(\(id)).then(() => 'resolved', error => error.message)", in: page)
+        XCTAssertEqual(theirs, "No split view with id: \(id).")
+        XCTAssertEqual(store.splits.map(\.tabs), [[a.id, c.id]])
+        store.splits = []
+
+        let madeAgain = try await run("""
+            const ids = (await chrome.tabs.query({})).sort((x, y) => x.index - y.index).map(tab => tab.id);
+            return String(await chrome.tabs.createSplit([ids[\(ib)], ids[\(ia)]]));
             """, in: page)
-        XCTAssertEqual(unsplit, "No split view with id: \(id).")
+        let again = try XCTUnwrap(madeAgain)
+        XCTAssertEqual(store.splits.map(\.tabs), [[a.id, b.id]], "Panes take the strip's order")
+        let unsplit = try await run("""
+            await chrome.tabs.unsplit(\(again));
+            return await chrome.tabs.unsplit(\(again)).then(() => 'resolved', error => error.message);
+            """, in: page)
+        XCTAssertEqual(unsplit, "No split view with id: \(again).")
         XCTAssertTrue(store.splits.isEmpty)
         XCTAssertEqual(store.tabs.count, 3, "Unsplitting closes nothing")
     }

@@ -141,16 +141,17 @@ import WebKit
     private(set) var badgeTextColors: [Key: [Int]] = [:]
     private var requests: [Key: AccessRequest] = [:]
     var updateChecks: [ObjectIdentifier: Date] = [:]
-    /// `tabs.createSplit`'s ids, each naming the tabs it split. Vane's splits have no id of their
-    /// own; the split is whichever one still holds any of them.
-    /// ponytail: an id outlives a split the user closed until `unsplit` asks for it, and
-    /// tabs carry no `splitViewId`. Add both if an extension needs to find splits it didn't make.
-    var splitPanes: [Int: [Tab.ID]] = [:]
+    /// Each extension's `tabs.createSplit` ids, naming the tabs it split. Vane's splits have no
+    /// id of their own: the id names the split holding exactly those tabs, so one the user has
+    /// since changed or remade is not the extension's to undo.
+    /// ponytail: an id outlives its split until `unsplit` asks for it, and tabs carry no
+    /// `splitViewId`. Add both if an extension needs to find splits it didn't make.
+    var splitPanes: [ObjectIdentifier: [Int: Set<Tab.ID>]] = [:]
     private var lastSplitID = 0
 
-    func splitID(for panes: [Tab.ID]) -> Int {
+    func splitID(_ context: WKWebExtensionContext, panes: [Tab.ID]) -> Int {
         lastSplitID += 1
-        splitPanes[lastSplitID] = panes
+        splitPanes[ObjectIdentifier(context), default: [:]][lastSplitID] = Set(panes)
         return lastSplitID
     }
 
@@ -214,6 +215,7 @@ import WebKit
         badgeTextColors = badgeTextColors.filter { $0.key.context != id }
         requests = requests.filter { $0.key.context != id }
         updateChecks[id] = nil
+        splitPanes[id] = nil
     }
 }
 
@@ -247,6 +249,7 @@ extension ExtensionHost {
             _ = try tabGroups.resolve(ExtTab(second, in: store), for: context)
             guard !store.isTabLocked(first.id), !store.isTabLocked(second.id) else { throw Failure("No tab with that id.") }
             guard !store.isLittle else { throw Failure("A Little Vane window has no room for Split View.") }
+            guard first.kind == second.kind else { throw Failure("Tabs must be in the same window and have the same pinned and group state.") }
             guard !store.splits.contains(where: { $0.contains(first.id) || $0.contains(second.id) }) else {
                 throw Failure("Tabs must not already be in a split view.")
             }
@@ -256,19 +259,24 @@ extension ExtensionHost {
             if let here = store.current, made.contains(here) { made = made.focusing(here) }
             store.splits.append(made)
             sync()
-            return extras.splitID(for: made.tabs)
+            return extras.splitID(context, panes: made.tabs)
         case "tabs.unsplit":
-            let id = arguments["id"] as? Int ?? -1
-            let panes = Set(extras.splitPanes[id] ?? [])
-            let found = TabStore.all.lazy.filter { $0.profileID == self.profileID }.compactMap { store -> (TabStore, Split)? in
-                store.splits.first { !panes.isDisjoint(with: $0.tabs) }.map { (store, $0) }
-            }.first
-            guard let (store, split) = found else {
-                extras.splitPanes[id] = nil
-                throw Failure("No split view with id: \(id).")
+            let id = arguments["id"] as? Int ?? -1, key = ObjectIdentifier(context)
+            let panes = extras.splitPanes[key]?[id] ?? []
+            // Every pane must still be one the extension may see, as when it made the split.
+            func visible(_ split: Split, in store: TabStore) -> Bool {
+                split.tabs.allSatisfy { id in
+                    guard let tab = store.tabs.first(where: { $0.id == id }), !store.isTabLocked(id) else { return false }
+                    return (try? tabGroups.resolve(ExtTab(tab, in: store), for: context)) != nil
+                }
             }
+            var found: (TabStore, Split)?
+            for store in TabStore.all where store.profileID == profileID {
+                if let split = store.splits.first(where: { Set($0.tabs) == panes }), visible(split, in: store) { found = (store, split) }
+            }
+            extras.splitPanes[key]?[id] = nil
+            guard let (store, split) = found else { throw Failure("No split view with id: \(id).") }
             store.separateSplit(split)
-            extras.splitPanes[id] = nil
             sync()
             return NSNull()
         case "action.badgeTextColor":
