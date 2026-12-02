@@ -265,7 +265,7 @@ import WebKit
     }
 
     /// A tab of this profile's browser windows that the extension may see.
-    private func resolve(_ shim: ExtTab?, for context: WKWebExtensionContext) throws -> (tab: Tab, store: TabStore) {
+    func resolve(_ shim: ExtTab?, for context: WKWebExtensionContext) throws -> (tab: Tab, store: TabStore) {
         guard let tab = shim?.tab, let store = shim?.store, store.profileID == profileID,
               TabStore.all.contains(where: { $0 === store }), !store.isParked, store.window != nil,
               store.tabs.contains(where: { $0 === tab }) else {

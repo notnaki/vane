@@ -59,6 +59,23 @@ import WebKit
                 if (!wanted.some(item => item.id === tab.id)) await tabs.update(tab.id, {highlighted: false});
               return api.windows.get(wanted[0].windowId, {populate: true});
             })(), callback));
+            // Vane's own Split View. Chrome's rules are checked here, on the tabs as the
+            // extension sees them; the host checks the window and that neither is a pane yet.
+            define(tabs, 'createSplit', (tabIds, callback) => answer((async () => {
+              if (!Array.isArray(tabIds) || tabIds.length !== 2 || !tabIds.every(id => Number.isInteger(id) && id >= 0))
+                throw new Error('tabIds must be an array of exactly two tab IDs.');
+              const [a, b] = await Promise.all(tabIds.map(id => tabs.get(id)));
+              if (a.id === b.id) throw new Error('A tab cannot be split with itself.');
+              if (a.windowId !== b.windowId || a.pinned !== b.pinned || (a.groupId ?? -1) !== (b.groupId ?? -1))
+                throw new Error('Tabs must be in the same window and have the same pinned and group state.');
+              if (Math.abs(a.index - b.index) !== 1) throw new Error('Tabs must be adjacent.');
+              const token = await ask('tabs.splitToken', {}, b.id);
+              return ask('tabs.createSplit', {with: token}, a.id);
+            })(), callback));
+            define(tabs, 'unsplit', (splitViewId, callback) => answer((async () => {
+              if (!Number.isInteger(splitViewId) || splitViewId < 0) throw new Error('splitViewId must be a non-negative integer.');
+              await ask('tabs.unsplit', {id: splitViewId});
+            })(), callback));
             // Vane zooms each site as a whole, remembering it: Chrome's default settings.
             const zoom = {mode: 'automatic', scope: 'per-origin', defaultZoomFactor: 1};
             define(tabs, 'getZoomSettings', (tabId, callback) => {
@@ -124,6 +141,18 @@ import WebKit
     private(set) var badgeTextColors: [Key: [Int]] = [:]
     private var requests: [Key: AccessRequest] = [:]
     var updateChecks: [ObjectIdentifier: Date] = [:]
+    /// `tabs.createSplit`'s ids, each naming the tabs it split. Vane's splits have no id of their
+    /// own; the split is whichever one still holds any of them.
+    /// ponytail: an id outlives a split the user closed until `unsplit` asks for it, and
+    /// tabs carry no `splitViewId`. Add both if an extension needs to find splits it didn't make.
+    var splitPanes: [Int: [Tab.ID]] = [:]
+    private var lastSplitID = 0
+
+    func splitID(for panes: [Tab.ID]) -> Int {
+        lastSplitID += 1
+        splitPanes[lastSplitID] = panes
+        return lastSplitID
+    }
 
     /// The tab's own colour, else the extension's, else nil: Vane's white on its accent.
     func badgeTextColor(_ context: WKWebExtensionContext, tab: Tab.ID?) -> [Int]? {
@@ -206,6 +235,42 @@ extension ExtensionHost {
             tab.suspend()
             sync()
             return tab.suspended
+        case "tabs.splitToken":
+            return try tabGroups.resolve(shim, for: context).tab.id.uuidString
+        case "tabs.createSplit":
+            let (first, store) = try tabGroups.resolve(shim, for: context)
+            // The second tab, by the token WebKit resolved for it in `tabs.splitToken`.
+            guard let token = (arguments["with"] as? String).flatMap(UUID.init(uuidString:)),
+                  let second = store.tabs.first(where: { $0.id == token }) else {
+                throw Failure("Tabs must be in the same window.")
+            }
+            _ = try tabGroups.resolve(ExtTab(second, in: store), for: context)
+            guard !store.isTabLocked(first.id), !store.isTabLocked(second.id) else { throw Failure("No tab with that id.") }
+            guard !store.isLittle else { throw Failure("A Little Vane window has no room for Split View.") }
+            guard !store.splits.contains(where: { $0.contains(first.id) || $0.contains(second.id) }) else {
+                throw Failure("Tabs must not already be in a split view.")
+            }
+            // In the strip's order, as Chrome draws them, without moving focus.
+            let ordered = store.tabs.filter { $0.id == first.id || $0.id == second.id }.map(\.id)
+            guard var made = Split(tabs: ordered, vertical: Prefs.stackSplits) else { throw Failure("A tab cannot be split with itself.") }
+            if let here = store.current, made.contains(here) { made = made.focusing(here) }
+            store.splits.append(made)
+            sync()
+            return extras.splitID(for: made.tabs)
+        case "tabs.unsplit":
+            let id = arguments["id"] as? Int ?? -1
+            let panes = Set(extras.splitPanes[id] ?? [])
+            let found = TabStore.all.lazy.filter { $0.profileID == self.profileID }.compactMap { store -> (TabStore, Split)? in
+                store.splits.first { !panes.isDisjoint(with: $0.tabs) }.map { (store, $0) }
+            }.first
+            guard let (store, split) = found else {
+                extras.splitPanes[id] = nil
+                throw Failure("No split view with id: \(id).")
+            }
+            store.separateSplit(split)
+            extras.splitPanes[id] = nil
+            sync()
+            return NSNull()
         case "action.badgeTextColor":
             let tab = shim == nil ? nil : try named().id
             if let color = arguments["color"] as? [Int] {
