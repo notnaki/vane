@@ -143,7 +143,7 @@ import WebKit
     var updateChecks: [ObjectIdentifier: Date] = [:]
     /// Each extension's `tabs.createSplit` ids, naming the tabs it split. Vane's splits have no
     /// id of their own: the id names the split holding exactly those tabs, so one the user has
-    /// since changed or remade is not the extension's to undo.
+    /// since grown or remade with other tabs is not the extension's to undo.
     /// ponytail: an id outlives its split until `unsplit` asks for it, and tabs carry no
     /// `splitViewId`. Add both if an extension needs to find splits it didn't make.
     var splitPanes: [ObjectIdentifier: [Int: Set<Tab.ID>]] = [:]
@@ -151,7 +151,10 @@ import WebKit
 
     func splitID(_ context: WKWebExtensionContext, panes: [Tab.ID]) -> Int {
         lastSplitID += 1
-        splitPanes[ObjectIdentifier(context), default: [:]][lastSplitID] = Set(panes)
+        // A newer split of the same tabs replaces the old id, which would otherwise undo it.
+        let key = ObjectIdentifier(context)
+        splitPanes[key] = splitPanes[key]?.filter { $0.value != Set(panes) }
+        splitPanes[key, default: [:]][lastSplitID] = Set(panes)
         return lastSplitID
     }
 
@@ -274,8 +277,9 @@ extension ExtensionHost {
             for store in TabStore.all where store.profileID == profileID {
                 if let split = store.splits.first(where: { Set($0.tabs) == panes }), visible(split, in: store) { found = (store, split) }
             }
-            extras.splitPanes[key]?[id] = nil
+            // Kept on a miss: a split in a Space the window has left comes back with it.
             guard let (store, split) = found else { throw Failure("No split view with id: \(id).") }
+            extras.splitPanes[key]?[id] = nil
             store.separateSplit(split)
             sync()
             return NSNull()
