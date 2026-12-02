@@ -172,7 +172,8 @@ import XCTest
         let down = try event(.leftMouseDown, at: point, in: window)
         XCTAssertTrue(Feel02PressMonitor.shared.handle(down) === down)
         NSApp.sendEvent(down)
-        try await Task.sleep(for: .milliseconds(30))
+        // No await between press and release: SwiftUI's tap gesture times the press on
+        // the wall clock, so a stalled runner would otherwise turn it into a long press.
         let up = try event(.leftMouseUp, at: point, in: window)
         XCTAssertTrue(Feel02PressMonitor.shared.handle(up) === up)
         NSApp.sendEvent(up)
