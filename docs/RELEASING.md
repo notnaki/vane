@@ -331,7 +331,7 @@ installation and upgrade still need to be exercised separately.
 - Exercise a clean-Mac install and upgrade/rollback separately. Retain the exact archive, revision, macOS version, signature, and results.
 - Review [compatibility evidence](REAL-SITE-COMPATIBILITY.md); do not convert skipped/account/device checks into passes.
 - Confirm all task-owned browser/helper processes exited and remove only owned test resources.
-- For a stable release, add its section to `release-notes.html` on the `website` branch, with `id` set to the exact tag (for example `v0.2.6`). Updated apps open `https://vane.so/release-notes.html#<tag>` from their "Updated to Vane" toast; user-facing changes only.
+- For a stable release, add its section to `release-notes.html` on the `website` branch, with `id` set to the exact tag (for example `v0.2.6`). Updated apps open `https://vane.so/release-notes.html#<tag>` from the "See What's New" button on their "Update Complete" card; user-facing changes only.
 
 Passkeys additionally need Apple’s managed browser entitlement approval, matching
 provisioning, and registration/sign-in validation. A Developer ID certificate or

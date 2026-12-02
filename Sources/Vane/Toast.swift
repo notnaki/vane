@@ -28,6 +28,11 @@ import SwiftUI
         var sticky = false
         /// Status notices may wrap; page titles keep their usual single-line truncation.
         var wraps = false
+        /// The updater's finished install: drawn as Arc's "New Version Available" pill,
+        /// which a resting pointer opens into a card with the relaunch button.
+        var updateReady = false
+        /// The first launch after an update: Arc's "Update Complete" card, whose verb shimmers.
+        var updateComplete = false
         /// The window it happened in, so only that window draws it. On the toast
         /// rather than the store: a toast from a second window must not drag the one
         /// already showing into the wrong sidebar. `nil` means every window, which is what a
@@ -89,9 +94,11 @@ import SwiftUI
     /// Automatic page notices may fill an empty ordinary slot, but must not replace an
     /// action the user can still take — including one held past its expiry by hovering.
     static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
-                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false) {
+                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false,
+                     updateComplete: Bool = false) {
         guard replacingCurrent || shared.queue.latest == nil else { return }
-        shared.put(Toast(text: text, action: action, wraps: wraps, owner: store.map(ObjectIdentifier.init)))
+        shared.put(Toast(text: text, action: action, wraps: wraps, updateComplete: updateComplete,
+                         owner: store.map(ObjectIdentifier.init)))
     }
 
     /// Up it goes, and whatever was showing goes with it — clock, hover and all. Dropping
@@ -108,9 +115,10 @@ import SwiftUI
     /// A toast with no clock, showing until its × or its verb takes it away. `id` is the
     /// caller's, so the same pill can be rewritten as its news changes.
     static func stick(_ text: String, id: UUID,
-                      action: (title: String, run: @MainActor () -> Void)? = nil) {
+                      action: (title: String, run: @MainActor () -> Void)? = nil,
+                      updateReady: Bool = false) {
         if let previous = shared.queue.sticky, previous.id != id { shared.dismiss(previous) }
-        shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true))
+        shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady))
     }
 
     /// Only the toast that put it there can take it back, by id — a stale caller must not
@@ -253,7 +261,13 @@ struct ToastHost: View {
             // Keep each of the two slots stable when its news changes. Rapid actions
             // rewrite the existing pill rather than accumulating departing toast views.
             ForEach(mine, id: \.sticky) { toast in
-                ToastPill(toast: toast, tint: tint)
+                if toast.updateReady {
+                    UpdateReadyPill(toast: toast, tint: tint)
+                } else if toast.updateComplete {
+                    UpdateCompleteCard(toast: toast)
+                } else {
+                    ToastPill(toast: toast, tint: tint)
+                }
             }
         }
         // Never wider than the rows above it. The pill takes this width and lays itself out
@@ -396,6 +410,209 @@ struct ToastPill: View {
     }
 }
 
+/// Arc's "New Arc Version Available": a quiet pill that, once the pointer has rested on it,
+/// grows upward into a dark card with the automatic-updates checkbox and the relaunch.
+/// No ×, as in Arc: the update is installed and the relaunch is the only thing left.
+struct UpdateReadyPill: View {
+    @Environment(\.spaceChromeTheme) private var chromeTheme
+    let toast: Toasts.Toast
+    let tint: Color
+    @ObservedObject private var toasts = Toasts.shared
+    // The same store `Prefs.checkForUpdates` reads; the main window sets no `defaultAppStorage`.
+    @AppStorage("checkForUpdates", store: .vane) private var autoUpdate = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
+    @State private var expanded: Bool
+    @State private var dwell: Task<Void, Never>?
+    private var reduced: Bool { reduceMotion || batterySaver.isActive }
+    private var radius: CGFloat { expanded ? Look.toastHeight / 2.4 : Look.toastHeight / 2 }
+
+    init(toast: Toasts.Toast, tint: Color, expanded: Bool = false) {
+        self.toast = toast
+        self.tint = tint
+        _expanded = State(initialValue: expanded)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(Toasts.spoken(toast.text))
+                .font(Look.Typography.secondary.font)
+                .lineLimit(1).truncationMode(.tail)
+                .foregroundStyle(Look.barSelectedText)
+                .frame(maxWidth: .infinity, minHeight: Look.toastHeight)
+            if expanded {
+                Rectangle().fill(Look.barStroke).frame(height: 1)
+                VStack(spacing: Look.inset / 2) {
+                    Toggle("Automatic Updates", isOn: $autoUpdate)
+                        .toggleStyle(.checkbox)
+                        .font(Look.Typography.secondary.font)
+                        .foregroundStyle(Look.barText)
+                        .onChange(of: autoUpdate) { Updater.shared.reschedule() }
+                    Button { toasts.act(toast) } label: {
+                        Text(toast.action?.title ?? "Restart and Update")
+                            .font(Look.Typography.secondary.font)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, minHeight: Look.control)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(TactileButtonStyle(scales: false))
+                    .foregroundStyle(Look.barSelectedText)
+                    .background(chromeTheme.barSelected, in: .rect(cornerRadius: Look.control / 3))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Look.control / 3)
+                            .strokeBorder(Look.barStroke, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding(Look.inset / 2)
+                .transition(.opacity)
+            }
+        }
+        .background(expanded ? AnyShapeStyle(Color.black) : AnyShapeStyle(chromeTheme.barFill),
+                    in: .rect(cornerRadius: radius))
+        .background(tint.opacity(expanded ? 0 : Look.toastTint), in: .rect(cornerRadius: radius))
+        .background(Look.barMaterial, in: .rect(cornerRadius: radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: radius)
+                .strokeBorder(Look.barStroke, lineWidth: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .clipShape(.rect(cornerRadius: radius))
+        .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
+        .contentShape(.rect(cornerRadius: radius))
+        // Arc waits for the pointer to settle before opening, so passing over it on the
+        // way to the footer does not throw a card up; leaving closes it at once.
+        .onHover { inside in
+            dwell?.cancel()
+            guard inside else { return setExpanded(false) }
+            dwell = Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                if !Task.isCancelled { setExpanded(true) }
+            }
+        }
+        .onTapGesture { dwell?.cancel(); setExpanded(true) }
+        .onDisappear { dwell?.cancel() }
+        .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 4)))
+        .vaneMotionPolicy()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Toasts.spoken(toast.text))
+        .accessibilityAction(named: toast.action?.title ?? "Restart and Update") { toasts.act(toast) }
+    }
+
+    private func setExpanded(_ value: Bool) {
+        guard value != expanded else { return }
+        withAnimation(reduced ? nil : .spring(duration: UIAnimation.surfaces.duration(0.24), bounce: 0.1)) {
+            expanded = value
+        }
+    }
+}
+
+/// Arc's "Update Complete": on the first launch after an update the card rises out of the
+/// footer already open, and its one verb shimmers a few times so the eye finds it. An
+/// ordinary toast underneath — it times out, and a resting pointer holds it.
+struct UpdateCompleteCard: View {
+    let toast: Toasts.Toast
+    @ObservedObject private var toasts = Toasts.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
+    @State private var sweep: CGFloat = -1
+    private var reduced: Bool { reduceMotion || batterySaver.isActive }
+    private let radius = Look.toastHeight / 2.4
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Update Complete")
+                .font(Look.Typography.secondary.font)
+                .foregroundStyle(Look.barSelectedText)
+                .frame(maxWidth: .infinity, minHeight: Look.toastHeight)
+            Rectangle().fill(Look.barStroke).frame(height: 1)
+            Button { toasts.act(toast) } label: {
+                Label(toast.action?.title ?? "See What’s New", systemImage: "heart.circle.fill")
+                    .font(Look.Typography.secondary.font)
+                    .foregroundStyle(Look.barText)
+                    .overlay { shimmer }
+                    .frame(maxWidth: .infinity, minHeight: Look.control, alignment: .leading)
+                    .padding(.horizontal, Look.inset / 2)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(TactileButtonStyle(scales: false))
+            .padding(Look.inset / 2)
+        }
+        .background(Color.black, in: .rect(cornerRadius: radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: radius)
+                .strokeBorder(Look.barStroke, lineWidth: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
+        .onHover { toasts.hover(toast, $0) }
+        .onDisappear { toasts.hover(toast, false) }
+        .transition(reduced ? .identity : .move(edge: .bottom).combined(with: .opacity))
+        .task {
+            guard !reduced else { return }
+            // Let the card land before the verb catches the light.
+            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation(.easeInOut(duration: 0.9).repeatCount(2, autoreverses: false)) { sweep = 2 }
+        }
+        .vaneMotionPolicy()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Toasts.spoken(toast.text))
+    }
+
+    /// A band of white swept across the verb, masked to its glyphs.
+    private var shimmer: some View {
+        GeometryReader { proxy in
+            LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: proxy.size.width * 0.5)
+                .offset(x: sweep * proxy.size.width)
+        }
+        .mask {
+            Label(toast.action?.title ?? "See What’s New", systemImage: "heart.circle.fill")
+                .font(Look.Typography.secondary.font)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Arc's welcome back after an update: as the window comes up, a pale sheen runs down
+/// the page card once, top to bottom, and is gone.
+@MainActor final class UpdateSheenTrigger: ObservableObject {
+    static let shared = UpdateSheenTrigger()
+    /// Watched with `onChange`, which never fires on first appearance: a window opened
+    /// later in the session must not replay it.
+    @Published private(set) var run: UUID?
+    func play() { run = UUID() }
+}
+
+struct UpdateSheen: View {
+    @ObservedObject private var trigger = UpdateSheenTrigger.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
+    /// Where the band's top edge is, in card heights: parked above the card at rest.
+    private static let parked: CGFloat = -0.6
+    @State private var position = UpdateSheen.parked
+
+    var body: some View {
+        GeometryReader { proxy in
+            LinearGradient(colors: [.white.opacity(0), .white.opacity(0.35), .white.opacity(0)],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: proxy.size.height * -UpdateSheen.parked)
+                .offset(y: position * proxy.size.height)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: trigger.run) {
+            guard !(reduceMotion || batterySaver.isActive) else { return }
+            withAnimation(.easeInOut(duration: 0.7)) { position = 1 } completion: {
+                Motion.instant { position = UpdateSheen.parked }
+            }
+        }
+    }
+}
+
 private struct Feel09ToastControlID: Hashable {
     let toast: UUID
     let action: UUID
@@ -502,7 +719,7 @@ extension Toasts {
         out.append(("progress is a whole percentage",
                     Updater.text(for: .downloading(0.4249)) == "Downloading… 42%"))
         out.append(("a finished install leaves only the relaunch",
-                    Updater.text(for: .ready) == "Restart to update"))
+                    Updater.text(for: .ready) == "New Vane Version Available"))
         out.append(("a failure says so", Updater.text(for: .failed(nil)) == "Update failed"))
 
         // Which offer may go up over what is already on screen. The two rows that matter are
