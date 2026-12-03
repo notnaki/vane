@@ -1274,7 +1274,7 @@ private struct Sidebar: View {
     @StateObject private var downloadsHover = DownloadsHover()
     @State private var feedbackScope = FeedbackOcclusionScope()
     @StateObject private var dragPreview = SidebarDragPreview()
-    private var pointer: SidebarPointer { store.spaceGesture.pointer }
+    private var pointer: SidebarPointer { store.sidebarPointer }
     @AppStorage(LibraryHoverCategory.key, store: .vane) private var hoverCategory = "downloads"
     @State private var previewItems: [LibraryHoverItem] = []
     @ObservedObject private var batterySaver = BatterySaver.shared
@@ -6670,7 +6670,11 @@ private struct SidebarPointerTracker: NSViewRepresentable {
     let pointer: SidebarPointer
 
     func makeNSView(context: Context) -> TrackerView { TrackerView(pointer: pointer) }
-    func updateNSView(_ view: TrackerView, context: Context) { view.pointer = pointer }
+    func updateNSView(_ view: TrackerView, context: Context) {
+        guard view.pointer !== pointer else { return }
+        view.pointer = pointer
+        view.sync()
+    }
 
     final class TrackerView: NSView {
         var pointer: SidebarPointer
@@ -6686,10 +6690,16 @@ private struct SidebarPointerTracker: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func mouseEntered(with event: NSEvent) { pointer.inside = true }
         override func mouseExited(with event: NSEvent) { pointer.inside = false }
-        /// A tracking area says nothing about a pointer that was already inside when it arrived.
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let window else { pointer.inside = false; return }
+        /// A tracking area says nothing about a pointer that was already inside when it
+        /// arrived, so read the pointer once the view has a frame. A sidebar leaving its window
+        /// (a profile's store swapped out) says nothing about the pointer either.
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            sync()
+        }
+
+        func sync() {
+            guard let window, !visibleRect.isEmpty else { return }
             pointer.inside = visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
         }
     }

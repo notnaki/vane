@@ -125,8 +125,7 @@ import UniformTypeIdentifiers
     var neighbour: Space?
     var previewDirection = 0
     var previews: [UUID: SpacePreviewList] = [:]
-    /// Whether the pointer is over this window's sidebar. Lives here, not in the sidebar's
-    /// state, so a swipe preview reveals Clear on hover exactly as the live row will.
+    /// Only for a store with no window yet; see `TabStore.sidebarPointer`.
     let pointer = SidebarPointer()
     /// The sidebar stays on its captured origin while the active page changes immediately.
     var outgoing: SpacePreviewList?
@@ -1131,10 +1130,13 @@ extension TabStore {
                                        scrollOffset: presentationOwner?.currentSpaceID == space.id
                                            ? presentationOwner?.spaceGesture.sidebarOffset ?? 0 : 0,
                                        preservesSelection: presentationOwner?.currentSpaceID == space.id,
-                                       pointer: spaceGesture.pointer)
+                                       pointer: sidebarPointer)
         if spaceSwiping && !includingFavorites { spaceGesture.previews[space.id] = preview }
         return preview
     }
+
+    /// The window's, so the swipe preview and the live sidebar of every profile agree.
+    var sidebarPointer: SidebarPointer { ((window ?? parkedIn) as? VaneWindow)?.sidebarPointer ?? spaceGesture.pointer }
 
     private func previewOwner(for space: Space) -> TabStore? {
         if space.profileID == profileID { return self }
