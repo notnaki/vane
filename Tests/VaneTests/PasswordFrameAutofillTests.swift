@@ -327,9 +327,9 @@ import XCTest
             <!doctype html><body style='margin:0'>
             <button id=back type=button style='display:block;width:120px;height:30px'>Go</button>
             <input id=user autocomplete=username>
-            <div id=wrap><input id=password type=password><button id=eye type=button style='width:30px;height:30px'>*</button>
+            <div id=wrap><input id=password type=password><button id=eye type=button style='width:30px;height:30px'>*</button></div>
             <button id=labelled type=button aria-label='Show password' style='width:30px;height:30px'>o</button>
-            <button id=pressed type=button aria-pressed=false style='width:30px;height:30px'>p</button></div>
+            <button id=pressed type=button aria-pressed=false style='width:30px;height:30px'>p</button>
             <button id=cancel type=button style='display:block;width:120px;height:30px'>Cancel</button>
             <button id=sms type=button style='display:block;width:120px;height:30px'>Use SMS instead</button>
             <button id=signin type=button style='display:block;width:120px;height:30px'>Sign In</button>
@@ -360,6 +360,29 @@ import XCTest
         let point = try XCTUnwrap(center as? [Double])
         try click(web, at: CGPoint(x: 100 + point[0], y: 200 + point[1]))
         try await wait { try await self.js(web, "clicks", frame: frame) as? Int == 7 }
+        _ = try await js(web, "password.remove(); true", frame: frame)
+        try await wait { capture.messages.contains { $0.body["password"] != nil } }
+        XCTAssertEqual(capture.last { $0["password"] != nil }?.body["password"] as? String, "typed")
+    }
+
+    /// A password step whose only sign-in is an arrow beside the field, like Apple's: the
+    /// wrapper rule that drops eye buttons must not drop a button that says it signs in.
+    func testFormlessArrowBesideThePasswordStillSignsIn() async throws {
+        let (listener, port) = try await serve("""
+            <!doctype html><body style='margin:0'>
+            <div><input id=password type=password><button id=go type=button aria-label='Sign In' style='width:30px;height:30px'>&rarr;</button></div>
+            <script>var clicks = 0; addEventListener('click', () => clicks++, true)</script></body>
+            """)
+        defer { listener.cancel() }
+        let (web, capture) = try await fixture(port: port)
+        let frame = try frame(capture)
+        _ = try await js(web, "password.value = 'typed'; true", frame: frame)
+        let center = try await js(web, """
+            (() => { const r = go.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()
+            """, frame: frame)
+        let point = try XCTUnwrap(center as? [Double])
+        try click(web, at: CGPoint(x: 100 + point[0], y: 200 + point[1]))
+        try await wait { try await self.js(web, "clicks", frame: frame) as? Int == 1 }
         _ = try await js(web, "password.remove(); true", frame: frame)
         try await wait { capture.messages.contains { $0.body["password"] != nil } }
         XCTAssertEqual(capture.last { $0["password"] != nil }?.body["password"] as? String, "typed")

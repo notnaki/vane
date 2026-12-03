@@ -98,9 +98,10 @@ its own fields, and a chosen account fills only the frame whose field opened the
 WebKit's frame information decides the origin, never the page's script. The top page
 must itself be a trusted HTTPS page, and a frame whose host and port has any
 certificate exception in the profile (remembered, private, or let through in any tab)
-gets nothing. A frame can close only its own list and end only its own fill; another
-frame cannot dismiss it or cancel a fill waiting on Touch ID. The top page reads no
-cross-frame message until the app arms it for one placement. Account continuation
+gets nothing. Another frame's dismiss messages cannot close a frame's list or cancel its fill waiting
+on Touch ID (moving focus into another frame still closes the list, as any blur does). The top page's script reads no
+cross-frame message until the app arms it for one placement; the page itself can see
+that placement message, which only tells it where its own iframe sits. Account continuation
 across a username page and password generation remain main-frame only.
 
 Every fill targets document and field identities in an isolated WebKit content world.
@@ -137,7 +138,8 @@ filled password, or Enter in it, and offered only if the page hides within 10 se
 the password field goes away (within 30 seconds) with no other password left on screen.
 Show/hide toggles (`aria-pressed`, or labelled show, hide, reveal), Cancel, Close, Back,
 "forgot", "reset" and "use SMS instead" controls, controls before the password and
-controls inside the field's own wrapper never capture. Simply leaving a filled
+unlabelled controls inside the field's own wrapper never capture; one labelled sign in,
+log in, continue or next there (a password step's arrow) still does. Simply leaving a filled
 form does not save it.
 
 New accounts never silently replace existing accounts. Correcting a draft onto an existing

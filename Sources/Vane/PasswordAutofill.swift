@@ -693,6 +693,7 @@ import WebKit
         // Back, another way in. Erring towards no offer: a missed offer costs a click in
         // Settings, a wrong one offers to save a password nobody signed in with.
         var notSignIn = /\\b(show|hide|reveal|cancel|close|back|forgot|reset|instead|sms|text me)\\b/i;
+        var signsIn = /\\b(sign ?in|log ?in|continue|next|submit)\\b/i;
         function signInControl(button) {
           var p = pair(rootFor(button), true), pass = p && p.pass;
           if (!pass || button === pass) return false;
@@ -700,9 +701,10 @@ import WebKit
           var label = [button.getAttribute('aria-label'), button.getAttribute('title'),
             button.textContent, button.localName === 'input' ? button.value : ''].join(' ');
           if (notSignIn.test(label)) return false;
-          // The field's own wrapper (no other text field in it) holds its eye or clear button.
+          // The field's own wrapper (no other text field in it) holds its eye or clear button,
+          // unless the button says it signs in (a password step's arrow, e.g. Apple's).
           var wrapper = pass.parentElement;
-          if (wrapper && wrapper.contains(button) &&
+          if (!signsIn.test(label) && wrapper && wrapper.contains(button) &&
               !Array.prototype.some.call(wrapper.querySelectorAll('input'), function (el) {
                 return el !== pass && /^(text|email|tel|password)$/.test(el.type) && usableInput(el);
               })) return false;
