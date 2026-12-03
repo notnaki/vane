@@ -2289,6 +2289,9 @@ struct TitleReveal: Equatable, Sendable {
         displayingNavigationError = navigationState.simulated === navigation
             || w.backForwardList.currentItem.map { navigationState.simulatedItems.contains($0) } == true
         updatePageTitle(from: w)
+        // Show the cached icon (or start the root probe) now; didFinish only adds the
+        // page's declared icons. Heavy pages like Gmail paint seconds before they finish.
+        favicons.load(for: self)
         if w === existingWeb {
             Reader.navigationCommitted(self)
             // At commit, not provisional start: a link that turns out to be a download
