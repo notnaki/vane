@@ -39,7 +39,11 @@ import XCTest
         let done = Done(); web.navigationDelegate = done
         let start = Date.now
         web.load(URLRequest(url: URL(string: "vperf://h/")!))
-        while !done.finished { try await Task.sleep(for: .milliseconds(1)) }
+        let deadline = Date.now.addingTimeInterval(10)
+        while !done.finished {
+            if Date.now > deadline { throw NSError(domain: "PageLoadProbeTimeout", code: 1) }
+            try await Task.sleep(for: .milliseconds(1))
+        }
         let wall = Date.now.timeIntervalSince(start) * 1000
         let js = try await web.evaluateJavaScript("(() => { const n = performance.getEntriesByType('navigation')[0]; return n.loadEventStart - n.startTime })()") as? Double ?? -1
         web.stopLoading()
