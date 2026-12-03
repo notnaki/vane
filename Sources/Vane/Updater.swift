@@ -239,13 +239,19 @@ enum Release {
 // MARK: - check
 
 extension Release {
-    /// The release-notes anchor to offer once this copy has been updated: only a stable
-    /// release newer than the last version this Mac launched. A first launch, a nightly (the
-    /// page lists stable releases only), a relaunch of the same version or a downgrade
-    /// offers nothing.
+    /// The tag to welcome back once this copy has been updated: any release, nightly too,
+    /// newer than the last version this Mac launched. A first launch, a relaunch of the
+    /// same version or a downgrade offers nothing.
     static func releaseNotesTag(running: String, lastLaunched: String?) -> String? {
-        guard let lastLaunched, !running.contains("-"), isNewer(running, than: lastLaunched) else { return nil }
+        guard let lastLaunched, isNewer(running, than: lastLaunched) else { return nil }
         return running.hasPrefix("v") ? running : "v" + running
+    }
+
+    /// Where "See What's New" goes: the site's notes for a stable, and the GitHub
+    /// prerelease for a nightly, which the site does not list.
+    static func releaseNotesURL(tag: String) -> URL? {
+        URL(string: tag.contains("-") ? "https://github.com/notnaki/vane/releases/tag/\(tag)"
+                                      : "https://vane.so/release-notes.html#\(tag)")
     }
 
     static func check() -> [(String, Bool)] {
@@ -259,8 +265,15 @@ extension Release {
         out.append(("a first launch offers no release notes", releaseNotesTag(running: "0.2.6", lastLaunched: nil) == nil))
         out.append(("...nor does a relaunch", releaseNotesTag(running: "0.2.6", lastLaunched: "0.2.6") == nil))
         out.append(("...nor a downgrade", releaseNotesTag(running: "0.2.5", lastLaunched: "0.2.6") == nil))
-        out.append(("...nor a nightly, which the page does not list",
-                    releaseNotesTag(running: "0.2.7-nightly.20261201.1", lastLaunched: "0.2.6") == nil))
+        out.append(("a nightly is welcomed back too",
+                    releaseNotesTag(running: "0.2.7-nightly.20261201.1", lastLaunched: "0.2.6") == "v0.2.7-nightly.20261201.1"))
+        out.append(("...and so is the next nightly",
+                    releaseNotesTag(running: "0.2.7-nightly.20261202.1", lastLaunched: "0.2.7-nightly.20261201.1") != nil))
+        out.append(("a stable's notes are on the site",
+                    releaseNotesURL(tag: "v0.2.6")?.absoluteString == "https://vane.so/release-notes.html#v0.2.6"))
+        out.append(("...and a nightly's on its GitHub prerelease",
+                    releaseNotesURL(tag: "v0.2.7-nightly.20261201.1")?.absoluteString
+                        == "https://github.com/notnaki/vane/releases/tag/v0.2.7-nightly.20261201.1"))
 
         out.append(("a higher patch is newer", v("0.1.1", "0.1.0")))
         out.append(("a higher minor is newer", v("0.2.0", "0.1.9")))
@@ -512,7 +525,6 @@ extension Release {
     private static var isBundled: Bool { Bundle.main.bundleURL.pathExtension == "app" }
 
     static var releasesPage: URL { URL(string: "https://github.com/\(repo)/releases")! }
-    static let releaseNotesPage = URL(string: "https://vane.so/release-notes.html")!
     private static let lastLaunchedKey = "lastLaunchedVersion"
 
     /// After an update, say so once with a link to that version's release notes. Records the
@@ -522,7 +534,7 @@ extension Release {
         let last = defaults.string(forKey: Self.lastLaunchedKey)
         defaults.set(running, forKey: Self.lastLaunchedKey)
         guard Self.isBundled, let tag = Release.releaseNotesTag(running: running, lastLaunched: last),
-              let url = URL(string: "#\(tag)", relativeTo: Self.releaseNotesPage)?.absoluteURL else { return }
+              let url = Release.releaseNotesURL(tag: tag) else { return }
         // Not over a toast the user can still act on, such as a crash-restore offer. Every window, like
         // the updater's own toasts: whichever is in front a second in may be closed.
         Toasts.show("Updated to Vane \(tag)",
