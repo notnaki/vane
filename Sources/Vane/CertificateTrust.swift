@@ -60,19 +60,36 @@ import WebKit
         var exceptions: Set<String> = []
         var generation = UUID()
         var clientChallenge: UUID?
-        /// "host:port" this tab let through on a certificate exception. A frame from one of
-        /// these is never a password origin, as an excepted main frame is not either.
-        var excepted: Set<String> = []
+        /// What this tab let through on a certificate exception. A frame from one of these is
+        /// never a password origin, as an excepted main frame is not either.
+        var excepted: Set<Scope> = []
         var prompt: StyledAlert?
         weak var window: NSWindow?
     }
     private static let memories = NSMapTable<Tab, Memory>.weakToStrongObjects()
     private static let clientSession = ClientCertificates.Session()
 
-    /// Whether this tab loaded anything from `host:port` on a certificate exception.
+    /// Whether `host:port` may have been served to `tab` on a certificate exception. A
+    /// challenge belongs to a connection, not a frame: a connection another tab opened, or
+    /// one a remembered exception let through, reaches this tab with no challenge of its
+    /// own. So any exception for the scope in the profile, remembered or private, or any
+    /// tab's let-through, counts — failing closed for passwords rather than trusting a
+    /// frame whose certificate was only ever accepted by someone clicking through.
     static func servedWithException(host: String, port: Int, in tab: Tab) -> Bool {
         guard let scope = Scope(profileID: tab.profileID, host: host, port: port) else { return true }
-        return memories.object(forKey: tab)?.excepted.contains(scope.display) == true
+        return hasException(scope)
+    }
+
+    static func hasException(_ scope: Scope) -> Bool {
+        let memories = memories.objectEnumerator()?.allObjects as? [Memory] ?? []
+        if memories.contains(where: { $0.excepted.contains(scope) }) { return true }
+        if memories.contains(where: { $0.exceptions.contains { scopeMatches($0, scope) } }) { return true }
+        return defaults.dictionaryRepresentation().keys.contains { scopeMatches($0, scope) }
+    }
+
+    /// Whether `key` is an exception for `scope`, whatever certificate and fault it pins.
+    private static func scopeMatches(_ key: String, _ scope: Scope) -> Bool {
+        key.hasPrefix(prefix) && self.scope(from: key) == scope
     }
 
     private static func memory(for tab: Tab) -> Memory {
@@ -379,7 +396,7 @@ import WebKit
         let fault = fault(status: outcome.status, hints: h)
         if trusted(scope: scope, fingerprint: fp, fault: fault,
                    privateMemory: tab.isPrivate ? memory.exceptions : nil) {
-            memory.excepted.insert(scope.display)
+            memory.excepted.insert(scope)
             return (.useCredential, URLCredential(trust: trust))
         }
 
@@ -392,7 +409,7 @@ import WebKit
             return (.cancelAuthenticationChallenge, nil)
         }
         remember(scope: scope, fingerprint: fp, fault: fault, memory: tab.isPrivate ? memory : nil)
-        memory.excepted.insert(scope.display)
+        memory.excepted.insert(scope)
         return (.useCredential, URLCredential(trust: trust))
     }
 
@@ -570,6 +587,8 @@ import WebKit
         out.append(("an unvisited host is not trusted", !trusted(scope: example, fingerprint: a, fault: .selfSigned)))
         remember(scope: example, fingerprint: a, fault: .selfSigned, memory: nil)
         out.append(("a remembered exception reads back", trusted(scope: example, fingerprint: a, fault: .selfSigned)))
+        out.append(("any remembered exception marks its scope for passwords, whatever it pins",
+                    hasException(example) && !hasException(otherPort) && !hasException(otherProfileScope)))
         out.append(("host matching is case-insensitive",
                     Scope(profileID: profile, host: "EXAMPLE.com", port: 443) == example))
         // The whole point of pinning the fingerprint: a swapped certificate re-prompts.
@@ -612,6 +631,7 @@ import WebKit
                              fingerprint: b, fault: .selfSigned)
                     && trusted(scope: example, fingerprint: a, fault: .selfSigned)))
         forgetAll()
+        out.append(("a forgotten exception no longer marks its scope", !hasException(example)))
         out.append(("forgetAll drops everything",
                     !trusted(scope: example, fingerprint: a, fault: .selfSigned)
                     && !trusted(scope: subdomain, fingerprint: a, fault: .selfSigned)))

@@ -211,7 +211,13 @@ import XCTest
         try await wait { capture.messages.contains { !$0.frame.isMainFrame && $0.body["focus"] as? Bool == true } }
         let focus = try XCTUnwrap(capture.messages.last { !$0.frame.isMainFrame && $0.body["focus"] as? Bool == true })
         let target = try XCTUnwrap(focus.body["target"] as? String)
-        let nonce = try XCTUnwrap(focus.body["locate"] as? String)
+        XCTAssertNotNil(focus.body["frame"] as? String, "A frame's copy names itself")
+        XCTAssertNil(focus.body["locate"], "The frame posts nothing to the page until native arms it")
+        // Native arms the main frame, then has the frame post the nonce up.
+        let nonce = Tab.passwordFrameNonce()
+        let armed = try await js(web, Autofill.armPlacementJS(nonce: nonce), world: Autofill.world) as? Bool
+        XCTAssertEqual(armed, true)
+        _ = try await js(web, Autofill.locateJS(nonce: nonce), frame: frame, world: Autofill.world)
         // The main frame places the frame for the chooser: its content box in the page.
         try await wait { capture.messages.contains { $0.body["frameRect"] as? String == nonce } }
         let placement = try XCTUnwrap(capture.last { $0["frameRect"] as? String == nonce })
@@ -289,5 +295,260 @@ import XCTest
                                      responseHTML: "<p>elsewhere</p>")
         try await wait { !tab.web.isLoading && tab.web.url?.host == "elsewhere.example.test" }
         XCTAssertNil(tab.pendingSave)
+    }
+
+    func testMainFrameReadsNoFrameMessageUntilArmedAndAnswersOnce() async throws {
+        let (listener, port) = try await serve(Self.widget)
+        defer { listener.cancel() }
+        let (web, capture) = try await fixture(port: port)
+        let frame = try frame(capture)
+        // Unarmed: a frame's post is never read, so nothing is placed.
+        let early = Tab.passwordFrameNonce()
+        _ = try await js(web, Autofill.locateJS(nonce: early), frame: frame, world: Autofill.world)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(capture.messages.contains { $0.body["frameRect"] != nil })
+        // Armed with another nonce, a stale or guessed one is still ignored.
+        let nonce = Tab.passwordFrameNonce()
+        _ = try await js(web, Autofill.armPlacementJS(nonce: nonce), world: Autofill.world)
+        _ = try await js(web, Autofill.locateJS(nonce: early), frame: frame, world: Autofill.world)
+        _ = try await js(web, Autofill.locateJS(nonce: nonce), frame: frame, world: Autofill.world)
+        try await wait { capture.messages.contains { $0.body["frameRect"] as? String == nonce } }
+        // One answer per arming.
+        _ = try await js(web, Autofill.locateJS(nonce: nonce), frame: frame, world: Autofill.world)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(capture.messages.filter { $0.body["frameRect"] != nil }.count, 1)
+        XCTAssertFalse(capture.messages.contains { $0.body["frameRect"] as? String == early })
+    }
+
+    /// Show/hide eyes, Cancel, Back and "another way in" sit beside a password; pressing
+    /// one and then the field going away is not a sign-in.
+    func testFormlessCaptureIgnoresEyeCancelAndOtherButtons() async throws {
+        let (listener, port) = try await serve("""
+            <!doctype html><body style='margin:0'>
+            <button id=back type=button style='display:block;width:120px;height:30px'>Go</button>
+            <input id=user autocomplete=username>
+            <div id=wrap><input id=password type=password><button id=eye type=button style='width:30px;height:30px'>*</button>
+            <button id=labelled type=button aria-label='Show password' style='width:30px;height:30px'>o</button>
+            <button id=pressed type=button aria-pressed=false style='width:30px;height:30px'>p</button></div>
+            <button id=cancel type=button style='display:block;width:120px;height:30px'>Cancel</button>
+            <button id=sms type=button style='display:block;width:120px;height:30px'>Use SMS instead</button>
+            <button id=signin type=button style='display:block;width:120px;height:30px'>Sign In</button>
+            <script>var clicks = 0; addEventListener('click', () => clicks++, true)</script></body>
+            """)
+        defer { listener.cancel() }
+        let (web, capture) = try await fixture(port: port)
+        let frame = try frame(capture)
+        _ = try await js(web, "user.value = 'ada'; password.value = 'typed'; true", frame: frame)
+        for id in ["back", "eye", "labelled", "pressed", "cancel", "sms"] {
+            let center = try await js(web, """
+                (() => { const r = \(id).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()
+                """, frame: frame)
+            let point = try XCTUnwrap(center as? [Double])
+            try click(web, at: CGPoint(x: 100 + point[0], y: 200 + point[1]))
+        }
+        // Wait until every click reached the frame, then take the field away.
+        try await wait { try await self.js(web, "clicks", frame: frame) as? Int == 6 }
+        _ = try await js(web, "password.style.display = 'none'; true", frame: frame)
+        try await Task.sleep(for: .milliseconds(1400))
+        XCTAssertFalse(capture.messages.contains { $0.body["password"] != nil },
+                       "None of those buttons is the sign-in")
+        // The sign-in after the password still is.
+        _ = try await js(web, "password.style.display = ''; true", frame: frame)
+        let center = try await js(web, """
+            (() => { const r = signin.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()
+            """, frame: frame)
+        let point = try XCTUnwrap(center as? [Double])
+        try click(web, at: CGPoint(x: 100 + point[0], y: 200 + point[1]))
+        try await wait { try await self.js(web, "clicks", frame: frame) as? Int == 7 }
+        _ = try await js(web, "password.remove(); true", frame: frame)
+        try await wait { capture.messages.contains { $0.body["password"] != nil } }
+        XCTAssertEqual(capture.last { $0["password"] != nil }?.body["password"] as? String, "typed")
+    }
+
+    // MARK: - A real Tab
+
+    private final class KeyFixtureWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+    }
+
+    private final class OriginLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var all: [PasswordOrigin] = []
+        func append(_ origin: PasswordOrigin) { lock.withLock { all.append(origin) } }
+        var origins: [PasswordOrigin] { lock.withLock { all } }
+    }
+
+    private final class HeldPrompt {
+        var held: [@MainActor (Bool) -> Void] = []
+        var answer: Bool?
+    }
+
+    /// Every frame's location, from the page world, so a test can address each frame.
+    private final class FrameLog: NSObject, WKScriptMessageHandler {
+        var frames: [(href: String, frame: WKFrameInfo)] = []
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if let href = message.body as? String { frames.append((href, message.frameInfo)) }
+        }
+        func frame(port: Int, containing marker: String? = nil) -> WKFrameInfo? {
+            frames.last { !$0.frame.isMainFrame && $0.frame.securityOrigin.port == port
+                && marker.map($0.href.contains) != false }?.frame
+        }
+    }
+
+    /// A real `Tab` (its own message handler, frame routing and chooser) on a simulated
+    /// https page embedding one local TLS frame per port. The fixture answers only the
+    /// local certificate itself, so no certificate exception is ever recorded.
+    private func withFrameTab(ports: [Int], prompt: HeldPrompt = HeldPrompt(),
+                              _ body: (Tab, FrameLog, OriginLog) async throws -> Void) async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        WebKitStartup.prepare()
+        UserDefaults.vane.removeObject(forKey: PasswordFillGate.requiredKey)
+        let tab = Tab(profileID: UUID())
+        tab.challengeAnswerForTesting = { challenge in
+            guard challenge.protectionSpace.host == "localhost", let trust = challenge.protectionSpace.serverTrust else { return nil }
+            return (.useCredential, URLCredential(trust: trust))
+        }
+        let read = OriginLog()
+        var reader = Passwords.Reader()
+        reader.matches = { origin, _ in
+            read.append(origin)
+            return [.init(origin: origin, account: "ada")]
+        }
+        reader.password = { _, account, _ in account + "-secret" }
+        reader.revision = { _, _, _ in nil }
+        tab.passwordReader = reader
+        let gate = PasswordFillGate(workspace: NotificationCenter(), distributed: NotificationCenter())
+        gate.authenticate = { _, done in
+            if let answer = prompt.answer { done(answer) } else { prompt.held.append(done) }
+            return nil
+        }
+        tab.passwordFillGate = gate
+        let log = FrameLog()
+        let controller = tab.web.configuration.userContentController
+        controller.add(log, contentWorld: .page, name: "vaneFrameLog")
+        controller.addUserScript(WKUserScript(source: "webkit.messageHandlers.vaneFrameLog.postMessage(location.href)",
+                                              injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: .page))
+        let window = KeyFixtureWindow(contentRect: CGRect(x: -4000, y: -4000, width: 900, height: 700),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        tab.web.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        window.contentView = tab.web
+        window.orderFront(nil)
+        defer {
+            controller.removeScriptMessageHandler(forName: "vaneFrameLog", contentWorld: .page)
+            tab.tearDown(); window.contentView = nil; window.close()
+        }
+        XCTAssertTrue(window.makeFirstResponder(tab.web))
+        XCTAssertTrue(tab.pageHoldsKeyboard, "The fixture page must start with the keyboard")
+        let frames = ports.enumerated().map { index, port in
+            "<iframe id=f\(index) src='https://localhost:\(port)/' style='position:absolute;left:\(50 + index * 420)px;" +
+                "top:200px;width:400px;height:300px;border:0'></iframe>"
+        }.joined()
+        tab.web.loadSimulatedRequest(URLRequest(url: URL(string: "https://appstore.example.test/login")!),
+                                     responseHTML: "<!doctype html><body style='margin:0'>\(frames)</body>")
+        try await wait { ports.allSatisfy { log.frame(port: $0) != nil } }
+        for port in ports {
+            let frame = try XCTUnwrap(log.frame(port: port))
+            try await wait { try await self.js(tab.web, "typeof window.__vaneLocate === 'function'", frame: frame,
+                                               world: Autofill.world) as? Bool == true }
+        }
+        try await body(tab, log, read)
+    }
+
+    private func focusPassword(_ tab: Tab, _ frame: WKFrameInfo) async throws {
+        _ = try await js(tab.web, "password.focus(); true", frame: frame)
+    }
+
+    func testRealTabRoutesAFrameLoginByWebKitsFrameOrigin() async throws {
+        let (listener, port) = try await serve(Self.widget)
+        defer { listener.cancel() }
+        try await withFrameTab(ports: [port]) { tab, log, read in
+            let frame = try XCTUnwrap(log.frame(port: port))
+            let frameOrigin = PasswordOrigin(host: "localhost", port: port)
+            // A focus in the frame lists the frame origin's logins, under its field.
+            try await focusPassword(tab, frame)
+            try await wait { tab.passwordChoice != nil }
+            let choice = try XCTUnwrap(tab.passwordChoice)
+            XCTAssertEqual(choice.host, "localhost")
+            XCTAssertEqual(choice.port, port)
+            XCTAssertEqual(read.origins, [frameOrigin], "Names are read for the frame's origin, never the page's")
+            XCTAssertGreaterThan(choice.anchor.minY, 200, "Placed inside the frame, below its top in the page")
+
+            // A script-driven sign-in in the frame is offered for the frame's origin.
+            tab.closeChooser(.escape)
+            _ = try await js(tab.web, "user.value = 'ada@example.test'; password.value = 'typed-secret'; true", frame: frame)
+            let center = try await js(tab.web, """
+                (() => { const r = signin.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()
+                """, frame: frame)
+            let button = try XCTUnwrap(center as? [Double])
+            try click(tab.web, at: CGPoint(x: 50 + button[0], y: 200 + button[1]))
+            try await wait { tab.pendingSave != nil }
+            let offer = try XCTUnwrap(tab.pendingSave)
+            XCTAssertEqual(offer.origin, frameOrigin, "Saved under the iframe's origin")
+            XCTAssertEqual(offer.page, PasswordOrigin(host: "appstore.example.test"))
+            XCTAssertEqual(offer.account, "ada@example.test")
+        }
+    }
+
+    func testSiblingFrameCannotCloseAnotherFramesListOrCancelItsFill() async throws {
+        let (listenerA, portA) = try await serve(Self.widget)
+        let (listenerB, portB) = try await serve(Self.widget)
+        defer { listenerA.cancel(); listenerB.cancel() }
+        let prompt = HeldPrompt()
+        try await withFrameTab(ports: [portA, portB], prompt: prompt) { tab, log, _ in
+            let a = try XCTUnwrap(log.frame(port: portA)), b = try XCTUnwrap(log.frame(port: portB))
+            try await focusPassword(tab, a)
+            try await wait { tab.passwordChoice?.port == portA }
+            let target = try XCTUnwrap(tab.passwordChoice?.target)
+            // A history move and a synthetic pointerdown in the sibling: both used to close it.
+            _ = try await js(tab.web, """
+                window.dispatchEvent(new PopStateEvent('popstate'));
+                document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); true
+                """, frame: b)
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(tab.passwordChoice?.target, target, "The sibling cannot close the other frame's list")
+            // The frame's own history move still closes its own list.
+            _ = try await js(tab.web, "window.dispatchEvent(new PopStateEvent('popstate')); true", frame: a)
+            try await wait { tab.passwordChoice == nil }
+            _ = try await js(tab.web, "password.blur(); password.focus(); true", frame: a)
+            try await wait { tab.passwordChoice?.target == target }
+
+            // A fill waiting on the system prompt survives the sibling's dismiss too.
+            tab.fillChosen(host: "localhost", account: "ada", port: portA, target: target)
+            try await wait { !prompt.held.isEmpty }
+            _ = try await js(tab.web, "window.dispatchEvent(new PopStateEvent('popstate')); true", frame: b)
+            try await Task.sleep(for: .milliseconds(300))
+            prompt.held.forEach { $0(true) }
+            try await wait {
+                try await self.js(tab.web, "[user.value, password.value].join('|')", frame: a) as? String == "ada|ada-secret"
+            }
+            let sibling = try await js(tab.web, "password.value", frame: b) as? String
+            XCTAssertEqual(sibling, "")
+        }
+    }
+
+    func testFrameThatNavigatesToAnotherOriginBeforeTheFillGetsNothing() async throws {
+        let (listenerA, portA) = try await serve(Self.widget)
+        let (listenerB, portB) = try await serve(Self.widget)
+        defer { listenerA.cancel(); listenerB.cancel() }
+        let prompt = HeldPrompt()
+        prompt.answer = true
+        try await withFrameTab(ports: [portA], prompt: prompt) { tab, log, _ in
+            let a = try XCTUnwrap(log.frame(port: portA))
+            try await focusPassword(tab, a)
+            try await wait { tab.passwordChoice?.port == portA }
+            let target = try XCTUnwrap(tab.passwordChoice?.target)
+            // The frame moves to another origin between the list and the choice.
+            _ = try await js(tab.web, "f0.src = 'https://localhost:\(portB)/?moved'; true")
+            try await wait { log.frame(port: portB, containing: "moved") != nil }
+            let moved = try XCTUnwrap(log.frame(port: portB, containing: "moved"))
+            try await wait { try await self.js(tab.web, "typeof window.__vaneLocate === 'function'", frame: moved,
+                                               world: Autofill.world) as? Bool == true }
+            tab.fillChosen(host: "localhost", account: "ada", port: portA, target: target)
+            try await Task.sleep(for: .milliseconds(600))
+            let values = try await js(tab.web, "[user.value, password.value].join('|')", frame: moved) as? String
+            XCTAssertEqual(values, "|", "The other origin's document gets nothing meant for the first")
+        }
     }
 }

@@ -592,7 +592,8 @@ struct TitleReveal: Equatable, Sendable {
     var passwordReader = Passwords.Reader()
     var passwordFillGate = PasswordFillGate.shared
     private var passwordReadTask: Task<Void, Never>?
-    private var passwordReadRequest = UUID()
+    /// Every new request (or none) starts as the main frame's; a frame's read sets its own.
+    private var passwordReadRequest = UUID() { didSet { passwordReadFrame = nil } }
     private var passwordExplicitFillRequest: UUID?
     /// A chosen fill still waiting for WebKit's answer, and the field it is for. The page's
     /// paced discovery can report that same, still-focused field again; that is an echo,
@@ -632,11 +633,21 @@ struct TitleReveal: Equatable, Sendable {
         let origin: PasswordOrigin
         /// The top-level page it was embedded in. A different page ends its authority.
         let page: PasswordOrigin
+        /// The frame's own copy of the isolated script, a random id the page cannot read:
+        /// which frame a dismiss or a focus came from. WKFrameInfo does not say.
+        let copy: String
+        /// When it was last seen, for evicting the oldest first.
+        var serial = 0
+
+        /// The same frame document: its script copy and WebKit's origin for it agree.
+        func same(_ other: PasswordFrame) -> Bool { copy == other.copy && origin == other.origin }
     }
     private var passwordFrames: [String: PasswordFrame] = [:]
-    /// Where the main frame placed a cross-origin frame that asked, keyed by its nonce,
-    /// whichever of the two messages arrives first.
-    private var passwordFramePlacements: [String: [String: Double]] = [:]
+    private var passwordFrameSerial = 0
+    /// The frame the current names read or fill was for; nil for the main frame.
+    private var passwordReadFrame: PasswordFrame?
+    /// The main frame's answer for a frame waiting to be placed, keyed by the nonce native
+    /// armed the main frame with.
     private var passwordFrameWaiters: [String: @MainActor ([String: Double]) -> Void] = [:]
     private var viewSourceTask: Task<Void, Never>?
     private var viewSourceRequest = UUID()
@@ -1750,13 +1761,63 @@ struct TitleReveal: Equatable, Sendable {
 
     /// Nil frame: the main frame. Fails closed for an opaque origin, a non-https frame, an
     /// insecure page, or a frame whose certificate was only let through by an exception.
-    private func passwordCredential(of info: WKFrameInfo) -> (origin: PasswordOrigin, frame: PasswordFrame?)? {
+    /// `copy` is the subframe script's own id; a subframe message without one is refused.
+    private func passwordCredential(of info: WKFrameInfo, copy: String?) -> (origin: PasswordOrigin, frame: PasswordFrame?)? {
         let page = secureOrigin, security = info.securityOrigin
         guard let origin = Tab.passwordFrameOrigin(scheme: security.protocol, host: security.host, port: security.port,
                                                    isMainFrame: info.isMainFrame, page: page), let page else { return nil }
         if info.isMainFrame { return (origin, nil) }
-        guard !CertificateTrust.servedWithException(host: origin.host, port: origin.port, in: self) else { return nil }
-        return (origin, PasswordFrame(info: info, origin: origin, page: page))
+        guard let copy, Tab.isPasswordFrameToken(copy),
+              !CertificateTrust.servedWithException(host: origin.host, port: origin.port, in: self) else { return nil }
+        return (origin, PasswordFrame(info: info, origin: origin, page: page, copy: copy))
+    }
+
+    /// The digits-and-dashes shape of the script's random ids and native's nonces.
+    nonisolated static func isPasswordFrameToken(_ s: String) -> Bool {
+        (1...64).contains(s.utf8.count) && s.utf8.allSatisfy { $0 == UInt8(ascii: "-") || (48...57).contains($0) }
+    }
+
+    nonisolated static func passwordFrameNonce() -> String {
+        (0..<4).map { _ in String(UInt32.random(in: .min ... .max)) }.joined(separator: "-")
+    }
+
+    /// Whether a cross-origin frame may close the list or end the read or fill in flight.
+    /// Only its own: a frame on the page is not the user, and closing someone else's list,
+    /// or cancelling a fill waiting on Touch ID, is all a hostile frame could do with it.
+    /// `chooser` is the open list's frame (nil: the main frame's, or no list when
+    /// `chooserOpen` is false); `reading` is whose read or fill is in flight, if any.
+    nonisolated static func passwordFrameMayInterrupt(_ sender: PasswordFrame, chooserOpen: Bool,
+                                                      chooser: PasswordFrame?, reading: PasswordFrame?) -> Bool {
+        if chooserOpen { return chooser.map(sender.same) ?? false }
+        return reading.map(sender.same) ?? false
+    }
+
+    /// A fill the user chose (or a continuation), still reading its secret or waiting on
+    /// the system prompt.
+    private var passwordFillInFlight: Bool {
+        passwordPendingExplicitFill?.request == passwordReadRequest || passwordAuthenticatingFill == passwordReadRequest
+    }
+
+    private func passwordFrameMayInterrupt(_ sender: PasswordFrame) -> Bool {
+        Tab.passwordFrameMayInterrupt(sender, chooserOpen: passwordChoice != nil || passwordGeneration != nil,
+                                      chooser: passwordFrame(for: passwordChoice?.target), reading: passwordReadFrame)
+    }
+
+    /// Keeps at most 16 frame targets. A frame that floods them evicts its own oldest
+    /// first, and the list on screen or the fill in flight is never evicted.
+    private func rememberPasswordFrame(_ target: String, _ frame: PasswordFrame) {
+        if passwordFrames[target] == nil, passwordFrames.count >= 16 {
+            let kept = Set([passwordChoice?.target, passwordPendingExplicitFill?.target].compactMap { $0 })
+            let candidates = passwordFrames.filter { !kept.contains($0.key) }
+            let own = candidates.filter { $0.value.same(frame) }
+            if let oldest = (own.isEmpty ? candidates : own).min(by: { $0.value.serial < $1.value.serial }) {
+                passwordFrames[oldest.key] = nil
+            } else { return }
+        }
+        passwordFrameSerial += 1
+        var frame = frame
+        frame.serial = passwordFrameSerial
+        passwordFrames[target] = frame
     }
 
     /// Whether credentials for `origin` may still go to `frame` (nil: the main frame).
@@ -1771,30 +1832,31 @@ struct TitleReveal: Equatable, Sendable {
 
     private func forgetPasswordFrames() {
         passwordFrames.removeAll()
-        passwordFramePlacements.removeAll()
         passwordFrameWaiters.removeAll()
+        passwordReadFrame = nil
     }
 
-    /// Runs `then` with the main frame's placement for `nonce`, if it comes within a second.
-    private func placePasswordFrame(_ nonce: String, then: @escaping @MainActor ([String: Double]) -> Void) {
-        if let placement = passwordFramePlacements.removeValue(forKey: nonce) { then(placement); return }
-        if passwordFrameWaiters.count > 8 { passwordFrameWaiters.removeAll() }
+    /// Runs `then` with the main frame's placement of `frame`, if it comes within a second.
+    /// The main frame's script reads no cross-frame message until armed with this nonce,
+    /// and the frame posts it only once the main frame is armed.
+    private func placePasswordFrame(_ frame: PasswordFrame, then: @escaping @MainActor ([String: Double]) -> Void) {
+        guard let page = existingWeb else { return }
+        let nonce = Tab.passwordFrameNonce()
+        if passwordFrameWaiters.count >= 4 { passwordFrameWaiters.removeAll() }
         passwordFrameWaiters[nonce] = then
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
             self?.passwordFrameWaiters[nonce] = nil
-            self?.passwordFramePlacements[nonce] = nil
+        }
+        page.evaluateJavaScript(Autofill.armPlacementJS(nonce: nonce), in: nil, in: Autofill.world) { [weak self, weak page] result in
+            guard let self, let page, self.existingWeb === page, self.passwordFrameWaiters[nonce] != nil,
+                  case .success(let armed) = result, armed as? Bool == true else { return }
+            page.evaluateJavaScript(Autofill.locateJS(nonce: nonce), in: frame.info, in: Autofill.world, completionHandler: nil)
         }
     }
 
     private func receivePasswordFramePlacement(_ nonce: String, _ placement: [String: Double]) {
-        if let waiter = passwordFrameWaiters.removeValue(forKey: nonce) { waiter(placement); return }
-        if passwordFramePlacements.count > 8 { passwordFramePlacements.removeAll() }
-        passwordFramePlacements[nonce] = placement
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            self?.passwordFramePlacements[nonce] = nil
-        }
+        passwordFrameWaiters.removeValue(forKey: nonce)?(placement)
     }
 
     struct PasswordContinuation {
@@ -1881,6 +1943,7 @@ struct TitleReveal: Equatable, Sendable {
         let request = UUID(), document = readingDocumentGeneration, pageURL = page.url
         let profile = profileID, reader = passwordReader
         passwordReadRequest = request
+        passwordReadFrame = frame
         passwordReadTask = Task { [weak self, weak page] in
             do {
                 let hits = try await reader.logins(origin: origin, profileID: profile)
@@ -1931,6 +1994,7 @@ struct TitleReveal: Equatable, Sendable {
         // releases no secret, so it reads none and asks nobody. Anything else fails closed.
         let needsSecret = !target.contains(":username:"), gate = passwordFillGate
         passwordReadRequest = request
+        passwordReadFrame = frame
         passwordExplicitFillRequest = automatic ? nil : request
         passwordPendingExplicitFill = automatic ? nil : (request, target)
         passwordAuthenticatingFill = needsSecret && gate.needsPrompt ? request : nil
@@ -2313,8 +2377,16 @@ struct TitleReveal: Equatable, Sendable {
         -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         Trace.note("trust")
         defer { Trace.note("trust answered") }
+        #if DEBUG
+        if let answer = challengeAnswerForTesting?(challenge) { return answer }
+        #endif
         return await CertificateTrust.handle(challenge: challenge, tab: self, web: w)
     }
+    #if DEBUG
+    /// A fixture's own answer, so a local TLS server can stand in for a publicly trusted
+    /// site without a certificate exception (which would rightly bar its passwords).
+    var challengeAnswerForTesting: ((URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?)?)?
+    #endif
 
     func webView(_ w: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
@@ -2796,11 +2868,11 @@ struct TitleReveal: Equatable, Sendable {
         // Authenticated by WebKit's frame info alone: what the script says about where it
         // runs is never consulted for which origin a credential belongs to.
         guard m.name == "vanepw", m.webView === existingWeb, !isPrivate,
-              let credential = passwordCredential(of: m.frameInfo) else { return }
+              let credential = passwordCredential(of: m.frameInfo, copy: body["frame"] as? String) else { return }
         let subframe = credential.frame
         // Only the main frame's copy places frames; only a frame's own copy reports its login.
         if let nonce = body["frameRect"] as? String {
-            guard subframe == nil, let x = body["x"] as? Double, let y = body["y"] as? Double,
+            guard subframe == nil, Tab.isPasswordFrameToken(nonce), let x = body["x"] as? Double, let y = body["y"] as? Double,
                   let sx = body["sx"] as? Double, let sy = body["sy"] as? Double,
                   x.isFinite, y.isFinite, sx.isFinite, sy.isFinite, sx > 0, sy > 0 else { return }
             receivePasswordFramePlacement(nonce, ["x": x, "y": y, "sx": sx, "sy": sy])
@@ -2876,6 +2948,11 @@ struct TitleReveal: Equatable, Sendable {
         // The page saying the list is no longer wanted: a blur, a click elsewhere, a scroll,
         // or a history move inside a single-page app.
         if let why = body["dismiss"] as? String {
+            // A frame closes only its own list; a sibling cannot close another's, nor end
+            // a fill another frame or the page is waiting on.
+            if let subframe, !passwordFrameMayInterrupt(subframe) { return }
+            // The main frame's scroll after it placed a frame is for that frame's list.
+            if body["frameScroll"] as? Bool == true, passwordFrame(for: passwordChoice?.target) == nil { return }
             closeChooser(ChooserEvent(page: why))
             return
         }
@@ -2895,12 +2972,14 @@ struct TitleReveal: Equatable, Sendable {
             let anchor = body.compactMapValues { $0 as? Double }
             let hint = body["accountHint"] as? String
             if let subframe {
+                // A focus in one frame must not cancel a fill another asked for, which may be
+                // waiting on Touch ID; its own re-focus is a new request like the page's.
+                guard !passwordFillInFlight || passwordReadFrame.map(subframe.same) == true else { return }
                 // Its anchor is in the frame's own viewport; the main frame says where that is.
-                guard let nonce = body["locate"] as? String else { return }
-                if passwordFrames.count >= 16 { passwordFrames.removeAll() }
-                passwordFrames[target] = subframe
-                placePasswordFrame(nonce) { [weak self] placement in
+                rememberPasswordFrame(target, subframe)
+                placePasswordFrame(subframe) { [weak self] placement in
                     guard let self, self.passwordFrames[target]?.info === subframe.info,
+                          !self.passwordFillInFlight || self.passwordReadFrame.map(subframe.same) == true,
                           let x = anchor["x"], let y = anchor["y"], let w = anchor["w"],
                           let px = placement["x"], let py = placement["y"],
                           let sx = placement["sx"], let sy = placement["sy"] else { return }

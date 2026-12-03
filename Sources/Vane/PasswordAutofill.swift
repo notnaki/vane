@@ -58,6 +58,9 @@ import WebKit
         } catch (_) {}
       }
       var topWindow = window, topOrigin = window.origin, contexts = new Map(), recentContext = null;
+      // A cross-origin frame's copy names itself in every message: native takes the origin
+      // from WebKit, and this id (unreadable by any page) for which frame a dismiss is from.
+      var frameCopy = window !== window.top ? Array.from(window.crypto.getRandomValues(new Uint32Array(4))).join('-') : null;
       // Named form controls can shadow even tagName, action and elements.
       // Keep the isolated world's native accessors instead of reading form properties.
       var elementTagName = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName').get;
@@ -537,6 +540,7 @@ import WebKit
           if (m.focus) recentContext = context;
           if (m.focus || m.generate) listOpen = true;
           if (m.dismiss) listOpen = false;
+          if (frameCopy) m.frame = frameCopy;
           watch();
           topWindow.webkit.messageHandlers.vanepw.postMessage(m);
         }
@@ -559,15 +563,7 @@ import WebKit
           if (!p) { return; }
           lastPair = p;
           var a = anchor();
-          if (a) { send({ focus: true, x: a.x, y: a.y, w: a.w, locate: locate() }); }
-        }
-        // A cross-origin frame cannot know where it sits in the window. The main frame's
-        // copy can, given the WindowProxy: it answers this nonce with the frame's placement.
-        function locate() {
-          if (topWindow === topWindow.top) return undefined;
-          var nonce = Array.from(topWindow.crypto.getRandomValues(new Uint32Array(4))).join('-');
-          try { topWindow.top.postMessage({ vanePasswordFrame: nonce }, '*'); } catch (_) { return undefined; }
-          return nonce;
+          if (a) { send({ focus: true, x: a.x, y: a.y, w: a.w }); }
         }
         function eventField(e) {
           return e.composedPath().find(function (node) { return node.nodeType === 1; }) || e.target;
@@ -598,8 +594,9 @@ import WebKit
         credentialListener('focusout', function (e) {
           if (ours(eventField(e))) { send({ dismiss: 'blur' }); }
         });
+        // A script's synthetic pointerdown is not the user clicking elsewhere.
         credentialListener('pointerdown', function (e) {
-          if (!ours(eventField(e))) { send({ dismiss: 'click' }); }
+          if (e.isTrusted && !ours(eventField(e))) { send({ dismiss: 'click' }); }
         });
         // Only while the list is actually up. A scroll handler that posts on every wheel
         // event of every page, forever, is a message per frame for a list that is not there.
@@ -692,6 +689,28 @@ import WebKit
           if (passwords.some(function (el) { return el !== a.pass && el.isConnected && shown(el); })) return;
           offerCaptured(a);
         }
+        // Buttons beside a password that are not its sign-in: a show/hide eye, Cancel or
+        // Back, another way in. Erring towards no offer: a missed offer costs a click in
+        // Settings, a wrong one offers to save a password nobody signed in with.
+        var notSignIn = /\\b(show|hide|reveal|cancel|close|back|forgot|reset|instead|sms|text me)\\b/i;
+        function signInControl(button) {
+          var p = pair(rootFor(button), true), pass = p && p.pass;
+          if (!pass || button === pass) return false;
+          if (button.hasAttribute('aria-pressed')) return false;
+          var label = [button.getAttribute('aria-label'), button.getAttribute('title'),
+            button.textContent, button.localName === 'input' ? button.value : ''].join(' ');
+          if (notSignIn.test(label)) return false;
+          // The field's own wrapper (no other text field in it) holds its eye or clear button.
+          var wrapper = pass.parentElement;
+          if (wrapper && wrapper.contains(button) &&
+              !Array.prototype.some.call(wrapper.querySelectorAll('input'), function (el) {
+                return el !== pass && /^(text|email|tel|password)$/.test(el.type) && usableInput(el);
+              })) return false;
+          // A sign-in comes after what it signs in; 4 is FOLLOWING, 1 DISCONNECTED (shadow trees).
+          var position = button.compareDocumentPosition(pass);
+          if (!(position & 1) && (position & 4)) return false;
+          return true;
+        }
         credentialListener('click', function (e) {
           if (!e.isTrusted) return;
           var origin = eventField(e);
@@ -701,7 +720,7 @@ import WebKit
             return;
           }
           button = origin.closest && origin.closest('button,[role="button"],input[type="submit"],input[type="button"]');
-          if (button) activateFormless(button);
+          if (button && signInControl(button)) activateFormless(button);
         });
         credentialListener('keydown', function (e) {
           if (!e.isTrusted || e.key !== 'Enter' || !pairFor(eventField(e), true)) return;
@@ -713,7 +732,7 @@ import WebKit
             offer(pair(activated.form, true));
           else if (submittedAttempt && replacesSubmitted(submittedAttempt.retry))
             offer(pair(submittedAttempt.retry, true));
-          if (formless && Date.now() - formless.at < 30000) offerCaptured(formless);
+          if (formless && Date.now() - formless.at < 10000) offerCaptured(formless);
           formless = null;
           pauseDiscovery();
         });
@@ -977,11 +996,31 @@ import WebKit
         var ctx = currentContext(target);
         return !!ctx && ctx.generate(password, target);
       };
-      // The main frame places a cross-origin frame that asked (see locate): walk the
-      // sender's WindowProxy up to this window, then down through frame elements. Only a
-      // chooser position comes of it; credentials never cross frames.
+      // A cross-origin frame cannot know where it sits in the window. Once native has armed
+      // the main frame with a nonce, it has the frame post that nonce up; the main frame's
+      // copy, given the sender's WindowProxy, answers with the frame's placement.
+      if (topWindow !== topWindow.top) {
+        topWindow.__vaneLocate = function (nonce) {
+          if (typeof nonce !== 'string' || !/^[0-9-]{1,64}$/.test(nonce)) return false;
+          try { topWindow.top.postMessage({ vanePasswordFrame: nonce }, '*'); return true; } catch (_) { return false; }
+        };
+      }
+      // The main frame places that frame: walk the sender's WindowProxy up to this window,
+      // then down through frame elements. Only a chooser position comes of it; credentials
+      // never cross frames.
       if (topWindow === topWindow.top) {
-        var placed = false, placements = 0, placementsAt = 0;
+        var placed = false, armed = new Map();
+        var disarmExpired = function () {
+          var now = Date.now();
+          armed.forEach(function (until, nonce) { if (until <= now) armed.delete(nonce); });
+        };
+        topWindow.__vaneArmPlacement = function (nonce) {
+          if (typeof nonce !== 'string' || !/^[0-9-]{1,64}$/.test(nonce)) return false;
+          disarmExpired();
+          if (armed.size >= 4) return false;
+          armed.set(nonce, Date.now() + 1000);
+          return true;
+        };
         var frameElementIn = function (doc, win) {
           var stack = [doc], seen = 0;
           while (stack.length) {
@@ -1023,14 +1062,14 @@ import WebKit
           return { x: x, y: y, sx: sx, sy: sy };
         };
         topWindow.addEventListener('message', function (e) {
-          // Only another frame asks; a page posting to itself (setImmediate polyfills) is
-          // never deserialized a second time in this world.
-          if (!e.source || e.source === topWindow) return;
+          // Unarmed, no message is looked at: its data is the page's, and reading it here
+          // would deserialize it a second time in this world. Only another frame asks.
+          if (!armed.size) return;
+          disarmExpired();
+          if (!armed.size || !e.source || e.source === topWindow) return;
           var data = e.data, nonce = data && typeof data === 'object' ? data.vanePasswordFrame : null;
-          if (typeof nonce !== 'string' || !/^[0-9-]{1,64}$/.test(nonce)) return;
-          var now = Date.now();
-          if (now - placementsAt > 1000) { placements = 0; placementsAt = now; }
-          if (++placements > 10) return;
+          if (typeof nonce !== 'string' || !armed.has(nonce)) return;
+          armed.delete(nonce);
           var p = placement(e.source);
           if (!p) return;
           p.frameRect = nonce; placed = true;
@@ -1040,7 +1079,7 @@ import WebKit
         topWindow.addEventListener('scroll', function () {
           if (!placed) return;
           placed = false;
-          topWindow.webkit.messageHandlers.vanepw.postMessage({ dismiss: 'scroll' });
+          topWindow.webkit.messageHandlers.vanepw.postMessage({ dismiss: 'scroll', frameScroll: true });
         }, true);
       }
       install(topWindow);
@@ -1048,6 +1087,12 @@ import WebKit
     """
 
     static func anchorJS(target: String) -> String { call("__vaneAnchor", [target]) }
+
+    /// Arms the main frame to answer one placement message carrying `nonce`, for a second.
+    static func armPlacementJS(nonce: String) -> String { call("__vaneArmPlacement", [nonce]) }
+
+    /// Has a cross-origin frame post `nonce` to the (armed) main frame.
+    static func locateJS(nonce: String) -> String { call("__vaneLocate", [nonce]) }
 
     static func generateJS(password: String, target: String) -> String {
         call("__vaneGenerate", [password, target])
