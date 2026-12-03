@@ -385,7 +385,10 @@ import XCTest
         XCTAssertEqual(field.placeholderString, "39/100", "Native content must reflect the new authoritative order")
     }
 
-    func testCollapsePreservesOriginalOwnerShellAndDoesNotRetainHiddenControls() async throws {
+    /// A collapse hides rows; it must not throw their controls away. Rebuilding every
+    /// row an unfold shows cost 10–15 ms each and dropped its first frames. The hidden
+    /// controls stay warm in their original owner, but detached and never logical rows.
+    func testCollapseKeepsHiddenControlsWarmInTheirOriginalOwner() async throws {
         let rows = rows(24), controls = Controls()
         let view = NativeCachedSidebarBatchesView<EditableRow>(frame: NSRect(x: 0, y: 0, width: 250, height: 979))
         let window = mount(view)
@@ -407,11 +410,64 @@ import XCTest
         XCTAssertTrue(view.subviews.isEmpty)
         XCTAssertEqual(view.attachedLogicalRows, 0)
         XCTAssertEqual(view.cachedLogicalRows, 0, "Collapsed rows must not remain logical controls in cached roots")
+        XCTAssertGreaterThan(view.parkedRows, 0)
         update(rows)
         try await compatibilityWait { controls.fields[rows[2].id]?.value?.window != nil }
         let restored = try XCTUnwrap(controls.fields[rows[2].id]?.value)
+        XCTAssertTrue(restored === field, "Unfolding must reuse the warm control, not build a new one")
         XCTAssertTrue(owner(of: restored, in: view) === host)
         XCTAssertEqual(view.batchCounts.coldGraphCreates, creates)
+        XCTAssertEqual(view.parkedRows, 0, "A shown row is never also parked")
+    }
+
+    /// A huge folder must not keep every hidden row alive: the section keeps a bounded
+    /// number, and only rows that are still in its model.
+    func testParkedRowsAreBoundedAndForgetDeletedRows() async throws {
+        let rows = rows(60), controls = Controls()
+        let pitch = Look.rowHeight + Look.rowGap
+        let view = NativeCachedSidebarBatchesView<EditableRow>(frame: NSRect(x: 0, y: 0, width: 250, height: 60 * pitch))
+        let window = mount(view)
+        defer { view.detach(); window.orderOut(nil); window.contentView = nil; window.close() }
+        func update(_ shown: [SidebarRows.Row], model: [SidebarRows.Row]) {
+            view.configure(rows: shown, modelIDs: Set(model.map(\.id)), environment: EnvironmentValues()) { row, index, total in
+                EditableRow(id: row.id, index: index, total: total, controls: controls)
+            }
+            view.reconcile(visible: CGRect(x: 0, y: 0, width: 250, height: 60 * pitch))
+            view.layoutSubtreeIfNeeded()
+        }
+        update(rows, model: rows)
+        try await compatibilityWait { controls.fields[rows[59].id]?.value?.window != nil }
+        update([], model: rows)
+        XCTAssertEqual(view.parkedRows, NativeCachedSidebarBatchesView<EditableRow>.parkedLimit)
+        update([], model: [])
+        XCTAssertEqual(view.parkedRows, 0, "A deleted row's controls must not outlive it")
+    }
+
+    /// A locked folder's rows are never kept built behind the lock.
+    func testRowsUnderAnAuthenticatedFolderAreNeverParked() async throws {
+        var locked = Folder(name: "Locked")
+        locked.requiresAuthentication = true
+        for (folder, expected) in [(Folder(name: "Open"), 3), (locked, 0)] {
+            let header = SidebarRows.Row(visible: Pins.Visible(entry: .init(row: .folder(folder)), depth: 0), tab: nil)
+            let children = (0..<3).map { _ in
+                SidebarRows.Row(visible: Pins.Visible(entry: .init(row: .tab(UUID().uuidString), parent: folder.id), depth: 1), tab: nil)
+            }
+            let model = [header] + children, controls = Controls()
+            let view = NativeCachedSidebarBatchesView<EditableRow>(frame: NSRect(x: 0, y: 0, width: 250, height: 300))
+            let window = mount(view)
+            defer { view.detach(); window.orderOut(nil); window.contentView = nil; window.close() }
+            func update(_ shown: [SidebarRows.Row]) {
+                view.configure(rows: shown, modelIDs: Set(model.map(\.id)), environment: EnvironmentValues()) { row, index, total in
+                    EditableRow(id: row.id, index: index, total: total, controls: controls)
+                }
+                view.reconcile(visible: CGRect(x: 0, y: 0, width: 250, height: 300))
+                view.layoutSubtreeIfNeeded()
+            }
+            update(model)
+            try await compatibilityWait { controls.fields[children[2].id]?.value?.window != nil }
+            update([header])
+            XCTAssertEqual(view.parkedRows, expected, folder.name)
+        }
     }
 
 }

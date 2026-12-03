@@ -136,7 +136,8 @@ import XCTest
         Motion.instant { store.pins.edit(folder: folder.id) { $0.collapsed = true } }
         try await compatibilityWait {
             display()
-            return !anchors(host).contains { $0.title == "Child 5" }
+            // A folded row stays warm but parked: disabled and off the section.
+            return !anchors(host).contains { $0.title == "Child 5" && $0.enabled }
                 && abs(start - rect(newTab).minY - 6 * (Look.rowHeight + Look.rowGap)) < 1
         }
         XCTAssertEqual(start - rect(newTab).minY, 6 * (Look.rowHeight + Look.rowGap), accuracy: 1)

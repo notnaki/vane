@@ -164,7 +164,8 @@ import XCTest
         Motion.instant { store.pins.edit(folder: folder.id) { $0.collapsed = true } }
         try await compatibilityWait {
             display()
-            return !anchors(host).contains { $0.title == "Child 5" }
+            // A folded row stays warm but parked: disabled and off the section.
+            return !anchors(host).contains { $0.title == "Child 5" && $0.enabled }
                 && abs(start - rect(newTab).minY) < 1
         }
         XCTAssertEqual(rect(newTab).minY, start, accuracy: 1)
@@ -405,7 +406,8 @@ import XCTest
                 Motion.instant { store.pins.edit(folder: folder.id) { $0.collapsed = true } }
                 return false
             }
-            return controls.views[tabs[0].id.uuidString]?.value?.window == nil
+            // A folded row may stay warm but parked; the folder is then the one live row.
+            return (controls.views[tabs[0].id.uuidString]?.value?.window == nil || section.attachedLogicalRows == 1)
                 && !section.clipsToBounds && abs(newTab.convert(newTab.bounds, to: host).minY - start) < 1
         }
         XCTAssertFalse(section.clipsToBounds, "Settled sections must restore focus/selection overhang")
