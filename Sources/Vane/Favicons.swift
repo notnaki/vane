@@ -341,6 +341,14 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
             let ownFile = tab?.stays == true && atHome && tab?.isPrivate == false
             let resolved = self.discoveries[page] == declared && self.memory[page] != nil
             if !declared.isEmpty, resolved, !(ownFile && self.fileless.contains(page)) { return }
+            // Commit already queued these declarations. Queueing them again re-dates the
+            // runners-up, and they then replace the best icon when it lands.
+            // Another tab may have queued them, so keep this one's file and disk wishes.
+            if !declared.isEmpty, self.inflight[page] != nil, self.discoveries[page] == declared {
+                if ownFile { self.pending[page]?.ownFile = true }
+                if tab?.isPrivate == false { self.pending[page]?.persistentURLs.formUnion(declared) }
+                return
+            }
             if !declared.isEmpty, !ownFile, self.memory[page] == nil, self.discoveries[key] == declared,
                let shared = self.memory[key] {
                 // The host's icon came from these same declarations: the same artwork, so no
