@@ -232,6 +232,8 @@ import WebKit
         }
     }
 
+    static func isAttached(_ id: UUID) -> Bool { attachments[id] != nil }
+
     static func prepare(for tab: Tab) {
         if !tab.pictureInPicture {
             before[tab.id] = Set(panels.map(ObjectIdentifier.init))

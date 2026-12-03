@@ -109,7 +109,10 @@ import WebKit
         // The card keeps every page it has shown, hidden, under the same rectangle, and
         // WebKit names no page here. Hold the host for each candidate; the presenting
         // page's own mode event claims it, so a hidden neighbour never shows the native shell.
-        let holders = Dictionary(candidates.compactMap { source in source.tab.map { ($0.id, source) } },
+        // A tab already hosting a PiP is not the one presenting a new video, and holding for
+        // it would let its own return (tab swap) cancel this entry; it only counts when alone.
+        let fresh = candidates.filter { $0.tab.map { !PiPMinimizeControls.isAttached($0.id) } ?? false }
+        let holders = Dictionary((fresh.isEmpty ? candidates : fresh).compactMap { source in source.tab.map { ($0.id, source) } },
                                 uniquingKeysWith: { first, _ in first })
         guard !holders.isEmpty, holders.keys.allSatisfy({ captures[$0] == nil }) else { return false }
         let sourceFrame = window.convertToScreen(rect)
