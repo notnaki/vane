@@ -901,7 +901,7 @@ struct TitleReveal: Equatable, Sendable {
     /// The scripts every page of a tab runs, and the blocker's rules, on a content controller
     /// of their own. Split out of `freshWebView` for the popup path, which is handed a
     /// configuration whose controller belongs to somebody else — see `init(popup:)`.
-    private static func contentController(profileID: UUID) -> WKUserContentController {
+    static func contentController(profileID: UUID) -> WKUserContentController {
         let c = WKUserContentController()
         DraftProtection.install(on: c)
         SiteBoostScripts.install(on: c)
