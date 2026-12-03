@@ -70,6 +70,7 @@ import XCTest
         defer { window.close() }
         window.show()
         XCTAssertEqual(window.frame, source, "Entry starts at the source video before moving to its remembered placement")
+        XCTAssertEqual(window.alphaValue, 1, "The live video must not blink out while its host fades in")
         var moved = false
         var lastProgress: CGFloat = 0
         for _ in 0..<16 {
