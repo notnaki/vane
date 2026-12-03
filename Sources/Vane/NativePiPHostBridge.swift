@@ -49,8 +49,8 @@ import WebKit
     }
 
     static func cancel(for id: UUID) {
-        guard let capture = captures.removeValue(forKey: id),
-              !captures.values.contains(where: { $0 === capture }) else { return }
+        guard let capture = captures[id] else { return }
+        captures = captures.filter { $0.value !== capture }
         capture.session.endPresentation()
     }
 
