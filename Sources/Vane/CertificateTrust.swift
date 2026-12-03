@@ -60,11 +60,20 @@ import WebKit
         var exceptions: Set<String> = []
         var generation = UUID()
         var clientChallenge: UUID?
+        /// "host:port" this tab let through on a certificate exception. A frame from one of
+        /// these is never a password origin, as an excepted main frame is not either.
+        var excepted: Set<String> = []
         var prompt: StyledAlert?
         weak var window: NSWindow?
     }
     private static let memories = NSMapTable<Tab, Memory>.weakToStrongObjects()
     private static let clientSession = ClientCertificates.Session()
+
+    /// Whether this tab loaded anything from `host:port` on a certificate exception.
+    static func servedWithException(host: String, port: Int, in tab: Tab) -> Bool {
+        guard let scope = Scope(profileID: tab.profileID, host: host, port: port) else { return true }
+        return memories.object(forKey: tab)?.excepted.contains(scope.display) == true
+    }
 
     private static func memory(for tab: Tab) -> Memory {
         if let memory = memories.object(forKey: tab) { return memory }
@@ -370,6 +379,7 @@ import WebKit
         let fault = fault(status: outcome.status, hints: h)
         if trusted(scope: scope, fingerprint: fp, fault: fault,
                    privateMemory: tab.isPrivate ? memory.exceptions : nil) {
+            memory.excepted.insert(scope.display)
             return (.useCredential, URLCredential(trust: trust))
         }
 
@@ -382,6 +392,7 @@ import WebKit
             return (.cancelAuthenticationChallenge, nil)
         }
         remember(scope: scope, fingerprint: fp, fault: fault, memory: tab.isPrivate ? memory : nil)
+        memory.excepted.insert(scope.display)
         return (.useCredential, URLCredential(trust: trust))
     }
 

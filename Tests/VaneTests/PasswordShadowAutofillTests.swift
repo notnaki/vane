@@ -90,7 +90,7 @@ import XCTest
                 injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Autofill.world))
         }
         config.userContentController.addUserScript(WKUserScript(source: Autofill.script,
-            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Autofill.world))
+            injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: Autofill.world))
         config.userContentController.addUserScript(WKUserScript(source: Autofill.shadowHint,
             injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: config)

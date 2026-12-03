@@ -622,7 +622,22 @@ struct TitleReveal: Equatable, Sendable {
     private var passwordSaveReadTask: Task<Void, Never>?
     private var passwordCommitOffer: UUID?
     private var passwordSaveReadRequest = UUID()
+    /// `origin` is the top-level page the submission was made on; a navigation away ends it.
     private var passwordSubmission: (request: UUID, origin: PasswordOrigin, expires: Date)?
+    /// A cross-origin frame that owns a login (a sign-in widget in an iframe), keyed by the
+    /// isolated script's target for it. Its origin is WebKit's, from the frame's
+    /// `WKFrameInfo`, and is the only origin its credentials are read, filled or saved for.
+    struct PasswordFrame {
+        let info: WKFrameInfo
+        let origin: PasswordOrigin
+        /// The top-level page it was embedded in. A different page ends its authority.
+        let page: PasswordOrigin
+    }
+    private var passwordFrames: [String: PasswordFrame] = [:]
+    /// Where the main frame placed a cross-origin frame that asked, keyed by its nonce,
+    /// whichever of the two messages arrives first.
+    private var passwordFramePlacements: [String: [String: Double]] = [:]
+    private var passwordFrameWaiters: [String: @MainActor ([String: Double]) -> Void] = [:]
     private var viewSourceTask: Task<Void, Never>?
     private var viewSourceRequest = UUID()
     @Published var passwordSaveProblem: String?
@@ -925,14 +940,14 @@ struct TitleReveal: Equatable, Sendable {
         WebBluetooth.install(on: c)
         c.addUserScript(
             WKUserScript(source: Autofill.script, injectionTime: .atDocumentEnd,
-                         forMainFrameOnly: true, in: Autofill.world))
+                         forMainFrameOnly: false, in: Autofill.world))
         c.addUserScript(
             WKUserScript(source: Autofill.shadowHint, injectionTime: .atDocumentStart,
                          forMainFrameOnly: false, in: .page))
         c.addUserScript(
             WKUserScript(source: Previews.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true,
                          in: Previews.world))
-        // All frames, unlike the password script: an embedded player lives in an iframe.
+        // All frames: an embedded player lives in an iframe.
         // Its own content world: `__vanePiP` is then not on the page's `window` at all.
         c.addUserScript(
             WKUserScript(source: PictureInPicture.script, injectionTime: .atDocumentEnd,
@@ -1424,6 +1439,7 @@ struct TitleReveal: Equatable, Sendable {
         passwordReadTask?.cancel(); passwordSaveReadTask?.cancel()
         passwordReadRequest = UUID(); passwordSaveReadRequest = UUID()
         passwordSubmission = nil
+        forgetPasswordFrames()
         viewSourceTask?.cancel(); viewSourceRequest = UUID()
         readingDocumentGeneration = UUID()
         passwordContinuationFill = nil
@@ -1721,6 +1737,66 @@ struct TitleReveal: Equatable, Sendable {
     }
     private var secureHost: String? { secureOrigin?.host }
 
+    /// The origin a `vanepw` message may read, fill or save credentials for, from WebKit's
+    /// own account of the sending frame. The main frame must be the tab's secure origin. A
+    /// subframe is its own https origin, and only while the page around it is secure.
+    nonisolated static func passwordFrameOrigin(scheme: String, host: String, port: Int,
+                                                isMainFrame: Bool, page: PasswordOrigin?) -> PasswordOrigin? {
+        guard let page, scheme == "https", !host.isEmpty else { return nil }
+        let origin = PasswordOrigin(host: host, port: port == 0 ? 443 : port)
+        if isMainFrame { return origin == page ? page : nil }
+        return origin
+    }
+
+    /// Nil frame: the main frame. Fails closed for an opaque origin, a non-https frame, an
+    /// insecure page, or a frame whose certificate was only let through by an exception.
+    private func passwordCredential(of info: WKFrameInfo) -> (origin: PasswordOrigin, frame: PasswordFrame?)? {
+        let page = secureOrigin, security = info.securityOrigin
+        guard let origin = Tab.passwordFrameOrigin(scheme: security.protocol, host: security.host, port: security.port,
+                                                   isMainFrame: info.isMainFrame, page: page), let page else { return nil }
+        if info.isMainFrame { return (origin, nil) }
+        guard !CertificateTrust.servedWithException(host: origin.host, port: origin.port, in: self) else { return nil }
+        return (origin, PasswordFrame(info: info, origin: origin, page: page))
+    }
+
+    /// Whether credentials for `origin` may still go to `frame` (nil: the main frame).
+    private func passwordOriginCurrent(_ origin: PasswordOrigin, frame: PasswordFrame?) -> Bool {
+        guard let frame else { return secureOrigin == origin }
+        return frame.origin == origin && secureOrigin == frame.page
+    }
+
+    private func passwordFrame(for target: String?) -> PasswordFrame? {
+        target.flatMap { passwordFrames[$0] }
+    }
+
+    private func forgetPasswordFrames() {
+        passwordFrames.removeAll()
+        passwordFramePlacements.removeAll()
+        passwordFrameWaiters.removeAll()
+    }
+
+    /// Runs `then` with the main frame's placement for `nonce`, if it comes within a second.
+    private func placePasswordFrame(_ nonce: String, then: @escaping @MainActor ([String: Double]) -> Void) {
+        if let placement = passwordFramePlacements.removeValue(forKey: nonce) { then(placement); return }
+        if passwordFrameWaiters.count > 8 { passwordFrameWaiters.removeAll() }
+        passwordFrameWaiters[nonce] = then
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.passwordFrameWaiters[nonce] = nil
+            self?.passwordFramePlacements[nonce] = nil
+        }
+    }
+
+    private func receivePasswordFramePlacement(_ nonce: String, _ placement: [String: Double]) {
+        if let waiter = passwordFrameWaiters.removeValue(forKey: nonce) { waiter(placement); return }
+        if passwordFramePlacements.count > 8 { passwordFramePlacements.removeAll() }
+        passwordFramePlacements[nonce] = placement
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.passwordFramePlacements[nonce] = nil
+        }
+    }
+
     struct PasswordContinuation {
         let id: UUID
         let expires: Date
@@ -1798,9 +1874,9 @@ struct TitleReveal: Equatable, Sendable {
         }
     }
 
-    private func readPasswordLogins(origin: PasswordOrigin, announcing: Bool,
+    private func readPasswordLogins(origin: PasswordOrigin, announcing: Bool, frame: PasswordFrame? = nil,
                                     completion: @escaping @MainActor ([Passwords.Login]) -> Void) {
-        guard !isPrivate, secureOrigin == origin, let page = existingWeb else { return }
+        guard !isPrivate, passwordOriginCurrent(origin, frame: frame), let page = existingWeb else { return }
         passwordReadTask?.cancel()
         let request = UUID(), document = readingDocumentGeneration, pageURL = page.url
         let profile = profileID, reader = passwordReader
@@ -1811,12 +1887,12 @@ struct TitleReveal: Equatable, Sendable {
                 guard let self, let page, !Task.isCancelled, !self.tornDown, !self.suspended,
                       !self.isPrivate, self.profileID == profile, self.existingWeb === page,
                       page.url == pageURL, self.readingDocumentGeneration == document,
-                      self.secureOrigin == origin, self.passwordReadRequest == request else { return }
+                      self.passwordOriginCurrent(origin, frame: frame), self.passwordReadRequest == request else { return }
                 completion(hits)
             } catch {
                 guard let self, let page, !Task.isCancelled, !self.tornDown,
                       self.existingWeb === page, page.url == pageURL,
-                      self.readingDocumentGeneration == document, self.secureOrigin == origin,
+                      self.readingDocumentGeneration == document, self.passwordOriginCurrent(origin, frame: frame),
                       self.passwordReadRequest == request else { return }
                 self.passwordSaveProblem = error.localizedDescription
                 if announcing { Toasts.show(error.localizedDescription); axAnnounce(error.localizedDescription) }
@@ -1828,7 +1904,10 @@ struct TitleReveal: Equatable, Sendable {
     /// The password is read here and nowhere else, and lives exactly as long as the call.
     func fill(_ login: Passwords.Login, automatic: Bool = false, target: String? = nil,
               continuation: PasswordContinuation? = nil, focused: Bool = false) {
-        guard !isPrivate, !provisional, secureOrigin == login.origin else { return }
+        // A chooser opened by a cross-origin frame fills that frame and nothing else.
+        let frame = passwordFrame(for: target)
+        guard !isPrivate, !provisional, passwordOriginCurrent(login.origin, frame: frame),
+              frame == nil || continuation == nil else { return }
         if let continuation, !permitsPasswordContinuation(continuation, origin: login.origin, account: login.account) { return }
         guard let target else {
             let page = web, pageURL = page.url, document = readingDocumentGeneration
@@ -1863,7 +1942,9 @@ struct TitleReveal: Equatable, Sendable {
             return !Task.isCancelled && !self.tornDown && !self.suspended && !self.isPrivate
                 && self.profileID == profile && self.existingWeb === page && page.url == pageURL
                 && self.readingDocumentGeneration == document && !self.provisional
-                && self.secureOrigin == login.origin && self.passwordReadRequest == request
+                && self.passwordOriginCurrent(login.origin, frame: frame)
+                && (frame.map { self.passwordFrames[target]?.info === $0.info } ?? true)
+                && self.passwordReadRequest == request
                 && (continuation.map { self.permitsPasswordContinuation($0, origin: login.origin, account: login.account) } ?? true)
         }
         passwordReadTask = Task { [weak self, weak page] in
@@ -1902,7 +1983,7 @@ struct TitleReveal: Equatable, Sendable {
                 page.evaluateJavaScript(Autofill.fillJS(account: login.account, password: password,
                                                      automatic: automatic, target: target, continuation: continuation != nil,
                                                      focused: focused, origin: login.origin),
-                                       in: nil, in: Autofill.world) { [weak self, weak page] result in
+                                       in: frame?.info, in: Autofill.world) { [weak self, weak page] result in
                     guard let self else { return }
                     if self.passwordAuthenticatingFill == request { self.passwordAuthenticatingFill = nil }
                     if self.passwordPendingExplicitFill?.request == request { self.passwordPendingExplicitFill = nil }
@@ -1923,7 +2004,7 @@ struct TitleReveal: Equatable, Sendable {
                     }
                     guard let page, !self.tornDown, !self.suspended, !self.isPrivate,
                           self.existingWeb === page, page.url == pageURL,
-                          self.readingDocumentGeneration == document, self.secureOrigin == login.origin,
+                          self.readingDocumentGeneration == document, self.passwordOriginCurrent(login.origin, frame: frame),
                           self.profileID == profile,
                           case let .success(value) = result else { return }
                     if let continuation {
@@ -1950,7 +2031,7 @@ struct TitleReveal: Equatable, Sendable {
             } catch {
                 guard let self, let page, !Task.isCancelled, !self.tornDown,
                       self.existingWeb === page, page.url == pageURL,
-                      self.readingDocumentGeneration == document, self.secureOrigin == login.origin,
+                      self.readingDocumentGeneration == document, self.passwordOriginCurrent(login.origin, frame: frame),
                       self.passwordReadRequest == request else { return }
                 self.passwordSaveProblem = error.localizedDescription
                 if !automatic { Toasts.show(error.localizedDescription); axAnnounce(error.localizedDescription) }
@@ -2022,7 +2103,8 @@ struct TitleReveal: Equatable, Sendable {
     /// ponytail: the anchor is read once, when the list opens — nothing tracks the element
     /// after that, which is why every scroll, blur and click closes the list instead.
     private func openChooser(host: String, accounts: [String], at r: [String: Double],
-                             target: String? = nil, accountHint: String? = nil, focused: Bool = false) {
+                             target: String? = nil, accountHint: String? = nil, focused: Bool = false,
+                             frame: PasswordFrame? = nil) {
         guard !isPrivate, !focused || pageHoldsKeyboard else { return }
         guard PasswordChooser.opens(.focus, sinceFill: Date.now.timeIntervalSince(lastFilledAt)),
               let x = r["x"], let y = r["y"], let w = r["w"] else { return }
@@ -2035,7 +2117,9 @@ struct TitleReveal: Equatable, Sendable {
         guard PasswordChooser.place(anchor: anchor, in: web.bounds.size,
                                     height: PasswordChooser.height(rows: accounts.count, in: web.bounds.size)) != nil
         else { return }
-        guard let origin = secureOrigin, origin.host == host else { return }
+        guard let origin = frame?.origin ?? secureOrigin, origin.host == host,
+              passwordOriginCurrent(origin, frame: frame),
+              frame.map({ f in target.flatMap { passwordFrames[$0] }?.info === f.info }) ?? true else { return }
         passwordGeneration = nil
         passwordFocusTarget = focused ? target : nil
         passwordChoice = PasswordChoice(target: target, port: origin.port, host: host, accounts: accounts, anchor: anchor,
@@ -2309,7 +2393,8 @@ struct TitleReveal: Equatable, Sendable {
         DeveloperMode.apply(to: self)   // localhost → deployed site, and back
         closeChooser(.navigate)       // a redirect lands here without a fresh provisional
         validatePasswordSubmissionNavigation(to: w.url)
-        if let offer = pendingSave, offer.origin != secureOrigin { pendingSave = nil; passwordSaveProblem = nil }
+        forgetPasswordFrames()
+        if let offer = pendingSave, offer.pageOrigin != secureOrigin { pendingSave = nil; passwordSaveProblem = nil }
         if let step = passwordStep, step.awaitingNavigation, step.origin == secureOrigin, step.expires > .now {
             passwordStep?.awaitingNavigation = false
         } else { passwordStep = nil }
@@ -2708,10 +2793,19 @@ struct TitleReveal: Equatable, Sendable {
             return
         }
         guard let body = m.body as? [String: Any] else { return }
-        guard m.name == "vanepw", m.webView === existingWeb, !isPrivate, m.frameInfo.isMainFrame,
-              m.frameInfo.securityOrigin.protocol == "https",
-              m.frameInfo.securityOrigin.host == secureHost,
-              (m.frameInfo.securityOrigin.port == 0 ? 443 : m.frameInfo.securityOrigin.port) == secureOrigin?.port else { return }
+        // Authenticated by WebKit's frame info alone: what the script says about where it
+        // runs is never consulted for which origin a credential belongs to.
+        guard m.name == "vanepw", m.webView === existingWeb, !isPrivate,
+              let credential = passwordCredential(of: m.frameInfo) else { return }
+        let subframe = credential.frame
+        // Only the main frame's copy places frames; only a frame's own copy reports its login.
+        if let nonce = body["frameRect"] as? String {
+            guard subframe == nil, let x = body["x"] as? Double, let y = body["y"] as? Double,
+                  let sx = body["sx"] as? Double, let sy = body["sy"] as? Double,
+                  x.isFinite, y.isFinite, sx.isFinite, sy.isFinite, sx > 0, sy > 0 else { return }
+            receivePasswordFramePlacement(nonce, ["x": x, "y": y, "sx": sx, "sy": sy])
+            return
+        }
         if let rejected = body["rejectedAttempt"] as? String {
             if lastPasswordAttempt == rejected {
                 passwordSaveReadTask?.cancel()
@@ -2722,7 +2816,7 @@ struct TitleReveal: Equatable, Sendable {
             return
         }
         if body["generate"] as? Bool == true {
-            guard let origin = secureOrigin, let target = body["target"] as? String,
+            guard subframe == nil, let origin = secureOrigin, let target = body["target"] as? String,
                   PasswordChooser.opens(.focus, sinceFill: Date.now.timeIntervalSince(lastFilledAt)),
                   let x = body["x"] as? Double, let y = body["y"] as? Double,
                   let width = body["w"] as? Double else { return }
@@ -2735,7 +2829,7 @@ struct TitleReveal: Equatable, Sendable {
             return
         }
         if let account = body["usernameStep"] as? String, !account.isEmpty,
-           body["mainDocument"] as? Bool == true, let origin = secureOrigin {
+           body["mainDocument"] as? Bool == true, subframe == nil, let origin = secureOrigin {
             let target = body["target"] as? String
             #if DEBUG
             if let boundary = usernameStepBoundary {
@@ -2764,7 +2858,7 @@ struct TitleReveal: Equatable, Sendable {
         // the chooser or the menu. The one exception is the same sign-in carrying on — the
         // password page after the username page where that account was picked.
         if body["ready"] as? Bool == true {
-            guard let target = body["target"] as? String,
+            guard subframe == nil, let target = body["target"] as? String,
                   body["mainDocument"] as? Bool == true, body["passwordOnly"] as? Bool == true,
                   let step = passwordStep, !step.awaitingNavigation, step.continuationAllowed,
                   step.origin == secureOrigin, step.expires > .now else { return }
@@ -2793,12 +2887,32 @@ struct TitleReveal: Equatable, Sendable {
             // Without a target there is no field to hold the fill to. A focus reported
             // while the keyboard is somewhere else is the page's doing, not the user's.
             guard !(passwordPromptTookKey && passwordAuthenticatingFill == passwordReadRequest), pageHoldsKeyboard,
-                  let origin = secureOrigin, let target = body["target"] as? String else { return }
+                  let target = body["target"] as? String else { return }
+            let origin = credential.origin
             if let pending = passwordPendingExplicitFill, pending.request == passwordReadRequest,
                pending.target == target { return }
             let host = origin.host
             let anchor = body.compactMapValues { $0 as? Double }
             let hint = body["accountHint"] as? String
+            if let subframe {
+                // Its anchor is in the frame's own viewport; the main frame says where that is.
+                guard let nonce = body["locate"] as? String else { return }
+                if passwordFrames.count >= 16 { passwordFrames.removeAll() }
+                passwordFrames[target] = subframe
+                placePasswordFrame(nonce) { [weak self] placement in
+                    guard let self, self.passwordFrames[target]?.info === subframe.info,
+                          let x = anchor["x"], let y = anchor["y"], let w = anchor["w"],
+                          let px = placement["x"], let py = placement["y"],
+                          let sx = placement["sx"], let sy = placement["sy"] else { return }
+                    let placed = ["x": px + x * sx, "y": py + y * sy, "w": w * sx]
+                    self.readPasswordLogins(origin: origin, announcing: true, frame: subframe) { [weak self] hits in
+                        guard !hits.isEmpty else { return }
+                        self?.openChooser(host: host, accounts: hits.map(\.account), at: placed,
+                                          target: target, accountHint: hint, focused: true, frame: subframe)
+                    }
+                }
+                return
+            }
             readPasswordLogins(origin: origin, announcing: true) { [weak self] hits in
                 guard !hits.isEmpty else { return }
                 self?.openChooser(host: host, accounts: hits.map(\.account), at: anchor,
@@ -2806,20 +2920,20 @@ struct TitleReveal: Equatable, Sendable {
             }
             return
         }
-        guard let password = body["password"] as? String, !password.isEmpty,
-              let host = secureHost else { return }
+        guard let password = body["password"] as? String, !password.isEmpty else { return }
+        let host = credential.origin.host
         // A private window is a window that leaves nothing behind, and an offer the user
         // says yes to on autopilot leaves the most personal thing there is.
         guard !isPrivate, !Passwords.isNeverSaved(host: host, profileID: profileID) else { return }
         var account = (body["account"] as? String) ?? ""
-        if account.isEmpty, body["mainDocument"] as? Bool == true, let step = passwordStep,
+        if account.isEmpty, subframe == nil, body["mainDocument"] as? Bool == true, let step = passwordStep,
            !step.awaitingNavigation, step.origin == secureOrigin, step.expires > .now {
             account = step.account
         }
         // Already stored and unchanged — nothing to ask about. Only the account being
         // submitted is decrypted, and only to answer that one question.
-        guard let origin = secureOrigin else { return }
-        offerSubmittedPassword(origin: origin, account: account, password: password, attempt: body["attempt"] as? String)
+        offerSubmittedPassword(origin: credential.origin, account: account, password: password,
+                               attempt: body["attempt"] as? String, page: subframe?.page)
     }
 
     @discardableResult
@@ -2840,9 +2954,13 @@ struct TitleReveal: Equatable, Sendable {
 
     /// Submission authorization belongs to this account/origin, rather than the document
     /// that a successful form normally replaces before a slow Keychain query returns.
-    func offerSubmittedPassword(origin: PasswordOrigin, account: String, password: String, attempt: String?) {
+    /// `page` is the top-level origin when the login was in a cross-origin frame: the offer
+    /// is still for `origin`, the frame's own site, and lasts while the tab stays on `page`.
+    func offerSubmittedPassword(origin: PasswordOrigin, account: String, password: String, attempt: String?,
+                                page: PasswordOrigin? = nil) {
+        let pageOrigin = page ?? origin
         guard !isPrivate, Passwords.offersSaving(profileID: profileID),
-              !password.isEmpty, secureOrigin == origin,
+              !password.isEmpty, secureOrigin == pageOrigin,
               !Passwords.isNeverSaved(host: origin.host, profileID: profileID) else { return }
         let host = origin.host
         if let attempt, lastPasswordAttempt == attempt { return }
@@ -2851,7 +2969,7 @@ struct TitleReveal: Equatable, Sendable {
         let request = UUID()
         let page = web, profile = profileID, reader = passwordReader
         passwordSaveReadRequest = request
-        passwordSubmission = (request, origin, .now.addingTimeInterval(300))
+        passwordSubmission = (request, pageOrigin, .now.addingTimeInterval(300))
         passwordSaveReadTask = Task { [weak self, weak page] in
             let outcome: Result<(String?, Passwords.Revision?), Error>
             do { outcome = .success(try await reader.saved(origin: origin, account: account, profileID: profile)) }
@@ -2859,7 +2977,7 @@ struct TitleReveal: Equatable, Sendable {
             guard let self, let page, !Task.isCancelled, !self.tornDown, !self.suspended,
                   !self.isPrivate, self.profileID == profile, self.existingWeb === page,
                   Passwords.offersSaving(profileID: profile),
-                  self.secureOrigin == origin, self.passwordSaveReadRequest == request,
+                  self.secureOrigin == pageOrigin, self.passwordSaveReadRequest == request,
                   self.passwordSubmission?.request == request,
                   self.passwordSubmission.map({ $0.expires > .now }) == true,
                   !Passwords.isNeverSaved(host: host, profileID: profile) else { return }
@@ -2869,11 +2987,12 @@ struct TitleReveal: Equatable, Sendable {
                 guard stored != password else { return }
                 self.passwordSaveProblem = nil
                 self.pendingSave = PendingSave(attempt: attempt, revision: revision, port: origin.port,
-                    host: host, account: account, password: password, update: stored != nil)
+                    host: host, account: account, password: password, update: stored != nil,
+                    page: pageOrigin == origin ? nil : pageOrigin)
             case .failure(let error):
                 self.passwordSaveProblem = error.localizedDescription
                 self.pendingSave = PendingSave(attempt: attempt, port: origin.port,
-                    host: host, account: account, password: password)
+                    host: host, account: account, password: password, page: pageOrigin == origin ? nil : pageOrigin)
             }
         }
     }
@@ -2949,7 +3068,8 @@ struct TitleReveal: Equatable, Sendable {
     private func applyPasswordSave(_ decision: Passwords.SaveDecision, offer: PendingSave) {
         guard Passwords.offersSaving(profileID: profileID) else { cancelPasswordSaveOffer(); return }
         switch decision {
-        case .review(let updated):
+        case .review(var updated):
+            updated.page = offer.page
             pendingSave = updated
             passwordSaveProblem = "A saved login exists or changed since this offer. Review it before choosing Update."
         case .saved:

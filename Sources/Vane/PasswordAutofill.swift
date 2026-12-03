@@ -42,11 +42,21 @@ import WebKit
     })();
     """
 
-    /// Main-frame bridge; listeners also attach to accessible same-origin documents.
-    /// Cross-origin and opaque sandbox frames cannot enter this registry.
+    /// Injected in every frame. The main frame's copy owns its own document and every
+    /// exact-same-origin descendant. A cross-origin https frame (a sign-in widget such as
+    /// Apple's idmsa iframe) owns its own document the same way, so its credentials are
+    /// only ever its own origin's; the native side authenticates it by WKFrameInfo, never
+    /// by anything this script says. Opaque (sandboxed) and non-https frames own nothing.
     static let script = """
     (function () {
       if (window.__vaneFill) return;
+      if (window !== window.top) {
+        if (window.origin === 'null' || location.protocol !== 'https:') return;
+        // An exact-same-origin parent's copy already handles this document.
+        try {
+          if (Object.getPrototypeOf(window.parent) !== null && window.parent.origin === window.origin) return;
+        } catch (_) {}
+      }
       var topWindow = window, topOrigin = window.origin, contexts = new Map(), recentContext = null;
       // Named form controls can shadow even tagName, action and elements.
       // Keep the isolated world's native accessors instead of reading form properties.
@@ -140,7 +150,7 @@ import WebKit
             if (l[0] === window && !accessibleWindow(window)) return;
             l[0].removeEventListener(l[1], l[2], l[3]);
           });
-          listeners = []; passwords = []; lastPair = lastCapturePair = lastGeneration = usernameStep = submittedAttempt = null;
+          listeners = []; passwords = []; lastPair = lastCapturePair = lastGeneration = usernameStep = submittedAttempt = formless = null;
           selectedAccounts = new WeakMap();
         }
         function attachedDocument() {
@@ -549,7 +559,15 @@ import WebKit
           if (!p) { return; }
           lastPair = p;
           var a = anchor();
-          if (a) { send({ focus: true, x: a.x, y: a.y, w: a.w }); }
+          if (a) { send({ focus: true, x: a.x, y: a.y, w: a.w, locate: locate() }); }
+        }
+        // A cross-origin frame cannot know where it sits in the window. The main frame's
+        // copy can, given the WindowProxy: it answers this nonce with the frame's placement.
+        function locate() {
+          if (topWindow === topWindow.top) return undefined;
+          var nonce = Array.from(topWindow.crypto.getRandomValues(new Uint32Array(4))).join('-');
+          try { topWindow.top.postMessage({ vanePasswordFrame: nonce }, '*'); } catch (_) { return undefined; }
+          return nonce;
         }
         function eventField(e) {
           return e.composedPath().find(function (node) { return node.nodeType === 1; }) || e.target;
@@ -609,12 +627,14 @@ import WebKit
             return;
           }
           if (!p.pass.value) return;
-          var account = p.user ? p.user.value : carriedAccount(p);
-          var signature = token(p) + '\\n' + account + '\\n' + p.pass.value;
+          offerCaptured({ token: token(p), account: p.user ? p.user.value : carriedAccount(p), password: p.pass.value });
+        }
+        function offerCaptured(c) {
+          var signature = c.token + '\\n' + c.account + '\\n' + c.password;
           if (lastOffered === signature) return;
           lastOffered = signature;
           lastOfferID = documentID + ':' + (++attemptSerial);
-          send({ account: account, password: p.pass.value, attempt: lastOfferID,
+          send({ account: c.account, password: c.password, attempt: lastOfferID,
             mainDocument: window === topWindow });
         }
         credentialListener('submit', function (e) {
@@ -636,7 +656,10 @@ import WebKit
             if (p.pass && eventField(e) === p.user) selectedAccounts.delete(p.pass);
             rememberStep(p);
           }
-          if (pairFor(eventField(e), true)) lastOffered = null;
+          var edited = pairFor(eventField(e), true);
+          if (edited) lastOffered = null;
+          // Typing again after a script-driven attempt replaces what that attempt captured.
+          if (edited && formless && edited.pass === formless.pass) formless = null;
           if (!submittedAttempt || !pairFor(eventField(e), true)) { return; }
           var form = eventField(e).form;
           if (form === submittedAttempt.form) { submittedAttempt = null; return; }
@@ -647,21 +670,51 @@ import WebKit
         // Leaving a page is not a login attempt. For fetch-based forms, capture only
         // after a trusted submit-control activation or Enter in a credential field.
         var activated = null;
+        // Script-driven sign-ins (fetch, no form, a type=button "Sign In") never submit.
+        // A trusted button press or Enter beside a filled password captures that pair; it
+        // is offered only when the page then hides, or the password field goes away with
+        // no other password left on screen (the widget swapped to its next step).
+        var formless = null;
+        function activateFormless(el) {
+          var p = pair(rootFor(el), true);
+          if (!p || !p.pass || !p.pass.value || !shown(p.pass)) return;
+          formless = { pass: p.pass, token: token(p), account: p.user ? p.user.value : carriedAccount(p),
+            password: p.pass.value, at: Date.now() };
+          watch();
+        }
+        function settleFormless() {
+          var a = formless;
+          if (!a) return;
+          if (Date.now() - a.at > 30000) { formless = null; return; }
+          if (a.pass.isConnected && shown(a.pass)) return;
+          formless = null;
+          // A password still on screen is a retry, an error or a re-render: not a success.
+          if (passwords.some(function (el) { return el !== a.pass && el.isConnected && shown(el); })) return;
+          offerCaptured(a);
+        }
         credentialListener('click', function (e) {
           if (!e.isTrusted) return;
-          var button = eventField(e).closest && eventField(e).closest('button,input[type="submit"]');
-          if (!button || !button.form || button.type !== 'submit') return;
-          activated = { form: button.form, at: Date.now() };
+          var origin = eventField(e);
+          var button = origin.closest && origin.closest('button,input[type="submit"]');
+          if (button && button.form && button.type === 'submit') {
+            activated = { form: button.form, at: Date.now() };
+            return;
+          }
+          button = origin.closest && origin.closest('button,[role="button"],input[type="submit"],input[type="button"]');
+          if (button) activateFormless(button);
         });
         credentialListener('keydown', function (e) {
-          if (e.isTrusted && e.key === 'Enter' && pairFor(eventField(e), true))
-            activated = { form: eventField(e).form, at: Date.now() };
+          if (!e.isTrusted || e.key !== 'Enter' || !pairFor(eventField(e), true)) return;
+          activated = { form: eventField(e).form, at: Date.now() };
+          if (!eventField(e).form) activateFormless(eventField(e));
         });
         listen(window, 'pagehide', function () {
           if (!submittedAttempt && activated && activated.form && Date.now() - activated.at < 10000)
             offer(pair(activated.form, true));
           else if (submittedAttempt && replacesSubmitted(submittedAttempt.retry))
             offer(pair(submittedAttempt.retry, true));
+          if (formless && Date.now() - formless.at < 30000) offerCaptured(formless);
+          formless = null;
           pauseDiscovery();
         });
         listen(window, 'pageshow', function () {
@@ -797,6 +850,7 @@ import WebKit
             if (!force && !credentialChange(nodes)) return;
             discoverFrames(discoverRoots());
             rejectFailedAttempt();
+            settleFormless();
             var cached = lastPair;
             if (listOpen && !(lastGeneration && generationFor(lastGeneration.field)) &&
                 (!visible(cached) || token(targetPair()) !== token(cached))) send({ dismiss: 'navigate' });
@@ -858,6 +912,7 @@ import WebKit
           return listOpen ||
             !!(lastOfferID && submittedAttempt && submittedAttempt.form.isConnected && Date.now() - submittedAttempt.at < 30000) ||
             !!(usernameStep && Date.now() - usernameStep.at < 120000) ||
+            !!(formless && Date.now() - formless.at < 30000) ||
             (Date.now() < revealUntil && passwords.some(function (el) { return wasShown.get(el) === false; }));
         }
         function watch() {
@@ -867,6 +922,7 @@ import WebKit
             if (!attachedDocument()) { dispose(); return; }
             if (!watching()) { clearInterval(tickTimer); tickTimer = null; return; }
             rejectFailedAttempt();
+            settleFormless();
             if (listOpen && !(lastGeneration && generationFor(lastGeneration.field)) && !visible(lastPair)) send({ dismiss: 'navigate' });
             // Announce a field once per hidden-to-shown change, not every second it stays shown.
             var revealed = false;
@@ -921,6 +977,72 @@ import WebKit
         var ctx = currentContext(target);
         return !!ctx && ctx.generate(password, target);
       };
+      // The main frame places a cross-origin frame that asked (see locate): walk the
+      // sender's WindowProxy up to this window, then down through frame elements. Only a
+      // chooser position comes of it; credentials never cross frames.
+      if (topWindow === topWindow.top) {
+        var placed = false, placements = 0, placementsAt = 0;
+        var frameElementIn = function (doc, win) {
+          var stack = [doc], seen = 0;
+          while (stack.length) {
+            var walker = doc.createTreeWalker(stack.pop(), 1), el;
+            while ((el = walker.nextNode())) {
+              if (++seen > 50000) return null;
+              if ((el.localName === 'iframe' || el.localName === 'frame') && el.contentWindow === win) return el;
+              if (el.shadowRoot) stack.push(el.shadowRoot);
+            }
+          }
+          return null;
+        };
+        var placement = function (source) {
+          var chain = [], w = source;
+          try {
+            while (w && w !== topWindow && chain.length < 16) { chain.push(w); w = w.parent; }
+          } catch (_) { return null; }
+          if (w !== topWindow || !chain.length) return null;
+          var doc = topWindow.document, x = 0, y = 0, sx = 1, sy = 1;
+          for (var i = chain.length - 1; i >= 0; i--) {
+            var frame = frameElementIn(doc, chain[i]);
+            if (!frame || !frame.offsetWidth || !frame.offsetHeight) return null;
+            var view = frame.ownerDocument.defaultView, r = frame.getBoundingClientRect(), cs = view.getComputedStyle(frame);
+            if (cs.transform !== 'none') {
+              var matrix = new topWindow.DOMMatrixReadOnly(cs.transform);
+              if (!matrix.is2D || matrix.b !== 0 || matrix.c !== 0 || matrix.a <= 0 || matrix.d <= 0) return null;
+            }
+            var fx = r.width / frame.offsetWidth, fy = r.height / frame.offsetHeight;
+            x += sx * (r.left + (frame.clientLeft + (parseFloat(cs.paddingLeft) || 0)) * fx);
+            y += sy * (r.top + (frame.clientTop + (parseFloat(cs.paddingTop) || 0)) * fy);
+            sx *= fx; sy *= fy;
+            // A cross-origin frame between here and the sender: its own offset is unknown,
+            // so the chooser lands near, not exactly under, the field.
+            if (i > 0) {
+              if (!accessibleWindow(chain[i])) break;
+              try { doc = chain[i].document; } catch (_) { break; }
+            }
+          }
+          return { x: x, y: y, sx: sx, sy: sy };
+        };
+        topWindow.addEventListener('message', function (e) {
+          // Only another frame asks; a page posting to itself (setImmediate polyfills) is
+          // never deserialized a second time in this world.
+          if (!e.source || e.source === topWindow) return;
+          var data = e.data, nonce = data && typeof data === 'object' ? data.vanePasswordFrame : null;
+          if (typeof nonce !== 'string' || !/^[0-9-]{1,64}$/.test(nonce)) return;
+          var now = Date.now();
+          if (now - placementsAt > 1000) { placements = 0; placementsAt = now; }
+          if (++placements > 10) return;
+          var p = placement(e.source);
+          if (!p) return;
+          p.frameRect = nonce; placed = true;
+          topWindow.webkit.messageHandlers.vanepw.postMessage(p);
+        }, true);
+        // The list hangs off a frame this window scrolls; the frame never hears about it.
+        topWindow.addEventListener('scroll', function () {
+          if (!placed) return;
+          placed = false;
+          topWindow.webkit.messageHandlers.vanepw.postMessage({ dismiss: 'scroll' });
+        }, true);
+      }
       install(topWindow);
     })();
     """
