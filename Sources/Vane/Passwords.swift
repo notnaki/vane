@@ -1048,6 +1048,10 @@ struct PendingSave: Equatable, Identifiable, Sendable {
     /// This site and account are already saved with a *different* password — so the offer
     /// is to replace one, which is a different question and gets a different title.
     var update = false
+    /// The top-level page, when the login was in a cross-origin frame on it. The offer is
+    /// still for `origin`, the frame's own site; it lasts while the tab stays on this page.
+    var page: PasswordOrigin? = nil
+    var pageOrigin: PasswordOrigin { page ?? origin }
 
     /// Said out loud and drawn at the top of the card. Named so the wording can be asserted:
     /// telling someone you are about to save a password you are in fact about to overwrite
@@ -1616,7 +1620,7 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
         let cfg = Tab.configuration()
         cfg.userContentController.addUserScript(
             WKUserScript(source: Autofill.script, injectionTime: .atDocumentEnd,
-                         forMainFrameOnly: true, in: Autofill.world))
+                         forMainFrameOnly: false, in: Autofill.world))
         cfg.userContentController.addUserScript(
             WKUserScript(source: Autofill.shadowHint, injectionTime: .atDocumentStart,
                          forMainFrameOnly: false, in: .page))

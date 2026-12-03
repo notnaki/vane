@@ -154,6 +154,9 @@ link previews pause, and sidebar motion is reduced. Active, pinned, playing, pri
 unsaved tabs stay awake, as do sites in **Keep these sites loaded**. A small lightning
 popup shows when Battery Saver turns on or off.
 
+Idle tabs also sleep after five minutes, with the same protections, while open pages use
+more than a quarter of the Mac's memory.
+
 Web pages animate at your display's full refresh rate, including ProMotion, unless Battery
 Saver or Reduce Motion is on.
 

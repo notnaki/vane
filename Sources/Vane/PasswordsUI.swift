@@ -1562,6 +1562,11 @@ struct PasswordOfferCard: View {
                     .font(Look.heading).foregroundStyle(Look.inkPrimary)
                 Text(offer.origin.url.absoluteString).font(Look.caption).foregroundStyle(Look.inkSecondary)
                     .lineLimit(1).truncationMode(.middle)
+                // A sign-in embedded from another site is saved for that site, not this page.
+                if let page = offer.page {
+                    Text("Signed in through \(page.host)").font(Look.caption).foregroundStyle(Look.inkTertiary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
             }
             Spacer(minLength: 0)
             Button(action: dismiss) {
