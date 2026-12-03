@@ -125,6 +125,9 @@ import UniformTypeIdentifiers
     var neighbour: Space?
     var previewDirection = 0
     var previews: [UUID: SpacePreviewList] = [:]
+    /// Whether the pointer is over this window's sidebar. Lives here, not in the sidebar's
+    /// state, so a swipe preview reveals Clear on hover exactly as the live row will.
+    let pointer = SidebarPointer()
     /// The sidebar stays on its captured origin while the active page changes immediately.
     var outgoing: SpacePreviewList?
     /// The overflowing footer owns its horizontal scroll gestures. Weak because the
@@ -656,6 +659,7 @@ struct SpacePreviewList: View, Equatable {
     private let selection: Set<UUID>
     private let scrollOffset: CGFloat
     private let tidyRunning: Bool
+    private let pointer: SidebarPointer?
     private let splits: [Split]
     private let unlocked: Set<UUID>
     private let live: LiveFolders?
@@ -673,7 +677,9 @@ struct SpacePreviewList: View, Equatable {
          favorites: [URL] = [], includingFavorites: Bool = false, pinnedCollapsed: Bool = false,
          live: LiveFolders? = nil, renderStore: TabStore? = nil,
          favoriteTabs: [Tab] = [], unlocked: Set<UUID> = [], newProfile: Bool = false,
-         selection: Set<UUID> = [], scrollOffset: CGFloat = 0, preservesSelection: Bool = false) {
+         selection: Set<UUID> = [], scrollOffset: CGFloat = 0, preservesSelection: Bool = false,
+         pointer: SidebarPointer? = nil) {
+        self.pointer = pointer
         tracksNativePopulation = NativeCachedSidebarBatchesExperiment.enabled
         var space = requested
         if newProfile && state == nil && liveTabs == nil {
@@ -945,7 +951,7 @@ struct SpacePreviewList: View, Equatable {
                 ProgressView().controlSize(.small).scaleEffect(Look.tidySpinnerScale)
                     .frame(height: Look.tidyRow)
             }
-            if TidyTabs.offersClear(today: todayCount) {
+            if TidyTabs.offersClear(today: todayCount, hovering: pointer?.inside == true) {
                 if control != .hidden { Text("|").foregroundStyle(Look.inkQuiet) }
                 Button(action: {}) { SidebarClearLabel() }
             }
@@ -1123,7 +1129,8 @@ extension TabStore {
                                            ? presentationOwner?.selection.ids ?? [] : [],
                                        scrollOffset: presentationOwner?.currentSpaceID == space.id
                                            ? presentationOwner?.spaceGesture.sidebarOffset ?? 0 : 0,
-                                       preservesSelection: presentationOwner?.currentSpaceID == space.id)
+                                       preservesSelection: presentationOwner?.currentSpaceID == space.id,
+                                       pointer: spaceGesture.pointer)
         if spaceSwiping && !includingFavorites { spaceGesture.previews[space.id] = preview }
         return preview
     }

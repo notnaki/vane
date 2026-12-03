@@ -1274,7 +1274,7 @@ private struct Sidebar: View {
     @StateObject private var downloadsHover = DownloadsHover()
     @State private var feedbackScope = FeedbackOcclusionScope()
     @StateObject private var dragPreview = SidebarDragPreview()
-    @State private var pointer = SidebarPointer()
+    private var pointer: SidebarPointer { store.spaceGesture.pointer }
     @AppStorage(LibraryHoverCategory.key, store: .vane) private var hoverCategory = "downloads"
     @State private var previewItems: [LibraryHoverItem] = []
     @ObservedObject private var batterySaver = BatterySaver.shared
