@@ -276,9 +276,19 @@ import XCTest
         try await settle()
         // A second ⇧⌘D during the show's slide flips at once instead of preparing a height
         // from a card that is still moving.
-        MainToolbar.toggle(in: store)
-        XCTAssertTrue(MainToolbar.shown)
-        try await Task.sleep(for: .milliseconds(30))
+        // The slide lasts ~0.2s of wall clock; a stalled runner can sleep past all of it, and
+        // then the second toggle is an ordinary buffered hide. Hide that way and show again.
+        var midSlide = false
+        for _ in 0..<5 {
+            MainToolbar.toggle(in: store)
+            XCTAssertTrue(MainToolbar.shown)
+            try await Task.sleep(for: .milliseconds(30))
+            if MainToolbar.sliding { midSlide = true; break }
+            MainToolbar.toggle(in: store)
+            try await settle()
+            XCTAssertFalse(MainToolbar.shown)
+        }
+        XCTAssertTrue(midSlide, "never caught the show's slide still running")
         MainToolbar.toggle(in: store)
         XCTAssertFalse(MainToolbar.shown, "mid-slide, the toggle is immediate")
         try await settle()
