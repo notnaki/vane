@@ -22,6 +22,8 @@ enum Look {
     static let floatingSidebarRadius: CGFloat = pageRadius
     /// Equal clearance from the window edges, independent of the page card spacing.
     static let floatingSidebarGap: CGFloat = 5
+    /// How far past a peeking sidebar the pointer goes before it slides away (Arc-like).
+    static let peekReleaseDistance: CGFloat = 80
     /// A defined rim separates the floating Space surface from the page beneath it.
     static let floatingSidebarStroke = Color.white.opacity(0.4)
     static let floatingSidebarStrokeWidth: CGFloat = 1
