@@ -1368,7 +1368,7 @@ private struct Sidebar: View {
         .environment(\.sidebarPointer, pointer)
         // Arc reveals the pill's glyphs and Today's Clear whenever the pointer is anywhere
         // over the sidebar. Only the readers re-render; this body does not read it.
-        .onHover { pointer.hover($0) }
+        .background(SidebarPointerTracker(pointer: pointer))
         // Toasts and the mini audio player fade in above the footer and sit just
         // above it, over the list — the toast above the player, so neither covers the other.
         .overlay(alignment: .bottom) {
@@ -6661,19 +6661,36 @@ private struct LibraryButton: View {
 
 /// Whether the pointer is over this window's sidebar. Observable, so only views that read
 /// `inside` re-render when it flips.
-@MainActor @Observable final class SidebarPointer {
-    private(set) var inside = false
-    @ObservationIgnored private var leaving: Task<Void, Never>?
+@Observable final class SidebarPointer { var inside = false }
 
-    /// Entering shows at once; leaving waits a beat. Landing a Space switch drops hover for
-    /// a frame or two while the slide hands back to the live rows, and an immediate `false`
-    /// made Clear blink out and back under a pointer that never moved.
-    func hover(_ on: Bool) {
-        leaving?.cancel()
-        if on { inside = true; return }
-        leaving = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
-            if !Task.isCancelled { self?.inside = false }
+/// Hover for the whole sidebar, by geometry alone. SwiftUI's `onHover` re-hit-tests as the
+/// views under a still pointer change, so landing a Space switch reported a false exit and
+/// Clear faded out and back. A tracking area only fires when the pointer actually crosses.
+private struct SidebarPointerTracker: NSViewRepresentable {
+    let pointer: SidebarPointer
+
+    func makeNSView(context: Context) -> TrackerView { TrackerView(pointer: pointer) }
+    func updateNSView(_ view: TrackerView, context: Context) { view.pointer = pointer }
+
+    final class TrackerView: NSView {
+        var pointer: SidebarPointer
+
+        init(pointer: SidebarPointer) {
+            self.pointer = pointer
+            super.init(frame: .zero)
+            addTrackingArea(NSTrackingArea(rect: .zero,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func mouseEntered(with event: NSEvent) { pointer.inside = true }
+        override func mouseExited(with event: NSEvent) { pointer.inside = false }
+        /// A tracking area says nothing about a pointer that was already inside when it arrived.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { pointer.inside = false; return }
+            pointer.inside = visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
         }
     }
 }
