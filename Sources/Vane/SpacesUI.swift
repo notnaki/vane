@@ -997,8 +997,9 @@ struct SpacePreviewList: View, Equatable {
         let tab = liveTab(for: row)
         let page = pageURL(for: row, saved: saved, tab: tab)
         let developer = page.map { DeveloperMode.wants($0, profile: space.profileID) } ?? false
+        let pinned: Bool = { if case .site(_, .pinned, _, _, _, _) = row { true } else { false } }()
         let returning: Bool = {
-            guard case .site(let url, .pinned, _, _, _, _) = row else { return false }
+            guard pinned, case .site(let url, _, _, _, _, _) = row else { return false }
             return tab.map { !$0.atHome } ?? (page != url)
         }()
         let fixedIcon = tab?.favicon ?? page.flatMap { $0.isFileURL ? Files.icon(for: $0) : nil }
@@ -1009,7 +1010,7 @@ struct SpacePreviewList: View, Equatable {
                               url: fixedIcon == nil && page?.isFileURL != true ? page : nil) { cached in
                     SidebarPageIcon(icon: fixedIcon ?? cached, easel: page.flatMap(EaselAddress.boardID) != nil,
                                     pr: row.pr, rounded: page?.isFileURL != true,
-                                    size: Look.rowIcon, faviconScale: returning ? 1 : Look.sidebarFaviconScale)
+                                    size: Look.rowIcon, faviconScale: pinned ? 1 : Look.sidebarFaviconScale)
                 }
                 .frame(width: Look.rowIcon, height: Look.rowIcon)
                 if returning {
