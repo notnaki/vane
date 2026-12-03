@@ -421,6 +421,40 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
         }
     }
 
+    // MARK: Memory budget
+
+    /// macOS reports memory pressure late on a Mac with plenty of RAM, so idle pages would
+    /// otherwise always live out the full timeout. Over budget, the sweep uses Battery
+    /// Saver's shorter one; every protection (pins, media, drafts, kept sites) still holds.
+    ///
+    /// ponytail: a fixed quarter of physical memory, and resident size rather than
+    /// footprint (the sandbox denies proc_pid_rusage on a page's process; measured).
+    /// Cross-site frames in processes of their own are not counted. A setting if anyone asks.
+    nonisolated static func isOverBudget(used: UInt64, physical: UInt64) -> Bool { used > physical / 4 }
+
+    private static var overBudget = false
+
+    private static var idleLimit: TimeInterval {
+        BatterySaver.idleLimit(normal: Prefs.suspendAfter, saving: BatterySaver.shared.isActive || overBudget)
+    }
+
+    /// Resident memory of the processes behind the loaded tabs. Same-site tabs can share a
+    /// process, so each one is counted once.
+    private static func pageMemory(_ tabs: [Tab]) -> UInt64 {
+        let selector = NSSelectorFromString("_webProcessIdentifier")
+        var pids = Set<Int32>()
+        for tab in tabs {
+            guard let web = tab.existingWeb, web.responds(to: selector),
+                  let pid = (web.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { continue }
+            pids.insert(pid)
+        }
+        return pids.reduce(0) { total, pid in
+            var info = proc_taskinfo()
+            let size = Int32(MemoryLayout<proc_taskinfo>.size)
+            return proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size) == size ? total + info.pti_resident_size : total
+        }
+    }
+
     private static var checking = Set<ObjectIdentifier>()
 
     /// Both pressure and the timer use the same protection checks. The draft probe is
@@ -432,8 +466,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
 
     private static func suspendIfEligible(_ tab: Tab, underPressure: Bool, initial: Facts?,
                                          draftCheck: @MainActor (Tab) async -> Bool = { await $0.hasUnsubmittedInput() }) async {
-        let limit = underPressure ? 0 : BatterySaver.idleLimit(normal: Prefs.suspendAfter,
-                                                             saving: BatterySaver.shared.isActive)
+        let limit = underPressure ? 0 : idleLimit
         let identity = ObjectIdentifier(tab)
         guard !checking.contains(identity), Prefs.suspendTabs,
               let initial = initial ?? currentFacts(tab, now: .now), shouldSuspend(initial, after: limit),
@@ -454,15 +487,15 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
         fresh.playing = playing || tab.pictureInPicture || tab.inMeetCall || DeviceAccess.inUse(tabID: tab.id)
             || (MediaState.shared.isPlaying(tab) && !TabAudio.isMuted(tab))
         fresh.hasInput = hasInput
-        let currentLimit = underPressure ? 0 : BatterySaver.idleLimit(normal: Prefs.suspendAfter,
-                                                                    saving: BatterySaver.shared.isActive)
+        let currentLimit = underPressure ? 0 : idleLimit
         if Prefs.suspendTabs, shouldSuspend(fresh, after: currentLimit) { tab.suspend() }
     }
 
     static func sweep(now: Date = .now) {
         guard Prefs.suspendTabs else { return }
-        let limit = BatterySaver.idleLimit(normal: Prefs.suspendAfter, saving: BatterySaver.shared.isActive)
         let membership = Membership(stores: TabStore.all)
+        overBudget = isOverBudget(used: pageMemory(membership.tabs), physical: ProcessInfo.processInfo.physicalMemory)
+        let limit = idleLimit
         for tab in membership.tabs {
             let initial = facts(tab, now: now, active: membership.isActive(tab), stashed: membership.isStashed(tab))
             guard shouldSuspend(initial, after: limit) else { continue }
@@ -862,6 +895,12 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
     static func check() -> [(String, Bool)] {
         var out = SnapshotPersistence.check()
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
+
+        let gb: UInt64 = 1 << 30
+        assert("pages using more than a quarter of physical memory are over budget",
+               isOverBudget(used: 4 * gb + 1, physical: 16 * gb))
+        assert("pages at a quarter of physical memory are within budget",
+               !isOverBudget(used: 4 * gb, physical: 16 * gb))
 
         // MARK: the decision table
         let hour: TimeInterval = 3600
