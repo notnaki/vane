@@ -11,6 +11,9 @@ import WebKit
 /// close is what the user saw as "the traffic lights aren't in the same place as the others".
 /// So the buttons are moved back onto the line after every layout pass, whatever AppKit did.
 final class VaneWindow: NSWindow {
+    /// Whether the pointer is over the sidebar. Per window, not per profile store: a Space
+    /// switch across profiles swaps the sidebar's store under a pointer that never moved.
+    let sidebarPointer = SidebarPointer()
     private var resizePreparation: WindowResizePreparation?
     private var resizeAnchor: WindowResizeAnchor?
     private var committingResize = false

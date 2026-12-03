@@ -1288,7 +1288,7 @@ private struct Sidebar: View {
     @StateObject private var downloadsHover = DownloadsHover()
     @State private var feedbackScope = FeedbackOcclusionScope()
     @StateObject private var dragPreview = SidebarDragPreview()
-    @State private var pointer = SidebarPointer()
+    private var pointer: SidebarPointer { store.sidebarPointer }
     @AppStorage(LibraryHoverCategory.key, store: .vane) private var hoverCategory = "downloads"
     @State private var previewItems: [LibraryHoverItem] = []
     @ObservedObject private var batterySaver = BatterySaver.shared
@@ -1382,7 +1382,7 @@ private struct Sidebar: View {
         .environment(\.sidebarPointer, pointer)
         // Arc reveals the pill's glyphs and Today's Clear whenever the pointer is anywhere
         // over the sidebar. Only the readers re-render; this body does not read it.
-        .onHover { pointer.inside = $0 }
+        .background(SidebarPointerTracker(pointer: pointer))
         // Toasts and the mini audio player fade in above the footer and sit just
         // above it, over the list — the toast above the player, so neither covers the other.
         .overlay(alignment: .bottom) {
@@ -6676,6 +6676,55 @@ private struct LibraryButton: View {
 /// Whether the pointer is over this window's sidebar. Observable, so only views that read
 /// `inside` re-render when it flips.
 @Observable final class SidebarPointer { var inside = false }
+
+/// Hover for the whole sidebar, by geometry alone. SwiftUI's `onHover` re-hit-tests as the
+/// views under a still pointer change, so landing a Space switch reported a false exit and
+/// Clear faded out and back. A tracking area only fires when the pointer actually crosses.
+private struct SidebarPointerTracker: NSViewRepresentable {
+    let pointer: SidebarPointer
+
+    func makeNSView(context: Context) -> TrackerView { TrackerView(pointer: pointer) }
+    func updateNSView(_ view: TrackerView, context: Context) {
+        guard view.pointer !== pointer else { return }
+        view.pointer = pointer
+        view.sync()
+    }
+
+    final class TrackerView: NSView {
+        var pointer: SidebarPointer
+
+        init(pointer: SidebarPointer) {
+            self.pointer = pointer
+            super.init(frame: .zero)
+            addTrackingArea(NSTrackingArea(rect: .zero,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .enabledDuringMouseDrag], owner: self))
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func mouseEntered(with event: NSEvent) { set(true) }
+        override func mouseExited(with event: NSEvent) { set(false) }
+        /// A tracking area says nothing about a pointer that was already inside when it
+        /// arrived, so read the pointer once the view has a frame. A sidebar leaving its window
+        /// (a profile's store swapped out) says nothing about the pointer either.
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            sync()
+        }
+
+        func sync() {
+            guard let window, !visibleRect.isEmpty else { return }
+            set(visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)))
+        }
+
+        /// The window's own too: a new window's sidebar draws before the store is given the
+        /// window, so it can be bound to the store's stand-in while previews read the window's.
+        private func set(_ on: Bool) {
+            pointer.inside = on
+            if let shared = (window as? VaneWindow)?.sidebarPointer, shared !== pointer { shared.inside = on }
+        }
+    }
+}
 
 extension EnvironmentValues {
     @Entry var sidebarPointer: SidebarPointer? = nil

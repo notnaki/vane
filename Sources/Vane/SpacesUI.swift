@@ -125,6 +125,8 @@ import UniformTypeIdentifiers
     var neighbour: Space?
     var previewDirection = 0
     var previews: [UUID: SpacePreviewList] = [:]
+    /// Only for a store with no window yet; see `TabStore.sidebarPointer`.
+    let pointer = SidebarPointer()
     /// The sidebar stays on its captured origin while the active page changes immediately.
     var outgoing: SpacePreviewList?
     /// The overflowing footer owns its horizontal scroll gestures. Weak because the
@@ -656,6 +658,7 @@ struct SpacePreviewList: View, Equatable {
     private let selection: Set<UUID>
     private let scrollOffset: CGFloat
     private let tidyRunning: Bool
+    private let pointer: SidebarPointer?
     private let splits: [Split]
     private let unlocked: Set<UUID>
     private let live: LiveFolders?
@@ -673,7 +676,9 @@ struct SpacePreviewList: View, Equatable {
          favorites: [URL] = [], includingFavorites: Bool = false, pinnedCollapsed: Bool = false,
          live: LiveFolders? = nil, renderStore: TabStore? = nil,
          favoriteTabs: [Tab] = [], unlocked: Set<UUID> = [], newProfile: Bool = false,
-         selection: Set<UUID> = [], scrollOffset: CGFloat = 0, preservesSelection: Bool = false) {
+         selection: Set<UUID> = [], scrollOffset: CGFloat = 0, preservesSelection: Bool = false,
+         pointer: SidebarPointer? = nil) {
+        self.pointer = pointer
         tracksNativePopulation = NativeCachedSidebarBatchesExperiment.enabled
         var space = requested
         if newProfile && state == nil && liveTabs == nil {
@@ -945,7 +950,7 @@ struct SpacePreviewList: View, Equatable {
                 ProgressView().controlSize(.small).scaleEffect(Look.tidySpinnerScale)
                     .frame(height: Look.tidyRow)
             }
-            if TidyTabs.offersClear(today: todayCount) {
+            if TidyTabs.offersClear(today: todayCount, hovering: pointer?.inside == true) {
                 if control != .hidden { Text("|").foregroundStyle(Look.inkQuiet) }
                 Button(action: {}) { SidebarClearLabel() }
             }
@@ -991,8 +996,9 @@ struct SpacePreviewList: View, Equatable {
         let tab = liveTab(for: row)
         let page = pageURL(for: row, saved: saved, tab: tab)
         let developer = page.map { DeveloperMode.wants($0, profile: space.profileID) } ?? false
+        let pinned: Bool = { if case .site(_, .pinned, _, _, _, _) = row { true } else { false } }()
         let returning: Bool = {
-            guard case .site(let url, .pinned, _, _, _, _) = row else { return false }
+            guard pinned, case .site(let url, _, _, _, _, _) = row else { return false }
             return tab.map { !$0.atHome } ?? (page != url)
         }()
         let fixedIcon = tab?.favicon ?? page.flatMap { $0.isFileURL ? Files.icon(for: $0) : nil }
@@ -1003,7 +1009,7 @@ struct SpacePreviewList: View, Equatable {
                               url: fixedIcon == nil && page?.isFileURL != true ? page : nil) { cached in
                     SidebarPageIcon(icon: fixedIcon ?? cached, easel: page.flatMap(EaselAddress.boardID) != nil,
                                     pr: row.pr, rounded: page?.isFileURL != true,
-                                    size: Look.rowIcon, faviconScale: returning ? 1 : Look.sidebarFaviconScale)
+                                    size: Look.rowIcon, faviconScale: pinned ? 1 : Look.sidebarFaviconScale)
                 }
                 .frame(width: Look.rowIcon, height: Look.rowIcon)
                 if returning {
@@ -1123,10 +1129,14 @@ extension TabStore {
                                            ? presentationOwner?.selection.ids ?? [] : [],
                                        scrollOffset: presentationOwner?.currentSpaceID == space.id
                                            ? presentationOwner?.spaceGesture.sidebarOffset ?? 0 : 0,
-                                       preservesSelection: presentationOwner?.currentSpaceID == space.id)
+                                       preservesSelection: presentationOwner?.currentSpaceID == space.id,
+                                       pointer: sidebarPointer)
         if spaceSwiping && !includingFavorites { spaceGesture.previews[space.id] = preview }
         return preview
     }
+
+    /// The window's, so the swipe preview and the live sidebar of every profile agree.
+    var sidebarPointer: SidebarPointer { ((window ?? parkedIn) as? VaneWindow)?.sidebarPointer ?? spaceGesture.pointer }
 
     private func previewOwner(for space: Space) -> TabStore? {
         if space.profileID == profileID { return self }
