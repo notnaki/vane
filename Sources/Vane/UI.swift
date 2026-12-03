@@ -6683,13 +6683,13 @@ private struct SidebarPointerTracker: NSViewRepresentable {
             self.pointer = pointer
             super.init(frame: .zero)
             addTrackingArea(NSTrackingArea(rect: .zero,
-                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .enabledDuringMouseDrag], owner: self))
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func mouseEntered(with event: NSEvent) { pointer.inside = true }
-        override func mouseExited(with event: NSEvent) { pointer.inside = false }
+        override func mouseEntered(with event: NSEvent) { set(true) }
+        override func mouseExited(with event: NSEvent) { set(false) }
         /// A tracking area says nothing about a pointer that was already inside when it
         /// arrived, so read the pointer once the view has a frame. A sidebar leaving its window
         /// (a profile's store swapped out) says nothing about the pointer either.
@@ -6700,7 +6700,14 @@ private struct SidebarPointerTracker: NSViewRepresentable {
 
         func sync() {
             guard let window, !visibleRect.isEmpty else { return }
-            pointer.inside = visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+            set(visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)))
+        }
+
+        /// The window's own too: a new window's sidebar draws before the store is given the
+        /// window, so it can be bound to the store's stand-in while previews read the window's.
+        private func set(_ on: Bool) {
+            pointer.inside = on
+            if let shared = (window as? VaneWindow)?.sidebarPointer, shared !== pointer { shared.inside = on }
         }
     }
 }
