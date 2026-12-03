@@ -88,7 +88,21 @@ one-time-code fields are excluded from writing. A hidden/read-only username can 
 identity hint, but is never written. Form actions and submit-button overrides must stay
 on the same HTTPS origin. Scheme, host and port must match; HTTP downgrades and certificate
 exceptions do not grant password access. Same-origin embedded forms require explicit
-frame focus. Cross-origin, opaque sandbox and detached/hidden frames are refused.
+frame focus. Opaque sandbox, plaintext and detached/hidden frames are refused.
+
+A login inside a cross-origin HTTPS iframe (for example App Store Connect's Apple ID
+sign-in from idmsa.apple.com) belongs to the iframe's site, not the page around it: it
+is offered, saved and filled for the iframe's origin, and the save card names that site
+and the page it was signed in through. The page can never read or fill that login in
+its own fields, and a chosen account fills only the frame whose field opened the list.
+WebKit's frame information decides the origin, never the page's script. The top page
+must itself be a trusted HTTPS page, and a frame whose host and port has any
+certificate exception in the profile (remembered, private, or let through in any tab)
+gets nothing. Another frame's dismiss messages cannot close a frame's list or cancel its fill waiting
+on Touch ID (moving focus into another frame still closes the list, as any blur does). The top page's script reads no
+cross-frame message until the app arms it for one placement; the page itself can see
+that placement message, which only tells it where its own iframe sits. Account continuation
+across a username page and password generation remain main-frame only.
 
 Every fill targets document and field identities in an isolated WebKit content world.
 The app rechecks the web view, document generation and origin around asynchronous work;
@@ -118,7 +132,15 @@ typing in the page does not accept an offer. Submission is not proof that authen
 succeeded; the offer says so. Visible `aria-invalid` credentials or an alert inside the
 submitted form retract that attempt. Repeated unchanged submissions produce one offer.
 A fetch-based form is captured on page exit only after a recent trusted submit-control
-activation or Enter in a credential field. Simply leaving a filled form does not save it.
+activation or Enter in a credential field. A script-driven sign-in with no form (a
+type=button or role=button control) is captured by a trusted press of a control after a
+filled password, or Enter in it, and offered only if the page hides within 10 seconds or
+the password field goes away (within 30 seconds) with no other password left on screen.
+Show/hide toggles (`aria-pressed`, or labelled show, hide, reveal), Cancel, Close, Back,
+"forgot", "reset" and "use SMS instead" controls, controls before the password and
+unlabelled controls inside the field's own wrapper never capture; one labelled sign in,
+log in, continue or next there (a password step's arrow) still does. Simply leaving a filled
+form does not save it.
 
 New accounts never silently replace existing accounts. Correcting a draft onto an existing
 account, or finding a changed Keychain revision, requires another explicit update review.
@@ -246,8 +268,8 @@ profile/private bridge behavior and navigation-continuation integration still re
 existing foreground suites in required CI; focus-free fixtures do not prove those UI checks.
 
 These are controlled fixtures, not verified provider sign-ins. Unusual SPA login-completion
-signals, closed shadow roots, cross-origin identity-provider frames and nonstandard fetch
-buttons can require manual entry or adding a login in Settings. Visible rejection markers
+signals, closed shadow roots, nested cross-origin frames (the list may sit slightly off
+the field) and nonstandard fetch buttons can require manual entry or adding a login in Settings. Visible rejection markers
 are heuristics and cannot establish authentication success. The autofill requirement is a
 preference: someone who can already edit the app's preferences outside Vane can turn it
 off, and a Mac that cannot evaluate device-owner authentication cannot fill while it is on.
