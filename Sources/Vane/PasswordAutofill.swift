@@ -742,7 +742,9 @@ import WebKit
           // Admit the actual WindowProxy before reading any protected properties,
           // including for redirects and CSP sandboxing absent from iframe attributes.
           // Root discovery already admitted these elements, including shadow frames.
-          // A standalone frame-load event takes its own bounded snapshot.
+          // A frame-load event admits only the frame that loaded: re-walking the whole
+          // document per load made a page with many iframes quadratic before its load event.
+          // Frames nested inside it are found by its own context's first pass.
           (elements || deepQuery(document, '*')).forEach(function (frame) {
             var name = frame.localName;
             if (name !== 'iframe' && name !== 'frame') return;
@@ -752,7 +754,7 @@ import WebKit
           contexts.forEach(function (ctx, doc) { if (!ctx.attached()) { ctx.dispose(); contexts.delete(doc); if (recentContext === ctx) recentContext = null; } });
         }
         // Also on each shadow root: a frame's load inside one never reaches the document.
-        credentialListener('load', function () { discoverFrames(); }, function (e) {
+        credentialListener('load', function (e) { discoverFrames([e.target]); }, function (e) {
           // Every image and script load passes through here; only frames matter.
           var name = e.target && e.target.localName;
           return name === 'iframe' || name === 'frame';

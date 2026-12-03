@@ -104,6 +104,24 @@ same process (same source, so JavaScriptCore's code cache hits): 0.015–0.03 ms
 with no match, and about 0.6 ms on www.youtube.com, including installing its
 scriptlets. Treat these as a rough before/after diagnostic, not a guarantee.
 
+## Page load with many iframes — 2026-12-03
+
+`PageLoadProbeTests` (opt-in, `VANE_PAGE_LOAD_PROFILE=1`) times a page with 0 and
+30 same-origin iframes, bare WebKit against `Tab.contentController`'s scripts, then
+leaves each script out in turn. Medians of 12 runs, `loadEventStart`, M1 Max under
+load from other agents (rough diagnostic):
+
+| | Bare | Vane before | Vane after |
+| --- | ---: | ---: | ---: |
+| 0 iframes | 4 ms | 14 ms | 12 ms |
+| 30 iframes | 22 ms | 118 ms | 84 ms |
+
+Password autofill was the largest single cost: each iframe `load` event re-walked
+the whole document (`deepQuery(document, '*')`), quadratic in frames × DOM before
+the page's own load event. It now admits only the frame that loaded; frames nested
+in it are found by that frame's own context. Leaving autofill out entirely still
+saves about 20 ms on this same-origin worst case; cross-origin frames skip it.
+
 ## Repeat and validate
 
 Run the same diagnostic harness at both revisions on a quiet logged-in Mac,
