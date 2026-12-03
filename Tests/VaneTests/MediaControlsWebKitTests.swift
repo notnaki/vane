@@ -385,6 +385,35 @@ import XCTest
         }
     }
 
+    func testAutomaticPiPFromAHiddenCardPageSkipsTheSystemShell() async throws {
+        try await withNativeMediaLoop {
+            let priorShells = Self.visibleSystemPiPWindows()
+            var entryShells: Set<Int> = []
+            let (tab, window) = try await fixture("<video id='player' width='640' height='360' autoplay loop src='data:video/mp4;base64,\(Self.video)'></video>")
+            // The card keeps every page it has shown, hidden, under the same rectangle.
+            let root = NSView(frame: NSRect(origin: .zero, size: tab.web.frame.size))
+            window.contentView = root
+            tab.web.frame = root.bounds
+            root.addSubview(tab.web)
+            let next = Tab(isPrivate: true)
+            defer { next.web.removeFromSuperview(); next.tearDown() }
+            next.web.frame = root.bounds
+            root.addSubview(next.web)
+            try await wait { try await tab.web.evaluateJavaScript("document.getElementById('player').paused") as? Bool == false }
+            PictureInPicture.enterIfPlaying(tab)
+            tab.web.isHidden = true
+            try await wait {
+                entryShells.formUnion(Self.visibleSystemPiPWindows().subtracting(priorShells))
+                return (PiPMinimizeControls.presentationWindow(for: tab) as? CustomPiPWindow)?.isVisible == true
+            }
+            for _ in 0..<25 {
+                entryShells.formUnion(Self.visibleSystemPiPWindows().subtracting(priorShells))
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertTrue(entryShells.isEmpty, "A hidden neighbour page must not send entry through the native flying shell")
+        }
+    }
+
     private static func visibleSystemPiPWindows() -> Set<Int> {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []

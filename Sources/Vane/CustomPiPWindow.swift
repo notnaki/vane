@@ -153,7 +153,8 @@ import QuartzCore
         contentMinSize = .zero
         applyEntryFrame(sourceFrame)
         controlsView.alphaValue = 0
-        alphaValue = 0.01
+        // The live video was just on screen inline. Fading the host in would blank it.
+        alphaValue = 1
         orderFrontRegardless()
         entryStarted = CACurrentMediaTime()
         // A fixed display keeps ticking if a path crosses a gap between monitors.
@@ -174,7 +175,6 @@ import QuartzCore
             y: sourceFrame.minY + (destination.minY - sourceFrame.minY) * progress,
             width: sourceFrame.width + (destination.width - sourceFrame.width) * progress,
             height: sourceFrame.height + (destination.height - sourceFrame.height) * progress))
-        alphaValue = min(1, time / 0.22)
         controlsView.alphaValue = max(0, (time - 0.7) / 0.3)
         if time >= 1 {
             applyEntryFrame(destination)
