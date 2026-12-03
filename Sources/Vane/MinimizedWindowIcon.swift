@@ -93,8 +93,7 @@ import WebKit
         let tile = window.dockTile
         guard !(window is NSPanel), tile.showsApplicationBadge, tile.contentView == nil,
               let view = window.contentView?.superview,
-              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-        guard let thumbnail = thumbnail(view, rep: rep) else { return }
+              let thumbnail = thumbnail(view) else { return }
         let preview = Preview(frame: NSRect(origin: .zero, size: tile.size),
                               thumbnail: window.miniwindowImage ?? thumbnail)
         entries[ObjectIdentifier(window)] = Entry(window: window, preview: preview)
@@ -103,20 +102,20 @@ import WebKit
         }
     }
 
-    private static func thumbnail(_ view: NSView, rep: NSBitmapImageRep) -> NSImage? {
+    /// Draw straight at Dock size. A full Retina window bitmap took ~200 ms on the main
+    /// thread at willMiniaturize, holding the genie back; 512 px wide takes ~25 ms.
+    private static func thumbnail(_ view: NSView) -> NSImage? {
+        let size = view.bounds.size
+        guard size.width >= 1, size.height >= 1 else { return nil }
+        let width = min(512, size.width.rounded(.up))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width),
+                                         pixelsHigh: max(1, Int((width * size.height / size.width).rounded())),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = size
         view.cacheDisplay(in: view.bounds, to: rep)
         guard let shot = rep.cgImage else { return nil }
-        // Retain only a Dock-sized snapshot, rather than a full Retina window bitmap.
-        let scale = min(1, 512 / CGFloat(shot.width))
-        let width = max(1, Int(CGFloat(shot.width) * scale))
-        let height = max(1, Int(CGFloat(shot.height) * scale))
-        guard let context = CGContext(data: nil, width: width, height: height,
-                                      bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.draw(shot, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let small = context.makeImage() else { return nil }
-        return NSImage(cgImage: small, size: view.bounds.size)
+        return NSImage(cgImage: shot, size: size)
     }
 
     /// AppKit's cached display can omit WebKit's remote surface. Substitute its pixels
@@ -162,8 +161,7 @@ import WebKit
             web.addSubview(substitute)
             substitutes.append(substitute)
         }
-        guard let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds),
-              let image = thumbnail(root, rep: rep) else { return }
+        guard let image = thumbnail(root) else { return }
         entry.preview.thumbnail = image
         if window.dockTile.contentView === entry.preview { window.dockTile.display() }
     }
