@@ -681,7 +681,11 @@ private struct BrowserWindowContent: View {
             if store.libraryOpen { peekTask?.cancel(); peeking = false }
         }
         .librarySwipe(store)
-        .onAppear { store.applySpaceAppearance() }
+        .onAppear {
+            store.applySpaceAppearance()
+            // A peek carried over from another profile's window content has no poll yet.
+            if peeking && !store.sidebarShown { endPeek() }
+        }
         .environmentObject(store.spaceGesture)
         // A cached profile adopts the window's current presentation at rest. The
         // revision survives detachment, unlike the transaction used to write the model.
@@ -754,7 +758,10 @@ private struct BrowserWindowContent: View {
     private var pointerPastPeek: Bool {
         guard let view = store.spaceGesture.sectionsView, let window = view.window else { return true }
         let edge = view.convert(view.bounds, to: nil).maxX
-        return window.mouseLocationOutsideOfEventStream.x > edge + Look.peekReleaseDistance
+        let pointer = window.mouseLocationOutsideOfEventStream
+        // Out of the window any other way ends it too, rather than polling on unseen.
+        guard let content = window.contentView, content.frame.contains(pointer) else { return true }
+        return pointer.x > edge + Look.peekReleaseDistance
     }
 
 }
