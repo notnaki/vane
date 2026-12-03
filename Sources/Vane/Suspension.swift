@@ -427,9 +427,13 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
     /// otherwise always live out the full timeout. Over budget, the sweep uses Battery
     /// Saver's shorter one; every protection (pins, media, drafts, kept sites) still holds.
     ///
+    /// Protected pages count too: the budget is about what the pages hold, not who holds it.
+    ///
     /// ponytail: a fixed quarter of physical memory, and resident size rather than
     /// footprint (the sandbox denies proc_pid_rusage on a page's process; measured).
-    /// Cross-site frames in processes of their own are not counted. A setting if anyone asks.
+    /// Resident size leaves out what macOS has compressed (measured: 470 MB resident for a
+    /// 1478 MB footprint), so this trips late rather than early. Cross-site frames in
+    /// processes of their own are not counted. A setting if anyone asks.
     nonisolated static func isOverBudget(used: UInt64, physical: UInt64) -> Bool { used > physical / 4 }
 
     private static var overBudget = false
