@@ -681,7 +681,11 @@ private struct BrowserWindowContent: View {
             if store.libraryOpen { peekTask?.cancel(); peeking = false }
         }
         .librarySwipe(store)
-        .onAppear { store.applySpaceAppearance() }
+        .onAppear {
+            store.applySpaceAppearance()
+            // A peek carried over from another profile's window content has no poll yet.
+            if peeking && !store.sidebarShown { endPeek() }
+        }
         .environmentObject(store.spaceGesture)
         // A cached profile adopts the window's current presentation at rest. The
         // revision survives detachment, unlike the transaction used to write the model.
@@ -735,19 +739,29 @@ private struct BrowserWindowContent: View {
             }
     }
 
-    /// A small delay on the way out, so crossing the gap between the strip and the panel
-    /// does not slam it shut under the pointer. A held bar (Site Controls open) keeps it
-    /// out: leaving the sidebar for its popover would otherwise slide the anchor away and
-    /// disable the popover's controls along with the hidden sidebar.
+    /// Like Arc, leaving the panel doesn't close it: it stays out until the pointer is
+    /// `Look.peekReleaseDistance` past its right edge, so overshooting it is harmless.
+    /// A held bar (Site Controls open) keeps it out too: leaving the sidebar for its
+    /// popover would otherwise slide the anchor away and disable the popover's controls.
     private func endPeek() {
         peekTask?.cancel()
         peekTask = Task {
-            // ponytail: polls the hold every 300ms; observe barHeld if that ever shows up.
-            repeat { try? await Task.sleep(for: .milliseconds(300)) }
-            while !Task.isCancelled && store.barHeld > 0
+            // ponytail: polls the pointer every 30ms, the page's WKWebView swallows hover;
+            // an event monitor if this ever shows up in a profile.
+            repeat { try? await Task.sleep(for: .milliseconds(30)) }
+            while !Task.isCancelled && (store.barHeld > 0 || !pointerPastPeek)
             guard !Task.isCancelled else { return }
             peeking = false
         }
+    }
+
+    private var pointerPastPeek: Bool {
+        guard let view = store.spaceGesture.sectionsView, let window = view.window else { return true }
+        let edge = view.convert(view.bounds, to: nil).maxX
+        let pointer = window.mouseLocationOutsideOfEventStream
+        // Out of the window any other way ends it too, rather than polling on unseen.
+        guard let content = window.contentView, content.frame.contains(pointer) else { return true }
+        return pointer.x > edge + Look.peekReleaseDistance
     }
 
 }
