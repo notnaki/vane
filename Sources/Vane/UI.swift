@@ -1368,7 +1368,7 @@ private struct Sidebar: View {
         .environment(\.sidebarPointer, pointer)
         // Arc reveals the pill's glyphs and Today's Clear whenever the pointer is anywhere
         // over the sidebar. Only the readers re-render; this body does not read it.
-        .onHover { pointer.inside = $0 }
+        .onHover { pointer.hover($0) }
         // Toasts and the mini audio player fade in above the footer and sit just
         // above it, over the list — the toast above the player, so neither covers the other.
         .overlay(alignment: .bottom) {
@@ -6661,7 +6661,22 @@ private struct LibraryButton: View {
 
 /// Whether the pointer is over this window's sidebar. Observable, so only views that read
 /// `inside` re-render when it flips.
-@Observable final class SidebarPointer { var inside = false }
+@MainActor @Observable final class SidebarPointer {
+    private(set) var inside = false
+    @ObservationIgnored private var leaving: Task<Void, Never>?
+
+    /// Entering shows at once; leaving waits a beat. Landing a Space switch drops hover for
+    /// a frame or two while the slide hands back to the live rows, and an immediate `false`
+    /// made Clear blink out and back under a pointer that never moved.
+    func hover(_ on: Bool) {
+        leaving?.cancel()
+        if on { inside = true; return }
+        leaving = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { self?.inside = false }
+        }
+    }
+}
 
 extension EnvironmentValues {
     @Entry var sidebarPointer: SidebarPointer? = nil
