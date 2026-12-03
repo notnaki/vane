@@ -2,6 +2,10 @@ import AppKit
 import Combine
 import QuartzCore
 
+@_silgen_name("_CGSDefaultConnection") private func cgsDefaultConnection() -> Int32
+@_silgen_name("CGSSetConnectionProperty")
+private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ key: CFString, _ value: CFTypeRef) -> Int32
+
 /// Owns placement and input while WebKit continues decoding the original video.
 @MainActor final class CustomPiPWindow: NSPanel {
     let videoView: NSView
@@ -27,6 +31,12 @@ import QuartzCore
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || BatterySaver.shared.isActive
     }
     static let placementKey = "customPiPFrame"
+    /// The panel never activates Vane, and WindowServer ignores NSCursor.set()
+    /// from an inactive app, so resize cursors need background cursor rights.
+    private static let allowBackgroundCursor: Void = {
+        let connection = cgsDefaultConnection()
+        _ = cgsSetConnectionProperty(connection, connection, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+    }()
 
     init(frame: NSRect, sourceFrame: NSRect? = nil, videoView: NSView, controlsView: NSView) {
         self.videoView = videoView
@@ -34,6 +44,7 @@ import QuartzCore
         self.sourceFrame = sourceFrame ?? frame
         let saved = UserDefaults.vane.string(forKey: Self.placementKey).map(NSRectFromString)
         let initialFrame = Self.initialFrame(frame, saved: saved, screens: NSScreen.screens.map(\.visibleFrame))
+        Self.allowBackgroundCursor
         super.init(contentRect: initialFrame, styleMask: [.borderless, .resizable, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         animationBehavior = .none
@@ -450,7 +461,8 @@ import QuartzCore
             (window.resizeCorner(at: point)?.cursor ?? .arrow).set()
         }
         override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
-        override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+        // Outside the panel an inactive Vane must not stomp the front app's cursor.
+        override func mouseExited(with event: NSEvent) { if NSApp.isActive { NSCursor.arrow.set() } }
         override func resizeSubviews(withOldSize oldSize: NSSize) {
             super.resizeSubviews(withOldSize: oldSize)
             video.frame = bounds
