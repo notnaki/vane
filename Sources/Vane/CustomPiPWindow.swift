@@ -461,7 +461,8 @@ private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ ke
             (window.resizeCorner(at: point)?.cursor ?? .arrow).set()
         }
         override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
-        override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+        // Outside the panel an inactive Vane must not stomp the front app's cursor.
+        override func mouseExited(with event: NSEvent) { if NSApp.isActive { NSCursor.arrow.set() } }
         override func resizeSubviews(withOldSize oldSize: NSSize) {
             super.resizeSubviews(withOldSize: oldSize)
             video.frame = bounds
