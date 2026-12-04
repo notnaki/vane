@@ -218,6 +218,7 @@
   <li><strong>Extension downloads.</strong> <code>chrome.downloads</code> saves into your downloads folder, and those downloads show in the Library.</li>
   <li><strong>Devices.</strong> Web Serial, WebHID, WebUSB and Web Bluetooth, for flashers, keyboard configurators, debug probes and fitness or smart-home pages. A site asks, you pick the device, and you can forget it in Site Controls. These were tested with simulated devices only, not yet with real hardware.</li>
   <li><strong>Files in place.</strong> File System Access pickers, so vscode.dev <strong>Open Folder</strong>, Excalidraw and Photopea can open and save files.</li>
+  <li><strong>Extension developer tools.</strong> DevTools extensions such as React Developer Tools add their tabs to Web Inspector (<strong>View → Developer → Show Web Inspector</strong>). They can read a page once you give them access to the site. Extensions also get <code>chrome.offscreen</code> for hidden pages that play sounds or copy to the clipboard.</li>
   <li><strong>Scriptlets.</strong> uBlock Origin’s <code>##+js(…)</code> filter rules, for the scriptlets Vane supports.</li>
   <li><strong>Act as Chrome</strong>, per site. See below.</li>
 </ul>
@@ -230,7 +231,7 @@
   <li><strong>Folder uploads on macOS 27.0</strong>, because of a WebKit crash. Single files upload normally.</li>
   <li><strong>Notifications from closed sites.</strong> Web Push needs Apple’s push delivery, so only open pages can notify.</li>
 </ul>
-<p>Camera and microphone requests from embedded frames are refused on purpose. Sites that ask from their own page, like Google Meet, aren’t affected. Extension developer-tools panels and <code>chrome.offscreen</code> aren’t available yet.</p>
+<p>Camera and microphone requests from embedded frames are refused on purpose. Sites that ask from their own page, like Google Meet, aren’t affected.</p>
 <p><strong>Act as Chrome</strong>, in Site Controls’ ⋯ menu and <strong>Site Settings…</strong>, is for sites that turn away browsers other than Chrome. It is off by default and works per exact host and per profile. For that host only, the user-agent header, <code>navigator.userAgent</code> and <code>navigator.userAgentData</code> all say Chrome, so they agree. A user agent picked in <strong>Develop → User Agent</strong> wins everywhere. A failed load shows its error page and stops; it never loops. It changes the identity only and adds no Chrome features. Don’t use it on streaming sites: the site then asks for Widevine and playback stops working.</p>
 <p>Details are in the <a href="https://github.com/notnaki/vane/blob/main/docs/CHROMIUM-GAPS.md">Chrome features guide</a> and the <a href="https://github.com/notnaki/vane/blob/main/docs/STREAMING-COMPATIBILITY.md">streaming record</a>.</p>
 </section>
