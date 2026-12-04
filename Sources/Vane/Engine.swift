@@ -1660,11 +1660,6 @@ struct TitleReveal: Equatable, Sendable {
         go(url)
     }
 
-    func isPlayingMedia() async -> Bool {
-        guard let web = existingWeb else { return false }
-        return await web.requestMediaPlaybackState() == .playing
-    }
-
     /// Query every registered frame without exposing field contents to the app.
     /// Detection failure defers this attempt and is retried on the next sweep.
     func hasUnsubmittedInput() async -> Bool {
@@ -3655,10 +3650,6 @@ struct Stash {
         set { suggestionState.suggestionIndex = newValue }
     }
 
-    var pickedSuggestion: Suggestion? {
-        suggestions.indices.contains(suggestionIndex) ? suggestions[suggestionIndex] : nil
-    }
-
     private var suggestTask: Task<Void, Never>?
 
     func suggest(_ query: String, scopedTo engine: Bang? = nil) {
@@ -3697,11 +3688,6 @@ struct Stash {
             self?.historyPending = false
             self?.enginePending = false
         }
-    }
-
-    func moveSuggestion(_ delta: Int) {
-        guard !suggestions.isEmpty else { return }
-        suggestionIndex = max(-1, min(suggestions.count - 1, suggestionIndex + delta))
     }
 
     func clearSuggestions() {

@@ -110,10 +110,6 @@ enum Export {
         try rows(sql, path: ProfileManager.dbURL(for: profileID, in: Store.directory).path)
     }
 
-    static func bookmarkRows(profileID: UUID = ProfileManager.activeProfileID) throws -> [Row] {
-        try rows("SELECT url, title, at FROM bookmarks ORDER BY at DESC", profileID: profileID)
-    }
-
     static func bookmarkEntries(profileID: UUID = ProfileManager.activeProfileID) throws -> [BookmarkEntry] {
         let path = ProfileManager.dbURL(for: profileID, in: Store.directory).path
         let sql = """

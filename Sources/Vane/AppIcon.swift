@@ -92,7 +92,6 @@ import AppKit
     }
 
     private static let persistence = AppIconPersistenceQueue()
-    static var persistencePending: Bool { persistence.pending }
     private static func enqueuePersistence(_ stamp: @escaping @MainActor () async -> Bool) {
         persistence.enqueue(stamp)
     }

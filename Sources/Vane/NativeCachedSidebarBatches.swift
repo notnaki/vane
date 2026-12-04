@@ -10,7 +10,6 @@ import SwiftUI
         guard let value = getenv("VANE_EXPERIMENT_NATIVE_ROW_BATCH_CACHE") else { return true }
         return strcmp(value, "0") != 0
     }
-    static let provenance = "native-row-batch-stable-owners-v2"
 }
 private struct NativeCachedSidebarBatchesKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
@@ -59,7 +58,6 @@ struct NativeCachedSidebarBatchCounts: Sendable {
     var attachedGraphBudgetExceeded: Bool { get }
     var cachedGraphCount: Int { get }
     var inactiveGraphCount: Int { get }
-    var batchCacheProvenance: String { get }
     var batchCounts: NativeCachedSidebarBatchCounts { get }
     /// What every cached root of the section now inherits.
     var inheritedIsEnabled: Bool { get }
@@ -1210,7 +1208,6 @@ private final class NativeBatchMouseObservation {
     }
     var cachedGraphCount: Int { cache.count }
     var inactiveGraphCount: Int { inactiveOwners.values.reduce(0) { $0 + $1.entries.count } }
-    var batchCacheProvenance: String { NativeCachedSidebarBatchesExperiment.provenance }
     var inheritedIsEnabled: Bool { sharedEnvironment.values.isEnabled }
     private var pitch: CGFloat { Look.rowHeight + Look.rowGap }
     private var sectionHeight: CGFloat { max(0, CGFloat(rows.count) * pitch - Look.rowGap) }
@@ -1592,20 +1589,6 @@ private final class NativeBatchMouseObservation {
         // As a replaced root took it: no animation of its own.
         withTransaction(\.animation, nil) { sharedEnvironment.values = environment }
         return true
-    }
-
-    func setAccessibilityRowsExpanded(_ value: Bool = true) {
-        guard !disposed, accessibilityRowsExpanded != value else { return }
-        accessibilityRowsExpanded = value
-        needsReconcile = true
-        // Explicit AX demand realizes the same owners immediately, including a
-        // first query before the ordinary population callback has sampled bounds.
-        if let clip, bounds.width > 0, clip.bounds.height > 0 {
-            reconcile(visible: convert(clip.bounds, from: clip))
-        } else {
-            reconcileLastGeometry()
-            scheduleGeometry()
-        }
     }
     func nativeRowsInAuthoritativeOrder() -> [(String, NSView)] {
         // An explicit native query may have just laid out newly expanded owners.

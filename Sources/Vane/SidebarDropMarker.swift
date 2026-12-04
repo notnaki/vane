@@ -24,10 +24,6 @@ import SwiftUI
 
     func registerNativeOverlay(_ view: NSView) { nativeOverlay = view }
 
-    func unregisterNativeOverlay(_ view: NSView) {
-        if nativeOverlay === view { nativeOverlay = nil }
-    }
-
     /// Child hosting roots cannot propagate SwiftUI anchor preferences. Convert
     /// their resolved gap into the retained outer marker's native coordinate space.
     func rememberNative(_ rect: CGRect, in view: NSView, target: String, session: UUID) {

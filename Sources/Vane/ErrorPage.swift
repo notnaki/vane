@@ -112,29 +112,20 @@ enum PageStyle {
         <html><head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>\(escape(title))</title>
+        <title>\(Export.escape(title))</title>
         <style>
         \(PageStyle.css)
           .code { margin-top: 1.75rem; font-size: 11px; color: var(--dim);
                   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
         </style>
         </head><body><main>
-          <h1>\(escape(title))</h1>
-          <p>\(escape(detail))</p>
-          \(shown.isEmpty ? "" : "<code class=\"url\">\(escape(shown))</code>")
+          <h1>\(Export.escape(title))</h1>
+          <p>\(Export.escape(detail))</p>
+          \(shown.isEmpty ? "" : "<code class=\"url\">\(Export.escape(shown))</code>")
           <button onclick="location.reload()">Try Again</button>
-          <div class="code">\(escape(code))</div>
+          <div class="code">\(Export.escape(code))</div>
         </main></body></html>
         """
-    }
-
-    /// Enough escaping for text dropped into element content. The inputs are a url and a
-    /// system error string, never markup.
-    private static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;")
-         .replacingOccurrences(of: "<", with: "&lt;")
-         .replacingOccurrences(of: ">", with: "&gt;")
-         .replacingOccurrences(of: "\"", with: "&quot;")
     }
 
     // MARK: - check

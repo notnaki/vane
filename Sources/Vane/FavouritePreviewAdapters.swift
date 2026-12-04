@@ -17,15 +17,8 @@ struct FavouritePreviewExtraction: Codable, Sendable {
     var items: [Row]
 }
 
-/// Implementations return only display fields and website navigation URLs, never credentials.
-protocol FavouritePreviewAdapter: Sendable {
-    var service: FavouritePreviewService { get }
-    var script: String { get }
-    var identityScript: String { get }
-    func parse(_ extraction: FavouritePreviewExtraction) -> FavouritePreviewResult
-}
-
-struct DOMFavouritePreviewAdapter: FavouritePreviewAdapter {
+/// Returns only display fields and website navigation URLs, never credentials.
+struct DOMFavouritePreviewAdapter: Sendable {
     let service: FavouritePreviewService
 
     func parse(_ extraction: FavouritePreviewExtraction) -> FavouritePreviewResult {

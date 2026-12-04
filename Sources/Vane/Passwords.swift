@@ -234,11 +234,6 @@ enum Passwords {
         case unavailable(OSStatus)
     }
 
-    enum CredentialCleanup: Sendable {
-        case complete
-        case unavailable(OSStatus)
-    }
-
     /// Every saved login for one host, best first: whatever was filled here most recently,
     /// then the never-used ones alphabetically. More than one is what raises the chooser on
     /// the page; one keeps the old fill-and-go behaviour.
