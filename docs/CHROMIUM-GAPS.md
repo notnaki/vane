@@ -19,6 +19,7 @@ These notes follow `main`, so the latest release may be a little behind.
 | `chrome.browsingData`, `chrome.search`, `chrome.pageCapture` | Extensions can clear browsing data, search with your search engine and save pages as MHTML. | [Chrome APIs Vane adds](INTEGRATIONS.md#compatibility-and-validation) |
 | `chrome.contentSettings`, `privacy`, `proxy`, `fontSettings` | Extensions can decide site permissions, set a proxy server, a minimum font size and some privacy settings. Yours come back when they stop. | [Chrome APIs Vane adds](INTEGRATIONS.md#compatibility-and-validation) |
 | `chrome.system.*`, `power`, `idle`, `tts`, `ttsEngine` | Extensions can read the Mac's processor, memory, disks and displays, keep it awake, tell when you're away, and speak with macOS voices or their own. | [Chrome APIs Vane adds](INTEGRATIONS.md#compatibility-and-validation) |
+| Extension developer-tools panels (`devtools_page`) | DevTools extensions such as React Developer Tools add their tabs to Vane's Web Inspector (**View → Developer → Show Web Inspector**, ⌥⌘I). They can read the page they inspect once you give them access to the site. | [Developer-tools panels](INTEGRATIONS.md#developer-tools-panels) |
 | `chrome.management`, `chrome.omnibox`, `chrome.userScripts` | Extensions can list and turn off other extensions (removing one asks you first), search from the command bar with their keyword, and run user scripts once you allow it. | [Chrome APIs Vane adds](INTEGRATIONS.md#compatibility-and-validation) |
 | Act as Chrome | A per-site switch for sites that turn away browsers other than Chrome. See [below](#act-as-chrome). | [Site Controls](BROWSING.md#site-controls) |
 | Web Serial | Flashers and board tools (ESP Web Tools, Arduino editors, Betaflight) can talk to a serial port you pick. | [Serial ports](INTEGRATIONS.md#serial-ports) |
@@ -52,8 +53,9 @@ and notifications. WebKit doesn't give Vane a reliable way to tell which embedde
 asked, so Vane refuses rather than guess. Calling sites that ask from their own page,
 like Google Meet, aren't affected.
 
-Also not available yet: developer-tools panels for extensions. `chrome.offscreen` works.
-See [extension limits](INTEGRATIONS.md#limits).
+Developer-tools panels and `chrome.offscreen` work, with some limits. See
+[developer-tools panels](INTEGRATIONS.md#developer-tools-panels) and
+[extension limits](INTEGRATIONS.md#limits).
 
 ## Streaming video and Widevine
 

@@ -125,9 +125,9 @@ import XCTest
         return tab
     }
 
-    private func page(_ context: WKWebExtensionContext, title: String = "Shared panel") async throws -> WKWebView {
+    private func page(_ context: WKWebExtensionContext, path: String = "shared.html", title: String = "Shared panel") async throws -> WKWebView {
         let page = WKWebView(frame: .zero, configuration: try XCTUnwrap(context.webViewConfiguration))
-        page.load(URLRequest(url: context.baseURL.appendingPathComponent("shared.html")))
+        page.load(URLRequest(url: context.baseURL.appendingPathComponent(path)))
         try await wait("extension page") { !page.isLoading && page.title == title }
         return page
     }
@@ -556,6 +556,11 @@ import XCTest
         try Data("<title>Offscreen</title><script src='off.js'></script>".utf8).write(to: folder.appendingPathComponent("off.html"))
         try Data("""
             chrome.runtime.onMessage.addListener((message, sender, respond) => {
+                if (message.target === 'audio') {
+                    const audio = new AudioContext();
+                    Promise.race([audio.resume().then(() => audio.state), new Promise(done => setTimeout(() => done('suspended'), 3000))]).then(respond);
+                    return true;
+                }
                 if (message.target !== 'off') return;
                 // The document's own messages reach the worker too.
                 chrome.runtime.sendMessage({fromOffscreen: new DOMParser().parseFromString('<b>parsed</b>', 'text/html').body.textContent})
@@ -606,7 +611,237 @@ import XCTest
             XCTAssertLessThan(Int(gap ?? "") ?? .max, 2000, "worker stalled with an offscreen document open")
             let closed = try await run("await chrome.offscreen.closeDocument(); return String(await chrome.offscreen.hasDocument()) + '|' + await chrome.offscreen.closeDocument().then(() => 'closed', error => error.message)", in: page)
             XCTAssertEqual(closed, "false|No current offscreen document.")
+            // WebKit suspends audio in a page with no window, so an audio document gets an invisible
+            // one, which goes when the document does.
+            let hosts = { NSApp.windows.filter { $0 is PreviewHostWindow && $0.isVisible }.count }
+            let before = hosts()
+            let audio = try await run("await chrome.offscreen.createDocument({url: 'off.html', reasons: ['AUDIO_PLAYBACK'], justification: 'Test'}); return await chrome.runtime.sendMessage({target: 'audio'})", in: page)
+            XCTAssertEqual(audio, "running")
+            XCTAssertEqual(hosts(), before + 1)
+            _ = try await run("await chrome.offscreen.closeDocument(); return ''", in: page)
+            XCTAssertEqual(hosts(), before)
         }
+    }
+
+    func testDevToolsPageRunsInWebInspectorWithItsPanel() async throws {
+        // WebKit hosts a devtools_page in the in-app Web Inspector (-[_WKInspector show], as
+        // ⌥⌘I does) and answers panels.create and inspectedWindow itself; Vane adds the
+        // members Chrome has and WebKit lacks.
+        try Data(#"{"manifest_version":3,"name":"DevTools Fixture","version":"1.0","devtools_page":"devtools.html","host_permissions":["https://example.test/*"],"background":{"service_worker":"worker.js"}}"#.utf8)
+            .write(to: folder.appendingPathComponent("manifest.json"))
+        try Data("<script src='devtools.js'></script>".utf8).write(to: folder.appendingPathComponent("devtools.html"))
+        try Data("<title>Fixture devtools panel</title><script src='panel.js'></script>".utf8).write(to: folder.appendingPathComponent("panel.html"))
+        try Data("""
+            chrome.runtime.sendMessage({panel: document.title + '|' + typeof chrome.devtools?.inspectedWindow?.eval + '|' + (chrome.devtools?.inspectedWindow?.tabId > 0)});
+            const port = chrome.runtime.connect({name: 'panel'});
+            port.onMessage.addListener(message => chrome.runtime.sendMessage({panelPort: message}));
+            port.postMessage('ping');
+            """.utf8).write(to: folder.appendingPathComponent("panel.js"))
+        try Data("""
+            const report = value => chrome.runtime.sendMessage({devtools: value});
+            try {
+                chrome.devtools.panels.elements.onSelectionChanged.addListener(() => {});
+                chrome.devtools.network.onRequestFinished.addListener(() => {});
+                chrome.devtools.panels.create('Fixture', '', 'panel.html', panel => {
+                    // Chrome passes the panel's loaded window: DevTools extensions render into it.
+                    panel.onShown.addListener(panelWindow => chrome.runtime.sendMessage({shown: panelWindow.document.title}));
+                    // Chrome's empty icon, and its callback form.
+                    chrome.devtools.inspectedWindow.eval('document.title', result =>
+                        report([typeof panel, result, chrome.devtools.inspectedWindow.tabId > 0, typeof chrome.devtools.panels.themeName].join('|')));
+                    chrome.devtools.inspectedWindow.eval('nope()', (result, exception) => chrome.runtime.sendMessage({thrown: [result, exception.isException, exception.value].join('|')}));
+                });
+            } catch (error) { report('threw: ' + error.message); }
+            """.utf8).write(to: folder.appendingPathComponent("devtools.js"))
+        try Data("""
+            const seen = {};
+            chrome.runtime.onConnect.addListener(port => port.onMessage.addListener(message => port.postMessage(message + ' pong')));
+            chrome.runtime.onMessage.addListener((message, sender, respond) => {
+                if (message.ask) { respond(JSON.stringify(Object.fromEntries(Object.entries(seen).sort()))); return; }
+                Object.assign(seen, message);
+            });
+            """.utf8).write(to: folder.appendingPathComponent("worker.js"))
+        try Data("<title>Shared panel</title>".utf8).write(to: folder.appendingPathComponent("shared.html"))
+
+        try await withNativeWindowLoop {
+            let store = TabStore(profileID: profile, session: [])
+            let tab = open(store)
+            let host = ExtensionHost.host(for: profile)
+            _ = try await host.load(folder, installing: true) { _ in true }
+            let context = try XCTUnwrap(host.installed.first)
+            let notes = (host.entries.first?.compatibility ?? []).filter { $0.hasPrefix("devtools_page") }
+            XCTAssertEqual(notes.count, 1, "\(notes)")
+            XCTAssertFalse(notes.contains(where: ExtensionDiagnostics.isUnsupported), "Provided, not missing")
+            host.sync()
+            let mount = WebHost(nil)
+            mount.frame = NSRect(x: 0, y: 0, width: 900, height: 500)
+            store.window?.contentView?.addSubview(mount)
+            mount.show(tab.web)
+            tab.web.loadHTMLString("<title>Inspected page</title>", baseURL: URL(string: "https://example.test/page"))
+            try await wait("inspected page") { !tab.web.isLoading && tab.web.title == "Inspected page" }
+            XCTAssertTrue(Inspector.available)
+            Inspector.show(tab.web)
+            defer { _ = (tab.web.perform(Selector(("_inspector")))?.takeUnretainedValue()).map { $0.perform(NSSelectorFromString("close")) } }
+
+            let page = try await page(context)
+            defer { page.stopLoading() }
+            let ask = "return String(await chrome.runtime.sendMessage({ask: true}))"
+            var seen = ""
+            for _ in 0..<100 where !seen.contains("devtools") {
+                seen = try await run(ask, in: page) ?? ""
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTAssertEqual(seen, #"{"devtools":"object|Inspected page|true|string","thrown":"|true|ReferenceError: Can't find variable: nope"}"#)
+            let tabs = try await inspectorTabs(tab.web)
+            XCTAssertTrue(tabs.contains(#""Fixture""#), tabs)
+
+            // Choosing the panel's tab loads its page and fires onShown, as in Chrome.
+            _ = try await frontend(tab.web).evaluateJavaScript("WI.tabBar.selectedTabBarItem = WI.tabBar.tabBarItems.find(item => item.title === 'Fixture'); true")
+            for _ in 0..<100 where !(seen.contains("shown") && seen.contains("panelPort")) {
+                seen = try await run(ask, in: page) ?? ""
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTAssertEqual(seen, #"{"devtools":"object|Inspected page|true|string","panel":"Fixture devtools panel|function|true","panelPort":"ping pong","shown":"Fixture devtools panel","thrown":"|true|ReferenceError: Can't find variable: nope"}"#)
+        }
+    }
+
+    /// Local smoke run with real DevTools extensions, unpacked from their Web Store CRX:
+    /// VANE_DEVTOOLS_SMOKE="/path/react-devtools|https://react.dev/|Components ⚛;/path/vue|/path/page.html|Vue"
+    /// Each folder is loaded, the inspector opened on the URL, and the named tab chosen.
+    /// Snapshots go to VANE_DEVTOOLS_SMOKE_OUT. Skipped without the variable (CI).
+    func testRealDevToolsExtensionsShowTheirPanels() async throws {
+        let runs = (ProcessInfo.processInfo.environment["VANE_DEVTOOLS_SMOKE"] ?? "").split(separator: ";").map { $0.split(separator: "|").map(String.init) }
+        try XCTSkipIf(runs.isEmpty, "Set VANE_DEVTOOLS_SMOKE to run real DevTools extensions")
+        let out = ProcessInfo.processInfo.environment["VANE_DEVTOOLS_SMOKE_OUT"].map(URL.init(fileURLWithPath:))
+        try await withNativeWindowLoop {
+            for run in runs where run.count == 3 {
+                let store = TabStore(profileID: profile, session: [])
+                let tab = open(store)
+                store.window?.setFrame(NSRect(x: 80, y: 80, width: 1400, height: 900), display: true)
+                let host = ExtensionHost.host(for: profile)
+                _ = try await host.load(URL(fileURLWithPath: run[0]), installing: true) { _ in true }
+                let context = try XCTUnwrap(host.installed.last)
+                print("DEVTOOLS_SMOKE", run[0], "errors:", ExtensionDiagnostics.describe(context.errors), "notes:", host.entries.last?.compatibility ?? [])
+                host.sync()
+                let mount = WebHost(nil)
+                mount.frame = NSRect(x: 0, y: 0, width: 1400, height: 900)
+                store.window?.contentView?.addSubview(mount)
+                mount.show(tab.web)
+                // A local file stands in for a page: served as https://devtools-smoke.example/.
+                if run[1].hasPrefix("/") {
+                    tab.web.loadHTMLString(try String(contentsOfFile: run[1], encoding: .utf8), baseURL: URL(string: "https://devtools-smoke.example/"))
+                } else {
+                    tab.navigate(to: try XCTUnwrap(URL(string: run[1])))
+                }
+                let loadDeadline = ContinuousClock.now + .seconds(30)
+                while tab.web.isLoading || tab.web.url == nil, ContinuousClock.now < loadDeadline { try await Task.sleep(for: .milliseconds(200)) }
+                try await Task.sleep(for: .seconds(3))
+                Inspector.show(tab.web)
+                var tabs = ""
+                for _ in 0..<100 where !tabs.contains(run[2]) {
+                    tabs = (try? await inspectorTabs(tab.web)) ?? ""
+                    try await Task.sleep(for: .milliseconds(200))
+                }
+                print("DEVTOOLS_SMOKE tabs:", tabs)
+                XCTAssertTrue(tabs.contains(run[2]), "\(run[2]) missing from \(tabs)")
+                let front = try frontend(tab.web)
+                _ = try await front.evaluateJavaScript("WI.tabBar.selectedTabBarItem = WI.tabBar.tabBarItems.find(item => item.title.includes(\(String(reflecting: run[2])))); true")
+                try await Task.sleep(for: .seconds(Int(ProcessInfo.processInfo.environment["VANE_DEVTOOLS_SMOKE_WAIT"] ?? "") ?? 6))
+                let name = URL(fileURLWithPath: run[0]).lastPathComponent
+                if let out, let window = store.window {
+                    let shot = Process()
+                    shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    shot.arguments = ["-x", "-o", "-l", String(window.windowNumber), out.appendingPathComponent(name + "-window.png").path]
+                    try shot.run(); shot.waitUntilExit()
+                    for other in NSApp.windows where other !== window && other.isVisible && other.title.contains("Inspector") {
+                        shot.arguments = ["-x", "-o", "-l", String(other.windowNumber), out.appendingPathComponent(name + "-inspector.png").path]
+                        let again = Process(); again.executableURL = shot.executableURL; again.arguments = shot.arguments
+                        try again.run(); again.waitUntilExit()
+                    }
+                }
+                _ = (tab.web.perform(Selector(("_inspector")))?.takeUnretainedValue()).map { $0.perform(NSSelectorFromString("close")) }
+                ExtensionHost.forget(profile)
+            }
+        }
+    }
+
+    /// Local smoke run of chrome.offscreen with the unmodified Claude and Bitwarden packages:
+    /// VANE_OFFSCREEN_SMOKE="/path/claude;/path/bitwarden". Each folder gets one added empty
+    /// page, vane-probe.html, to call from. The probe creates the document with the
+    /// extension's own URL and reasons and sends it the messages its worker would. Bitwarden's
+    /// clipboard check writes the general pasteboard and puts the old contents back.
+    func testRealOffscreenDocumentsAnswerTheirWorkers() async throws {
+        let folders = (ProcessInfo.processInfo.environment["VANE_OFFSCREEN_SMOKE"] ?? "").split(separator: ";").map { URL(fileURLWithPath: String($0)) }
+        try XCTSkipIf(folders.isEmpty, "Set VANE_OFFSCREEN_SMOKE to run real offscreen documents")
+        try await withNativeWindowLoop {
+            for folder in folders {
+                try Data("<title>Vane probe</title>".utf8).write(to: folder.appendingPathComponent("vane-probe.html"))
+                let store = TabStore(profileID: profile, session: [])
+                _ = open(store)
+                let host = ExtensionHost.host(for: profile)
+                _ = try await host.load(folder, installing: true) { _ in true }
+                let context = try XCTUnwrap(host.installed.last)
+                host.sync()
+                try await Task.sleep(for: .seconds(3))
+                print("OFFSCREEN_SMOKE", folder.lastPathComponent, "errors:", ExtensionDiagnostics.describe(context.errors), "notes:", (host.entries.last?.compatibility ?? []).filter { $0.hasPrefix("offscreen") })
+                let page = try await page(context, path: "vane-probe.html", title: "Vane probe")
+                let script: String
+                if FileManager.default.fileExists(atPath: folder.appendingPathComponent("offscreen.html").path) {
+                    // Claude: its worker's own call, then a quiet notification sound and a GIF.
+                    script = """
+                        const out = [];
+                        const step = async (name, run) => { try { out.push(name + '=' + JSON.stringify(await Promise.race([run(), new Promise((_, reject) => setTimeout(() => reject(new Error('no answer in 8 s')), 8000))]))); } catch (error) { out.push(name + '!' + error.message); } };
+                        await step('create', () => chrome.offscreen.hasDocument().then(has => has || chrome.offscreen.createDocument({url: 'offscreen.html', reasons: [chrome.offscreen.Reason.AUDIO_PLAYBACK, chrome.offscreen.Reason.BLOBS], justification: 'Keep service worker alive, play notification sounds, generate GIFs'})));
+                        await step('contexts', async () => (await chrome.runtime.getContexts({})).map(context => context.contextType).sort());
+                        await step('sound', () => chrome.runtime.sendMessage({type: 'OFFSCREEN_PLAY_SOUND', audioUrl: chrome.runtime.getURL('sounds/notification.mp3'), volume: 0.001}));
+                        const canvas = new OffscreenCanvas(64, 48), draw = canvas.getContext('2d');
+                        const frame = async color => { draw.fillStyle = color; draw.fillRect(0, 0, 64, 48); const blob = await canvas.convertToBlob({type: 'image/jpeg'});
+                            return btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer()))); };
+                        const frames = [await frame('red'), await frame('blue')].map(base64 => ({base64, format: 'jpeg', delay: 100, viewportWidth: 64, viewportHeight: 48}));
+                        await step('gif', async () => { const answer = await chrome.runtime.sendMessage({type: 'GENERATE_GIF', frames, options: {}});
+                            return answer?.success ? {success: true, keys: Object.keys(answer.result ?? {}).sort(), size: answer.result?.size ?? answer.result?.base64?.length} : answer; });
+                        return out.join('\\n');
+                        """
+                } else {
+                    // Bitwarden: the clipboard and local-storage documents its worker opens.
+                    script = """
+                        const out = [];
+                        const step = async (name, run) => { try { out.push(name + '=' + JSON.stringify(await Promise.race([run(), new Promise((_, reject) => setTimeout(() => reject(new Error('no answer in 8 s')), 8000))]))); } catch (error) { out.push(name + '!' + error.message); } };
+                        await step('create', () => chrome.offscreen.createDocument({url: 'offscreen-document/index.html', reasons: [chrome.offscreen.Reason.CLIPBOARD], justification: 'Write text to the clipboard.'}));
+                        await new Promise(resolve => setTimeout(resolve, 500));
+                        await step('copy', () => chrome.runtime.sendMessage({command: 'offscreenCopyToClipboard', text: 'vane-offscreen-probe'}));
+                        await step('read', () => chrome.runtime.sendMessage({command: 'offscreenReadFromClipboard'}));
+                        await step('save', () => chrome.runtime.sendMessage({command: 'localStorageSave', key: 'vane-probe', value: 'kept'}));
+                        await step('get', () => chrome.runtime.sendMessage({command: 'localStorageGet', key: 'vane-probe'}));
+                        await step('close', () => chrome.offscreen.closeDocument());
+                        await step('has', () => chrome.offscreen.hasDocument());
+                        return out.join('\\n');
+                        """
+                }
+                let saved = NSPasteboard.general.string(forType: .string)
+                let answer = try await page.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) as? String
+                let pasted = NSPasteboard.general.string(forType: .string)
+                if pasted == "vane-offscreen-probe" {
+                    NSPasteboard.general.clearContents()
+                    if let saved { NSPasteboard.general.setString(saved, forType: .string) }
+                }
+                print("OFFSCREEN_SMOKE", folder.lastPathComponent, "pasteboard:", pasted == "vane-offscreen-probe" ? "written" : "unchanged")
+                print("OFFSCREEN_SMOKE", folder.lastPathComponent, "\n" + (answer ?? "nil"))
+                print("OFFSCREEN_SMOKE", folder.lastPathComponent, "errors after:", ExtensionDiagnostics.describe(context.errors))
+                page.stopLoading()
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent("vane-probe.html"))
+                ExtensionHost.forget(profile)
+            }
+        }
+    }
+
+    private func frontend(_ web: WKWebView) throws -> WKWebView {
+        let inspector = try XCTUnwrap(web.perform(Selector(("_inspector")))?.takeUnretainedValue())
+        return try XCTUnwrap(inspector.value(forKey: "inspectorWebView") as? WKWebView)
+    }
+
+    /// Titles in the open inspector's tab bar, read from the frontend's own page.
+    private func inspectorTabs(_ web: WKWebView) async throws -> String {
+        try await frontend(web).evaluateJavaScript("JSON.stringify(WI.tabBar.tabBarItems.map(item => item.title))") as? String ?? ""
     }
 }
 

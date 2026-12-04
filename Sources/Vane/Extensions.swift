@@ -2508,7 +2508,10 @@ import WebKit
     /// `offscreen`: one hidden extension page per extension, as in Chrome. It shares the
     /// worker's process; WebKit keeps both running (`ExtensionSidePanelTests` holds one open
     /// for seconds and checks the worker's timers never stall).
-    private var offscreenDocuments: [ObjectIdentifier: OffscreenDocument] = [:]
+    private var offscreenDocuments: [ObjectIdentifier: OffscreenDocument] = [:] {
+        // Every way a document goes (closed, silent, failed, crashed, unloaded) takes its host window too.
+        didSet { for (key, document) in oldValue where offscreenDocuments[key] !== document { document.host?.close() } }
+    }
 
     /// A Safari app extension's context: it gets Safari's APIs, not Vane's Chrome ones.
     func isSafari(_ context: WKWebExtensionContext) -> Bool { context.baseURL.host.map(safariHosts.contains) ?? false }
@@ -2563,6 +2566,8 @@ import WebKit
                     if let self, let document, offscreenDocuments[key] === document { offscreenDocuments[key] = nil }
                 }
                 offscreenDocuments[key] = document
+                // WebKit suspends audio in a page with no window; an invisible ordered host lets it play.
+                if (arguments["reasons"] as? [String] ?? []).contains("AUDIO_PLAYBACK") { document.host = PreviewHostWindow(content: web) }
                 // Chrome closes a document kept only for audio once it has been silent 30 seconds.
                 if Set(arguments["reasons"] as? [String] ?? []) == ["AUDIO_PLAYBACK"] {
                     document.closeWhenSilent { [weak self, weak document] in
@@ -3749,6 +3754,7 @@ extension View {
     /// True once the first load finished; Chrome's `hasDocument` waits for that too.
     private(set) var loaded = false
     var terminated: (() -> Void)?
+    var host: PreviewHostWindow?
     private var continuation: CheckedContinuation<Bool, Never>?
 
     init(_ web: WKWebView, base: URL) {

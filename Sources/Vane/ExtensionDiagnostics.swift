@@ -44,6 +44,9 @@ import WebKit
         if mv3, declared.contains(ExtensionUserScriptsAPI.permission) {
             issues.append("userScripts: off until you turn on Allow User Scripts for this extension. Scripts cannot message the extension, a world's CSP is not applied, and execute runs in the top frame only.")
         }
+        if manifest["devtools_page"] != nil {
+            issues.append("devtools_page: panels are tabs in Web Inspector (View → Developer → Show Web Inspector). They can read only sites this extension has access to. Element and source sidebars, network.getHAR, request events and openResource are unavailable.")
+        }
         if declared.contains(ExtensionSidePanelAPI.permission) {
             issues.append("sidePanel: Vane docks the panel beside the page. Its options last until the extension reloads; panel events are unavailable.")
         }
@@ -85,7 +88,6 @@ import WebKit
         }
         for (key, detail) in [
             ("chrome_url_overrides", "replacement browser pages"),
-            ("devtools_page", "extension developer-tools panels"),
             ("omnibox", "extension search keywords"),
             ("oauth2", "Chrome identity integration")
         ] where manifest[key] != nil && !(key == "omnibox" && ExtensionOmniboxAPI.keyword(manifest) != nil) {

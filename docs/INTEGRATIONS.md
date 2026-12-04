@@ -313,10 +313,29 @@ while Vane is in the background.
 Turn previews off, or per service, in **Settings → General → Previews**. They're
 separate from link previews.
 
+## Developer-tools panels
+
+Extensions with a `devtools_page`, such as React Developer Tools, add their own tabs to
+Web Inspector. Open it with **View → Developer → Show Web Inspector** (⌥⌘I) or
+**Inspect Element**. **Allow Web Inspector** must be on (it is unless you turned it off).
+The extension's tabs sit next to Elements and Console.
+
+- **Site access.** A panel can only read a page the extension has access to. Chrome lets
+  DevTools extensions read any page they inspect. React and Vue DevTools ask for every site
+  when you add them.
+- **What works:** panels and their show and hide events, the theme,
+  `inspectedWindow.eval`, `reload` and `tabId`, `network.onNavigated`, and messages
+  between the panel, the page and the extension.
+- **Not available:** sidebars in Elements and Sources, `network.getHAR` and request
+  events, and `panels.openResource`. Extensions that subscribe to them still load, but
+  those events never fire.
+- **Tested:** React Developer Tools 8.0.0 shows react.dev's component tree. Vue.js
+  devtools 8.2.1 adds its tab but stays on its loading screen.
+
 ## Limits
 
 - **Not available:** real native messaging (so desktop-app bridges such as Claude Desktop's or
-  1Password's), developer-tools panels, replacement new-tab pages,
+  1Password's), replacement new-tab pages,
   Chrome's Google-account sign-in (`identity.getAuthToken` and `oauth2`),
   and ZIP or CRX files from disk.
   [Chrome features in a WebKit browser](CHROMIUM-GAPS.md) explains which gaps Vane fills
@@ -325,7 +344,8 @@ separate from link previews.
   extension reloads; one kept only for audio closes after 30 silent seconds, as in Chrome.
   The hidden page is never suspended, as in Chrome; idle, it uses next to no CPU. It gets every extension
   API, not only `runtime`. Camera, microphone, screen and location requests are denied
-  there, though `USER_MEDIA`, `DISPLAY_MEDIA` and `GEOLOCATION` are accepted reasons.
+  there, though `USER_MEDIA`, `DISPLAY_MEDIA` and `GEOLOCATION` are accepted reasons. Reading the
+  clipboard there gets nothing; writing it works.
 - **Apple's iCloud Passwords extension** can't run: macOS only starts its helper for
   Apple-approved browsers. See [Password manager](PASSWORD-MANAGER.md) and the
   [investigation](EXTENSION-VALIDATION.md#icloud-passwords-investigation--2026-11-22).
