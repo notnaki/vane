@@ -16,6 +16,9 @@ import Foundation
         /// Membership outlives disclosure, while `rows` remains visibility- and
         /// authentication-filtered. Cached owners must forget actual deletions.
         let structuralRowIDs: Set<String>
+        /// Rows inside a folder that asks for authentication, locked or not, read from the
+        /// current shape. Cached owners never keep these built while they are hidden.
+        var lockedRowIDs: Set<String> = []
 
         init(rows: [SidebarRows.Row], todayCount: Int, retainedRows: [SidebarRows.Row]?,
              eagerlyMountsVisibleRows: Bool = false, structuralRowIDs: Set<String>? = nil) {
@@ -56,6 +59,20 @@ import Foundation
         return store.tabs.count + folders <= 40
     }
 
+    /// Fails closed: a row whose parent chain cannot be followed counts as locked.
+    nonisolated static func lockedRowIDs(in shape: Pins) -> Set<String> {
+        let byID = Dictionary(shape.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return Set(shape.entries.filter { entry in
+            var parent = entry.parent, depth = 0
+            while let id = parent {
+                guard let folder = byID[id.uuidString], depth < shape.entries.count else { return true }
+                if folder.folder?.requiresAuthentication == true { return true }
+                parent = folder.parent; depth += 1
+            }
+            return false
+        }.map(\.id))
+    }
+
     func resolve(in store: TabStore, shape: Pins) -> Snapshot {
         let unlocked = store.unlockedFolders
         let next = Key(owner: ObjectIdentifier(store), tabs: store.tabs.map(ObjectIdentifier.init),
@@ -87,10 +104,11 @@ import Foundation
         }
         let folders = store.pins.entries.filter { $0.folder != nil }.count
             + store.todayShape.entries.filter { $0.folder != nil }.count
-        let result = Snapshot(rows: rows, todayCount: accessible.filter { $0.kind == .today }.count,
+        var result = Snapshot(rows: rows, todayCount: accessible.filter { $0.kind == .today }.count,
             retainedRows: retainedRows,
             eagerlyMountsVisibleRows: Self.usesBoundedEagerRows(tabCount: store.tabs.count, folderCount: folders),
             structuralRowIDs: Set(shape.entries.map(\.id)))
+        result.lockedRowIDs = Self.lockedRowIDs(in: shape)
         key = next
         snapshot = result
         return result

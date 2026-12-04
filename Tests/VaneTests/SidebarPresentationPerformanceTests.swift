@@ -214,6 +214,32 @@ import XCTest
                 }
                 host.layoutSubtreeIfNeeded()
             }
+            // A pinned folder of four rows, folded and unfolded the way a click does it:
+            // `toggleFolder`, which also writes the shape down, then the first frame's layout.
+            if let folder = store.newFolder(from: tabs[2].id) {
+                store.renamingFolder = nil
+                for tab in tabs[3...5] where tab.kind == .pinned {
+                    store.pins.move(tab.id.uuidString, into: folder.id)
+                }
+                store.applyOrder(.pinned)
+                host.layoutSubtreeIfNeeded()
+                func fold(_ collapsed: Bool) {
+                    guard store.pins.folder(folder.id)?.collapsed != collapsed else { return }
+                    Motion.instant { store.pins.toggle(folder: folder.id) }
+                    host.layoutSubtreeIfNeeded()
+                }
+                try await measure("folder-open-layout", settlePreparation: true, prepare: { fold(true) }) {
+                    store.toggleFolder(folder.id)
+                    host.layoutSubtreeIfNeeded()
+                }
+                try await measure("folder-close-layout", settlePreparation: true, prepare: { fold(false) }) {
+                    store.toggleFolder(folder.id)
+                    host.layoutSubtreeIfNeeded()
+                }
+                // Later measurements keep the flat outline they always had.
+                Motion.instant { store.deleteFolder(folder.id) }
+                host.layoutSubtreeIfNeeded()
+            } else { XCTFail("Fixture could not make a folder") }
             func scrollView(in view: NSView) -> NSScrollView? {
                 if let scroll = view as? NSScrollView { return scroll }
                 return view.subviews.lazy.compactMap { scrollView(in: $0) }.first

@@ -48,6 +48,7 @@ struct SidebarSectionRows<Content: View>: View {
         let rows = collapsed ? [] : snapshot.rows
         if groupedNativeRows || NativeCachedSidebarBatchesExperiment.enabled {
             NativeCachedSidebarBatchSectionRows(rows: rows, modelIDs: snapshot.structuralRowIDs,
+                lockedRows: snapshot.lockedRowIDs,
                 protectedRows: editingRows.union(Set([dragging.tab?.uuidString, dragging.folder?.uuidString].compactMap { $0 })),
                 readinessSection: readinessSection, owner: store,
                 stability: pullRequests.map { NativeSidebarContentStability(source: snapshot, pullRequests: $0) }) { row, index, total in

@@ -72,6 +72,9 @@ private struct NativeSidebarOwnedSlot: Identifiable {
     let row: SidebarRows.Row
     let index: Int
     var rollout: SidebarFolderRolloutGeometry?
+    /// A row a collapse hid, kept mounted but drawn nowhere, so unfolding it again updates
+    /// its views instead of building them afresh. See `NativeCachedSidebarBatchesView.parked`.
+    var parked = false
     var id: String { row.id }
 }
 
@@ -833,12 +836,17 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
         let sample = pose.sample
         let frame = pose.frame
         let pitch = Look.rowHeight + Look.rowGap
+        let inert = slot.parked || slot.rollout?.closing == true
         SidebarFolderRolloutRow(geometry: slot.rollout, sharedProgress: sample.map { $0.progress(for: slot.id) },
             sharedClipTop: frame?.clipTop(for: slot.id).map { $0 * pitch }, finished: finished) { content }
-            .allowsHitTesting(slot.rollout?.closing != true)
-            .disabled(slot.rollout?.closing == true)
-            .accessibilityHidden(slot.rollout?.closing == true)
-            .offset(y: (frame?.position(for: slot.id) ?? CGFloat(slot.index)) * pitch)
+            // Modifiers, never a branch: a parked row must keep its identity to stay warm.
+            .opacity(slot.parked ? 0 : 1)
+            .allowsHitTesting(!inert)
+            .disabled(inert)
+            .accessibilityHidden(inert)
+            // Parked rows rest where a fully folded closing strip does: beneath the
+            // section's first row, inside its extent, inert under the live row there.
+            .offset(y: slot.parked ? 0 : (frame?.position(for: slot.id) ?? CGFloat(slot.index)) * pitch)
             // This sample already owns the interpolation. Suppress the inherited
             // transaction around placement itself, not merely around the row
             // content inside the offset modifier.
@@ -861,6 +869,8 @@ private struct NativeSidebarInheritedEnvironmentReader: ViewModifier {
 
 private struct NativeSidebarBatchRoot<Content: View>: View {
     let slots: [NativeSidebarOwnedSlot]
+    /// Rows hidden by a collapse, kept warm; never placed, sized, hit or announced.
+    var parked: [NativeSidebarOwnedSlot] = []
     let total: Int
     let generation: UInt64
     let inherited: NativeSidebarInheritedEnvironment
@@ -878,7 +888,7 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     let content: (SidebarRows.Row, Int, Int) -> Content
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(slots) { slot in
+            ForEach(slots + parked) { slot in
                 NativeSidebarPlacedSlot(slot: slot, pose: pose, finished: { finishedClosing(slot.id, $0) },
                                         content: slotContent(slot))
                     .environment(\.bufferedSidebarFocus, BufferedSidebarFocus(row: slot.id, viewport: viewport))
@@ -1083,9 +1093,10 @@ private final class NativeBatchMouseObservation {
         let carrier: NativeSidebarBatchCarrier
         /// Frames for which the pointer keeps this owner's rows placed by SwiftUI.
         var pointerFrames = 0
-        init(host: NativeSidebarBatchHostingView<Content>, generation: UInt64, pose: NativeSidebarDisclosurePose,
+        let key: UUID
+        init(key: UUID, host: NativeSidebarBatchHostingView<Content>, generation: UInt64, pose: NativeSidebarDisclosurePose,
              carrier: NativeSidebarBatchCarrier) {
-            self.host = host; self.generation = generation; self.pose = pose; self.carrier = carrier
+            self.key = key; self.host = host; self.generation = generation; self.pose = pose; self.carrier = carrier
         }
     }
     private final class WeakAnchor {
@@ -1122,6 +1133,11 @@ private final class NativeBatchMouseObservation {
     private var mounted = Set<UUID>()
     private var ownership: [String: UUID] = [:]
     private var groups: [UUID: [NativeSidebarOwnedSlot]] = [:]
+    /// Per owner, the rows a collapse hid from it. Opening a folder used to rebuild every
+    /// row it showed from scratch, about 10–15 ms each on the main thread, which dropped the
+    /// first frames of the unfold. Kept apart from `groups` so nothing that sizes, places,
+    /// hits or counts an owner's rows ever sees them; see `parkHiddenRows`.
+    private var parked: [UUID: [NativeSidebarOwnedSlot]] = [:]
     private var rows: [SidebarRows.Row] = []
     private var authorizedRowIDs: Set<String> = []
     private var rowIndexByID: [String: Int] = [:]
@@ -1160,6 +1176,9 @@ private final class NativeBatchMouseObservation {
     private let pendingNavigationToken = UUID()
     private(set) var focusedRows: Set<String> = []
     private var requestedProtection: Set<String> = []
+    /// Model rows behind an authentication folder, from the current shape. A hidden
+    /// row's own copy carries the parent it had when last shown, so it cannot tell.
+    private var lockedRowIDs: Set<String> = []
     private var interactions: [UUID: String] = [:]
     private var pressedRows: Set<String> = []
     private var menuRows: [ObjectIdentifier: Set<String>] = [:]
@@ -1182,6 +1201,8 @@ private final class NativeBatchMouseObservation {
     var stagingEnabled: Bool { false }
     var attachedLogicalRows: Int { mounted.reduce(0) { $0 + (groups[$1]?.count ?? 0) } }
     var cachedLogicalRows: Int { cache.keys.reduce(0) { $0 + (groups[$1]?.count ?? 0) } }
+    /// Hidden rows kept warm; never counted among an owner's logical rows.
+    var parkedRows: Int { parked.values.reduce(0) { $0 + $1.count } }
     var attachedGraphCount: Int { mounted.count }
     var nominalAttachedGraphBudget: Int { usesThreeBatchBudget ? requestedMaxGraphBudget + 2 : 0 }
     var attachedGraphBudgetExceeded: Bool {
@@ -1309,8 +1330,12 @@ private final class NativeBatchMouseObservation {
         // Authentication can change beneath an already-collapsed outer folder
         // without changing the section's visible IDs. Revoke its old visuals at
         // the protection signal, before another configure can carry them forward.
-        for key in Array(groups.keys) {
-            guard let slots = groups[key], slots.contains(where: { $0.rollout?.closing == true }) else { continue }
+        // That includes every parked row: a locked folder's rows stay unbuilt.
+        let hadParked = Set(parked.keys)
+        parked.removeAll()
+        for key in Set(groups.keys).union(hadParked) {
+            let slots = groups[key] ?? []
+            guard hadParked.contains(key) || slots.contains(where: { $0.rollout?.closing == true }) else { continue }
             let remaining = slots.filter { $0.rollout?.closing != true }
             groups[key] = remaining
             if let entry = cache[key] {
@@ -1362,7 +1387,7 @@ private final class NativeBatchMouseObservation {
                 inactiveOrder.append(previous)
             }
         }
-        cache.removeAll(); mounted.removeAll(); groups.removeAll(); ownership.removeAll(); anchors.removeAll()
+        cache.removeAll(); mounted.removeAll(); groups.removeAll(); parked.removeAll(); ownership.removeAll(); anchors.removeAll()
         // Parked roots keep the old box, frozen; a drag or theme change here must not
         // invalidate other Spaces' rows. Reactivated roots are rebuilt with this one.
         let fresh = NativeSidebarInheritedEnvironment()
@@ -1394,6 +1419,7 @@ private final class NativeBatchMouseObservation {
     }
 
     func configure(rows supplied: [SidebarRows.Row], modelIDs: Set<String>, environment: EnvironmentValues,
+                   lockedRows: Set<String> = [],
                    protectedRows: Set<String> = [], readinessSection: String? = nil, transaction: Transaction = Transaction(),
                    owner: TabStore? = nil,
                    content: @escaping (SidebarRows.Row, Int, Int) -> Content) {
@@ -1414,6 +1440,7 @@ private final class NativeBatchMouseObservation {
         rowIndexByID = Dictionary(rows.enumerated().map { ($0.element.id, $0.offset) },
                                   uniquingKeysWith: { first, _ in first })
         requestedProtection = protectedRows
+        lockedRowIDs = lockedRows
         self.readinessSection = readinessSection
         readinessRowIDs = rows.map(\.id)
         self.content = content
@@ -1525,12 +1552,14 @@ private final class NativeBatchMouseObservation {
                 }
             }
         }
+        parkHiddenRows(from: previousGroups, modelIDs: modelIDs)
         for key in Array(groups.keys) { groups[key]?.sort { $0.index < $1.index } }
         updateDisclosureLayout(previousOrder: disclosureLayout?.order ?? previousOrder.map(\.id))
         clipsToBounds = clipsDisclosure
         let currentOwners = Set(ownership.values)
         for key in Array(cache.keys) where !currentOwners.contains(key) {
             cache.removeValue(forKey: key)?.carrier.removeFromSuperview()
+            parked.removeValue(forKey: key)
             mounted.remove(key)
             batchCounts.graphEvictions += 1
         }
@@ -1704,9 +1733,9 @@ private final class NativeBatchMouseObservation {
                 }
             } else {
                 let pose = NativeSidebarDisclosurePose()
-                let host = NativeSidebarBatchHostingView(rootView: makeRoot(slots: slots, pose: pose))
+                let host = NativeSidebarBatchHostingView(rootView: makeRoot(slots: slots, parked: parked[key] ?? [], pose: pose))
                 host.sizingOptions = []
-                entry = Entry(host: host, generation: generation, pose: pose, carrier: NativeSidebarBatchCarrier(frame: .zero))
+                entry = Entry(key: key, host: host, generation: generation, pose: pose, carrier: NativeSidebarBatchCarrier(frame: .zero))
                 cache[key] = entry
                 batchCounts.coldGraphCreates += 1
             }
@@ -1798,11 +1827,11 @@ private final class NativeBatchMouseObservation {
     }
     private func setRoot(_ entry: Entry, slots: [NativeSidebarOwnedSlot], animate: Bool = true) {
         place(entry, slots: slots)
-        entry.host.rootView = makeRoot(slots: slots, animate: animate, pose: entry.pose)
+        entry.host.rootView = makeRoot(slots: slots, parked: parked[entry.key] ?? [], animate: animate, pose: entry.pose)
         batchCounts.rootUpdates += 1
     }
-    private func makeRoot(slots: [NativeSidebarOwnedSlot], animate: Bool = true,
-                          pose: NativeSidebarDisclosurePose) -> Root {
+    private func makeRoot(slots: [NativeSidebarOwnedSlot], parked: [NativeSidebarOwnedSlot],
+                          animate: Bool = true, pose: NativeSidebarDisclosurePose) -> Root {
         var placementTransaction = transaction
         if !animate {
             // Cached, detached owners absorb authoritative structural updates
@@ -1811,7 +1840,7 @@ private final class NativeBatchMouseObservation {
             placementTransaction.animation = nil
             placementTransaction.disablesAnimations = true
         }
-        return Root(slots: slots, total: rows.count, generation: generation,
+        return Root(slots: slots, parked: parked, total: rows.count, generation: generation,
              inherited: sharedEnvironment, reduceMotion: inherited.accessibilityReduceMotion,
              transaction: placementTransaction, pose: pose,
              framed: disclosureFrame != nil, viewport: viewport, navigation: navigation,
@@ -1920,11 +1949,57 @@ private final class NativeBatchMouseObservation {
         setRoot(entry, slots: slots, animate: animate)
         entry.generation = generation
     }
+    /// Carries every hidden row forward, in its owner, once a structural update has
+    /// decided which rows are shown. Only rows still in the section's model, and only in
+    /// an owner that is still cached.
+    private func parkHiddenRows(from previousGroups: [UUID: [NativeSidebarOwnedSlot]], modelIDs: Set<String>) {
+        var candidates = parked.values.flatMap { $0 }
+        parked.removeAll()
+        for slots in previousGroups.values { candidates.append(contentsOf: slots) }
+        // The top of a folder first: it is what an unfold shows before anything else.
+        for slot in candidates.sorted(by: { $0.index < $1.index }) {
+            guard let key = ownership[slot.id], cache[key] != nil, modelIDs.contains(slot.id) else { continue }
+            park([slot], in: key)
+        }
+    }
+
+    /// ponytail: one cap for the whole section, topmost rows first. A huge folder's tail
+    /// is rebuilt on unfold as before, but rolls in below the viewport where it costs no frame.
+    static var parkedLimit: Int { 32 }
+
+    private func park(_ slots: [NativeSidebarOwnedSlot], in owner: UUID) {
+        var kept = parked[owner] ?? []
+        let live = Set(groups[owner, default: []].map(\.id))
+        var total = parked.values.reduce(0) { $0 + $1.count }
+        for slot in slots where total < Self.parkedLimit && !authorizedRowIDs.contains(slot.id)
+            && !live.contains(slot.id) && !kept.contains(where: { $0.id == slot.id })
+            && !lockedRowIDs.contains(slot.id) && !underAuthentication(slot.row) {
+            kept.append(NativeSidebarOwnedSlot(row: slot.row, index: slot.index, rollout: nil, parked: true))
+            total += 1
+        }
+        parked[owner] = kept.isEmpty ? nil : kept
+    }
+
+    /// A row in a folder that asks for authentication is never kept built behind its lock.
+    /// Fails closed: a folder this section is not showing cannot be checked, so its rows
+    /// are not parked either.
+    private func underAuthentication(_ row: SidebarRows.Row) -> Bool {
+        var parent = row.visible.entry.parent
+        while let id = parent {
+            guard let index = rowIndexByID[id.uuidString] else { return true }
+            let folder = rows[index].visible.entry
+            if folder.folder?.requiresAuthentication == true { return true }
+            parent = folder.parent
+        }
+        return false
+    }
+
     private func finishClosing(row: String, request: UUID) {
         guard !disposed, let owner = ownership[row], let slots = groups[owner],
               slots.contains(where: { $0.id == row && $0.rollout?.id == request && $0.rollout?.closing == true }) else { return }
         let remaining = slots.filter { $0.id != row }
         groups[owner] = remaining
+        if let closed = slots.first(where: { $0.id == row }) { park([closed], in: owner) }
         if let entry = cache[owner] {
             setRoot(entry, slots: remaining, animate: false)
         }
@@ -2058,7 +2133,7 @@ private final class NativeBatchMouseObservation {
         mouseObservation?.detach()
         mouseObservation = nil
         for entry in cache.values { entry.carrier.removeFromSuperview() }
-        cache.removeAll(); mounted.removeAll(); groups.removeAll(); ownership.removeAll(); rows.removeAll(); anchors.removeAll()
+        cache.removeAll(); mounted.removeAll(); groups.removeAll(); parked.removeAll(); ownership.removeAll(); rows.removeAll(); anchors.removeAll()
         revokeInactiveOwners(); activeScope = nil
         ownerObservations.removeAll(); supplyingStore = nil
         visit = UUID(); interactionLease = nil
@@ -2080,6 +2155,7 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
     let modelIDs: Set<String>
     let revision: UUID
     let sample: NativeSidebarDisclosureSample
+    var lockedRows: Set<String> = []
     var protectedRows: Set<String> = []
     var readinessSection: String? = nil
     var owner: TabStore? = nil
@@ -2109,7 +2185,7 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
         }
         context.coordinator.revision = revision
         context.coordinator.sample = sample
-        view.configure(rows: rows, modelIDs: modelIDs, environment: environment, protectedRows: protectedRows, readinessSection: readinessSection,
+        view.configure(rows: rows, modelIDs: modelIDs, environment: environment, lockedRows: lockedRows, protectedRows: protectedRows, readinessSection: readinessSection,
                        transaction: context.transaction, owner: owner, content: content)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeCachedSidebarBatchesView<Content>, context: Context) -> CGSize? {
@@ -2123,6 +2199,7 @@ struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
     @Environment(\.sidebarNativeReadinessScope) private var scope
     let rows: [SidebarRows.Row]
     let modelIDs: Set<String>
+    var lockedRows: Set<String> = []
     var protectedRows: Set<String> = []
     var readinessSection: String? = nil
     var owner: TabStore? = nil
@@ -2142,7 +2219,7 @@ struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
         return NativeSidebarDisclosureExtent(baseline: baseline,
             isSettled: disclosureBaseline.isSettled, visibility: visibility) { sample in
                 NativeCachedSidebarBatchesBridge(rows: rows, modelIDs: modelIDs, revision: revision, sample: sample,
-                    protectedRows: protectedRows, readinessSection: readinessSection, owner: owner, content: content)
+                    lockedRows: lockedRows, protectedRows: protectedRows, readinessSection: readinessSection, owner: owner, content: content)
                     .equatable()
             }
             .transaction { disclosureBaseline.registerCompletion(in: &$0) }
