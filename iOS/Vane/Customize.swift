@@ -5,6 +5,7 @@ import SwiftUI
 struct ThemeEditor: View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @State private var draft: SpaceRow
     @State private var slot = 0
     @State private var emoji = ""
@@ -20,7 +21,9 @@ struct ThemeEditor: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
-                    preview
+                    // Only the preview takes the chosen appearance: .preferredColorScheme on the sheet
+                    // hid the iPad colour picker's popover, leaving its tap-catcher over Done and Cancel.
+                    preview.environment(\.colorScheme, draft.appearance == "dark" ? .dark : draft.appearance == "light" ? .light : scheme)
                     colours
                     sliders
                     appearance
@@ -36,7 +39,14 @@ struct ThemeEditor: View {
         }
         .tint(.primary)
         .frostsBehind()
-        .preferredColorScheme(draft.appearance == "dark" ? .dark : draft.appearance == "light" ? .light : nil)
+        .onChange(of: draft, initial: true) {
+            // Appearance stays the saved one until Done: a whole-window scheme change mid-edit is what hid
+            // the iPad colour popover (see the preview above).
+            var live = draft
+            live.appearance = library.spaces.first { $0.id == draft.id }?.appearance
+            library.themeDraft = live
+        }
+        .onDisappear { library.themeDraft = nil }
     }
 
     /// The Space as it will look: its mark and name on its own ground, with a page card.
@@ -103,7 +113,9 @@ struct ThemeEditor: View {
             }
             ColorPicker("Any colour", selection: Binding(
                 get: { Color(hex: draft.palette.indices.contains(slot) ? draft.palette[slot] : nil) ?? .gray },
-                set: { set($0.hex) }), supportsOpacity: false)
+                // Opening the picker writes the colour back unchanged; that write redrew the Space behind
+                // (live preview) and hid the iPad popover, so only a real change goes through.
+                set: { if $0.hex != (draft.palette.indices.contains(slot) ? draft.palette[slot] : nil) { set($0.hex) } }), supportsOpacity: false)
         }
     }
 
@@ -179,7 +191,7 @@ extension Color {
 /// The Mac's alternate app icons, from the same Icon Composer files.
 struct AppIconPicker: View {
     static let icons: [(name: String?, title: String)] = [
-        (nil, "Vane"), ("AppIcon-FlutedGlass", "Fluted Glass"), ("AppIcon-FlutedGlassDark", "Fluted Glass Dark"),
+        (nil, "Vane"), ("AppIcon-Dark", "Dark"), ("AppIcon-FlutedGlass", "Fluted Glass"), ("AppIcon-FlutedGlassDark", "Fluted Glass Dark"),
         ("AppIcon-Galaxy", "Galaxy"), ("AppIcon-Luminous", "Luminous"), ("AppIcon-Neon", "Neon"),
         ("AppIcon-Candy", "Candy"), ("AppIcon-Schoolbook", "Schoolbook"),
     ]

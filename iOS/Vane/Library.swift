@@ -193,7 +193,12 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     var hasSyncedProfiles: Bool { !all(.profiles).isEmpty }
     /// Where this phone's tabs are filed on other devices: the Space's profile, else the first synced one.
     /// The Space with this id, Incognito included.
-    func space(_ id: UUID) -> SpaceRow? { id == SpaceRow.incognito.id ? .incognito : spaces.first { $0.id == id } }
+    /// The theme editor's unsaved draft, drawn live behind its sheet; nil when no theme is being edited.
+    var themeDraft: SpaceRow?
+    func space(_ id: UUID) -> SpaceRow? {
+        if let themeDraft, themeDraft.id == id { return themeDraft }
+        return id == SpaceRow.incognito.id ? .incognito : spaces.first { $0.id == id }
+    }
 
     func publishingProfile(for space: UUID) -> UUID? {
         guard space != SpaceRow.incognito.id else { return nil }
