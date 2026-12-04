@@ -990,27 +990,6 @@ private struct EaselItemEditor: View {
     }
 }
 
-/// The Library uses the same repository and window as the File menu.
-struct EaselsPane: View {
-    @EnvironmentObject private var store: TabStore
-    @ObservedObject var repository: EaselStore
-    var body: some View {
-        EaselLibraryContent(
-            entries: repository.boards.map {
-                EaselLibraryEntry(profileID: repository.profileID, profileName: "", board: $0)
-            },
-            failures: repository.error.map {
-                [GlobalEaselLibrary.RepositoryFailure(profileID: repository.profileID, profileName: "", message: $0)]
-            } ?? [],
-            creationRepository: repository,
-            showProfiles: false,
-            open: { store.openEasel($0.board.id) },
-            delete: { try await repository.deleteAsync($0.board.id) },
-            retry: { _ in repository.reload() }
-        )
-    }
-}
-
 /// Every saved profile contributes boards, while new boards belong to this window.
 struct GlobalEaselsPane: View {
     @EnvironmentObject private var store: TabStore
@@ -1021,7 +1000,6 @@ struct GlobalEaselsPane: View {
             entries: collection.entries,
             failures: collection.failures,
             creationRepository: EaselStore.shared(profileID: store.profileID, directory: Store.directory),
-            showProfiles: true,
             open: open,
             delete: { try await collection.deleteAsync($0) },
             retry: { collection.retry($0) }
@@ -1045,7 +1023,6 @@ private struct EaselLibraryContent: View {
     let entries: [EaselLibraryEntry]
     let failures: [GlobalEaselLibrary.RepositoryFailure]
     let creationRepository: EaselStore
-    let showProfiles: Bool
     let open: (EaselLibraryEntry) -> Void
     let delete: @MainActor (EaselLibraryEntry) async throws -> Void
     let retry: (UUID) -> Void
@@ -1066,7 +1043,7 @@ private struct EaselLibraryContent: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(matching) { entry in
-                        EaselLibraryCard(board: entry.board, profileName: showProfiles ? entry.profileName : nil,
+                        EaselLibraryCard(board: entry.board, profileName: entry.profileName,
                                          open: { open(entry) }, delete: { deleting = entry })
                     }
                 }.padding(4)
@@ -1086,9 +1063,9 @@ private struct EaselLibraryContent: View {
                     .accessibilityLabel("More Easel actions")
             }.buttonStyle(.plain).font(.callout).padding(.horizontal, 4).padding(.bottom, 8)
             ForEach(failures) { failure in
-                Text(showProfiles ? "\(failure.profileName): \(failure.message)" : failure.message)
+                Text("\(failure.profileName): \(failure.message)")
                     .font(.caption).foregroundStyle(.secondary)
-                Button(showProfiles ? "Retry \(failure.profileName)" : "Retry") { retry(failure.profileID) }
+                Button("Retry \(failure.profileName)") { retry(failure.profileID) }
             }
         }.padding(.horizontal, 12).padding(.top, Look.libraryHead).frame(width: Look.easelLibraryList)
             .frame(maxHeight: .infinity, alignment: .top)
@@ -1109,7 +1086,7 @@ private struct EaselLibraryContent: View {
                     }
                 }
             } message: {
-                Text("“\(deleting?.board.title ?? "Untitled Easel")”\(showProfiles ? " in \(deleting?.profileName ?? "this profile")" : "") and all its content will be deleted from this Mac. This cannot be undone.")
+                Text("“\(deleting?.board.title ?? "Untitled Easel")” in \(deleting?.profileName ?? "this profile") and all its content will be deleted from this Mac. This cannot be undone.")
             }
             .alert("Easel could not be deleted", isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } })) {
                 Button("OK") { deletionError = nil }

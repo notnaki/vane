@@ -221,20 +221,6 @@ struct SpaceName: View {
     }
 }
 
-/// The Space picker uses the same custom surface as the footer's creation menu.
-@MainActor func showSpaceList(_ store: TabStore, anchor: ChromeMenuAnchor) {
-    let items = store.strip.enumerated().map { n, space in
-        ChromeMenuItem(title: space.name, symbol: space.icon ?? "cloud",
-                       shortcut: n < 9 ? "⌃\(n + 1)" : "",
-                       checked: store.currentSpaceID == space.id) {
-            store.selectSpace(space); rebuild()
-        }
-    } + [ChromeMenuItem(title: "New Space", symbol: "rectangle.stack.badge.plus", startsGroup: true) {
-        store.beginCreatingSpace(); rebuild()
-    }]
-    anchor.show(items, title: "Spaces")
-}
-
 // MARK: - Creating a Space
 
 /// The footer's creation menu. Its trigger becomes a close button while the menu is open.

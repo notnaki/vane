@@ -190,7 +190,6 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         return Dictionary(grouping: tabs, by: \.deviceName).sorted { $0.key < $1.key }
             .map { ($0.key, $0.value.sorted { $0.position < $1.position }) }
     }
-    var hasSyncedProfiles: Bool { !all(.profiles).isEmpty }
     /// Where this phone's tabs are filed on other devices: the Space's profile, else the first synced one.
     /// The Space with this id, Incognito included.
     func space(_ id: UUID) -> SpaceRow? { id == SpaceRow.incognito.id ? .incognito : spaces.first { $0.id == id } }
@@ -230,10 +229,6 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     private func page(_ url: URL, _ title: String) -> [String: Data] {
         let object: [String: Any] = ["url": url.absoluteString, "title": title, "at": Date.now.timeIntervalSince1970, "kind": "page", "folderID": NSNull()]
         return object.mapValues { try! JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }
-    }
-    func addBookmark(_ url: URL, title: String, profile: UUID) {
-        guard bookmarked(url, profile: profile) == nil else { return }
-        put(.bookmarks, id: UUID().uuidString, profile: profile, parent: nil, page(url, title))
     }
     /// A visit on this device, published while history sync is on.
     func addVisit(_ url: URL, title: String, profile: UUID) {

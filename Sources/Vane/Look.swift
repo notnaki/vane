@@ -154,16 +154,9 @@ enum Look {
     /// the box rather than a point size, because that box is 16 in a row and 16 in a tile.
     /// Short of the full box, so a letter and an icon read as one size.
     static let letterScale: CGFloat = 0.72
-    /// That letter's type, for a box of `box` points. Rounded and semibold: it is standing in
-    /// for an icon, so it has to read as a mark rather than as a word that got cut off.
-    static func letterFont(box: CGFloat) -> Font {
-        .system(size: box * letterScale, weight: .semibold, design: .rounded)
-    }
     /// The "→" square on a row that has a trailing label: what Return will press.
     static let chip: CGFloat = 24
     static let chipRadius: CGFloat = 6
-    /// The field's type. Larger than body because it is the one thing being typed into.
-    static let barFontSize = Typography.input.size
     /// The magnifying glass beside it, and the symbols standing in for favicons on rows —
     /// Arc's are small (24px at 2x) and regular weight.
     static let fieldIcon = Font.system(size: 13)
@@ -171,7 +164,6 @@ enum Look {
     // Find bar. A strip over the page card rather than a sheet: small type, a field wide
     // enough for a phrase, and a fixed slot for "128 of 250" so stepping through the
     // matches never shuffles the buttons beside it a pixel at a time.
-    static let findFontSize = Typography.secondary.size
     static let findFieldWidth: CGFloat = 180
     static let findCountWidth: CGFloat = 64
 
@@ -205,9 +197,8 @@ enum Look {
     /// The coloured glyph square on a link row.
     static let iconTile: CGFloat = 24
     static let iconTileRadius: CGFloat = 6
-    /// Side margin of a settings pane, and the Profiles pane's list column.
+    /// Side margin of a settings pane.
     static let paneMargin: CGFloat = inset * 4
-    static let profileListWidth: CGFloat = 230
     /// The saved-account list under a login form's username field, for when the field is
     /// narrower than the usernames it holds.
     static let chooserWidth: CGFloat = 280
@@ -390,9 +381,6 @@ enum Look {
     static let spaceTitle = Typography.heading.font
     static let folderTitle = Typography.sidebarHeading.font
     static let caption = Typography.caption.font
-    /// A mark in the corner of another glyph — a live folder's source. Small enough that
-    /// the glyph it sits on still reads as itself.
-    static let badgeGlyph = Font.system(size: 9, weight: .semibold)
     /// Tidy | Clear: caption-sized but heavy, the way Arc sets them.
     static let sectionCaption = Typography.section.font
     /// A settings footnote. Arc's are 12, a step under the rows they explain.
@@ -530,11 +518,6 @@ enum Look {
     /// A footer dot for a space that is not the current one (101 on 66, 16px).
     static let dotFill = ink(0.20)
 
-    /// An app icon in the Settings picker. Big enough that the glass, the shadow and the
-    /// difference between the two fills are all visible — which is the whole reason the
-    /// choice is shown as pictures rather than as a popup of two words.
-    static let appIconPreview: CGFloat = 48
-
     /// The traffic lights have three faces, and these are the two Vane draws itself.
     ///
     /// At rest in the key window: a disc barely lifted off the chrome behind it — a hair
@@ -668,20 +651,6 @@ enum Look {
         colors.compactMap { ground(hex: $0, dark: dark, strength: strength) }
     }
 
-    static func groundStops(_ a: [ThemeColor], towards b: [ThemeColor], fraction: Double,
-                            dark: Bool, strength: Double) -> [Color] {
-        guard !a.isEmpty else { return [] }
-        let f = min(max(fraction, 0), 1)
-        let to = b.isEmpty ? a : b
-        return (0..<max(a.count, to.count)).map { i in
-            let x = a[min(i, a.count - 1)].ground(strength: strength, dark: dark)
-            let y = to[min(i, to.count - 1)].ground(strength: strength, dark: dark)
-            return ThemeColor(red: x.red + (y.red - x.red) * f,
-                              green: x.green + (y.green - x.green) * f,
-                              blue: x.blue + (y.blue - x.blue) * f).color
-        }
-    }
-
     /// The same, dragged `fraction` of the way towards the Space a swipe is pulling in. The
     /// shorter palette repeats its last colour rather than losing a stop: a two-colour Space
     /// swiped into a one-colour one arrives as a flat wash, instead of the gradient
@@ -696,13 +665,6 @@ enum Look {
         return (0..<max(from.count, to.count)).map {
             mixed(from[min($0, from.count - 1)], to[min($0, to.count - 1)], f)
         }
-    }
-
-    /// `stops`, as colours a gradient can be built from.
-    static func groundStops(_ a: [String], towards b: [String], fraction: Double,
-                            dark: Bool, strength: Double) -> [Color] {
-        stops(a, towards: b, fraction: fraction, dark: dark, strength: strength)
-            .map { Color(.sRGB, red: $0.r, green: $0.g, blue: $0.b) }
     }
 
     /// A tile of static noise, laid over the ground at `grain` × `grainMax`. Arc's themes
@@ -1226,12 +1188,6 @@ extension Look {
             return near(c.r, 255) && near(c.g, 0) && near(c.b, 0)
         }()))
         return out
-    }
-
-    /// The saturation of an rgb triple, for the checks above.
-    nonisolated private static func hsbOf(_ c: (r: Double, g: Double, b: Double)) -> (s: Double, b: Double) {
-        let hi = max(c.r, c.g, c.b), lo = min(c.r, c.g, c.b)
-        return (hi > 0 ? (hi - lo) / hi : 0, hi)
     }
 }
 

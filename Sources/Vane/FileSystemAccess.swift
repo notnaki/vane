@@ -449,7 +449,6 @@ import WebKit
     /// Fixtures answer the panel and the bubble themselves: nothing is shown.
     static var pickerForTesting: ((PickRequest) -> [URL]?)?
     static var promptForTesting: ((Mode, String) -> NSApplication.ModalResponse)?
-    static func hasSession(tabID: UUID) -> Bool { sessions[tabID] != nil }
     #endif
 
     // MARK: - Who may ask

@@ -10,7 +10,6 @@ enum Look {
     static let pageRadius: CGFloat = 22
     /// Close to the keyboard's own motion, so what rides with it lands with it.
     static let keyboard = Animation.spring(duration: 0.4, bounce: 0)
-    static let pageGap: CGFloat = 6
     static let pillRadius: CGFloat = 14
     /// The floating bar's height over a page; pages scroll their last line above it.
     static let barHeight: CGFloat = 42

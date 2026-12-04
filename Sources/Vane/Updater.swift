@@ -1255,14 +1255,6 @@ extension Release {
         verifiedSignature(bundle, requirement: UpdateInstaller.requirement(identifier: "io.github.notnaki.vane"))
     }
 
-    /// The installer can displace a valid local Vane build as well as a release. Recovery
-    /// keeps that policy: validate its sealed Vane identity and recorded contents without
-    /// demanding a Developer ID from a previously accepted ad-hoc build.
-    nonisolated private static func verifiedPrevious(_ bundle: URL) -> Bool {
-        guard let version = Release.version(ofBundleAt: bundle), Release.Version(version) != nil else { return false }
-        return verifiedSignature(bundle, requirement: "identifier \"io.github.notnaki.vane\"")
-    }
-
     nonisolated private static func verifiedSignature(_ bundle: URL, requirement text: String) -> Bool {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess,

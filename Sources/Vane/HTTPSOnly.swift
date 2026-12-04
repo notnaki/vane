@@ -374,7 +374,7 @@ import WebKit
         <html><head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>\(escape(host)) doesn’t support https</title>
+        <title>\(Export.escape(host)) doesn’t support https</title>
         <style>
         \(PageStyle.css)
           .risky { display: block; margin-top: 1.5rem; font-size: 13px; color: var(--dim); }
@@ -384,28 +384,19 @@ import WebKit
         </style>
         </head><body><main>
           <h1>This site doesn’t support a secure connection</h1>
-          <p>Vane asked \(escape(host)) for an encrypted connection and did not get one — it
+          <p>Vane asked \(Export.escape(host)) for an encrypted connection and did not get one — it
              either sent Vane back to plain http or never answered on the secure port.
              Everything you send here, and everything you read here, would travel in the clear,
              where anyone on the network between you and it can read it or change it on the
              way.</p>
-          <code class="url">\(escape(shown))</code>
+          <code class="url">\(Export.escape(shown))</code>
           <button onclick="history.back()">Go Back</button>
           <span class="risky">Sure it’s safe?
-            <a href="\(escape(go))">Continue to the insecure site</a> —
-            Vane will ask once more, and will remember your answer for \(escape(host)) only.</span>
+            <a href="\(Export.escape(go))">Continue to the insecure site</a> —
+            Vane will ask once more, and will remember your answer for \(Export.escape(host)) only.</span>
           <div class="code">HTTPS-only mode</div>
         </main></body></html>
         """
-    }
-
-    /// Same escaping as `ErrorPage`. The only thing interpolated into an attribute is the
-    /// sentinel, which is already percent-encoded to alphanumerics before it gets here.
-    private static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;")
-         .replacingOccurrences(of: "<", with: "&lt;")
-         .replacingOccurrences(of: ">", with: "&gt;")
-         .replacingOccurrences(of: "\"", with: "&quot;")
     }
 
     // MARK: - check
