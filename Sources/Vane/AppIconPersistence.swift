@@ -46,6 +46,9 @@ enum AppIconPersistence {
     /// bundle icon at launch; a Finder stamp alone can leave the first quit on that image.
     @MainActor static func stamp(_ image: NSImage?, at host: URL) -> Bool {
         guard NSWorkspace.shared.setIcon(image, forFile: host.path, options: []) else { return false }
+        // The Dock keeps the quit-state tile it read at launch until Launch Services
+        // re-reads the bundle; without this the first quit showed the previous icon.
+        LSRegisterURL(host as CFURL, true)
         refreshDockIconCache()
         return true
     }
