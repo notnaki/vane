@@ -1176,6 +1176,9 @@ private final class NativeBatchMouseObservation {
     private let pendingNavigationToken = UUID()
     private(set) var focusedRows: Set<String> = []
     private var requestedProtection: Set<String> = []
+    /// Model rows behind an authentication folder, from the current shape. A hidden
+    /// row's own copy carries the parent it had when last shown, so it cannot tell.
+    private var lockedRowIDs: Set<String> = []
     private var interactions: [UUID: String] = [:]
     private var pressedRows: Set<String> = []
     private var menuRows: [ObjectIdentifier: Set<String>] = [:]
@@ -1416,6 +1419,7 @@ private final class NativeBatchMouseObservation {
     }
 
     func configure(rows supplied: [SidebarRows.Row], modelIDs: Set<String>, environment: EnvironmentValues,
+                   lockedRows: Set<String> = [],
                    protectedRows: Set<String> = [], readinessSection: String? = nil, transaction: Transaction = Transaction(),
                    owner: TabStore? = nil,
                    content: @escaping (SidebarRows.Row, Int, Int) -> Content) {
@@ -1436,6 +1440,7 @@ private final class NativeBatchMouseObservation {
         rowIndexByID = Dictionary(rows.enumerated().map { ($0.element.id, $0.offset) },
                                   uniquingKeysWith: { first, _ in first })
         requestedProtection = protectedRows
+        lockedRowIDs = lockedRows
         self.readinessSection = readinessSection
         readinessRowIDs = rows.map(\.id)
         self.content = content
@@ -1968,7 +1973,7 @@ private final class NativeBatchMouseObservation {
         var total = parked.values.reduce(0) { $0 + $1.count }
         for slot in slots where total < Self.parkedLimit && !authorizedRowIDs.contains(slot.id)
             && !live.contains(slot.id) && !kept.contains(where: { $0.id == slot.id })
-            && !underAuthentication(slot.row) {
+            && !lockedRowIDs.contains(slot.id) && !underAuthentication(slot.row) {
             kept.append(NativeSidebarOwnedSlot(row: slot.row, index: slot.index, rollout: nil, parked: true))
             total += 1
         }
@@ -2150,6 +2155,7 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
     let modelIDs: Set<String>
     let revision: UUID
     let sample: NativeSidebarDisclosureSample
+    var lockedRows: Set<String> = []
     var protectedRows: Set<String> = []
     var readinessSection: String? = nil
     var owner: TabStore? = nil
@@ -2179,7 +2185,7 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
         }
         context.coordinator.revision = revision
         context.coordinator.sample = sample
-        view.configure(rows: rows, modelIDs: modelIDs, environment: environment, protectedRows: protectedRows, readinessSection: readinessSection,
+        view.configure(rows: rows, modelIDs: modelIDs, environment: environment, lockedRows: lockedRows, protectedRows: protectedRows, readinessSection: readinessSection,
                        transaction: context.transaction, owner: owner, content: content)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeCachedSidebarBatchesView<Content>, context: Context) -> CGSize? {
@@ -2193,6 +2199,7 @@ struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
     @Environment(\.sidebarNativeReadinessScope) private var scope
     let rows: [SidebarRows.Row]
     let modelIDs: Set<String>
+    var lockedRows: Set<String> = []
     var protectedRows: Set<String> = []
     var readinessSection: String? = nil
     var owner: TabStore? = nil
@@ -2212,7 +2219,7 @@ struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
         return NativeSidebarDisclosureExtent(baseline: baseline,
             isSettled: disclosureBaseline.isSettled, visibility: visibility) { sample in
                 NativeCachedSidebarBatchesBridge(rows: rows, modelIDs: modelIDs, revision: revision, sample: sample,
-                    protectedRows: protectedRows, readinessSection: readinessSection, owner: owner, content: content)
+                    lockedRows: lockedRows, protectedRows: protectedRows, readinessSection: readinessSection, owner: owner, content: content)
                     .equatable()
             }
             .transaction { disclosureBaseline.registerCompletion(in: &$0) }

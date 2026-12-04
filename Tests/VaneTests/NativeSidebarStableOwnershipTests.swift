@@ -447,7 +447,10 @@ import XCTest
     func testRowsUnderAnAuthenticatedFolderAreNeverParked() async throws {
         var locked = Folder(name: "Locked")
         locked.requiresAuthentication = true
-        for (folder, expected) in [(Folder(name: "Open"), 3), (locked, 0)] {
+        // The third case is a row moved into a locked folder while hidden: its own copy
+        // still names the open folder, and only the current shape knows better.
+        for (folder, lockedByShape, expected) in [(Folder(name: "Open"), false, 3), (locked, false, 0),
+                                                  (Folder(name: "Moved"), true, 0)] {
             let header = SidebarRows.Row(visible: Pins.Visible(entry: .init(row: .folder(folder)), depth: 0), tab: nil)
             let children = (0..<3).map { _ in
                 SidebarRows.Row(visible: Pins.Visible(entry: .init(row: .tab(UUID().uuidString), parent: folder.id), depth: 1), tab: nil)
@@ -457,7 +460,8 @@ import XCTest
             let window = mount(view)
             defer { view.detach(); window.orderOut(nil); window.contentView = nil; window.close() }
             func update(_ shown: [SidebarRows.Row]) {
-                view.configure(rows: shown, modelIDs: Set(model.map(\.id)), environment: EnvironmentValues()) { row, index, total in
+                view.configure(rows: shown, modelIDs: Set(model.map(\.id)), environment: EnvironmentValues(),
+                               lockedRows: lockedByShape ? Set(children.map(\.id)) : []) { row, index, total in
                     EditableRow(id: row.id, index: index, total: total, controls: controls)
                 }
                 view.reconcile(visible: CGRect(x: 0, y: 0, width: 250, height: 300))
@@ -468,6 +472,19 @@ import XCTest
             update([header])
             XCTAssertEqual(view.parkedRows, expected, folder.name)
         }
+    }
+
+    func testLockedRowIDsFollowTheCurrentShape() {
+        var locked = Folder(name: "Locked")
+        locked.requiresAuthentication = true
+        let open = Folder(name: "Open"), tab = UUID().uuidString, nested = UUID().uuidString
+        var shape = Pins()
+        shape.entries = [.init(row: .folder(open)), .init(row: .folder(locked)),
+                         .init(row: .tab(tab), parent: locked.id),
+                         .init(row: .tab(nested), parent: open.id), .init(row: .tab(UUID().uuidString))]
+        XCTAssertEqual(Feel02SidebarRowsCache.lockedRowIDs(in: shape), [tab])
+        shape.entries[0].parent = locked.id
+        XCTAssertEqual(Feel02SidebarRowsCache.lockedRowIDs(in: shape), [tab, open.id.uuidString, nested])
     }
 
 }
