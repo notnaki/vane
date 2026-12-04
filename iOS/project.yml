@@ -36,6 +36,9 @@ targets:
         buildPhase: resources
       - path: ../AppIcons/AppIcon-Candy.icon
         buildPhase: resources
+      # iOS only: the Mac's Dark is a frozen render (AppIcons/Static.xcassets), this is its editable twin.
+      - path: AppIcon-Dark.icon
+        buildPhase: resources
       - path: ../AppIcons/AppIcon-FlutedGlass.icon
         buildPhase: resources
       - path: ../AppIcons/AppIcon-FlutedGlassDark.icon
@@ -112,7 +115,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The Mac's alternate icons, chosen in Settings → App Icon.
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIcon-Candy AppIcon-FlutedGlass AppIcon-FlutedGlassDark AppIcon-Galaxy AppIcon-Luminous AppIcon-Neon AppIcon-Schoolbook
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIcon-Candy AppIcon-Dark AppIcon-FlutedGlass AppIcon-FlutedGlassDark AppIcon-Galaxy AppIcon-Luminous AppIcon-Neon AppIcon-Schoolbook
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic
     dependencies:

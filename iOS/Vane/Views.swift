@@ -14,6 +14,8 @@ struct RootView: View {
     @State private var archive = false
     @State private var themeDemo = false
     @State private var switcherDemo = false
+    /// Where the Spaces home's Space pill is, so a tap on it through the search backdrop still opens the Spaces.
+    @State private var spacePill: CGRect = .null
     @State private var menu = false
     @State private var away: Date?
     @AppStorage("onboarded") private var onboarded = false
@@ -84,7 +86,7 @@ struct RootView: View {
             } else {
                 ZStack {
                     Wash(space: space, full: true)
-                    TabSwitcher(openArchive: { archive = true })
+                    TabSwitcher(openArchive: { archive = true }, pillFrame: $spacePill)
                         .padding(.bottom, Look.barRoom)
                         .dropDestination(for: URL.self) { urls, _ in
                             let web = urls.filter { ["http", "https"].contains($0.scheme ?? "") }
@@ -111,7 +113,11 @@ struct RootView: View {
             if searching {
                 // The page or Space stays in view above the sheet, dimmed; a tap there cancels.
                 Color.black.opacity(raised ? browser.selected == nil ? 0.08 : 0.3 : 0).ignoresSafeArea()
-                    .onTapGesture { browser.editing = nil }
+                    // The Space pill stays in view above the sheet: a tap on it closes the search and opens the Spaces.
+                    .onTapGesture(coordinateSpace: .global) { point in
+                        browser.editing = nil
+                        if browser.selected == nil, spacePill.contains(point) { switcherDemo = true }
+                    }
                     .allowsHitTesting(raised)
                 // The sheet runs to the foot behind the keyboard, so only its list's inset follows the
                 // keyboard; it rises when the keyboard does, on the keyboard's curve, so the two move as one.
@@ -338,7 +344,7 @@ struct BottomBar: View {
             Spacer()
             Button { browser.editing = .newTab } label: {
                 Image(systemName: "plus").font(.system(size: 17, weight: .medium))
-                    .frame(width: 72, height: 34).glassEffect(.regular.interactive(), in: Capsule()).contentShape(Capsule())
+                    .frame(width: 72, height: 34).glassEffect(.clear.interactive(), in: Capsule()).contentShape(Capsule())
             }
             .accessibilityLabel("New Search")
             Spacer()
@@ -347,7 +353,7 @@ struct BottomBar: View {
                     Image(systemName: "chevron.up").font(.system(size: 13, weight: .semibold))
                         .rotationEffect(.degrees(menu ? 180 : 0))
                         .frame(width: 34, height: 34)
-                        .glassEffect(menu ? .regular.tint(Color(.systemBackground)).interactive() : .regular.interactive(), in: Circle())
+                        .glassEffect(menu ? .regular.tint(Color(.systemBackground)).interactive() : .clear.interactive(), in: Circle())
                         .contentShape(Circle())
                         .onTapGesture { menu.toggle() }
                         // Holding the chevron goes straight to Share, as in Arc Search.
@@ -373,7 +379,7 @@ struct BottomBar: View {
     private func round(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13, weight: .medium))
-                .frame(width: 34, height: 34).glassEffect(.regular.interactive(), in: Circle()).contentShape(Circle())
+                .frame(width: 34, height: 34).glassEffect(.clear.interactive(), in: Circle()).contentShape(Circle())
         }
         .accessibilityLabel(label)
     }
@@ -570,6 +576,7 @@ struct TabSwitcher: View {
     @Environment(Library.self) private var library
     @Environment(Browser.self) private var browser
     let openArchive: () -> Void
+    @Binding var pillFrame: CGRect
     @State private var switching = false
     @State private var theming = false
     @State private var renaming = false
@@ -634,7 +641,7 @@ struct TabSwitcher: View {
                 Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16).frame(height: 38)
-            .glassEffect(.regular.interactive(), in: Capsule())
+            .glassEffect(.clear.interactive(), in: Capsule())
             Group {
                 if let space, !space.isIncognito {
                     Menu {
@@ -648,6 +655,7 @@ struct TabSwitcher: View {
                 }
             }
             .accessibilityLabel("Space, \(space?.name ?? ""). Switch Space")
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pillFrame = $0 }
             .accessibilityActions {
                 if let space, !space.isIncognito {
                     Button("Edit Theme and Icon") { theming = true }
@@ -724,7 +732,7 @@ struct TabSwitcher: View {
                                 Image(systemName: "archivebox").font(.system(size: 18, weight: .medium))
                                 Text("Archive").font(.caption2.weight(.medium))
                             }
-                            .frame(width: 64, height: 88).glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .frame(width: 64, height: 88).glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
