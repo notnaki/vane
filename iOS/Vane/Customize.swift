@@ -5,7 +5,6 @@ import SwiftUI
 struct ThemeEditor: View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
     @State private var draft: SpaceRow
     @State private var slot = 0
     @State private var emoji = ""
@@ -23,7 +22,7 @@ struct ThemeEditor: View {
                 VStack(alignment: .leading, spacing: 26) {
                     // Only the preview takes the chosen appearance: .preferredColorScheme on the sheet
                     // hid the iPad colour picker's popover, leaving its tap-catcher over Done and Cancel.
-                    preview.environment(\.colorScheme, draft.appearance == "dark" ? .dark : draft.appearance == "light" ? .light : scheme)
+                    preview.environment(\.colorScheme, draft.appearance == "dark" ? .dark : draft.appearance == "light" ? .light : Self.systemScheme)
                     colours
                     sliders
                     appearance
@@ -34,7 +33,7 @@ struct ThemeEditor: View {
             .navigationTitle("Theme").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { library.setTheme(draft); dismiss() }.fontWeight(.semibold) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { library.setTheme(draft); library.themeDraft = nil; dismiss() }.fontWeight(.semibold) }
             }
         }
         .tint(.primary)
@@ -47,6 +46,12 @@ struct ThemeEditor: View {
             library.themeDraft = live
         }
         .onDisappear { library.themeDraft = nil }
+    }
+
+    /// The device's own appearance (the scene's, under the window's Space override), for Automatic.
+    private static var systemScheme: ColorScheme {
+        let scene = UIApplication.shared.connectedScenes.first { $0 is UIWindowScene } as? UIWindowScene
+        return scene?.traitCollection.userInterfaceStyle == .dark ? .dark : .light
     }
 
     /// The Space as it will look: its mark and name on its own ground, with a page card.
