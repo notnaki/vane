@@ -178,6 +178,31 @@ Direct `swift test` remains supported and performs the existing immediate cleanu
 The wrapper defers destructive WebKit cleanup for shared-helper-owned normal profiles;
 it does not change test assertions, original fixture deadlines, or product behavior.
 
+### Filter-list compatibility
+
+The normal `BlockerListCompatibilityTests` and `BlockerWebKitTests` cover the
+150,000-rule boundary, exceptions across compiled lists, complete cache recovery,
+failed compilation cleanup, request blocking and cookie-banner hiding. They use
+deterministic rules and do not require downloads.
+
+For an upstream smoke test, download these UTF-8 lists into one directory:
+
+| File | Source |
+| --- | --- |
+| `easylist.txt` | [EasyList](https://easylist.to/easylist/easylist.txt) |
+| `easyprivacy.txt` | [EasyPrivacy](https://easylist.to/easylist/easyprivacy.txt) |
+| `easylist-cookie.txt` | [EasyList Cookie Notices](https://secure.fanboy.co.nz/fanboy-cookiemonster.txt) |
+| `liste-fr.txt` | [Liste FR](https://easylist-downloads.adblockplus.org/liste_fr.txt) |
+
+```sh
+VANE_FILTER_LIST_DIRECTORY=/path/to/lists python3 scripts/run-native-tests.py --jobs 1 --filter 'BlockerListCompatibilityTests|BlockerWebKitTests'
+```
+
+This also compiles all four together through the built-in blocker and the extension
+adapter, loads representative blocked endpoints with an allowed control, and checks
+cookie-banner hiding using the complete downloaded policy. Unsupported syntax remains
+counted and skipped; a successful compile does not establish full upstream coverage.
+
 ### Client certificate fixture
 
 `swift test --jobs 1 --filter ClientCertificateTests` checks identity eligibility,
