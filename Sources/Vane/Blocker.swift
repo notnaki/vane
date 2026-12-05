@@ -66,7 +66,7 @@ import Combine
         profileID.uuidString + ":" + hash(hosts.sorted().joined(separator: "\n"))
     }
 
-    private static func list(for profileID: UUID) -> WKContentRuleList? {
+    private static func list(for profileID: UUID) -> [WKContentRuleList]? {
         let hosts = siteExceptions(for: profileID)
         if hosts.isEmpty { return compiled }
         return profileLists[exceptionKey(profileID, hosts: hosts)]
@@ -86,11 +86,11 @@ import Combine
     /// See `Tab.contentController`.
     static func apply(to controller: WKUserContentController,
                       profileID: UUID = ProfileManager.shared.active.id) {
-        if let attached = controllers.object(forKey: controller)?.list { controller.remove(attached) }
+        controllers.object(forKey: controller)?.list?.forEach(controller.remove)
         let previous = controllers.object(forKey: controller)
         let on = enabled(for: profileID)
         let next = on ? list(for: profileID) : nil
-        if let next { controller.add(next) }
+        next?.forEach(controller.add)
         let script = on ? scriptletScript(for: profileID) : nil
         if script !== previous?.script {
             // No public API removes one user script. Keep the others and their order, and put
@@ -123,30 +123,29 @@ import Combine
                     // Keep accepted base rules available for site troubleshooting even
                     // when a legacy source disappears. No private host is in this snapshot.
                     let snapshot = Snapshot(json: fresh.json, report: fresh.report, scriptlets: fresh.scriptlets)
-                    try await writeSnapshot(snapshot, identifier: fresh.base.identifier ?? "", generation: generation)
+                    try await writeSnapshot(snapshot, identifier: fresh.base.map { $0.identifier! }.joined(separator: "\n"), generation: generation)
                     guard refreshState.finish(.success(fresh.base), generation: generation) else { return }
                     profileLists = fresh.profiles
                     setScriptletTable(fresh.scriptlets)
-                    UserDefaults.vane.set(fresh.base.identifier, forKey: "blockerLastGoodList")
+                    UserDefaults.vane.set(fresh.base.map { $0.identifier! }, forKey: "blockerLastGoodList")
                     let saved = fresh.profiles.filter { !$0.key.hasPrefix(Profile.incognito.id.uuidString + ":") }
-                    UserDefaults.vane.set(saved.mapValues { $0.identifier! }, forKey: "blockerLastGoodProfiles")
+                    UserDefaults.vane.set(saved.mapValues { $0.map { $0.identifier! } }, forKey: "blockerLastGoodProfiles")
                     BlockerStatus.shared.report = fresh.report
                     BlockerStatus.shared.message = fresh.sourceFailure.map { "Previous working rules active. " + $0 }
                         ?? "Working rules active · " + fresh.report.summary
                     lastFailure = nil
                     // Publish first: recovery must always name a list that still exists.
                     // Only then can prior Vane-owned compile results be swept.
-                    await sweepCompiledLists(keeping: fresh.base.identifier, generation: generation)
+                    await sweepCompiledLists(keeping: fresh.base.map { $0.identifier! }, generation: generation)
                 } catch {
                     // On relaunch, recover the last successful WebKit list even if an
                     // imported source has since gone missing or become unreadable.
                     if compiled == nil,
-                       let id = UserDefaults.vane.string(forKey: "blockerLastGoodList"),
                        let store = WKContentRuleListStore.default(),
-                       let previous = try? await store.contentRuleList(forIdentifier: id) {
-                        var recovered: [String: WKContentRuleList] = [:]
-                        for (key, identifier) in UserDefaults.vane.dictionary(forKey: "blockerLastGoodProfiles") as? [String: String] ?? [:] {
-                            if let list = try? await store.contentRuleList(forIdentifier: identifier) { recovered[key] = list }
+                       let previous = await restoreLists(savedIdentifiers(UserDefaults.vane.object(forKey: "blockerLastGoodList")), store: store) {
+                        var recovered: [String: [WKContentRuleList]] = [:]
+                        for (key, identifiers) in savedProfileIdentifiers {
+                            if let lists = await restoreLists(identifiers, store: store) { recovered[key] = lists }
                         }
                         let snapshot = try? await Task.detached(priority: .utility, operation: {
                             try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: snapshotURL))
@@ -197,7 +196,7 @@ import Combine
         Task {
             await compileGate.acquire()
             defer { compileGate.release() }
-            var validationID: String?
+            var validationIDs: [String] = []
             var importReport: BlockerReport?
             do {
                 guard let ruleStore = WKContentRuleListStore.default() else {
@@ -205,13 +204,9 @@ import Combine
                 }
                 let currentSources = try await Task.detached(priority: .utility) { try sources() }.value
                 let prepared = try await prepareImportedFile(file, sources: currentSources)
-                let (text, report, candidate, candidateID) = prepared
+                let (text, report, candidate) = prepared
                 importReport = report
-                validationID = candidateID
-                guard try await ruleStore.compileContentRuleList(forIdentifier: candidateID,
-                                                                 encodedContentRuleList: candidate) != nil else {
-                    throw BlockerFiles.Failure("WebKit could not compile that filter list.")
-                }
+                validationIDs = try await compileRuleLists(candidate, store: ruleStore).map { $0.identifier! }
                 let name = try await Task.detached(priority: .utility) {
                     try BlockerFiles.importList(text, into: importedDirectory)
                 }.value
@@ -222,7 +217,7 @@ import Combine
                 titles[name] = file.lastPathComponent
                 UserDefaults.vane.set(titles, forKey: "blockerImportedNames")
             } catch {
-                if let validationID { await removeValidationCompileIfUnreferenced(validationID) }
+                for identifier in validationIDs { await removeValidationCompileIfUnreferenced(identifier) }
                 alert.alertStyle = .warning
                 alert.messageText = "Couldn’t add that filter list."
                 alert.informativeText = error.localizedDescription
@@ -241,7 +236,7 @@ import Combine
 
     /// Kept separate from presentation so the file read/converter worker is exercised
     /// without opening a panel, granting a real file, or invoking WebKit.
-    static func prepareImportedFile(_ file: URL, sources: [String]) async throws -> (String, BlockerReport, String, String) {
+    static func prepareImportedFile(_ file: URL, sources: [String]) async throws -> (String, BlockerReport, String) {
         try await Task.detached(priority: .utility) {
             let accessed = file.startAccessingSecurityScopedResource()
             defer { if accessed { file.stopAccessingSecurityScopedResource() } }
@@ -249,7 +244,7 @@ import Combine
             let result = try convertBoundedSources([text])
             guard result.rules > 0 else { throw BlockerFiles.Failure("That file contains no usable EasyList rules. " + result.report.summary) }
             let candidate = try convertBoundedSources(sources + [text]).json
-            return (text, result.report, candidate, "vane-\(hash(candidate))")
+            return (text, result.report, candidate)
         }.value
     }
 
@@ -265,11 +260,11 @@ import Combine
 
     // MARK: - Compilation
 
-    private static var refreshState = BlockerRefreshState<WKContentRuleList>()
+    private static var refreshState = BlockerRefreshState<[WKContentRuleList]>()
     private static let compileGate = BlockerAsyncGate()
-    private static var compiled: WKContentRuleList? { refreshState.current }
+    private static var compiled: [WKContentRuleList]? { refreshState.current }
     private static var lastFailure: String?
-    private static var profileLists: [String: WKContentRuleList] = [:]
+    private static var profileLists: [String: [WKContentRuleList]] = [:]
     private static var privateCache: BlockerPrivateCache?
     static func closePrivateRules() { privateCache?.close(); privateCache = nil }
     static func hasCurrentExceptionVariant(for profile: UUID) -> Bool {
@@ -277,9 +272,9 @@ import Combine
     }
     private final class Attachment {
         let profileID: UUID
-        let list: WKContentRuleList?
+        let list: [WKContentRuleList]?
         let script: WKUserScript?
-        init(profileID: UUID, list: WKContentRuleList?, script: WKUserScript?) {
+        init(profileID: UUID, list: [WKContentRuleList]?, script: WKUserScript?) {
             self.profileID = profileID; self.list = list; self.script = script
         }
     }
@@ -305,8 +300,8 @@ import Combine
     private static let controllers = NSMapTable<WKUserContentController, Attachment>(keyOptions: .weakMemory, valueOptions: .strongMemory)
 
     private struct Compilation {
-        var base: WKContentRuleList
-        var profiles: [String: WKContentRuleList]
+        var base: [WKContentRuleList]
+        var profiles: [String: [WKContentRuleList]]
         var report: BlockerReport
         var json: String
         var scriptlets: String
@@ -337,23 +332,41 @@ import Combine
         var scriptlets: String? // Absent in snapshots written before scriptlet support.
     }
     private nonisolated static var snapshotURL: URL { Store.directory.appendingPathComponent("FilterLists/last-good-rules.json") }
+    /// Accept the single identifier saved by older builds as a one-chunk policy.
+    nonisolated static func savedIdentifiers(_ value: Any?) -> [String] {
+        if let identifier = value as? String { return [identifier] }
+        return value as? [String] ?? []
+    }
+    private static var savedProfileIdentifiers: [String: [String]] {
+        (UserDefaults.vane.dictionary(forKey: "blockerLastGoodProfiles") ?? [:]).mapValues(savedIdentifiers)
+    }
+    static func restoreLists(_ identifiers: [String], store: WKContentRuleListStore) async -> [WKContentRuleList]? {
+        guard !identifiers.isEmpty else { return nil }
+        var lists: [WKContentRuleList] = []
+        for identifier in identifiers {
+            guard let list = try? await store.contentRuleList(forIdentifier: identifier) else { return nil }
+            lists.append(list)
+        }
+        return lists
+    }
     private static var protectedIdentifiers: Set<String> {
-        Set(([compiled?.identifier, UserDefaults.vane.string(forKey: "blockerLastGoodList")].compactMap { $0 })
-            + profileLists.values.compactMap { $0.identifier }
-            + Array((UserDefaults.vane.dictionary(forKey: "blockerLastGoodProfiles") as? [String: String] ?? [:]).values))
+        Set((compiled ?? []).map { $0.identifier! }
+            + savedIdentifiers(UserDefaults.vane.object(forKey: "blockerLastGoodList"))
+            + profileLists.values.flatMap { $0.map { $0.identifier! } }
+            + savedProfileIdentifiers.values.flatMap { $0 })
     }
     nonisolated static var importedDirectory: URL { Store.directory.appendingPathComponent("FilterLists", isDirectory: true) }
 
     /// Sweep only after the caller has persisted `identifier` as last-good. Re-read both
     /// protected identifiers after WebKit answers so a newer refresh that ran while this
     /// task was suspended cannot lose its current or recovery entry.
-    private static func sweepCompiledLists(keeping identifier: String, generation: UInt64) async {
+    private static func sweepCompiledLists(keeping identifiers: [String], generation: UInt64) async {
         await compileGate.acquire()
         defer { compileGate.release() }
         guard refreshState.isCurrent(generation) else { return }
         guard let store = WKContentRuleListStore.default(),
               let available = await store.availableIdentifiers() else { return }
-        let protected = protectedIdentifiers.union([identifier])
+        let protected = protectedIdentifiers.union(identifiers)
         for stale in BlockerCache.stale(available, keeping: protected) {
             guard refreshState.isCurrent(generation) else { return }
             try? await store.removeContentRuleList(forIdentifier: stale)
@@ -478,20 +491,8 @@ import Combine
         let profileIDs = ProfileManager.shared.profiles.map(\.id) + [Profile.incognito.id]
         let exceptions = profileIDs.map { ($0, siteExceptions(for: $0)) }.filter { !$0.1.isEmpty }
         guard base.rules > 0 else { throw BlockerFiles.Failure("The filter lists contain no usable rules.") }
-        func compiledList(_ json: String, store: WKContentRuleListStore) async throws -> WKContentRuleList {
-            let id = "vane-" + (await Task.detached(priority: .utility) { hash(json) }.value)
-            if let hit = try? await store.contentRuleList(forIdentifier: id) { return hit }
-            do {
-                guard let fresh = try await store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) else {
-                    throw BlockerFiles.Failure("WebKit did not return compiled rules.")
-                }
-                return fresh
-            } catch {
-                throw BlockerFiles.Failure("WebKit couldn’t compile the filter lists. Previous working rules remain active. " + error.localizedDescription)
-            }
-        }
-        let compiledBase = try await compiledList(base.json, store: store)
-        var variants: [String: WKContentRuleList] = [:]
+        let compiledBase = try await compileRuleLists(base.json, store: store)
+        var variants: [String: [WKContentRuleList]] = [:]
         for (profile, hosts) in exceptions {
             let json = try await Task.detached(priority: .utility) { try excluding(hosts, from: base.json) }.value
             let variantStore: WKContentRuleListStore
@@ -500,9 +501,30 @@ import Combine
                 guard let privateCache else { throw BlockerFiles.Failure("The private filter store is unavailable.") }
                 variantStore = privateCache.store
             } else { variantStore = store }
-            variants[exceptionKey(profile, hosts: hosts)] = try await compiledList(json, store: variantStore)
+            variants[exceptionKey(profile, hosts: hosts)] = try await compileRuleLists(json, store: variantStore)
         }
         return Compilation(base: compiledBase, profiles: variants, report: base.report, json: base.json, scriptlets: base.scriptlets)
+    }
+
+    /// Build every chunk before the caller can publish or persist the candidate.
+    static func compileRuleLists(_ json: String, store: WKContentRuleListStore,
+                                 ruleLimit: Int = 150_000) async throws -> [WKContentRuleList] {
+        let chunks = try await Task.detached(priority: .utility) { try ruleChunks(json, ruleLimit: ruleLimit) }.value
+        var lists: [WKContentRuleList] = [], created: [String] = []
+        do {
+            for chunk in chunks {
+                let id = "vane-" + (await Task.detached(priority: .utility) { hash(chunk) }.value)
+                if let hit = try? await store.contentRuleList(forIdentifier: id) { lists.append(hit); continue }
+                guard let fresh = try await store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: chunk) else {
+                    throw BlockerFiles.Failure("WebKit did not return compiled rules.")
+                }
+                created.append(id); lists.append(fresh)
+            }
+            return lists
+        } catch {
+            for id in created where !protectedIdentifiers.contains(id) { try? await store.removeContentRuleList(forIdentifier: id) }
+            throw BlockerFiles.Failure("WebKit couldn’t compile the filter lists. Previous working rules remain active. " + error.localizedDescription)
+        }
     }
 
     private nonisolated static func excluding(_ hosts: [String], from json: String) throws -> String {
