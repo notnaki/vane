@@ -152,11 +152,7 @@ unsupported rules and your exceptions. Choices made in private windows aren't sa
 Vane supports the common EasyList syntax: anchors, wildcards, exceptions, resource and
 party options, domain restrictions, CSS element hiding, `$match-case`, `$badfilter` and
 simple regular expressions. Rules it can't represent are skipped and listed under
-**Unsupported Rules…**, never approximated. Large combined subscriptions are split into
-compiled lists within WebKit's 150,000-rule limit. Each list retains all network
-exceptions, so EasyList, EasyPrivacy, EasyList Cookie Notices, Liste FR and custom
-subscriptions can be used together. Updates install only after every chunk and
-profile variant compiles; failures keep the previous complete policy.
+**Unsupported Rules…**, never approximated.
 
 uBlock Origin scriptlets (`example.com##+js(…)`) run in each matching page and frame
 before the page's own scripts. Supported: `set-constant`, `json-prune`,
