@@ -1313,25 +1313,28 @@ private struct LibraryRow<Leading: View, Actions: View>: View {
                 Text(title).font(Look.libraryTitleText.font).foregroundStyle(Look.inkSecondary).lineLimit(1)
                 Text(subtitle).font(Look.librarySubtitleText.font).foregroundStyle(Look.inkSecondary).lineLimit(1)
             }
-            Spacer(minLength: Look.captionGap)
-            // Always in the layout at its own fixed size, drawn only when the pointer is on
-            // the row: opacity costs no space, so a title never shortens as the pointer
-            // arrives and no row ever changes shape under it. The slot is reserved by an
-            // empty frame; the real menu (an AppKit control) is built on the row's first
-            // hover and then kept, so an open menu is never torn down by a hover change.
-            Color.clear
-                .frame(width: Self.menuSize.width, height: Self.menuSize.height)
-                .overlay {
-                    if armed {
-                        Menu { actions() } label: { Image(systemName: "ellipsis") }
-                            .menuStyle(.borderlessButton).tint(Look.inkSecondary)
-                            .menuIndicator(.hidden)
-                            .fixedSize()
-                            .font(Look.caption).foregroundStyle(Look.inkSecondary)
-                            .opacity(hovering ? 1 : 0)
-                    }
-                }
-                .accessibilityHidden(true)
+            // Arc's measures, from the card's trailing edge: a title runs to 34pt, and to
+            // 64pt under the pointer, where the "…" takes the space it gave up. A Spacer
+            // here would split the free width with the title and cut it at half.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, (hovering ? 64 : 34) - Look.inset)
+            .animation(nil, value: hovering)
+        }
+        // The real menu (an AppKit control) is built on the row's first hover and then
+        // kept, so an open menu is never torn down by a hover change. Its glyph's trailing
+        // edge lands 22pt in from the card's, as Arc's does.
+        .overlay(alignment: .trailing) {
+            if armed {
+                Menu { actions() } label: { Image(systemName: "ellipsis") }
+                    .menuStyle(.borderlessButton).tint(Look.inkSecondary)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .font(Look.caption).foregroundStyle(Look.inkSecondary)
+                    .frame(width: Self.menuSize.width, height: Self.menuSize.height)
+                    .opacity(hovering ? 1 : 0)
+                    .padding(.trailing, 18 - Look.inset)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.horizontal, Look.inset)
         .frame(height: Look.libraryRow)
