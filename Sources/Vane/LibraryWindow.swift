@@ -967,6 +967,9 @@ private struct LibraryPanelSurface: View {
 private struct LibraryRail: View {
     let store: TabStore
     @Bindable private var library = Library.shared
+    @Environment(\.displayScale) private var displayScale
+    /// What the gift shares: Arc's "Gift Arc", as a link to Vane's own page.
+    private static let shareURL = URL(string: "https://vane.so")!
 
     private var sections: [LibrarySection] {
         LibrarySection.railSections(private: store.isPrivate)
@@ -1004,6 +1007,12 @@ private struct LibraryRail: View {
                     .vaneTooltip("Close the Library", shortcut: Keybindings.binding(for: .showLibrary).display)
                     .accessibilityLabel("Close the Library")
                 Spacer(minLength: 0)
+                ShareLink(item: Self.shareURL, message: Text("Try Vane, a calm browser for the Mac.")) {
+                    Image(systemName: "gift")
+                }
+                .buttonStyle(TactileButtonStyle()).font(Look.icon).foregroundStyle(Look.inkSecondary)
+                .vaneTooltip("Share Vane")
+                .accessibilityLabel("Share Vane")
             }
             .frame(height: Look.footer)
             .padding(.horizontal, Look.inset)
@@ -1012,6 +1021,16 @@ private struct LibraryRail: View {
         .padding(.top, Look.topInset)
         .padding(.bottom, Look.footerInset)
         .frame(width: Look.libraryRail)
+        // Arc sets the rail apart from the list: a wash that brightens toward the list and
+        // a lighter seam between them (measured +1.5% to +5.5% ink, seam about 9%).
+        .background {
+            LinearGradient(colors: [Look.ink(0.015), Look.ink(0.055)], startPoint: .leading, endPoint: .trailing)
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(Look.ink(0.09)).frame(width: 1 / max(1, displayScale))
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Library sections")
     }
