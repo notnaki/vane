@@ -92,10 +92,9 @@ import SwiftUI
     /// Automatic page notices may fill an empty ordinary slot, but must not replace an
     /// action the user can still take — including one held past its expiry by hovering.
     static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
-                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false,
-                     updateComplete: Bool = false) {
+                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false) {
         guard replacingCurrent || shared.queue.latest == nil else { return }
-        shared.put(Toast(text: text, action: action, wraps: wraps, updateComplete: updateComplete,
+        shared.put(Toast(text: text, action: action, wraps: wraps,
                          owner: store.map(ObjectIdentifier.init)))
     }
 
@@ -114,9 +113,10 @@ import SwiftUI
     /// caller's, so the same pill can be rewritten as its news changes.
     static func stick(_ text: String, id: UUID,
                       action: (title: String, run: @MainActor () -> Void)? = nil,
-                      updateReady: Bool = false) {
+                      updateReady: Bool = false, updateComplete: Bool = false) {
         if let previous = shared.queue.sticky, previous.id != id { shared.dismiss(previous) }
-        shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady))
+        shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady,
+                                 updateComplete: updateComplete))
     }
 
     /// Only the toast that put it there can take it back, by id — a stale caller must not
@@ -507,8 +507,8 @@ struct UpdateReadyPill: View {
 }
 
 /// Arc's "Update Complete": on the first launch after an update the card rises out of the
-/// footer already open, and its one verb shimmers a few times so the eye finds it. An
-/// ordinary toast underneath — it times out, and a resting pointer holds it.
+/// footer already open, and its one verb shimmers a few times so the eye finds it. Sticky:
+/// no clock, and other toasts go below it rather than replacing it; it stays until its × or verb.
 struct UpdateCompleteCard: View {
     let toast: Toasts.Toast
     @ObservedObject private var toasts = Toasts.shared
@@ -524,6 +524,19 @@ struct UpdateCompleteCard: View {
                 .font(Look.Typography.secondary.font)
                 .foregroundStyle(Look.barSelectedText)
                 .frame(maxWidth: .infinity, minHeight: Look.toastHeight)
+                .overlay(alignment: .trailing) {
+                    Button { toasts.dismiss(toast) } label: {
+                        Image(systemName: "xmark")
+                            .font(Look.rowGlyph)
+                            .frame(width: Look.rowTarget, height: Look.rowTarget)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(TactileButtonStyle(scales: false))
+                    .foregroundStyle(Look.barText)
+                    .padding(.trailing, Look.inset / 2)
+                    .help("Dismiss")
+                    .accessibilityLabel("Dismiss \(Toasts.spoken(toast.text))")
+                }
             Rectangle().fill(Look.barStroke).frame(height: 1)
             Button { toasts.act(toast) } label: {
                 Label(toast.action?.title ?? "See What’s New", systemImage: "heart.circle.fill")
