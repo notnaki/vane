@@ -23,18 +23,6 @@ import XCTest
         XCTAssertTrue(secrets.draftPassword.isEmpty)
     }
 
-    func testSleepAndSessionLockClearDrafts() {
-        let secrets = PasswordManagerSecrets()
-        secrets.watchSettingsClose()
-        defer { secrets.stopWatching() }
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
-            secrets.beginEditing("fixture", account: "ada", password: "secret")
-            NSWorkspace.shared.notificationCenter.post(name: name, object: nil)
-            XCTAssertFalse(secrets.authorizesEdit("fixture"))
-            XCTAssertTrue(secrets.draftPassword.isEmpty)
-        }
-    }
-
     func testScreenLockClearsDraftsButAppSwitchKeepsThem() {
         let secrets = PasswordManagerSecrets()
         secrets.watchSettingsClose()

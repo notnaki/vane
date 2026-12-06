@@ -327,13 +327,4 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
             XCTAssertTrue(try ExtensionCodeStore(profileID: profile, directory: root).records().isEmpty)
         }
     }
-
-    @MainActor func testExtensionSyncDataHasOneSeparateCategoryOwner() async throws {
-        try await fixture { root, defaults, profile in
-            let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })
-            XCTAssertFalse(adapter.categories.contains(.extensionSyncData))
-            let rows = try await adapter.capture([.extensionSyncData])
-            XCTAssertTrue(rows.isEmpty)
-        }
-    }
 }

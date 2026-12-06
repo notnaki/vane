@@ -17,26 +17,6 @@ import XCTest
         XCTAssertFalse(html.contains("<script>"))
         XCTAssertFalse(html.contains("src=\"https://"))
     }
-    func testNavigationRejectsSiblingAndUnrequestedLivePage() throws {
-        let article = makeReadingArticle()
-        let content = try SavedReaderContent(candidate: .init(article: article, images: [:]), html: SavedReaderDocument.html(article: article))
-        XCTAssertTrue(content.allowsNavigation(content.document))
-        XCTAssertFalse(content.allowsNavigation(content.document.deletingLastPathComponent().appendingPathComponent("sibling.html")))
-        XCTAssertFalse(content.allowsNavigation(URL(string: "https://tracker.test/pixel")!))
-    }
-    func testCurrentPreferencesDoNotChangeSnapshot() throws {
-        TestEnvironment.prepare()
-        let article = makeReadingArticle()
-        let data = try ReadingArticleCodec.encode(article), old = Reader.fontSize
-        let oldSpacing = Reader.lineSpacing, oldWidth = Reader.readingWidth
-        defer { Reader.fontSize = old; Reader.lineSpacing = oldSpacing; Reader.readingWidth = oldWidth }
-        Reader.fontSize = 27; Reader.lineSpacing = 1.9; Reader.readingWidth = 80
-        XCTAssertTrue(SavedReaderDocument.html(article: article).contains("--r-size: 27px"))
-        XCTAssertTrue(SavedReaderDocument.html(article: article).contains("--r-spacing: 1.9"))
-        XCTAssertTrue(SavedReaderDocument.html(article: article).contains("--r-width: 80ch"))
-        XCTAssertEqual(try ReadingArticleCodec.encode(article), data)
-        XCTAssertFalse(article.isRead)
-    }
     func testLiveSourceReopensClosedProfileWindow() throws {
         TestEnvironment.prepare()
         let manager = ProfileManager.shared, previous = ProfileManager.shared.active

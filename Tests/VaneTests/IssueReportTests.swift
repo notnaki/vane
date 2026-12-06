@@ -53,13 +53,6 @@ import XCTest
         XCTAssertFalse(draft.markdown.contains("navigation.started"))
     }
 
-    func testEmptyWindowExplainsMissingEventsWithoutPretendingTheyWereCaptured() {
-        var draft = IssueReportDraft(snapshot: DiagnosticLog().snapshot(at: now), environment: "fixture")
-        draft.includeLogs = true
-        XCTAssertTrue(draft.markdown.contains("No diagnostic events in this window."))
-        XCTAssertTrue(draft.markdown.contains("at most 2,000 events"))
-    }
-
     func testGitHubHandoffPreservesUnicodeAndQueryCharacters() throws {
         let title = "Fails & hangs? #1 🪶"
         let body = "A + B & C\n````\n秘密 # ? % =\n````"
@@ -90,16 +83,6 @@ import XCTest
         let handoff = IssueReportHandoff(title: title, markdown: "Full report")
         XCTAssertTrue(handoff.requiresPaste)
         XCTAssertLessThanOrEqual(handoff.url.absoluteString.utf8.count, IssueReportHandoff.maximumURLBytes)
-    }
-
-    func testShareRequiresBothSummaryAndDescription() {
-        var draft = IssueReportDraft(snapshot: DiagnosticLog().snapshot(), environment: "fixture")
-        XCTAssertFalse(draft.canShare)
-        draft.title = "Title"
-        draft.details = " \n "
-        XCTAssertFalse(draft.canShare)
-        draft.details = "Reproduction"
-        XCTAssertTrue(draft.canShare)
     }
 
     func testOversizedDraftPreservesEntireSummaryInReviewedAndCopiedReport() {

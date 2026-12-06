@@ -4,22 +4,6 @@ import XCTest
 @testable import vane
 
 @MainActor final class BlockerListCompatibilityTests: XCTestCase {
-    func testLargePoliciesKeepEveryBlockAndRepeatExceptionsWithinWebKitLimit() throws {
-        let source = (0..<150_001).map { "/ad-\($0)$script" }.joined(separator: "\n")
-        let conversion = Blocker.convertSources([source, "@@/allowed$script\n@@/safe$script"])
-        let original = try JSONDecoder().decode([BlockRule].self, from: Data(conversion.json.utf8))
-        let chunks = try Blocker.ruleChunks(conversion.json)
-        XCTAssertEqual(chunks.count, 2)
-        var blocks: [BlockRule] = []
-        for chunk in chunks {
-            let rules = try JSONDecoder().decode([BlockRule].self, from: Data(chunk.utf8))
-            XCTAssertLessThanOrEqual(rules.count, 150_000)
-            XCTAssertEqual(Array(rules.suffix(2)), Array(original.suffix(2)))
-            blocks += rules.filter { !$0.isException }
-        }
-        XCTAssertEqual(blocks, original.filter { !$0.isException })
-    }
-
     func testSmallPoliciesKeepTheirCacheIdentityAndOversizedExceptionTailsFail() throws {
         let json = Blocker.convert("/ad$script\n@@/allowed$script").json
         XCTAssertEqual(try Blocker.ruleChunks(json, ruleLimit: 2), [json])

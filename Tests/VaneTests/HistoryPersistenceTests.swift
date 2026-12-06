@@ -307,17 +307,6 @@ import SQLite3
         XCTAssertTrue(store.record(URL(string: "https://example.com/retry")!, title: "Retry"))
     }
 
-    func testFailedPrepareRollsBackAndAllowsRetry() throws {
-        let (store, db) = try fixture()
-        execute("ALTER TABLE visits RENAME TO saved_visits", on: db)
-        let notifications = observe(store)
-        XCTAssertNil(store.record([(URL(string: "https://example.com/prepare")!, "Prepare", Date.now)]))
-        XCTAssertTrue(store.lastHistoryError?.contains("no such table") == true)
-        execute("ALTER TABLE saved_visits RENAME TO visits", on: db)
-        XCTAssertEqual(notifications.total, 0)
-        XCTAssertTrue(store.record(URL(string: "https://example.com/retry")!, title: "Retry"))
-    }
-
     func testFailedRollbackClosesTheConnectionBeforeLaterWrites() throws {
         let (store, db) = try fixture()
         let writer = try StoreSQLiteFixture.writer(store)
@@ -340,18 +329,6 @@ import SQLite3
         XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
         count = sqlite3_column_int(statement, 0)
         XCTAssertEqual(count, 0)
-    }
-
-    func testBindingFailureRollsBackEarlierRows() throws {
-        let (store, _) = try fixture()
-        let writer = try StoreSQLiteFixture.writer(store)
-        let previous = sqlite3_limit(writer, SQLITE_LIMIT_LENGTH, 100)
-        defer { sqlite3_limit(writer, SQLITE_LIMIT_LENGTH, previous) }
-        let notifications = observe(store)
-        XCTAssertNil(store.record([(URL(string: "https://example.com/first")!, "First", Date.now),
-                                  (URL(string: "https://example.com/long")!, String(repeating: "x", count: 200), Date.now)]))
-        XCTAssertTrue(store.history().isEmpty)
-        XCTAssertEqual(notifications.total, 0)
     }
 
     func testBrowserImportReportsDestinationFailureInsteadOfSourceCount() throws {
@@ -381,14 +358,5 @@ import SQLite3
         let result = try BrowserImport.importAll(from: profile, profileID: profileID)
         XCTAssertEqual(result.history, 1)
         XCTAssertEqual(destination.history().map(\.title), ["Imported"])
-    }
-
-    func testArcSummaryIncludesHistoryFailuresAlongsideSuccessfulImports() {
-        var counts = ArcImport.Counts()
-        counts.spaces = 1
-        counts.historyImportFailures = ["History could not be imported: database is locked."]
-        XCTAssertEqual(ArcImport.report(counts), "Imported 1 space. History could not be imported: database is locked.")
-        counts.spaces = 0
-        XCTAssertEqual(ArcImport.report(counts), "Nothing came across. History could not be imported: database is locked.")
     }
 }

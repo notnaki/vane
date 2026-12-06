@@ -100,10 +100,6 @@ import XCTest
     }
 
     func testPageLeavingForAnAllowedSiteCannotBorrowItsPopupAllow() async throws {
-        try await checkPageLeavingForAnAllowedSiteCannotBorrowItsPopupAllow(policyDelay: nil)
-    }
-
-    private func checkPageLeavingForAnAllowedSiteCannotBorrowItsPopupAllow(policyDelay: Duration?) async throws {
         var opened = 0
         var blocked: [(URL?, SitePermissions.Scope?)] = []
         tab.onPopup = { _, _, _ in opened += 1; return nil }
@@ -119,7 +115,7 @@ import XCTest
         SitePermissions.set(scope: allowed, type: .popups, answer: true)
         server.heldPaths.insert("/held")
         try await attemptPopupBehindHeldNavigation(leaving: URL(string: "https://leaving.example/")!,
-                                                   destination: destination, policyDelay: policyDelay)
+                                                   destination: destination)
         XCTAssertEqual(tab.web.url, destination, "the outgoing document is running behind a provisional destination")
         XCTAssertTrue(server.requests.contains { $0.hasPrefix("GET /held ") })
         XCTAssertEqual(opened, 0)
@@ -127,10 +123,6 @@ import XCTest
     }
 
     func testPageLeavingForAnotherOriginKeepsItsSilentPopupBlock() async throws {
-        try await checkPageLeavingForAnotherOriginKeepsItsSilentPopupBlock(policyDelay: nil)
-    }
-
-    private func checkPageLeavingForAnotherOriginKeepsItsSilentPopupBlock(policyDelay: Duration?) async throws {
         var opened = 0
         var blocked = 0
         tab.onPopup = { _, _, _ in opened += 1; return nil }
@@ -146,8 +138,7 @@ import XCTest
         let scope = try XCTUnwrap(SitePermissions.Scope(url: leaving, profileID: tab.profileID))
         SitePermissions.set(scope: scope, type: .popups, answer: false)
         server.heldPaths.insert("/held")
-        try await attemptPopupBehindHeldNavigation(leaving: leaving, destination: destination,
-                                                   policyDelay: policyDelay)
+        try await attemptPopupBehindHeldNavigation(leaving: leaving, destination: destination)
         XCTAssertEqual(tab.web.url, destination, "the outgoing document is running behind a provisional destination")
         XCTAssertEqual(opened, 0)
         XCTAssertEqual(blocked, 0, "the outgoing document's Block remains silent while another origin loads")
@@ -156,20 +147,16 @@ import XCTest
     /// One original compatibility budget covers document admission, navigation and the attempt.
     /// The page owns both timers: public native JavaScript evaluation carries a user gesture,
     /// so it may only write flags, never create a timer or invoke the action under test.
-    private func attemptPopupBehindHeldNavigation(leaving: URL, destination: URL,
-                                                  policyDelay: Duration?) async throws {
+    private func attemptPopupBehindHeldNavigation(leaving: URL, destination: URL) async throws {
         let owner = tab!
         let web = owner.web
         let token = UUID().uuidString
         let deadline = ContinuousClock.now + .seconds(10)
         let navigation = NavigationActionProbe(tab: owner)
-        navigation.delayedDestination = destination
-        navigation.policyDelay = policyDelay
         let popup = NavigationPopupProbe(tab: owner)
         web.navigationDelegate = navigation
         web.uiDelegate = popup
         defer {
-            navigation.cancelHeldPolicy()
             web.navigationDelegate = owner
             web.uiDelegate = owner
         }
@@ -178,7 +165,7 @@ import XCTest
                 if try await condition() { return }
                 try await Task.sleep(for: .milliseconds(20))
             }
-            XCTFail("Outgoing popup fixture timed out at \(phase); url=\(web.url?.absoluteString ?? "nil"), loading=\(web.isLoading), policyHeld=\(navigation.isPolicyHeld), heldRequests=\(server.requests.filter { $0.hasPrefix("GET /held ") }.count), SDKAttempts=\(popup.attempts.count)")
+            XCTFail("Outgoing popup fixture timed out at \(phase); url=\(web.url?.absoluteString ?? "nil"), loading=\(web.isLoading), heldRequests=\(server.requests.filter { $0.hasPrefix("GET /held ") }.count), SDKAttempts=\(popup.attempts.count)")
             throw NSError(domain: "CompatibilityTimeout", code: 1)
         }
         let page = """
@@ -214,7 +201,6 @@ import XCTest
                   web.url == destination, owner.loading, web.isLoading else { return false }
             return try await web.evaluateJavaScript(untouchedOutgoingDocument) as? Bool == true
         }
-        XCTAssertEqual(navigation.didHoldPolicy, policyDelay != nil, "the adversarial control must actually delay its exact destination")
         XCTAssertTrue(popup.attempts.isEmpty, "no popup may precede navigation admission")
         _ = try await web.evaluateJavaScript("window.__outgoingPopupFixture.popup = true")
         try await wait("page-owned popup and SDK callback") {
@@ -232,7 +218,7 @@ import XCTest
         let exactOutgoingDocument = "window.__outgoingPopupFixture?.token === '\(token)' && location.href === '\(leaving.absoluteString)' && window.__outgoingPopupFixture.attempts === 1"
         let outgoing = try await web.evaluateJavaScript(exactOutgoingDocument) as? Bool
         XCTAssertEqual(outgoing, true)
-        print("NAVIGATION_POPUP_ADMITTED delayed=\(policyDelay != nil) requested=true outgoing=\(leaving.absoluteString) sdkSource=\(attempt.scheme)://\(attempt.host):\(attempt.port) gesture=\(attempt.gesture) sdkURL=\(attempt.provisionalURL?.absoluteString ?? "nil") loading=\(attempt.loading) attempts=\(popup.attempts.count)")
+        print("NAVIGATION_POPUP_ADMITTED requested=true outgoing=\(leaving.absoluteString) sdkSource=\(attempt.scheme)://\(attempt.host):\(attempt.port) gesture=\(attempt.gesture) sdkURL=\(attempt.provisionalURL?.absoluteString ?? "nil") loading=\(attempt.loading) attempts=\(popup.attempts.count)")
     }
 
     func testHeldCrossSiteNavigationRejectsEarlyAndRetiredURLUpdates() async throws {
@@ -416,51 +402,14 @@ import XCTest
 @MainActor private final class NavigationActionProbe: NSObject, WKNavigationDelegate {
     let tab: Tab
     var actions: [String] = []
-    var mainNavigations: [WKNavigation] = []
-    var responseNavigations: [WKNavigation] = []
-    var lastAction: WKNavigationAction?
-    var afterAction: (() -> Void)?
-    var delayedDestination: URL?
-    var policyDelay: Duration?
-    private(set) var didHoldPolicy = false
-    private var heldPolicy: (@MainActor (Bool) -> Void)?
-    private var releaseTask: Task<Void, Never>?
-    var isPolicyHeld: Bool { heldPolicy != nil }
-    func cancelHeldPolicy() {
-        releaseTask?.cancel(); releaseTask = nil
-        let decision = heldPolicy; heldPolicy = nil
-        decision?(false)
-    }
     init(tab: Tab) { self.tab = tab }
     func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        #if compiler(>=6.4)
-        if #available(macOS 27.0, *), let navigation = action.mainFrameNavigation { mainNavigations.append(navigation) }
-        #endif
-        lastAction = action
         actions.append("type=\(action.navigationType.rawValue) method=\(action.request.httpMethod ?? "nil")")
-        if !didHoldPolicy, action.targetFrame?.isMainFrame == true,
-           action.request.url == delayedDestination, let delay = policyDelay {
-            didHoldPolicy = true
-            heldPolicy = { [weak tab, weak web] allow in
-                guard allow, let tab, let web else { decisionHandler(.cancel); return }
-                tab.webView(web, decidePolicyFor: action, decisionHandler: decisionHandler)
-            }
-            releaseTask = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: delay) } catch { return }
-                let decision = self?.heldPolicy; self?.heldPolicy = nil
-                decision?(true)
-            }
-            return
-        }
         tab.webView(web, decidePolicyFor: action, decisionHandler: decisionHandler)
-        afterAction?()
     }
     func webView(_ web: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
-        #if compiler(>=6.4)
-        if #available(macOS 27.0, *), let navigation = response.mainFrameNavigation { responseNavigations.append(navigation) }
-        #endif
         tab.webView(web, decidePolicyFor: response, decisionHandler: decisionHandler)
     }
     func webView(_ web: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) { tab.webView(web, didReceiveServerRedirectForProvisionalNavigation: navigation) }

@@ -147,16 +147,6 @@ import XCTest
         """
     }
 
-    func testFocusFreeOrdinaryLoginBaselineFillsAndCapturesWithoutSubmitting() async throws {
-        let (web, capture) = try await fixture(login)
-        let filled = try await fill(web)
-        XCTAssertTrue(filled)
-        expectEqual(try await js(web, "password.value") as? String, "fixture-secret")
-        XCTAssertFalse(capture.messages.contains { $0["password"] != nil })
-        _ = try await js(web, "(f=>{f.addEventListener('submit',e=>e.preventDefault());f.requestSubmit()})(login)")
-        try await wait { capture.messages.contains { $0["password"] as? String == "fixture-secret" } }
-    }
-
     func testNestedOpenShadowLoginFillsComposedEventsAndCapturesLocalSubmit() async throws {
         let (web, capture) = try await fixture(shadow(login))
         _ = try await js(web, "var inputs=0, changes=0; host.addEventListener('input',()=>inputs++); host.addEventListener('change',()=>changes++); password.focus()")

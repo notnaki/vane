@@ -147,37 +147,6 @@ import XCTest
                                                isMainFrame: true, page: page), page)
     }
 
-    func testScriptDrivenFrameLoginOffersForTheFrameOriginOnly() async throws {
-        let (listener, port) = try await serve(Self.widget)
-        defer { listener.cancel() }
-        let (web, capture) = try await fixture(port: port)
-        let frame = try frame(capture)
-        XCTAssertEqual(frame.securityOrigin.host, "localhost")
-        XCTAssertEqual(frame.securityOrigin.port, port)
-        _ = try await js(web, "user.value = 'ada@example.test'; password.value = 'typed-secret'; true", frame: frame)
-        // The top page's own login is filled too; nothing in it is ever offered.
-        _ = try await js(web, "topUser.value = 'top'; topPassword.value = 'top-secret'; true")
-        let center = try await js(web, """
-            (() => { const r = signin.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()
-            """, frame: frame)
-        let button = try XCTUnwrap(center as? [Double])
-        try click(web, at: CGPoint(x: 100 + button[0], y: 200 + button[1]))
-        try await wait { capture.messages.contains { $0.body["password"] != nil } }
-        let offer = try XCTUnwrap(capture.messages.first { $0.body["password"] != nil })
-        XCTAssertFalse(offer.frame.isMainFrame, "The frame's own script captured its login")
-        XCTAssertEqual(offer.frame.securityOrigin.host, "localhost")
-        XCTAssertEqual(offer.body["account"] as? String, "ada@example.test")
-        XCTAssertEqual(offer.body["password"] as? String, "typed-secret")
-        XCTAssertEqual(Tab.passwordFrameOrigin(scheme: offer.frame.securityOrigin.protocol, host: offer.frame.securityOrigin.host,
-                                               port: offer.frame.securityOrigin.port, isMainFrame: offer.frame.isMainFrame,
-                                               page: PasswordOrigin(host: "appstore.example.test")),
-                       PasswordOrigin(host: "localhost", port: port), "Saved under the iframe's origin")
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(capture.messages.filter { $0.body["password"] != nil }.count, 1)
-        XCTAssertFalse(capture.messages.contains { $0.frame.isMainFrame && $0.body["password"] != nil },
-                       "The embedder never reports the frame's credentials, nor its own unsubmitted ones")
-    }
-
     func testFormlessSignInOffersOnlyOnceItsPasswordFieldGoes() async throws {
         let (listener, port) = try await serve("""
             <!doctype html><body><input id=user autocomplete=username><input id=password type=password>

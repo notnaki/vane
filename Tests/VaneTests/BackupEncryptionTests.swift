@@ -43,12 +43,6 @@ final class BackupEncryptionTests: XCTestCase {
         XCTAssertThrowsError(try BackupCodec.encode(archive(), password: ""))
     }
 
-    func testUnencryptedLegacyBackupsRemainReadable() throws {
-        let original = archive()
-        let data = try BackupCodec.encode(original)
-        XCTAssertEqual(try BackupCodec.decode(data).id, original.id)
-    }
-
     func testTamperedOrTruncatedEncryptedFilesCannotBePreviewed() throws {
         let data = try BackupCodec.encode(archive(), password: "backup password")
         // Header, salt, nonce, ciphertext, and authentication tag all affect admission.

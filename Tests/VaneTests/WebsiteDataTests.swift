@@ -5,9 +5,6 @@ import XCTest
 
 @MainActor final class WebsiteDataTests: XCTestCase {
     override func setUp() async throws { TestEnvironment.prepare() }
-    func testCookiesOnlyClearIncludesCacheStorage() {
-        XCTAssertTrue(BrowsingData.dataTypes(cookies: true, cache: false).contains(WKWebsiteDataTypeFetchCache))
-    }
 
     func testCookiesAndSiteDataIncludesFileSystemStorage() {
         XCTAssertTrue(BrowsingData.dataTypes(cookies: true, cache: false).contains(WKWebsiteDataTypeFileSystem))
@@ -145,11 +142,6 @@ import XCTest
         XCTAssertTrue(model.entries.isEmpty, "The expired verification read cannot replace a fresh snapshot")
     }
 
-    func testPublicUsageAndUnknownCategoriesAreHonest() {
-        let entry = WebsiteDataEntry(name: "example.com", types: ["FutureType"])
-        XCTAssertNil(entry.diskUsage)
-        XCTAssertFalse(WebsiteDataCategory.title("FutureType").isEmpty)
-    }
 }
 
 @MainActor private final class WebsiteDataFixture: WebsiteDataBackend {

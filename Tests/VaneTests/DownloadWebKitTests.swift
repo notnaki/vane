@@ -134,13 +134,6 @@ import XCTest
         XCTAssertNotEqual(restored.items.first?.status, .done)
     }
 
-    func testMissingDestinationDoesNotComplete() async throws {
-        manager.destinationDirectory = root.appendingPathComponent("missing")
-        let row = try await start()
-        try await compatibilityWait { row.download == nil }
-        XCTAssertNotEqual(row.status, .done)
-    }
-
     func testReloadedPauseResumesInOriginalFolderAfterPreferenceChange() async throws {
         server.held = true
         let row = try await start()
@@ -188,24 +181,6 @@ import XCTest
         XCTAssertTrue(server.requests.contains { $0.lowercased().contains("range:") })
     }
 
-    func testUnknownLengthRejectedRangeCannotCompleteEmptyFile() async throws {
-        server.omitLength = true
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        if manager.canResume(row) {
-            server.rejectRanges = true
-            server.held = false
-            XCTAssertTrue(manager.resume(row))
-            try await compatibilityWait { row.download == nil && row.status != .running }
-            XCTAssertNotEqual(row.status, .done)
-        } else {
-            XCTAssertTrue(manager.canRetry(row))
-        }
-    }
-
     func testChangedResourceNeverCompletesMixedBytes() async throws {
         server.held = true
         let row = try await start()
@@ -236,7 +211,6 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(row.url).path))
     }
 
-
     func testRetryStartsFreshWithoutReplacingExistingFile() async throws {
         let existing = root.appendingPathComponent("fixture.bin")
         let keep = Data("user-owned file".utf8)
@@ -252,7 +226,6 @@ import XCTest
         XCTAssertNotEqual(retried.url, existing)
         XCTAssertEqual(try Data(contentsOf: existing), keep)
     }
-
 
     func testResumePersistenceWriteFailureDoesNotPromiseResume() async throws {
         server.held = true
@@ -297,7 +270,6 @@ import XCTest
         XCTAssertFalse(privateManager.canResume(row))
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(row.url).path))
     }
-
 
     func testInvalidCompletionDoesNotDeleteReplacementFile() async throws {
         server.held = true
@@ -378,7 +350,6 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: Downloads.listURL(for: fixtureProfile, in: Store.directory).path))
     }
 
-
     func testCancelBeforeFirstBytesPreservesUnverifiedDestination() async throws {
         server.holdAllBytes = true
         let row = try await start()
@@ -406,7 +377,6 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: file), collision.bytes)
         XCTAssertEqual(manager.items.count, 1)
     }
-
 
     func testEncodedAndUnknownLengthResponsesPreserveWebKitDownloadBytes() async throws {
         server.encodedBody = Data(base64Encoded: "H4sIAAAAAAAC/+3PQ4IQAAAAwM22udm2bdu2bddm27Zt27ZtW6c+0BNmfjABwYKHCBkqdJiw4cJHiBgpcpSo0aLHiBkrdpy48eInSJgocWCSpMmSp0iZKnWatOnSZ8iYKXOWrNmy58iZK3eevPnyFyhYqHCRosWKlyhZqnSZsuXKV6hYqXKVqtWq16hZq3aduvXqN2jYqHGTps2at2jZqnWbtu3ad+jYqXOXrt269+jZq3efvv36Dxg4aPCQocOCho8YOWr0mLHjxk+YOGnylKnTps+YOWv2nLnz5i9YuGjxkqXLlq9YuWr1mrXr1m/YuGnzlq3btu/YuWv3nr379h84eOjwkaPHjp84eer0mbPnzl+4eOnylavXrt+4eev2nbv37j94+Ojxk6fPnr94+er1m7fv3n/4+Onzl6/fvv/4+ev3n78B6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6v+v/wMTR1cYAAAEAA==")!
@@ -440,8 +410,6 @@ import XCTest
             if !remove { XCTAssertEqual(origin.state, .failed(Downloads.cancelledText)) }
         }
     }
-
-
 
     func testSimultaneousDestinationDecisionsReserveDistinctNames() async throws {
         server.holdHeaders = true

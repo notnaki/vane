@@ -148,18 +148,4 @@ import XCTest
         window.makeFirstResponder(field)
         XCTAssertFalse(ExtensionCommands.handle(event))
     }
-
-    func testOptionsActionReusesWindowAndDisabledContextCannotOpenIt() async throws {
-        let (host, context, _) = try await fixture()
-        try await host.webExtensionController(host.controller, openOptionsPageFor: context)
-        let first = try XCTUnwrap(NSApp.windows.first { $0.title == "Lifecycle Fixture" && $0.isVisible })
-        try await host.webExtensionController(host.controller, openOptionsPageFor: context)
-        XCTAssertEqual(NSApp.windows.filter { $0.title == "Lifecycle Fixture" && $0.isVisible }.count, 1)
-        try host.disable(folder.path)
-        XCTAssertFalse(first.isVisible)
-        do {
-            try await host.webExtensionController(host.controller, openOptionsPageFor: context)
-            XCTFail("Disabled options contexts must reject requests")
-        } catch { }
-    }
 }

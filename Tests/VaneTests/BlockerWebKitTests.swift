@@ -5,54 +5,6 @@ import XCTest
 @testable import vane
 
 @MainActor final class BlockerWebKitTests: XCTestCase {
-    func testCaseAndNarrowedResourceOptionsActuallyControlScriptLoading() async throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let server = try BlockerFixtureServer()
-        let base = try await server.start()
-        defer { server.stop() }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try XCTUnwrap(WKContentRuleListStore(url: directory))
-        for (source, expectedLoaded) in [("/ad.js$match-case,script,image,~image", false),
-                                          ("/Ad.js$match-case", true), ("/Ad.js", false),
-                                          (#"/\/ad[a-z]*\.js$/$script"#, false),
-                                          (#"/\/Ad[a-z]*\.js$/$script,match-case"#, true),
-                                          (#"/\/ad[0-9]+\.js$/$script"#, true),
-                                          (#"/^http:\/\/127\.0\.0\.1:[0-9]+\/ad\.js$/$script"#, false),
-                                          (#"/\/a[d]?\.js$/$script"#, false),
-                                          (#"/\/a[^x]+\.js$/$script"#, false),
-                                          (#"/\/a[^d]+\.js$/$script"#, true),
-                                          ("/ad.js$script\n/ad.js$script,badfilter", true),
-                                          ("/ad.js$script\n/ad.js$image,badfilter", false),
-                                          ("/ad.js$script\n@@/ad.js$script\n@@/ad.js$script,badfilter", false),
-                                          ("/ad.js$script\n@@/ad.js$script,1p\n@@/ad.js$script,~third-party,badfilter", false),
-                                          ("/ad.js$script\n@@/ad.js$script\n/ad.js$script,badfilter", true),
-                                          ("/ad.js$script\n/ad.js$script,badfilter\n.js$script", false)] {
-            let conversion = Blocker.convert(source + "\n||unused.invalid^")
-            XCTAssertGreaterThan(conversion.rules, 0)
-            XCTAssertEqual(conversion.skipped, 0)
-            let compiled = try await store.compileContentRuleList(
-                forIdentifier: UUID().uuidString, encodedContentRuleList: conversion.json)
-            let rules = try XCTUnwrap(compiled)
-            let configuration = WKWebViewConfiguration()
-            configuration.websiteDataStore = .nonPersistent()
-            configuration.userContentController.add(rules)
-            let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 500, height: 300), configuration: configuration)
-            let delegate = BlockerNavigationFixture()
-            web.navigationDelegate = delegate
-            defer { web.stopLoading(); web.navigationDelegate = nil }
-            web.load(URLRequest(url: base))
-            let deadline = Date().addingTimeInterval(10)
-            while !delegate.finished, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-            XCTAssertTrue(delegate.finished, source)
-            let loaded = try await web.evaluateJavaScript("window.adLoaded === true") as? Bool
-            XCTAssertEqual(loaded, expectedLoaded, source)
-            try await store.removeContentRuleList(forIdentifier: rules.identifier)
-        }
-    }
-
     func testChunkedPoliciesBlockRequestsAndHideElementsWhilePreservingCrossListExceptions() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared

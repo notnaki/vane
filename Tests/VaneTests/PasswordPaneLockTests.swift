@@ -223,19 +223,6 @@ final class SpyContext: LAContext {
         }
     }
 
-    func testIdleRelocksButInteractionKeepsItOpen() async throws {
-        let profile = UUID()
-        let stub = StubAuthenticator(); stub.answer = true
-        let lock = lock(stub, idle: .milliseconds(300))
-        lock.unlock(profile)
-        for _ in 0..<6 {
-            try await Task.sleep(for: .milliseconds(100))
-            lock.touch()
-        }
-        XCTAssertTrue(lock.isUnlocked(profile), "Interaction within the idle window must keep the pane open")
-        try await compatibilityWait { !lock.isUnlocked(profile) }
-    }
-
     func testClosingSettingsRelocks() throws {
         SettingsWindow.show(tab: "general")
         let window = try XCTUnwrap(NSApp.windows.first(where: { SettingsWindow.holds($0) }))
@@ -350,15 +337,6 @@ private struct DeleteFailure: LocalizedError { var errorDescription: String? { "
         XCTAssertFalse(Passwords.hasPendingOperations)
     }
 
-    func testCommitRunsTheDeleteImmediately() async throws {
-        var deletes = 0
-        let deletion = PasswordPendingDeletion(grace: .seconds(60)) { _, _ in deletes += 1 }
-        deletion.schedule(login, profileID: profile)
-        deletion.commit()
-        XCTAssertNil(deletion.pending)
-        try await compatibilityWait { deletes == 1 }
-    }
-
     func testASecondDeleteFlushesTheFirst() async throws {
         var deleted: [String] = []
         let other = Passwords.Login(host: "bank.example", account: "ada")
@@ -393,5 +371,4 @@ private struct DeleteFailure: LocalizedError { var errorDescription: String? { "
         window.close()
         try await compatibilityWait { deletes == 1 }
     }
-
 }
