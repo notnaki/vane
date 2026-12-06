@@ -155,29 +155,24 @@ import XCTest
             + "loading=\(source.isLoading), mounted=\(source.window != nil), appRunning=\(NSApp.isRunning)"
     }
     func testPreparedSnapshotRechecksLiveAccountBeforePresentation() async throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let loader = Feel04Loader(), previews = FavouritePreviews(loader: loader), source = WKWebView()
-        let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
-        let mode = BatterySaver.shared.mode
-        BatterySaver.shared.setMode(.off)
-        defer { previews.dismiss(owner: owner); loader.finish(); source.stopLoading(); BatterySaver.shared.setMode(mode) }
-        source.loadHTMLString("<meta name='user-login' content='fixture'><body>Fixture</body>", baseURL: target.siteURL)
-        try await settle { source.url == target.siteURL && !source.isLoading }
-        previews.prepare(target, owner: owner, source: source)
-        try await settle { loader.contexts.count == 1 }
-        loader.finish()
-        try await settle { loader.completed == 1 }
-        try await Task.sleep(for: .milliseconds(30))
-        XCTAssertEqual(previews.state, .loading, "Preparation must not expose account content before the card opens")
-        let changedAccount = try await source.evaluateJavaScript("document.querySelector('meta').content = 'other'") as? String
-        print("ACCOUNT PROOF before promotion: changed=\(String(describing: changedAccount)), \(diagnostics(previews, source: source, loader: loader))")
-        previews.request(target, owner: owner, source: source)
-        try await settle({ previews.state == .unavailable }, diagnostics: {
-            "changed=\(String(describing: changedAccount)), \(self.diagnostics(previews, source: source, loader: loader))"
-        })
-        print("ACCOUNT PROOF after promotion: \(diagnostics(previews, source: source, loader: loader))")
-        XCTAssertEqual(loader.contexts.count, 1)
+        // ponytail: mounted source only; an unmounted WKWebView without a running app loop stalls WebKit replies on CI.
+        try await withMountedSource { source in
+            let loader = Feel04Loader(), previews = FavouritePreviews(loader: loader)
+            let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
+            defer { previews.dismiss(owner: owner); loader.finish() }
+            previews.prepare(target, owner: owner, source: source)
+            try await settle { loader.contexts.count == 1 }
+            loader.finish()
+            try await settle { loader.completed == 1 }
+            try await Task.sleep(for: .milliseconds(30))
+            XCTAssertEqual(previews.state, .loading, "Preparation must not expose account content before the card opens")
+            let changedAccount = try await source.evaluateJavaScript("document.querySelector('meta').content = 'other'") as? String
+            previews.request(target, owner: owner, source: source)
+            try await settle({ previews.state == .unavailable }, diagnostics: {
+                "changed=\(String(describing: changedAccount)), \(self.diagnostics(previews, source: source, loader: loader))"
+            })
+            XCTAssertEqual(loader.contexts.count, 1)
+        }
     }
 
     func testPromotionDuringAccountVerificationRechecksBeforePublishing() async throws {
@@ -291,18 +286,31 @@ import XCTest
     }
 
     func testInflightAccountChangeFailsClosed() async throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let loader = Feel04Loader(), previews = FavouritePreviews(loader: loader), source = WKWebView()
-        let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
-        defer { previews.dismiss(owner: owner); loader.finish(); source.stopLoading() }
-        source.loadHTMLString("<meta name='user-login' content='fixture'><body>Fixture</body>", baseURL: target.siteURL)
-        try await settle { source.url == target.siteURL && !source.isLoading }
-        previews.request(target, owner: owner, source: source)
-        try await settle { loader.contexts.count == 1 }
-        _ = try await source.evaluateJavaScript("document.querySelector('meta').content = 'other'")
-        loader.finish()
-        try await settle { previews.state == .unavailable }
+        try await withMountedSource { source in
+            let loader = Feel04Loader(), previews = FavouritePreviews(loader: loader)
+            let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
+            defer { previews.dismiss(owner: owner); loader.finish() }
+            previews.request(target, owner: owner, source: source)
+            try await settle { loader.contexts.count == 1 }
+            _ = try await source.evaluateJavaScript("document.querySelector('meta').content = 'other'")
+            loader.finish()
+            try await settle { previews.state == .unavailable }
+        }
+    }
+
+    func testSessionRetryPreservesLiveSourceAccountProof() async throws {
+        try await withMountedSource { source in
+            let loader = Feel04Loader(), previews = FavouritePreviews(loader: loader)
+            let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
+            defer { previews.dismiss(owner: owner); loader.finish() }
+            previews.request(target, owner: owner, source: source)
+            try await settle { loader.contexts.count == 1 }
+            previews.sessionChanged(profileID: target.profileID)
+            try await settle { loader.contexts.count == 2 }
+            loader.finish(.ready(.init(account: "other", items: [])))
+            try await settle { loader.completed == 2 && previews.state != .loading }
+            XCTAssertEqual(previews.state, .unavailable, "The retry must not publish another account over the live favourite")
+        }
     }
 }
 
@@ -311,22 +319,6 @@ import XCTest
         let deadline = ContinuousClock.now + .seconds(5)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), file: file, line: line)
-    }
-    func testSessionRetryPreservesLiveSourceAccountProof() async throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let loader = Feel04Loader(), previews = FavouritePreviews(loader: loader), source = WKWebView()
-        let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
-        defer { previews.dismiss(owner: owner); loader.finish(); source.stopLoading() }
-        source.loadHTMLString("<meta name='user-login' content='fixture'><body>Fixture</body>", baseURL: target.siteURL)
-        try await settle { source.url == target.siteURL && !source.isLoading }
-        previews.request(target, owner: owner, source: source)
-        try await settle { loader.contexts.count == 1 }
-        previews.sessionChanged(profileID: target.profileID)
-        try await settle { loader.contexts.count == 2 }
-        loader.finish(.ready(.init(account: "other", items: [])))
-        try await settle { loader.completed == 2 && previews.state != .loading }
-        XCTAssertEqual(previews.state, .unavailable, "The retry must not publish another account over the live favourite")
     }
     func testSessionRetryPreservesExplicitAccountProof() async throws {
         TestEnvironment.prepare()
