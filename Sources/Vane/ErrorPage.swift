@@ -216,8 +216,9 @@ enum PageStyle {
             const loop = now => {
               frame = 0;
               if (state === 'play') {
+                if (now - last > 4 * tick()) last = now - tick(); // after a stall, don't replay missed steps
                 while (state === 'play' && now - last >= tick()) { last += tick(); step(); }
-                if (state === 'play') t = Math.min(1, (now - last) / tick());
+                if (state === 'play') t = Math.max(0, Math.min(1, (now - last) / tick()));
               }
               draw(now);
               if (state === 'play' || now - foodAt < 300) frame = requestAnimationFrame(loop);
