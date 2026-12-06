@@ -1709,14 +1709,21 @@ extension TabStore {
         let (remove, held) = GitHub.removing(plan, showing: Set(onScreen.compactMap {
             rowURL($0.uuidString)
         }))
-        for url in remove {
-            guard let id = byURL[url] else { continue }
-            // A pinned tab is never closed — `close` parks it in place. Nobody pinned this
-            // one by hand, so it stops being pinned first and then goes for real, which also
-            // puts it in Reopen Closed Tab.
-            move(id, to: .today)
-            close(id)
-            byURL[url] = nil
+        // One close transaction, with the sidebar told once at the end: it only ever sees
+        // the row gone from the folder, so the row closes in place the way a closed tab
+        // does, instead of sliding down into Today and fading out there.
+        Motion.animate(Look.tabClose) {
+            sidebarObservation.withCompletedChanges {
+                for url in remove {
+                    guard let id = byURL[url] else { continue }
+                    // A pinned tab is never closed — `close` parks it in place. Nobody pinned
+                    // this one by hand, so it stops being pinned first and then goes for real,
+                    // which also puts it in Reopen Closed Tab.
+                    move(id, to: .today)
+                    close(id)
+                    byURL[url] = nil
+                }
+            }
         }
         // Parked, and unfocused, and inside the Pinned run: see `newBlankTab(focus:as:)`.
         for url in plan.add.compactMap(URL.init(string:)) {
