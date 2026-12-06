@@ -4823,8 +4823,26 @@ extension View {
     }
 }
 
-private struct NativeSidebarPublicEnvironment: ViewModifier {
+struct NativeSidebarPublicEnvironment: ViewModifier {
     let inherited: EnvironmentValues
+
+    /// Whether `a` and `b` hand the rows the same values, `isEnabled` aside. Keep in
+    /// step with `body`.
+    static func sameRowValues(_ a: EnvironmentValues, _ b: EnvironmentValues) -> Bool {
+        a.spaceChromeTheme == b.spaceChromeTheme && a.sidebarDropMarker === b.sidebarDropMarker
+            && a.feedbackOcclusionScope === b.feedbackOcclusionScope
+            && a.feel02PressFeedbackEnabled == b.feel02PressFeedbackEnabled
+            && a.sidebarRetainsControls == b.sidebarRetainsControls && a.strip == b.strip
+            && a.ghostTileMorph?.progress == b.ghostTileMorph?.progress
+            && a.ghostTileMorph?.rowWidth == b.ghostTileMorph?.rowWidth
+            && a.ghostTileMorph?.tileWidth == b.ghostTileMorph?.tileWidth && a.sidebarDragPreview === b.sidebarDragPreview
+            && a.colorScheme == b.colorScheme && a.displayScale == b.displayScale
+            && a.layoutDirection == b.layoutDirection && a.locale == b.locale && a.font == b.font
+            && a.dynamicTypeSize == b.dynamicTypeSize && a.legibilityWeight == b.legibilityWeight
+            && a.controlSize == b.controlSize && a.multilineTextAlignment == b.multilineTextAlignment
+            && a.lineSpacing == b.lineSpacing && a.lineLimit == b.lineLimit
+            && a.truncationMode == b.truncationMode && a.minimumScaleFactor == b.minimumScaleFactor
+    }
 
     func body(content: Content) -> some View {
         content

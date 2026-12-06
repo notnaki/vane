@@ -27,8 +27,13 @@ import SwiftUI
     static func instant<T>(_ body: () throws -> T) rethrows -> T {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
+        instantDepth += 1
+        defer { instantDepth -= 1 }
         return try withTransaction(transaction, body)
     }
+    private static var instantDepth = 0
+    /// Inside `instant`: work that animates outside SwiftUI should not start either.
+    static var isInstant: Bool { instantDepth > 0 }
 
     /// System-wide Reduce Motion. Read from AppKit rather than the SwiftUI environment
     /// because the writes this guards happen in the model, where there is no environment.

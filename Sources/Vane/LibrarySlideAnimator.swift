@@ -18,9 +18,6 @@ import SwiftUI
 @MainActor final class LibrarySlideAnimator {
     enum Role: CaseIterable { case page, sidebar, panel }
 
-    private static var all: [Weak] = []
-    private struct Weak { weak var animator: LibrarySlideAnimator? }
-
     struct Geometry {
         let panelWidth: CGFloat
         /// The page card's leading edge at a progress.
@@ -46,8 +43,6 @@ import SwiftUI
     /// Bumped by `stop`, whose removed slides still report completion.
     private var generation = 0
 
-    init() { Self.all.append(Weak(animator: self)) }
-
     func register(_ view: NSView, as role: Role) {
         markers[role] = { [weak view] in view }
     }
@@ -58,19 +53,12 @@ import SwiftUI
         return Dictionary(uniqueKeysWithValues: zip(Role.allCases, layers))
     }
 
-    /// Starts the slide toward `target` in `window` now, before the state change that
-    /// asks for it is published. True when it did: the slide no longer waits on the
-    /// main thread, so work that would hold its first frame may join that update.
-    @discardableResult
-    static func lead(in window: NSWindow?, to target: CGFloat) -> Bool {
-        guard let window, !Motion.reduced, !BatterySaver.shared.isActive else { return false }
-        all.removeAll { $0.animator == nil }
-        return all.lazy.compactMap(\.animator)
-            .first { $0.markers[.page]?()?.window === window }?.lead(to: target) ?? false
-    }
-
-    private func lead(to target: CGFloat) -> Bool {
-        guard lead == nil, let ready, ready.enabled, let from = lastTarget, from != target,
+    /// Starts the slide toward `target` now, before the state change that asks for it
+    /// is published. True when it did: the slide no longer waits on the main thread,
+    /// so work that would hold its first frame may join that update.
+    func lead(to target: CGFloat) -> Bool {
+        guard !Motion.reduced, !Motion.isInstant, !BatterySaver.shared.isActive,
+              lead == nil, let ready, ready.enabled, let from = lastTarget, from != target,
               let layers = movingLayers() else { return false }
         let geometry = ready.geometry, begin = CACurrentMediaTime()
         let timing = LayerSlide.Timing.easeOut(Look.appearDuration)
@@ -154,6 +142,13 @@ import SwiftUI
         translate(.sidebar, by: geometry.panelWidth * (from - target))
         translate(.panel, by: geometry.panelWidth * (from - target))
         CATransaction.commit()
+        // A window ordered out mid slide may never report completion: land anyway.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Look.appearDuration + 0.5) { [weak self] in
+            guard let self, self.generation == generation, self.running > 0 else { return }
+            self.running = 0
+            self.generation &+= 1
+            self.land(self.lastTarget ?? target)
+        }
         // SwiftUI lays the sidebar out inside its layer during this commit, moving its
         // coordinates; place the cut once that layout is done.
         guard let sidebar = layers[.sidebar] else { return }
@@ -168,8 +163,9 @@ import SwiftUI
     /// A finger took over mid slide: drop what is playing, so it does not add to the
     /// positions SwiftUI now interpolates.
     private func stop() {
+        let led = lead != nil
         dropLead()
-        guard !playing.isEmpty || running > 0 else { return }
+        guard led || !playing.isEmpty || running > 0 else { return }
         for (layer, key) in playing { layer.removeAnimation(forKey: key) }
         playing.removeAll()
         running = 0

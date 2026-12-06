@@ -934,7 +934,9 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     /// once per owner, for every responder change while the sidebar is covered.
     override var acceptsFirstResponder: Bool {
         // …and under a Library still sliding over it, before that disable is applied.
-        if !rootView.inherited.values.isEnabled || LibrarySidebarCover.hidesSidebar(in: window) { return false }
+        let values = rootView.inherited.values
+        // A cover-only update may have skipped this box: read the rows' own enabled state.
+        if !(values.isEnabled || values.libraryCoversSidebar) || LibrarySidebarCover.hidesSidebar(in: window) { return false }
         return super.acceptsFirstResponder
     }
     /// Keyboard navigation hands a row its focus directly, without asking first.
@@ -1543,6 +1545,7 @@ private final class NativeBatchMouseObservation {
         let coverOnly = environment.libraryCoversSidebar != inherited.libraryCoversSidebar
             && (environment.isEnabled || environment.libraryCoversSidebar)
                 == (inherited.isEnabled || inherited.libraryCoversSidebar)
+            && NativeSidebarPublicEnvironment.sameRowValues(environment, inherited)
         inherited = environment
         if coverOnly { return true }
         // As a replaced root took it: no animation of its own.

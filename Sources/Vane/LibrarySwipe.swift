@@ -73,7 +73,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     var sidebarLeading: CGFloat
     @Environment(\.displayScale) private var displayScale
     @StateObject private var paint: LibraryNavigationPaint
-    @State private var animator = LibrarySlideAnimator()
+    private var animator: LibrarySlideAnimator { monitor.slide }
     /// The destination the last slide landed on. Differs from `targetProgress` only
     /// while `LibrarySlideAnimator` is playing a slide toward it.
     @State private var settled: CGFloat
@@ -283,6 +283,8 @@ private struct LibrarySwipe: ViewModifier {
 /// Decide on fingers-up and consume momentum so one gesture cannot do both.
 /// Page content, vertical scrolling and other Spaces' gestures keep their recipient.
 @MainActor final class LibrarySwipeMonitor {
+    /// The store's render-server slide, here so `Library.open`/`close` can lead it.
+    let slide = LibrarySlideAnimator()
     private var monitor: Any?
     private weak var store: TabStore?
     private var settlement = UUID() {
