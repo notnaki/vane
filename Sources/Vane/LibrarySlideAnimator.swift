@@ -45,7 +45,6 @@ import SwiftUI
     private var playing: [(layer: CALayer, key: String)] = []
     /// Bumped by `stop`, whose removed slides still report completion.
     private var generation = 0
-    private var leadZ: (layer: CALayer, z: CGFloat)?
 
     init() { Self.all.append(Weak(animator: self)) }
 
@@ -87,11 +86,10 @@ import SwiftUI
         move(.page, by: geometry.pageLeading(target) - geometry.pageLeading(from))
         move(.sidebar, by: geometry.panelWidth * (target - from))
         move(.panel, by: geometry.panelWidth * (target - from))
-        // At rest the sidebar is stacked over the page; until SwiftUI restacks it for
-        // the slide, it must pass under the card.
+        // At rest the sidebar is stacked over the page, until SwiftUI restacks it for the
+        // slide: the cut keeps it off the card meanwhile. (A negative `zPosition` would
+        // sink it under the window's own background too.)
         if let sidebar = layers[.sidebar] {
-            if leadZ == nil { leadZ = (sidebar, sidebar.zPosition) }
-            sidebar.zPosition = -1
             reveal.reveal(sidebar, origin: markers[.sidebar]?()?.layer, from: geometry.sidebarShown(from),
                           to: geometry.sidebarShown(target), begin: begin, timing: timing)
         }
@@ -179,10 +177,7 @@ import SwiftUI
         restore()
     }
 
-    private func restore() {
-        reveal.remove()
-        if let leadZ { leadZ.layer.zPosition = leadZ.z; self.leadZ = nil }
-    }
+    private func restore() { reveal.remove() }
 
     private func land(_ target: CGFloat) {
         guard running == 0, lastTarget == target, lead == nil else { return }
