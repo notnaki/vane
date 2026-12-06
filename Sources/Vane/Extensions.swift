@@ -2730,10 +2730,15 @@ import WebKit
     /// read a second time against a deeper path: a cookie that is still at `/` there
     /// named `Path=/` itself.
     nonisolated static func storable(_ fields: [String: String], from url: URL) -> [HTTPCookie] {
-        var deeper = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        // Read as https where the local machine counts as secure: some Foundation versions
+        // drop a Secure cookie that arrives over plain http even from localhost.
+        var read = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        if securelyReached(url) { read?.scheme = "https" }
+        let parsed = read?.url ?? url
+        var deeper = read
         deeper?.path = "/path/probe"
         let rooted = deeper?.url.map { HTTPCookie.cookies(withResponseHeaderFields: fields, for: $0) } ?? []
-        return storable(HTTPCookie.cookies(withResponseHeaderFields: fields, for: url), from: url,
+        return storable(HTTPCookie.cookies(withResponseHeaderFields: fields, for: parsed), from: url,
                         explicitRootPath: Set(rooted.filter { $0.path == "/" }.map(\.name)))
     }
 

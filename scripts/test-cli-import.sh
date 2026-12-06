@@ -16,7 +16,7 @@ set +e
 "$binary" import "$fixture/missing.csv" </dev/null >"$fixture/stdout" 2>"$fixture/stderr"
 status=$?
 set -e
-if [[ "$status" -ne 2 ]] || ! grep -q 'only runs from a terminal' "$fixture/stderr"; then
+if [[ "$status" -ne 2 || -s "$fixture/stdout" ]] || ! grep -q 'only runs from a terminal' "$fixture/stderr"; then
     echo "An import without a terminal must be refused with exit 2; got $status" >&2
     exit 1
 fi
