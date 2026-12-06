@@ -103,7 +103,7 @@ keeps its sidebar in its own files, read directly from its folder in
 | Browser | Engine | Spaces, pinned tabs and folders | Open tabs | Favourites | History | Bookmarks |
 | --- | --- | --- | --- | --- | --- | --- |
 | Cra | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ Chromium profile |
-| Magnetite | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ each Space's bookmarks, as folders |
+| Magnetite | Chromium | ✓ | ✓ | ✓ | ✓ its own history file and Chromium profile | ✓ each Space's bookmarks, as folders |
 | Search (and Office Browser, its old name) | WebKit | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Quo | WebKit | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Zigzag | WebKit | ✓ | ✓ | ✓ | ✓ | — has none of its own |
