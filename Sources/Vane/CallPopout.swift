@@ -122,6 +122,10 @@ import WebKit
 @MainActor final class CallPopoutWindow: NSPanel {
     private let page = NSView()
     private let closeCallView: () -> Void
+    override func sendEvent(_ event: NSEvent) {
+        AutoDownloads.note(event)
+        super.sendEvent(event)
+    }
 
     init(frame: NSRect, back: @escaping () -> Void, dismiss: @escaping () -> Void) {
         closeCallView = dismiss

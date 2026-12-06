@@ -94,12 +94,16 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     }
 
     @discardableResult
-    static func forget(_ profileID: UUID, retiring: Bool = false) -> Task<Void, Never> {
+    static func forget(_ profileID: UUID, retiring: Bool = false, keeping: Set<String> = []) -> Task<Void, Never> {
         if retiring { retiredProfiles.insert(profileID) }
-        if let running = retirements[profileID] { return running }
         let directory = ProfileManager.faviconDir(for: profileID, in: Store.directory)
+        if let running = retirements[profileID] {
+            // A history clear still running keeps pinned rows' files; a profile delete must not.
+            guard retiring else { return running }
+            return Task { await running.value; await Task.detached { remove(directory, keeping: []) }.value }
+        }
         guard let cache = caches.removeValue(forKey: profileID) else {
-            try? FileManager.default.removeItem(at: directory)
+            remove(directory, keeping: keeping)
             return Task {}
         }
         let drained = cache.retire()
@@ -108,12 +112,31 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
             // Each admitted writer is awaited by its owning task. Only after all of
             // them finish may deletion unlink the directory they could recreate.
             await Task.detached(priority: .utility) {
-                try? FileManager.default.removeItem(at: directory)
+                remove(directory, keeping: keeping)
             }.value
             retirements[profileID] = nil
         }
         retirements[profileID] = task
         return task
+    }
+
+    /// Everything, or every file but the kept ones (pinned and favourite rows' own icons,
+    /// which come back parked with no page to fetch from).
+    nonisolated private static func remove(_ directory: URL, keeping: Set<String>) {
+        guard !keeping.isEmpty else { try? FileManager.default.removeItem(at: directory); return }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in files where !keeping.contains(name) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
+    /// The file names a profile's pinned and favourite rows keep their icons under.
+    /// ponytail: open windows only (their stores and stashed Spaces); a Space no window has
+    /// loaded this session loses its rows' files and refetches them on the next visit.
+    static func kept(for profileID: UUID) -> Set<String> {
+        let homes = TabStore.all.filter { $0.profileID == profileID }.flatMap(\.everyTab)
+            .filter { $0.stays && !$0.isPrivate }.compactMap(\.homeURL)
+        return Set(homes.flatMap { [pageKey(for: $0), key(for: $0)].compactMap { $0 } })
     }
 
     let profileID: UUID
@@ -131,6 +154,8 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        // Safari's, not CFNetwork's default (app name, build and exact Darwin version).
+        configuration.httpAdditionalHeaders = ["User-Agent": InstantLinks.userAgent]
         let session = URLSession(configuration: configuration)
         self.session = session
         self.fetchImageData = fetch ?? { await Favicons.fetch($0, session: session) }
@@ -325,6 +350,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
             guard let web else { return }
             // A failed root probe says nothing about the icons declared by this page.
             let declared = Favicons.declared(try? await web.evaluateJavaScript(Favicons.linkJS))
+                .filter { !HTTPSOnly.reachesLocal($0, from: url.host()) }
             guard !self.retired, !Task.isCancelled,
                   tab?.existingWeb === web, tab?.currentURL == url else { return }
             // A favourite or pinned row at home comes back parked, with no page to ask, so
@@ -512,6 +538,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     /// A favicon never follows an HTTPS response down to plain HTTP.
     nonisolated static func redirect(from source: URL?, to request: URLRequest) -> URLRequest? {
         if source?.scheme?.lowercased() == "https", request.url?.scheme?.lowercased() != "https" { return nil }
+        if HTTPSOnly.reachesLocal(request.url, from: source?.host()) { return nil }
         return cleanRequest(request)
     }
 

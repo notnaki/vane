@@ -9,10 +9,10 @@ struct IntegrationTokens: Sendable {
     struct Keychain: @unchecked Sendable {
         var copy: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
         var add: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
-        var update: (CFDictionary, CFDictionary) -> OSStatus
         var delete: (CFDictionary) -> OSStatus
+        var update: (CFDictionary, CFDictionary) -> OSStatus
         static var system: Self {
-            Self(copy: SecItemCopyMatching, add: SecItemAdd, update: SecItemUpdate, delete: SecItemDelete)
+            Self(copy: SecItemCopyMatching, add: SecItemAdd, delete: SecItemDelete, update: SecItemUpdate)
         }
     }
 
@@ -165,26 +165,42 @@ struct IntegrationTokens: Sendable {
         }
     }
 
-    private func add(_ credential: Credential) throws -> OSStatus {
+    private func newItem(_ credential: Credential) throws -> [String: Any] {
         var add = query
         add[kSecValueData as String] = try JSONEncoder().encode(credential)
         add[kSecAttrLabel as String] = "GitHub integration (Vane)"
+        return add
+    }
+
+    private func add(_ credential: Credential) throws -> OSStatus {
+        let add = try newItem(credential)
         try Passwords.checkServiceCancellation()
         return keychain.add(add as CFDictionary, nil)
     }
 
     /// SecItem success establishes durable storage before any legacy item is removed.
+    /// A new value always goes into a newly added item, never an update of the matched
+    /// one: SecItemUpdate keeps that item's access list, and matching public attributes do
+    /// not prove Vane created it. The added item trusts this app alone, and is added before
+    /// the previous one is removed (see `KeychainReplace`).
     func save(account: String, password: String) -> Bool {
         return Passwords.serialized {
             guard !account.isEmpty, !password.isEmpty else { return false }
             do {
-                let value = Credential(account: account, password: password)
-                if let item = try nativeItem() {
-                    try update(item, value: value)
-                } else {
-                    let status = try add(value)
-                    if status == errSecDuplicateItem, let item = try nativeItem() { try update(item, value: value) }
-                    else if status != errSecSuccess { throw Passwords.Failure(status: status) }
+                let item = try newItem(Credential(account: account, password: password))
+                let previous = try nativeItem().map(reference)
+                // Cancellation is honoured before anything changes, never part way through
+                // the replacement: a cancelled save keeps the previous grant.
+                try Passwords.checkServiceCancellation()
+                let outcome = KeychainReplace.add(item, operations: replaceOperations) {
+                    guard let previous else { return errSecItemNotFound }
+                    return keychain.delete([kSecClass as String: kSecClassGenericPassword,
+                                            kSecValuePersistentRef as String: previous] as CFDictionary)
+                }
+                guard outcome.status == errSecSuccess else {
+                    // If the previous grant is gone, an older legacy one must not take its place.
+                    if outcome.removedPrevious { cleanupLegacyAfterSave() }
+                    throw Passwords.Failure(status: outcome.status)
                 }
                 cleanupLegacyAfterSave()
                 return true
@@ -192,12 +208,28 @@ struct IntegrationTokens: Sendable {
         }
     }
 
-    private func update(_ item: [String: Any], value: Credential) throws {
-        try Passwords.checkServiceCancellation()
-        let status = keychain.update([kSecClass as String: kSecClassGenericPassword,
-            kSecValuePersistentRef as String: try reference(item)] as CFDictionary,
-            [kSecValueData as String: try JSONEncoder().encode(value)] as CFDictionary)
-        guard status == errSecSuccess else { throw Passwords.Failure(status: status) }
+    private var replaceOperations: KeychainReplace.Operations {
+        .init(add: keychain.add, update: keychain.update, delete: keychain.delete, copy: keychain.copy)
+    }
+
+    /// Items an interrupted save left in this instance's service (see `KeychainReplace.settle`),
+    /// for this profile only unless `everyProfile`.
+    private func settlePending(finish: Bool, everyProfile: Bool) -> KeychainReplace.Settled {
+        var query = query
+        query.removeValue(forKey: kSecAttrAccount as String)
+        query.removeValue(forKey: kSecAttrCreator as String)
+        let own = profileID.uuidString.lowercased()
+        return KeychainReplace.settle(query, finish: finish, operations: replaceOperations) {
+            everyProfile || ($0[kSecAttrAccount as String] as? String).flatMap(KeychainReplace.account(fromPlaceholder:)) == own
+        }
+    }
+
+    /// Finishes or removes what interrupted saves left behind, across every profile of one data directory.
+    static func settlePending(dataDir: String? = Store.overrideDirectory, keychain: Keychain = .system) -> KeychainReplace.Settled {
+        Passwords.serialized {
+            Self(profileID: ProfileManager.defaultID, dataDir: dataDir, keychain: keychain, lastUsed: [:])
+                .settlePending(finish: true, everyProfile: true)
+        }
     }
 
     func delete(account: String) -> Bool {
@@ -216,7 +248,7 @@ struct IntegrationTokens: Sendable {
             do {
                 try removeLegacy()
                 if let item = try nativeItem() { try remove(item, itemClass: kSecClassGenericPassword) }
-                return true
+                return settlePending(finish: false, everyProfile: false).complete
             } catch { return false }
         }
     }
@@ -229,7 +261,7 @@ struct IntegrationTokens: Sendable {
             query.removeValue(forKey: kSecAttrAccount as String)
             do {
                 for item in try store.attributes(query) { try store.remove(item, itemClass: kSecClassGenericPassword) }
-                return true
+                return store.settlePending(finish: false, everyProfile: true).complete
             } catch { return false }
         }
     }

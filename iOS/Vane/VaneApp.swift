@@ -11,7 +11,7 @@ import AVFoundation
                 // Links from other apps, including when Vane is the default browser,
                 // a Mac backup opened from Files or AirDrop, and `vane://` links from widgets and controls.
                 .onOpenURL { url in
-                    if url.isFileURL { MacBackupImport.start(url, library: model.library, sync: model.sync); return }
+                    if url.isFileURL { MacBackupImport.start(url, library: model.library, sync: model.sync, confirm: true); return }
                     if let link = VaneLink(url) { return model.handle(link) }
                     guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
                     model.handle(.open(url))

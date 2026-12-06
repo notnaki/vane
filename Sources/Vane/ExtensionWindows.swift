@@ -115,6 +115,20 @@ import WebKit
         return contained(frame, in: visible)
     }
 
+    /// `chrome.windows.update`'s frame, in AppKit's coordinates: parts it left out (NaN)
+    /// keep the window's, and the rest is kept on screen. AppKit throws, ending the app, on
+    /// a non-finite or huge frame, so nothing an extension asks for reaches it unchecked.
+    static func updatedFrame(_ requested: CGRect, current: CGRect, visible: CGRect?) -> CGRect {
+        func pick(_ value: CGFloat, _ fallback: CGFloat, positive: Bool = false) -> CGFloat {
+            value.isFinite && (!positive || value > 0) ? value : fallback
+        }
+        let visible = visible ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
+        let frame = CGRect(x: pick(requested.minX, current.minX), y: pick(requested.minY, current.minY),
+                           width: min(visible.width, max(100, pick(requested.width, current.width, positive: true))),
+                           height: min(visible.height, max(100, pick(requested.height, current.height, positive: true))))
+        return contained(frame, in: visible)
+    }
+
     private static func contained(_ frame: CGRect, in visible: CGRect?) -> CGRect {
         guard let visible else { return frame }
         var result = frame
@@ -263,7 +277,10 @@ import WebKit
               frame.width.isFinite, frame.height.isFinite, frame.width > 0, frame.height > 0 else {
             throw ExtensionHost.Failure("This extension popup is closed or its frame is invalid.")
         }
-        presentation.window.setFrame(frame, display: true, animate: !Motion.reduced)
+        let window = presentation.window
+        window.setFrame(ExtensionWindowPresentation.updatedFrame(frame, current: window.frame,
+                                                                 visible: window.screen?.visibleFrame),
+                        display: true, animate: !Motion.reduced)
     }
     func focus(for context: WKWebExtensionContext) async throws {
         guard accessible(context) else { throw ExtensionHost.Failure("This extension popup is closed.") }

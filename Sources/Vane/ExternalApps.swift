@@ -123,6 +123,19 @@ import WebKit
 
     static func forgetPrivate(tabID: UUID) { privateAnswers.removeValue(forKey: tabID) }
 
+    /// Each tab's page that has used its one unclicked launch.
+    // ponytail: one entry per tab that ever auto-launched, never pruned; a few bytes each.
+    private static var unclicked: [UUID: UUID] = [:]
+    /// An always-allowed site gets one launch without a click per page (a meeting page that
+    /// opens its app on load), then needs a click each time, as Chrome does. Otherwise a
+    /// timer could keep pulling the app to the front.
+    static func takesLaunch(tab: UUID, document: UUID, userInitiated: Bool) -> Bool {
+        if userInitiated { return true }
+        guard unclicked[tab] != document else { return false }
+        unclicked[tab] = document
+        return true
+    }
+
     static func forgetAll(profileID: UUID? = nil) {
         let match = profileID.map { prefix + $0.uuidString.lowercased() + "." } ?? "externalApp."
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(match) {
@@ -149,6 +162,15 @@ import WebKit
         /// Its display name — "Zoom", not "zoom.us.app".
         let name: String?
         var embeddedOn: String? = nil
+        /// When the card was raised; an Allow sooner than `armDelay` after it is ignored.
+        var raisedAt = ContinuousClock.now
+    }
+
+    /// A page can raise the card under a double-click it asked for, so an Allow that
+    /// lands sooner than the permission bubble's arm delay is dropped. Cancel never waits.
+    nonisolated static func accepts(_ answer: Answer, raisedAt: ContinuousClock.Instant,
+                                    now: ContinuousClock.Instant = .now) -> Bool {
+        answer == .cancel || now - raisedAt >= SitePermissionPrompt.armDelay
     }
 
     /// What the buttons say, in the order they are read.
@@ -211,7 +233,10 @@ import WebKit
     static var offersForTesting: [(url: String, userInitiated: Bool)] = []
     #endif
 
-    static func offer(_ url: URL, from frame: WKFrameInfo, tab: Tab, userInitiated: Bool) {
+    /// `activated`: WebKit's own user-activation answer when it can be read. A script's
+    /// `a.click()` is `.linkActivated` too, so only this tells a real click for the
+    /// unprompted launch limit.
+    static func offer(_ url: URL, from frame: WKFrameInfo, tab: Tab, userInitiated: Bool, activated: Bool? = nil) {
         #if DEBUG
         offersForTesting.append((url.absoluteString, userInitiated))
         #endif
@@ -225,9 +250,11 @@ import WebKit
         switch decision(remembered: remembered(scope: scope, scheme: scheme),
                         host: scope?.host ?? "", scheme: scheme) {
         case .refuse: return
-        case .open: NSWorkspace.shared.open(url)
+        case .open:
+            guard takesLaunch(tab: tab.id, document: tab.readingDocumentGeneration, userInitiated: activated ?? userInitiated) else { return }
+            NSWorkspace.shared.open(url)
         case .ask:
-            guard userInitiated else { return }
+            guard userInitiated, !hushed(tab.id, scheme: scheme, input: AutoDownloads.lastInput) else { return }
             let app = handler(for: url)
             let topOrigin = Scope(url: web.backForwardList.currentItem?.url ?? web.url,
                                   profileID: tab.profileID)?.origin ?? "an unknown origin"
@@ -238,14 +265,29 @@ import WebKit
         }
     }
 
+    /// A Cancel holds for that scheme in that tab until your next click or key press: a
+    /// script's `a.click()` counts as a link activation, and on a timer it would bring the
+    /// card straight back.
+    private static var cancelled: [Tab.ID: (scheme: String, input: TimeInterval)] = [:]
+    static func hushed(_ tab: Tab.ID, scheme: String, input: TimeInterval) -> Bool {
+        guard let last = cancelled[tab] else { return false }
+        if last.input != input { cancelled[tab] = nil; return false }
+        return last.scheme == scheme
+    }
+    #if DEBUG
+    static func cancelForTesting(_ tab: Tab.ID, scheme: String, input: TimeInterval) { cancelled[tab] = (scheme, input) }
+    #endif
+
     static func answer(_ prompt: Prompt, _ answer: Answer, in store: TabStore) {
         // An old SwiftUI button action must not approve a new document or prompt.
-        guard store.externalApp?.id == prompt.id else { return }
+        guard store.externalApp?.id == prompt.id, accepts(answer, raisedAt: prompt.raisedAt) else { return }
         store.externalApp = nil
         guard let tab = store.active, tab.id == prompt.tabID, tab.existingWeb != nil, !tab.suspended,
               tab.readingDocumentGeneration == prompt.documentID else { return }
         switch answer {
-        case .cancel: axAnnounce("Didn’t open the link.")
+        case .cancel:
+            cancelled[tab.id] = (prompt.scheme, AutoDownloads.lastInput)
+            axAnnounce("Didn’t open the link.")
         case .always:
             allow(scope: prompt.scope, scheme: prompt.scheme)
             SiteChanges.shared.bump()

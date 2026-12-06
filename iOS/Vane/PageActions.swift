@@ -36,18 +36,55 @@ enum SitePrefs {
     /// Reddit link stays in Vane, as it did before the tab had a navigation delegate.
     private static let allowHere = WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2)!
 
+    enum AppLink: Equatable { case open, ask, cancel }
+
+    /// The questions a page can raise (open another app, download). One at a time, and once
+    /// you cancel one, the page asks nothing more until it commits a new page or you tap:
+    /// a page that keeps asking would otherwise stack alerts you can only cancel one by one.
+    struct Questions: Equatable {
+        private(set) var showing = false
+        private(set) var hushed = false
+        mutating func mayAsk(tapped: Bool) -> Bool {
+            guard !showing, tapped || !hushed else { return false }
+            showing = true
+            return true
+        }
+        mutating func answered(yes: Bool) { showing = false; if !yes { hushed = true } }
+        mutating func committed() { hushed = false }
+    }
+    private var questions = Questions()
+    /// A link activation in the page itself opens its app. A link inside an embedded frame
+    /// (an ad, say) or a page sending itself there asks first, as in Safari. A frame that
+    /// nobody activated never does. ponytail: "tapped" is WebKit's link/form navigation type,
+    /// which a main-frame script's `a.click()` also produces (as before this check); iOS
+    /// exposes no gesture flag to tell them apart.
+    nonisolated static func appLink(tapped: Bool, fromMainFrame: Bool, toMainFrame: Bool) -> AppLink {
+        if tapped { return fromMainFrame ? .open : .ask }
+        return toMainFrame ? .ask : .cancel
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.allow, preferences) }
         if !Self.webSchemes.contains(url.scheme?.lowercased() ?? "") {
-            // A link the person followed opens its app; a page sending itself there (a redirect,
-            // a script) has to ask first, as in Safari. Subframes never do.
-            if [.linkActivated, .formSubmitted].contains(action.navigationType) {
-                UIApplication.shared.open(url)
-            } else if action.targetFrame?.isMainFrame != false {
-                let ask = UIAlertController(title: "Open in another app?", message: "This page wants to open \(url.scheme ?? "a link") in another app.", preferredStyle: .alert)
-                ask.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-                ask.addAction(UIAlertAction(title: "Open", style: .default) { _ in UIApplication.shared.open(url) })
+            switch Self.appLink(tapped: [.linkActivated, .formSubmitted].contains(action.navigationType),
+                                fromMainFrame: action.sourceFrame.isMainFrame,
+                                toMainFrame: action.targetFrame?.isMainFrame != false) {
+            case .open: UIApplication.shared.open(url)
+            case .cancel: break
+            case .ask:
+                let tapped = [.linkActivated, .formSubmitted].contains(action.navigationType)
+                guard questions.mayAsk(tapped: tapped) else { break }
+                let site = action.sourceFrame.securityOrigin.host
+                let ask = UIAlertController(title: "Open in another app?",
+                                            message: "\(site.isEmpty ? "This page" : site) wants to open \(url.scheme ?? "a link") in another app.",
+                                            preferredStyle: .alert)
+                ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.questions.answered(yes: false) }
+                })
+                ask.addAction(UIAlertAction(title: "Open", style: .default) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.questions.answered(yes: true); UIApplication.shared.open(url) }
+                })
                 MacBackupImport.present(ask)
             }
             return decisionHandler(.cancel, preferences)
@@ -55,12 +92,41 @@ enum SitePrefs {
         if action.targetFrame?.isMainFrame != false {
             preferences.preferredContentMode = (tab?.desktop ?? SitePrefs.desktop(url)) ? .desktop : .recommended
         }
-        decisionHandler(action.shouldPerformDownload ? .download : Self.allowHere, preferences)
+        guard action.shouldPerformDownload else { return decisionHandler(Self.allowHere, preferences) }
+        confirmDownload(Downloads.safeName(url.lastPathComponent), from: action.sourceFrame.securityOrigin.host,
+                        tapped: action.navigationType == .linkActivated) { decisionHandler($0 ? .download : .cancel, preferences) }
+    }
+    /// Every download asks first, as in Safari, so a page can't fill the Files app on its
+    /// own. One question at a time (`questions`): what a page starts while it's up is dropped.
+    /// WebKit needs its answer even if the question never made it on screen.
+    private final class Once: @unchecked Sendable {
+        var answer: (@MainActor (Bool) -> Void)?
+        init(_ answer: @escaping @MainActor (Bool) -> Void) { self.answer = answer }
+        @MainActor func callAsFunction(_ yes: Bool) { let a = answer; answer = nil; a?(yes) }
+        deinit { if let answer { MainActor.assumeIsolated { answer(false) } } }
+    }
+    /// `site` is the frame that asked: an ad frame's download must not read as the page's.
+    private func confirmDownload(_ name: String, from site: String?, tapped: Bool = false,
+                                 then answer: @escaping @MainActor (Bool) -> Void) {
+        guard questions.mayAsk(tapped: tapped) else { return answer(false) }
+        let ask = UIAlertController(title: "Download “\(name.isEmpty ? "file" : name)”?",
+                                    message: site.flatMap { $0.isEmpty ? nil : "From \($0)" }, preferredStyle: .alert)
+        let done = Once { [weak self] yes in self?.questions.answered(yes: yes); answer(yes) }
+        ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+            MainActor.assumeIsolated {
+                done(false)
+                // A tab opened straight onto the file has nothing left to show.
+                if let tab = self?.tab, tab.webView.backForwardList.currentItem == nil { tab.onDownloadOnly() }
+            }
+        })
+        ask.addAction(UIAlertAction(title: "Download", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
+        MacBackupImport.present(ask)
     }
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         let attachment = ((response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased().hasPrefix("attachment")
-        decisionHandler(response.isForMainFrame && (attachment || !response.canShowMIMEType) ? .download : .allow)
+        guard response.isForMainFrame, attachment || !response.canShowMIMEType else { return decisionHandler(.allow) }
+        confirmDownload(Downloads.safeName(response.response.suggestedFilename ?? ""), from: webView.url?.host()) { decisionHandler($0 ? .download : .cancel) }
     }
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { began(download, in: webView) }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { began(download, in: webView) }
@@ -68,6 +134,11 @@ enum SitePrefs {
         Downloads.shared.start(download)
         // A tab opened straight onto a file has nothing to show: it goes, as in Safari.
         if webView.backForwardList.currentItem == nil, let tab { tab.onDownloadOnly() }
+    }
+    /// The new page is on screen: now its address shows (see Tab's url observer).
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        questions.committed()
+        if let url = webView.url { tab?.show(url) }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let url = webView.url else { return }
@@ -98,10 +169,17 @@ enum SitePrefs {
         })
     }
 
+    /// No Bidi_Control characters (`invoice\u{202E}fdp.exe` would read as a PDF) and no
+    /// hidden file; the same rules as the Mac.
+    nonisolated static func safeName(_ name: String) -> String {
+        let controls = CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}")
+        return String(name.components(separatedBy: controls).joined().drop { $0 == "." })
+    }
+
     fileprivate func destination(_ download: WKDownload, suggestedFilename: String) -> URL {
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        let last = (suggestedFilename as NSString).lastPathComponent
-        let name = last.isEmpty || last == "." || last == ".." ? "Download" : last
+        let last = Self.safeName((suggestedFilename as NSString).lastPathComponent)
+        let name = last.isEmpty ? "Download" : last
         var file = Self.folder.appending(path: name), n = 2
         while FileManager.default.fileExists(atPath: file.path) {
             let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension

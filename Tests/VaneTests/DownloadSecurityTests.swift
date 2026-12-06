@@ -61,6 +61,20 @@ import XCTest
         XCTAssertEqual(Downloads.uniqueDestination(in: dir, suggested: "فاتورة.txt").lastPathComponent, "فاتورة.txt")
     }
 
+    func testSaveLinkAsNeverSuggestsAHiddenName() {
+        XCTAssertEqual(Downloads.saveAsFilename(anchor: ".zshrc", server: "file.bin", disposition: nil), "zshrc")
+        XCTAssertEqual(Downloads.saveAsFilename(anchor: "\u{200E}..profile", server: "file.bin", disposition: nil), "profile")
+        XCTAssertEqual(Downloads.saveAsFilename(anchor: "..", server: "file.bin", disposition: nil), "file.bin")
+        XCTAssertEqual(Downloads.saveAsFilename(anchor: "...", server: "file.bin", disposition: nil), "file.bin")
+    }
+
+    func testSitesCannotNameHiddenFiles() {
+        XCTAssertEqual(Downloads.unhidden(".bash_profile"), "bash_profile")
+        XCTAssertEqual(Downloads.unhidden("..."), "")
+        XCTAssertEqual(Downloads.unhidden("\u{200E}.zshrc"), "zshrc")
+        XCTAssertEqual(Downloads.unhidden("report.v2.pdf"), "report.v2.pdf")
+    }
+
     func testRestoredBidiNameIsSafeToDisplayWithoutChangingFileIdentity() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

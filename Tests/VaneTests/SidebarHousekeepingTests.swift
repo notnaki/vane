@@ -51,6 +51,25 @@ import XCTest
         XCTAssertTrue(tabs.dropFirst(3).allSatisfy(\.tornDown))
     }
 
+    func testReopenClosedTabStaysInItsProfile() {
+        TestEnvironment.prepare()
+        while ClosedTabs.pop() != nil {}
+        defer { while ClosedTabs.pop() != nil {} }
+        let work = UUID(), personal = UUID()
+        func close(_ path: String, in profile: UUID) {
+            let tab = Tab(url: nil, isPrivate: false, profileID: profile)
+            tab.restore(url: URL(string: "https://closed.test/" + path)!, home: nil, parked: Parked())
+            ClosedTabs.push(tab)
+            tab.tearDown()
+        }
+        close("work", in: work); close("personal", in: personal)
+        XCTAssertEqual(ClosedTabs.pop(profileID: work)?.url.lastPathComponent, "work",
+                       "a page closed in Work does not come back in Personal")
+        XCTAssertNil(ClosedTabs.pop(profileID: work))
+        ClosedTabs.forget(profileID: personal)
+        XCTAssertNil(ClosedTabs.pop(), "clearing all history forgets the profile's closed pages")
+    }
+
     func testClearPrivateTabsLeavesNoArchiveOrReopenEntry() {
         let (store, tabs) = fixture(isPrivate: true)
         store.archiveToday(tabs.map(\.id))

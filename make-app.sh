@@ -210,6 +210,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <dict><key>NSAllowsArbitraryLoadsInWebContent</key> <true/></dict>
   <key>NSCameraUsageDescription</key>     <string>Websites you visit can ask to use your camera.</string>
   <key>NSMicrophoneUsageDescription</key> <string>Websites you visit can ask to use your microphone.</string>
+  <key>NSSpeechRecognitionUsageDescription</key> <string>Websites you visit can ask to use speech recognition, which uses your microphone.</string>
   <key>NSLocationUsageDescription</key> <string>Websites you visit can ask for your location.</string>
   <key>NSLocationWhenInUseUsageDescription</key> <string>Websites you visit can ask for your location.</string>
   <key>NSBluetoothAlwaysUsageDescription</key> <string>Websites you visit can ask to connect to Bluetooth devices.</string>

@@ -15,6 +15,21 @@ import XCTest
         XCTAssertTrue(item.isDue(at: now.addingTimeInterval(86400)))
     }
 
+    /// A list host streaming an endless body is cut off at the limit, not after the whole timeout.
+    func testListDownloadStopsReadingPastTheSizeLimit() async throws {
+        struct Endless: AsyncSequence, AsyncIteratorProtocol {
+            var sent = 0
+            mutating func next() async -> UInt8? { sent += 1; return sent > 10_000 ? nil : 0x61 }
+            func makeAsyncIterator() -> Endless { self }
+        }
+        let small = try await FilterSubscriptions.collect(Endless(), limit: 10_000)
+        XCTAssertEqual(small.count, 10_000)
+        do {
+            _ = try await FilterSubscriptions.collect(Endless(), limit: 9_999)
+            XCTFail("A body one byte over the limit must fail")
+        } catch {}
+    }
+
     func testFailedUpdatesRetainSourceValidatorsAndPersistFailureStatus() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

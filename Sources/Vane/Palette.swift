@@ -1109,6 +1109,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// The selected address is a starting value, not a query until the user edits it.
     @State private var seededAddress: String?
     @State private var initialized = false
+    /// The tab and Space the bar opened on: Return loads there, not into whatever a page
+    /// selected under it (a pop-up closing itself, or opening a tab).
+    @State private var openedOn: (tab: Tab.ID?, space: UUID?) = (nil, nil)
     @State private var index = 0
     /// In-memory rows refresh immediately; database suggestions arrive separately.
     @State private var rows: [PaletteRow] = []
@@ -1679,8 +1682,13 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// else the tab it was opened on. Made only now, so a dismissed bar never leaves an
     /// empty tab behind.
     private func target(inNewTab: Bool = false) -> Tab {
-        Palette.opensInNewTab(mode: mode, commandHeld: inNewTab, hasActiveTab: store.active != nil)
-            ? store.newBlankTab() : (store.active ?? store.newBlankTab())
+        if Palette.opensInNewTab(mode: mode, commandHeld: inNewTab, hasActiveTab: store.active != nil) { return store.newBlankTab() }
+        // A Space switch is the user's; within the Space, the tab it opened on or, if a page
+        // closed that one, a fresh tab rather than whichever was selected next.
+        if openedOn.space == store.currentSpaceID, let id = openedOn.tab {
+            return store.tabs.first { $0.id == id && !store.isTabLocked(id) } ?? store.newBlankTab()
+        }
+        return store.active ?? store.newBlankTab()
     }
 
     private func move(_ delta: Int) {
@@ -1731,6 +1739,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         if keyword != nil { omnibox.cancel(); keyword = nil }
         tabSpaceID = nil
         seededAddress = presented == .address ? store.active?.address : nil
+        openedOn = (store.active?.id, store.currentSpaceID)
         query = seededAddress ?? ""
         initialized = true
         store.clearSuggestions()

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import XCTest
 @testable import vane
 
@@ -24,6 +25,9 @@ import XCTest
     private static let appNapOptOut = ProcessInfo.processInfo.beginActivity(
         options: [.userInitiated, .latencyCritical], reason: "Native fixtures measure real-time deadlines")
 
+    /// No test reads or writes the real keychain's Touch ID opt-out markers.
+    private static var markersSwapped = false
+
     static func prepare() {
         _ = appNapOptOut
         _ = cleanup
@@ -33,6 +37,12 @@ import XCTest
         #if DEBUG
         if Passwords.authenticator == nil { Passwords.authenticator = { _, done in done(false) } }
         #endif
+        if !markersSwapped {
+            SecurityOptOut.markers = .memory()
+            let fixed = SymmetricKey(size: .bits256)
+            LocalSecret.load = { _ in fixed }
+            markersSwapped = true
+        }
         _ = resourceBaseline
         _ = approvedPasswordFills
     }

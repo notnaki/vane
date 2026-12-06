@@ -185,6 +185,9 @@ extension TabStore {
         return folderAccessIndex.resolve(in: shapes, unlocked: unlockedFolders)
     }
 
+    /// Whether any row here is behind a lock right now. Cheap: the index is cached.
+    var hasLockedRows: Bool { let access = folderAccess; return !access.blockedIDs.isEmpty || !access.canRejectUnblockedRows }
+
     func isFolderLocked(_ id: UUID) -> Bool { isTabLocked(id) }
     func isTabLocked(_ id: UUID) -> Bool {
         let access = folderAccess
@@ -307,6 +310,13 @@ extension TabStore {
            blocked.contains(where: { $0.id == peek.source }) { Peek.close(animated: false) }
         if !blocked.isEmpty, let window { MinimizedWindowIcon.protect(window) }
         for tab in blocked { tab.suspendForFolderLock() }
+        if !blocked.isEmpty {
+            // A sign-in or compose page a locked tab opened goes with it: windows and tabs.
+            let roots = Set(blocked.map(\.id))
+            let popups = everyTab.filter { $0.popupRoot.map(roots.contains) == true && !roots.contains($0.id) && !$0.stays }
+            WebsitePopupWindow.close(openedBy: roots.union(popups.map(\.id)))
+            for tab in popups { closedByScript(tab.id) }
+        }
         extensions.sync()
         if lockedPageFolder == nil, let current { self.current = current }
         SharedTabs.refreshPresentation()

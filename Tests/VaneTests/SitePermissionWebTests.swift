@@ -143,6 +143,39 @@ import XCTest
         XCTAssertNil(SitePermissions.activePrompt(in: window))
     }
 
+    /// As in Chrome, speech recognition asks for the site's microphone and follows its answer.
+    private func listen() async throws {
+        try await load("""
+        <script>window.listen = () => {
+          window.result = 'pending';
+          const r = new webkitSpeechRecognition();
+          r.onerror = e => { window.result = 'error:' + e.error; };
+          r.onstart = () => { window.result = 'started'; };
+          r.start();
+        };</script><p>Speech</p>
+        """)
+    }
+
+    func testSpeechRecognitionAsksForTheMicrophone() async throws {
+        try await listen()
+        try await evaluate("listen()")
+        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
+        try answer(.alertThirdButtonReturn)
+        try await compatibilityWait {
+            try await self.tab.web.evaluateJavaScript("window.result") as? String == "error:not-allowed"
+        }
+    }
+
+    func testSpeechRecognitionOnABlockedMicrophoneFailsWithoutAsking() async throws {
+        try await listen()
+        SitePermissions.remember(scope: try XCTUnwrap(SitePermissions.scope(for: tab)), type: .microphone, allow: false)
+        try await evaluate("listen()")
+        try await compatibilityWait {
+            try await self.tab.web.evaluateJavaScript("window.result") as? String == "error:not-allowed"
+        }
+        XCTAssertNil(SitePermissions.activePrompt(in: window))
+    }
+
     func testJavaScriptLocationBlockReturnsPermissionDeniedAndPersists() async throws {
         try await load("<p>Location request</p>")
         try await visibleLocationDocument()

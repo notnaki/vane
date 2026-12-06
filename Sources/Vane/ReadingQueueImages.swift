@@ -14,7 +14,27 @@ protocol ReadingQueueImageLoading: Sendable {
 
 struct ReadingQueueImages: ReadingQueueImageLoading {
     struct Raster { var resource: ReadingArticle.Resource; var data: Data }
-    static func allowedRedirect(_ url: URL, count: Int) -> Bool { count <= 5 && ReadingArticleCodec.webURL(url.absoluteString) != nil }
+    /// Vane fetches these itself, outside WebKit, so it keeps to what the page could show:
+    /// no step down from https, and no hop from a public host onto this Mac or its network.
+    static func allowedRedirect(_ url: URL, from previous: URL? = nil, count: Int) -> Bool {
+        guard count <= 5, ReadingArticleCodec.webURL(url.absoluteString) != nil else { return false }
+        guard let previous else { return true }
+        if previous.scheme?.lowercased() == "https", url.scheme?.lowercased() != "https" { return false }
+        return !HTTPSOnly.isLocal(url.host() ?? "") || HTTPSOnly.isLocal(previous.host() ?? "")
+    }
+    /// The address to fetch for an image of `article`, or nil. An https page's http images are
+    /// asked for over https, as WebKit upgrades them; a public page cannot point Vane at a LAN
+    /// or loopback host. ponytail: host names only; a public name resolving to a LAN address
+    /// still gets through. Resolve and check the address if that matters.
+    static func fetchable(_ image: URL, article: URL) -> URL? {
+        guard ReadingArticleCodec.webURL(image.absoluteString) != nil else { return nil }
+        if HTTPSOnly.isLocal(image.host() ?? ""), !HTTPSOnly.isLocal(article.host() ?? "") { return nil }
+        guard article.scheme?.lowercased() == "https", image.scheme?.lowercased() == "http",
+              var parts = URLComponents(url: image, resolvingAgainstBaseURL: false) else { return image }
+        parts.scheme = "https"
+        if parts.port == 80 { parts.port = nil }
+        return parts.url
+    }
     static func raster(_ bytes: Data) -> Raster? {
         guard bytes.count <= ReadingArticleCodec.imageLimit,
               let source = CGImageSourceCreateWithData(bytes as CFData, nil),
@@ -62,6 +82,7 @@ struct ReadingQueueImages: ReadingQueueImageLoading {
         config.urlCredentialStorage = nil; config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = timeout; config.timeoutIntervalForResource = timeout
+        config.httpAdditionalHeaders = ["User-Agent": InstantLinks.userAgent]
         let delegate = ReadingImageRedirects()
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
@@ -91,7 +112,7 @@ private final class ReadingImageRedirects: NSObject, URLSessionTaskDelegate, @un
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         lock.lock(); redirects += 1; let count = redirects; lock.unlock()
-        guard let url = request.url, ReadingQueueImages.allowedRedirect(url, count: count) else { completionHandler(nil); return }
+        guard let url = request.url, ReadingQueueImages.allowedRedirect(url, from: response.url, count: count) else { completionHandler(nil); return }
         var clean = request; clean.httpShouldHandleCookies = false
         clean.setValue(nil, forHTTPHeaderField: "Cookie"); clean.setValue(nil, forHTTPHeaderField: "Authorization")
         completionHandler(clean)

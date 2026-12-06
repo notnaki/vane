@@ -120,6 +120,6 @@ extension Downloads {
         guard !items.contains(where: { $0.url?.standardizedFileURL.path == path }) else { return }
         let size = Self.validFileSize(file) ?? 0
         add(Record(name: file.lastPathComponent, destination: file, total: size, received: size,
-                   state: "done", completed: created, destinationBookmark: grant, started: created))
+                   state: "done", completed: created, destinationBookmark: grant, started: created, screenshot: true))
     }
 }

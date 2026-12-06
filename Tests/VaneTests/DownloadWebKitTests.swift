@@ -73,6 +73,17 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: Downloads.resumeDir(for: manager.profileID, in: root).appendingPathComponent("\(row.id).resume").path))
     }
 
+    func testPageDataURLDownloadKeepsNoCopyOfTheSource() async throws {
+        let count = manager.items.count
+        let download = await web.startDownload(using: URLRequest(url: URL(string: "data:text/plain;base64,c2VjcmV0")!))
+        manager.attach(download, from: web)
+        try await compatibilityWait { self.manager.items.count > count }
+        let row = try XCTUnwrap(manager.items.first)
+        try await complete(row, bytes: Data("secret".utf8))
+        XCTAssertNil(row.source)
+        XCTAssertNil(row.transfer)
+    }
+
     func testConcurrentDuplicateNamesAndRedirectHaveExactBytes() async throws {
         server.held = true
         let first = try await start()

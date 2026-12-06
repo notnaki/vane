@@ -157,6 +157,26 @@ import XCTest
         XCTAssertEqual(pinned.kind, .pinned)
     }
 
+    func testAnUnlockedTouchIDFolderIsNeverAGroup() throws {
+        let store = browser()
+        store.folderAuthentication = FolderAuthentication { _, reply in reply(true); return nil }
+        let a = store.newBlankTab()
+        var shape = store.todayShape
+        let made = try XCTUnwrap(shape.newFolder(named: "Session", next: a.id.uuidString))
+        shape.edit(folder: made.id) { $0.extensionOwner = "fixture"; $0.groupColor = "grey" }
+        shape.move(a.id.uuidString, into: made.id)
+        store.todayShape = shape
+        store.applyOrder(.today)
+        store.lockFolder(made.id)
+        store.unlockFolder(made.id)
+        XCTAssertFalse(store.isFolderLocked(made.id))
+        let groups = ExtensionTabGroups(profileID: profile)
+        groups.dissolveIdle(used: [a.id: (owner: "fixture", at: .distantPast)], after: 60, contexts: [])
+        XCTAssertEqual(store.todayShape.folder(made.id)?.requiresAuthentication, true,
+                       "dissolving an unlocked Touch ID folder would drop its lock for good")
+        XCTAssertThrowsError(try groups.groupable(a, in: store), "moving its tab out would leave the lock behind")
+    }
+
     func testAnExtensionWithoutThePermissionHasNoTabGroups() async throws {
         try Data(#"{"manifest_version":3,"name":"Group Fixture","version":"1.0","optional_permissions":["tabGroups"],"background":{"service_worker":"worker.js"}}"#.utf8)
             .write(to: folder.appendingPathComponent("manifest.json"))

@@ -1,0 +1,100 @@
+import Foundation
+import Security
+import CryptoKit
+
+/// A Touch ID requirement the user turned off. Defaults alone can only turn one back on:
+/// the "off" also needs a marker in this app's own data-protection keychain, which another
+/// program running as the same user cannot create (`defaults write` can edit the plist).
+/// An unsigned build has no such keychain, so its requirements cannot be turned off.
+enum SecurityOptOut {
+    struct Markers: @unchecked Sendable {
+        var has: (String) -> Bool
+        var set: (String, Bool) -> Void
+    }
+
+    /// Swapped for an in-memory one under test, so no test touches the real keychain.
+    nonisolated(unsafe) static var markers = Markers.keychain
+
+    nonisolated static func isOff(_ key: String) -> Bool {
+        UserDefaults.vane.object(forKey: key) as? Bool == false && markers.has(account(key))
+    }
+
+    nonisolated static func set(_ key: String, required: Bool) {
+        markers.set(account(key), !required)
+        UserDefaults.vane.set(required, forKey: key)
+    }
+
+    /// Per data directory, like `UserDefaults.vane`: a test instance's choice is not the app's.
+    nonisolated static func account(_ key: String) -> String {
+        Store.overrideDirectory.map { key + "." + UserDefaults.suiteName(forDataDir: $0) } ?? key
+    }
+}
+
+extension SecurityOptOut.Markers {
+    static let keychain = Self(
+        has: { account in
+            var query = Self.query(account)
+            query[kSecReturnAttributes as String] = true
+            return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+        },
+        set: { account, on in
+            SecItemDelete(Self.query(account) as CFDictionary)
+            guard on else { return }
+            var item = Self.query(account)
+            item[kSecValueData as String] = Data("off".utf8)
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(item as CFDictionary, nil)
+        })
+
+    static func memory() -> Self {
+        final class Box: @unchecked Sendable { var on: Set<String> = [] }
+        let box = Box()
+        return Self(has: { box.on.contains($0) }, set: { if $1 { box.on.insert($0) } else { box.on.remove($0) } })
+    }
+
+    private static func query(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecUseDataProtectionKeychain as String: true,
+         kSecAttrService as String: "vane.security-opt-out",
+         kSecAttrAccount as String: account]
+    }
+}
+
+/// A random key kept in this app's data-protection keychain, for sealing decisions stored in
+/// defaults (certificate exceptions) so that another program editing the plist can't mint
+/// one. Without that keychain (an unsigned build) the key lives for this launch only, so such
+/// decisions are forgotten at quit rather than trusted unsealed.
+@MainActor enum LocalSecret {
+    /// Swapped for a fixed in-memory key under test.
+    static var load: (String) -> SymmetricKey = { keychain($0) }
+    private static var cache: [String: SymmetricKey] = [:]
+
+    static func key(_ name: String) -> SymmetricKey {
+        if let key = cache[name] { return key }
+        let key = load(SecurityOptOut.account(name))
+        cache[name] = key
+        return key
+    }
+
+    static func reset() { cache.removeAll() }
+
+    private static func keychain(_ account: String) -> SymmetricKey {
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                   kSecUseDataProtectionKeychain as String: true,
+                                   kSecAttrService as String: "vane.local-secret",
+                                   kSecAttrAccount as String: account]
+        var query = base
+        query[kSecReturnData as String] = true
+        var out: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data, data.count == 32 {
+            return SymmetricKey(data: data)
+        }
+        let key = SymmetricKey(size: .bits256)
+        var item = base
+        item[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemDelete(base as CFDictionary)
+        SecItemAdd(item as CFDictionary, nil)
+        return key
+    }
+}

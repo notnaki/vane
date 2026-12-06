@@ -124,6 +124,15 @@ import XCTest
                        "Only the user-activated link may prompt; the scripted request must have been refused")
     }
 
+    func testAnAlwaysAllowedSiteGetsOneUnclickedLaunchPerPage() {
+        let tab = UUID(), page = UUID(), next = UUID()
+        XCTAssertTrue(ExternalApps.takesLaunch(tab: tab, document: page, userInitiated: false), "opens its app on load")
+        XCTAssertFalse(ExternalApps.takesLaunch(tab: tab, document: page, userInitiated: false), "a timer cannot repeat it")
+        XCTAssertTrue(ExternalApps.takesLaunch(tab: tab, document: page, userInitiated: true))
+        XCTAssertTrue(ExternalApps.takesLaunch(tab: tab, document: next, userInitiated: false))
+        XCTAssertTrue(ExternalApps.takesLaunch(tab: UUID(), document: page, userInitiated: false))
+    }
+
     func testGrantsAreScopedToExactOriginProfileAndPrivateTab() throws {
         let profile = UUID()
         let origin = URL(string: "https://meeting.invalid")!

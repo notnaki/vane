@@ -15,7 +15,7 @@ extension TabStore {
             guard let url = tab.currentURL, TabAddress.restorable(url),
                   let saved = tab.pinnedURL, TabAddress.restorable(saved) else { return nil }
             return .init(id: tab.id, url: url, kind: tab.kind, title: TidyTitles.title(for: tab),
-                         customName: tab.workspaceName ?? TidyTitles.override(for: saved, in: profile),
+                         customName: tab.workspaceName ?? TidyTitles.portableOverride(for: saved, in: profile, besides: tab),
                          home: tab.kind == .pinned ? saved : nil)
         }
         let kept = Set(pages.map { $0.id.uuidString })
@@ -41,7 +41,7 @@ extension TabStore {
         guard let layout = space.layout, layout.matches(space), (try? layout.validate()) != nil else { return false }
         let restored = layout.tabs.map { page in
             let tab = makeBlankTab(as: page.kind, id: page.id)
-            tab.workspaceName = page.customName ?? ""
+            tab.workspaceName = TidyTitles.restoredName(page.customName ?? "", at: page.savedURL, in: profileID, besides: tab)
             tab.restore(url: page.url, home: page.home,
                         parked: parked[page.savedURL.absoluteString] ?? Parked(title: page.title))
             return tab

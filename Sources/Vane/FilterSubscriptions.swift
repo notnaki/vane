@@ -274,32 +274,43 @@ struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
         return request
     }
 
-    /// Download to a temporary file to avoid buffering an unbounded response in memory.
+    /// Stream the body and stop at the 8 MB limit: the async URLSession calls never deliver
+    /// a download delegate's progress, so a size check there or on the finished file comes too late.
     /// Use an ephemeral session: subscriptions don't send the browsing profile's cookies.
     nonisolated static func download(_ item: FilterSubscription) async throws -> Response {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 45; config.timeoutIntervalForResource = 60
         let session = URLSession(configuration: config, delegate: SecureFilterDownload(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        let request = request(for: item)
-        let (file, response) = try await session.download(for: request)
-        defer { try? FileManager.default.removeItem(at: file) }
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(for: request(for: item))
         guard let http = response as? HTTPURLResponse, http.url?.scheme?.lowercased() == "https" else {
             throw BlockerFiles.Failure("Filter server did not return a secure HTTP response.")
         }
         if http.statusCode == 304 { return Response(status: 304) }
         guard http.statusCode == 200 else { throw BlockerFiles.Failure("Filter server returned HTTP \(http.statusCode).") }
-        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size <= 8 * 1024 * 1024 else { throw BlockerFiles.Failure("Filter list exceeds the 8 MB limit.") }
-        let text = try BlockerFiles.readText(file)
+        guard http.expectedContentLength <= Int64(BlockerFiles.sourceByteLimit) else {
+            throw BlockerFiles.Failure("Filter list exceeds the 8 MB limit.")
+        }
+        let data = try await collect(bytes)
+        guard let text = String(data: data, encoding: .utf8) else { throw BlockerFiles.Failure("Filter list is not UTF-8 text.") }
         return Response(status: 200, text: text, etag: http.value(forHTTPHeaderField: "ETag"),
                         lastModified: http.value(forHTTPHeaderField: "Last-Modified"))
     }
+
+    /// Gather at most `limit` bytes, failing as soon as one more arrives.
+    nonisolated static func collect<S: AsyncSequence>(_ bytes: S, limit: Int = BlockerFiles.sourceByteLimit) async throws -> Data
+        where S.Element == UInt8 {
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw BlockerFiles.Failure("Filter list exceeds the 8 MB limit.") }
+            data.append(byte)
+        }
+        return data
+    }
 }
 
-/// Refuse redirects to HTTP or embedded credentials before sending a request there,
-/// and bound the temporary download rather than only checking its final file size.
-private final class SecureFilterDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+/// Refuse redirects to HTTP or embedded credentials before sending a request there.
+private final class SecureFilterDownload: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         guard let url = request.url, url.scheme?.lowercased() == "https", url.user == nil, url.password == nil else {
@@ -307,9 +318,4 @@ private final class SecureFilterDownload: NSObject, URLSessionDownloadDelegate, 
         }
         completionHandler(request)
     }
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        if totalBytesWritten > 8 * 1024 * 1024 || totalBytesExpectedToWrite > 8 * 1024 * 1024 { downloadTask.cancel() }
-    }
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
 }

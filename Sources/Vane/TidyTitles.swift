@@ -343,6 +343,22 @@ import Foundation
         return (name?.isEmpty ?? true) ? nil : name
     }
 
+    /// The url's name as a row carries it into a saved layout, a Space's records or iCloud:
+    /// none while a locked row stands for that url, the same check `title(for:)` makes, so
+    /// a row saved now does not keep that name as its own.
+    static func portableOverride(for url: URL, in profileID: UUID, besides tab: Tab?) -> String? {
+        shadowsLockedRow(url, in: profileID, besides: tab) ? nil : override(for: url, in: profileID)
+    }
+
+    /// A saved row name that is only its url's name, while a locked row stands for that url,
+    /// goes back to being read from the url through `title(for:)` and its locked-row check,
+    /// rather than becoming the row's own. Any other saved name stays the row's own, so
+    /// renaming the row still renames only that row.
+    static func restoredName(_ saved: String, at url: URL, in profileID: UUID, besides tab: Tab? = nil) -> String? {
+        !saved.isEmpty && saved == override(for: url, in: profileID)
+            && shadowsLockedRow(url, in: profileID, besides: tab) ? nil : saved
+    }
+
     /// nil clears it and hands the tab back to the tidier.
     static func rename(_ url: URL, in profileID: UUID, to name: String?) {
         let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -364,6 +380,9 @@ import Foundation
         // written under the url the chip reads it back from, or it lands on the page the row
         // went to and the row goes on wearing its old name.
         guard let url = key(for: tab) else { return }
+        // The name under this url belongs to a locked row too; writing it would rename that
+        // row behind its lock while this one goes on showing the page's title.
+        guard !shadowsLockedRow(url, in: tab.profileID, besides: tab) else { return }
         rename(url, in: tab.profileID, to: name)
         tab.objectWillChange.send()      // the chip re-reads `title(for:)`
     }
@@ -483,7 +502,9 @@ import Foundation
     /// every row by its host. Same ladder as `title(for:)`, with the sidecar's saved title
     /// standing in for the live one, and the host only when nothing has ever named the row.
     static func previewName(for url: URL, in profileID: UUID, saved: String?, stays: Bool = true) -> String {
-        rowName(for: url, in: profileID, raw: previewRaw(saved: saved, url: url), stays: stays)
+        let raw = previewRaw(saved: saved, url: url)
+        if shadowsLockedRow(url, in: profileID, besides: nil) { return raw }
+        return rowName(for: url, in: profileID, raw: raw, stays: stays)
     }
 
     /// The bottom rung: the saved title when it is a real one, else the host without its
@@ -502,7 +523,24 @@ import Foundation
         if let name = tab.workspaceName { return name.isEmpty ? tab.title : name }
         if tab.easelID != nil || tab.vanePage != nil { return tab.title }
         guard let url = key(for: tab) else { return tab.title }
+        if shadowsLockedRow(url, in: tab.profileID, besides: tab) { return tab.title }
         return rowName(for: url, in: tab.profileID, raw: tab.title, stays: tab.stays)
+    }
+
+    /// Names are kept per profile and URL, so a row in a locked folder would lend its name
+    /// to any public row at the same page. While a locked row stands for that URL, the
+    /// others wear the page's own title.
+    ///
+    /// ponytail: live windows only (stores, their stashed Spaces). A locked folder in a Space
+    /// no window has loaded this session does not shadow; reading every saved shape on each
+    /// title is the upgrade if that matters. Stores with nothing locked cost one cached lookup.
+    static func shadowsLockedRow(_ url: URL, in profileID: UUID, besides tab: Tab?) -> Bool {
+        TabStore.all.contains { store in
+            guard store.profileID == profileID, store.hasLockedRows else { return false }
+            return store.everyTab.contains {
+                $0 !== tab && store.isTabLocked($0.id) && key(for: $0) == url  // set lookup before URL work
+            }
+        }
     }
 
     /// The real row and its swipe preview must agree about which titles can be tidied.

@@ -111,20 +111,32 @@ import WebKit
             && !["GET", "HEAD"].contains(method)
     }
 
-    func confirmResubmission(tab: Tab, web: WKWebView, requestGeneration: UUID) async -> Bool {
+    /// The input a "Send this form again?" was cancelled with: a page calling `reload()` or
+    /// `history.back()` again gets no sheet until you click or type.
+    private var resubmissionRefusedAt: TimeInterval?
+
+    func confirmResubmission(tab: Tab, web: WKWebView, requestGeneration: UUID, to url: URL? = nil) async -> Bool {
         guard generation == requestGeneration, prompt == nil, tab.existingWeb === web, let window = web.window,
-              !web.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil else { return false }
+              !web.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil,
+              resubmissionRefusedAt != AutoDownloads.lastInput else { return false }
         let generation = requestGeneration
         let presentation = tab.presentationGeneration
         let alert = NSAlert()
-        alert.messageText = "Send this form again?"
+        // Where the form goes: a page's `history.back()` can land on another site's form.
+        let site = url.flatMap { SitePermissions.Scope(url: $0, profileID: tab.profileID)?.origin }
+        alert.messageText = site.map { "Send this form to \($0) again?" } ?? "Send this form again?"
         alert.informativeText = "This page was created by submitting a form. Continuing will send the form again and may repeat a purchase or another action."
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Send Again").keyEquivalent = ""
+        let send = alert.addButton(withTitle: "Send Again")
+        send.keyEquivalent = ""
+        // A page can raise this without a click: not clickable until it has been up a moment.
+        send.isEnabled = false
+        Task { try? await Task.sleep(for: SitePermissionPrompt.armDelay); send.isEnabled = true }
         prompt = alert
         promptWindow = window
         let answer = await alert.beginSheetModal(for: window)
         if prompt === alert { prompt = nil; promptWindow = nil }
+        if answer == .alertFirstButtonReturn { resubmissionRefusedAt = AutoDownloads.lastInput }
         return answer == .alertSecondButtonReturn && self.generation == generation
             && tab.presentationGeneration == presentation && tab.existingWeb === web
             && web.window === window && !web.isHiddenOrHasHiddenAncestor

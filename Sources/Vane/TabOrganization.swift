@@ -272,9 +272,10 @@ import Combine
     }
 
     private func state(_ space: Space, tabs: [Tab], pins: Pins, today: Pins, splits: [Split]) -> State {
-        State(space: space, records: tabs.filter { $0.kind != .favourite }.map {
-            Record(id: $0.id, url: $0.currentURL, home: $0.homeURL, kind: $0.kind, parked: $0.snapshot, tab: $0,
-                   customName: $0.workspaceName ?? $0.pinnedURL.flatMap { TidyTitles.override(for: $0, in: profileID) })
+        State(space: space, records: tabs.filter { $0.kind != .favourite }.map { tab in
+            Record(id: tab.id, url: tab.currentURL, home: tab.homeURL, kind: tab.kind, parked: tab.snapshot, tab: tab,
+                   customName: tab.workspaceName
+                    ?? tab.pinnedURL.flatMap { TidyTitles.portableOverride(for: $0, in: profileID, besides: tab) })
         }, pins: pins, today: today, splits: splits)
     }
 

@@ -19,6 +19,8 @@ struct PasswordOrigin: Hashable, Sendable {
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
               url.port.map({ (1...65535).contains($0) }) ?? true else { return nil }
         self.init(host: host, scheme: scheme, port: url.port)
+        // A host Foundation parses but cannot write back (IPv6, "%25") is no origin to save.
+        guard rebuilt != nil else { return nil }
     }
 
     init?(attributes: [String: Any]) {
@@ -40,13 +42,15 @@ struct PasswordOrigin: Hashable, Sendable {
 
     var isDefaultPort: Bool { port == (scheme == "http" ? 80 : 443) }
     var keychainProtocol: CFString { scheme == "http" ? kSecAttrProtocolHTTP : kSecAttrProtocolHTTPS }
-    var url: URL {
+    private var rebuilt: URL? {
         var parts = URLComponents()
         parts.scheme = scheme
         parts.host = host
         if !isDefaultPort { parts.port = port }
-        return parts.url!
+        return parts.url
     }
+    /// Never traps: an imported row with an unwritable host became a crash on save.
+    var url: URL { rebuilt ?? URL(string: "https://invalid.invalid")! }
 
     func key(account: String) -> String {
         // Keep last-used stamps and UI identities for existing default HTTPS credentials.

@@ -39,6 +39,36 @@ import XCTest
                        ["slash"], "A trailing slash is part of the path")
         XCTAssertEqual(names("http://claude.ai/"), ["site"], "A secure cookie goes over https only")
         XCTAssertEqual(names("https://evil.example/"), ["other"], "A redirect's next hop gets only its own cookies")
+        XCTAssertEqual(ExtensionHost.cookies([cookie("local", "localhost", secure: true)], for: URL(string: "http://localhost:3000/")!).map(\.name),
+                       ["local"], "The local machine counts as secure")
+    }
+
+    func testACredentialedFetchKeepsOnlyCookiesItsResponderMaySet() {
+        func kept(_ header: String, from url: String) -> Set<String> {
+            let url = URL(string: url)!
+            XCTAssertFalse(HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: url).isEmpty, header)
+            return Set(ExtensionHost.storable(["Set-Cookie": header], from: url).map(\.name))
+        }
+        XCTAssertEqual(kept("a=1; Path=/", from: "https://shop.example.com/x"), ["a"], "Host-only")
+        XCTAssertEqual(kept("a=1; Domain=example.com; Path=/", from: "https://shop.example.com/x"), ["a"], "Parent domain")
+        XCTAssertEqual(kept("a=1; Domain=shop.example.com", from: "https://shop.example.com/x"), ["a"])
+        XCTAssertEqual(kept("a=1; Domain=other.example; Path=/", from: "https://shop.example.com/x"), [], "Another site")
+        XCTAssertEqual(kept("a=1; Domain=.com; Path=/", from: "https://shop.example.com/x"), [], "A top-level domain")
+        XCTAssertEqual(kept("a=1; Domain=co.uk; Path=/", from: "https://shop.example.co.uk/x"), [], "A shared second level")
+        XCTAssertEqual(kept("a=1; Domain=1.1; Path=/", from: "http://10.0.1.1/x"), [], "An address has no parent")
+        let secure = HTTPCookie(properties: [.name: "a", .value: "1", .domain: "example.com", .path: "/", .secure: "TRUE"])!
+        XCTAssertTrue(ExtensionHost.storable([secure], from: URL(string: "http://example.com/x")!, explicitRootPath: []).isEmpty,
+                      "Secure needs https")
+        XCTAssertEqual(kept("a=1; Secure; Path=/", from: "http://localhost:8080/x"), ["a"], "The local machine counts as secure")
+        XCTAssertEqual(kept("a=1; Secure; Path=/", from: "http://127.0.0.1:8080/x"), ["a"])
+        XCTAssertEqual(kept("__Secure-a=1", from: "https://example.com/x"), [])
+        XCTAssertEqual(kept("__Secure-a=1; Secure", from: "https://example.com/x"), ["__Secure-a"])
+        XCTAssertEqual(kept("__Host-a=1; Secure; Path=/x", from: "https://example.com/x"), [])
+        XCTAssertEqual(kept("__Host-a=1; Secure; Path=/; Domain=example.com", from: "https://example.com/x"), [])
+        XCTAssertEqual(kept("__Host-a=1; Secure; Path=/", from: "https://example.com/x"), ["__Host-a"])
+        XCTAssertEqual(kept("__Host-a=1; Secure", from: "https://example.com/x"), [], "__Host- needs Path=/ written out")
+        XCTAssertEqual(kept("__Host-a=1; Secure", from: "https://example.com/"), [])
+        XCTAssertEqual(kept("__Host-a=1; Path=/; Secure", from: "https://example.com/a/b"), ["__Host-a"])
     }
 
     func testChromeAliasOnlyOnPagesAnExtensionListsForMessaging() throws {

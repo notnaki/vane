@@ -69,6 +69,45 @@ import XCTest
         XCTAssertFalse(tab.history.recent().contains { $0.url == failed.absoluteString })
     }
 
+    func testALocalPageCannotCopyAnotherLocalFileIntoDownloads() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vane-local-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { Downloads.forget(tab.profileID); try? FileManager.default.removeItem(at: root) }
+        let page = root.appendingPathComponent("page.html"), secret = root.appendingPathComponent("History.sqlite")
+        try Data("SQLite format 3\u{0}".utf8).write(to: secret)
+        try Data("<title>Local</title><a href='History.sqlite'>x</a>".utf8).write(to: page)
+        tab.go(page)
+        try await compatibilityWait { self.tab.title == "Local" && !self.tab.loading }
+        _ = try await tab.web.evaluateJavaScript("location.href = 'History.sqlite'; void 0")
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertTrue(Downloads.manager(for: tab.profileID).items.isEmpty)
+    }
+
+    func testADownloadLinkDownloadsOncePerInputWithoutLoading() async throws {
+        server.pages["/report"] = "<title>Report</title>report"
+        server.pages["/links"] = """
+        <title>Links</title><a id="report" href="/report" download="report.txt">Report</a>
+        """
+        try await load("/links")
+        let manager = Downloads.manager(for: tab.profileID)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vane-download-link-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        manager.destinationDirectory = root
+        defer { manager.items.forEach { manager.cancel($0) }; Downloads.forget(tab.profileID); try? FileManager.default.removeItem(at: root) }
+        let saved = AutoDownloads.lastInput
+        defer { AutoDownloads.lastInput = saved }
+        AutoDownloads.lastInput = saved + 1
+        _ = try await tab.web.evaluateJavaScript("""
+        const link = document.getElementById('report');
+        link.click(); setTimeout(() => link.click(), 100); setTimeout(() => link.click(), 200); void 0
+        """)
+        try await compatibilityWait { !manager.items.isEmpty }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(manager.items.count, 1, "The page's own window is not on screen, so the second one is refused")
+        XCTAssertEqual(server.requests.filter { $0.hasPrefix("GET /report ") }.count, 1)
+        XCTAssertEqual(tab.web.url, try server.url("/links"))
+    }
+
     func testPopupWithNoGestureIsBlockedAndOfferedUnlessTheSiteAllowsIt() async throws {
         var opened = 0
         var blocked: [URL?] = []

@@ -201,6 +201,8 @@ import Darwin
         fileprivate var destinationBookmark: Data?
         /// Save panels grant the selected file, not its containing directory.
         fileprivate var destinationBookmarkIsFile: Bool?
+        /// A screenshot listed in Media, not something Vane downloaded.
+        fileprivate(set) var screenshot = false
         fileprivate var destinationLease: DownloadDestinationLease?
         @Published fileprivate(set) var inspectedDestination: DestinationRequest?
         @Published fileprivate(set) var resumeEligibility = ResumeEligibility.pending
@@ -242,6 +244,7 @@ import Darwin
             resumeChecksum = record.resumeChecksum
             destinationBookmark = record.destinationBookmark
             destinationBookmarkIsFile = record.destinationBookmarkIsFile
+            screenshot = record.screenshot == true
             fraction = record.total > 0 ? min(1, Double(record.received) / Double(record.total)) : 0
             switch record.state {
             case "running": status = .running; state = .running
@@ -269,7 +272,7 @@ import Darwin
                           destinationBookmark: destinationBookmark,
                           destinationBookmarkIsFile: destinationBookmarkIsFile,
                           started: started, sourceMethod: sourceMethod, partialIdentity: partialIdentity,
-                          resumeChecksum: resumeChecksum, transfer: transfer)
+                          resumeChecksum: resumeChecksum, transfer: transfer, screenshot: screenshot ? true : nil)
         }
 
         fileprivate func watch(_ d: WKDownload) {
@@ -346,6 +349,7 @@ import Darwin
         var partialIdentity: FileIdentity?
         var resumeChecksum: String?
         var transfer: URL?
+        var screenshot: Bool?
     }
 
     struct FileIdentity: Codable, Equatable, Sendable {
@@ -712,7 +716,12 @@ import Darwin
             i.destinationLease = nil
         }
         items = items.filter(\.status.isLive)
+        // The user asked for the history gone, so no copy of an unreadable list is kept
+        // either, whether this save would make one or an earlier one already did.
+        listUnreadable = false
         save()
+        guard profileID != Profile.incognito.id else { return }
+        SnapshotPersistence.removeUnreadableCopies(of: Self.listURL(for: profileID, in: directory))
     }
 
     struct DestinationRequest: Sendable, Equatable {
@@ -945,19 +954,28 @@ import Darwin
     /// nothing. A path another download is writing is never a target.
     nonisolated static func extensionDestination(_ path: [String], in dir: URL, overwrite: Bool,
                                                  fm: FileManager = .default,
-                                                 reserved: [URL] = []) -> (file: URL, replaces: String?)? {
+                                                 reserved: [URL] = [],
+                                                 rules: [FileAccessDisk.Rule] = FileAccessDisk.defaultRules) -> (file: URL, replaces: String?)? {
         var isFolder: ObjCBool = false
         guard let name = path.last, fm.fileExists(atPath: dir.path, isDirectory: &isFolder), isFolder.boolValue else { return nil }
         let folder = path.dropLast().reduce(dir) { $0.appendingPathComponent($1, isDirectory: true) }
         let root = dir.resolvingSymlinksInPath().path
+        // A download folder set to home must not let `Library/LaunchAgents/…` through: the
+        // folders a site may never write to (File System Access's list) apply below it too.
+        // A folder the user chose there themselves still takes downloads. Judged by real
+        // paths too, so a link inside the folder (`~/Agents` → `~/Library/LaunchAgents`) is no way in.
+        let rootClosed = FileAccessDisk.isClosed(FileAccessDisk.real(dir.path) ?? root, rules: rules)
+        func closed(_ path: String) -> Bool { !rootClosed && FileAccessDisk.isClosed(path, rules: rules) }
+        guard !closed(([root] + path).joined(separator: "/")) else { return nil }
         func inside(_ url: URL) -> Bool {
             let resolved = url.resolvingSymlinksInPath().path
             return resolved == root || resolved.hasPrefix(root + "/")
         }
         var existing = folder
         while existing.path.count > dir.path.count, !fm.fileExists(atPath: existing.path) { existing.deleteLastPathComponent() }
-        guard inside(existing), (try? fm.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
-              inside(folder) else { return nil }
+        guard inside(existing), !closed(FileAccessDisk.real(existing.path) ?? existing.path),
+              (try? fm.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
+              inside(folder), !closed((FileAccessDisk.real(folder.path) ?? folder.path) + "/" + name) else { return nil }
         let file = folder.appendingPathComponent(name)
         let unique = uniqueDestination(in: folder, suggested: name, fm: fm, reserved: reserved)
         let plain = (try? fm.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType) == .typeRegular
@@ -993,15 +1011,23 @@ import Darwin
     }
 
     /// A server filename wins over the anchor's download attribute. Otherwise preserve
-    /// that attribute, including its extension, rather than the URL's endpoint name.
+    /// that attribute, including its extension, rather than the URL's endpoint name. It is
+    /// `unhidden` like the server's name, so a page's suggestion is never a hidden file.
     nonisolated static func saveAsFilename(anchor: String?, server: String, disposition: String?) -> String {
         let server = filenameWithoutBidiControls(server)
         if disposition?.range(of: #"(?:^|;)\s*filename\*?\s*="#,
                               options: [.regularExpression, .caseInsensitive]) != nil { return server }
-        guard let anchor, !anchor.isEmpty else { return server }
-        let safe = filenameWithoutBidiControls(anchor)
+        guard let anchor else { return server }
+        let safe = unhidden(anchor)
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
-        return safe == "." || safe == ".." ? server : safe
+        return safe.isEmpty ? server : safe
+    }
+
+    /// A site never names a hidden file (`.zshrc`, `.git`) in a download folder that may be
+    /// home or a project: leading dots go, as in Chrome's generated names, after the bidi
+    /// controls that could stand in front of one (`"\u{200E}.zshrc"`).
+    nonisolated static func unhidden(_ name: String) -> String {
+        String(filenameWithoutBidiControls(name).drop { $0 == "." })
     }
 
     /// Unicode Bidi_Control characters can disguise a file's extension. Strip them from
@@ -1071,14 +1097,14 @@ import Darwin
         }
         let privateStore = privateSources.removeValue(forKey: ObjectIdentifier(download))
         let origin = origins.removeValue(forKey: ObjectIdentifier(download))
-        var target = Self.uniqueDestination(in: destinationDirectory, suggested: suggestedFilename,
+        var target = Self.uniqueDestination(in: destinationDirectory, suggested: Self.unhidden(suggestedFilename),
                                             reserved: Array(Self.pendingDestinations.values))
         let anchorFilename = saveAsDownloads.removeValue(forKey: ObjectIdentifier(download))
         let chosenByPanel = anchorFilename != nil || DownloadLocation.askEveryTime(for: profileID)
         var replaces: String?
         if chosenByPanel {
             let disposition = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
-            let name = asked?.path?.last ?? Self.saveAsFilename(anchor: anchorFilename, server: suggestedFilename, disposition: disposition)
+            let name = asked?.path?.last ?? Self.saveAsFilename(anchor: anchorFilename, server: Self.unhidden(suggestedFilename), disposition: disposition)
             guard let chosen = askWhereToSave(suggested: name,
                                               in: destinationDirectory) else {
                 completionHandler(nil)      // cancelled: no file, and no row either
@@ -1107,11 +1133,11 @@ import Darwin
                                                              selectedFile: chosenByPanel)
         entry.source = download.originalRequest?.url ?? response.url
         entry.transfer = response.url
+        // A data: URL is the whole file, often a blob the page or extension read; the row and
+        // downloads.json keep no copy of it.
+        if entry.source?.scheme?.lowercased() == "data" { entry.source = nil }
+        if entry.transfer?.scheme?.lowercased() == "data" { entry.transfer = nil }
         if let asked {
-            // An extension's data: URL is its whole file, often a blob it read; the row and
-            // downloads.json keep no copy of it.
-            if entry.source?.scheme?.lowercased() == "data" { entry.source = nil }
-            if entry.transfer?.scheme?.lowercased() == "data" { entry.transfer = nil }
             entry.byExtension = asked.by
             entry.replaces = replaces
             entry.namedByExtension = asked.path != nil
@@ -1219,7 +1245,7 @@ import Darwin
             if let page = web(page) { properties[kLSQuarantineOriginURLKey as String] = page }
         }
         do { try (file as NSURL).setResourceValue(properties, forKey: .quarantinePropertiesKey); return true }
-        catch { NSLog("[vane] could not quarantine download: %@", error.localizedDescription); return false }
+        catch { NSLog("[vane] could not quarantine download: error %ld", (error as NSError).code); return false } // the description names the file
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
@@ -2589,5 +2615,99 @@ extension Downloads {
         }
         do { return try JSONDecoder().decode([Record].self, from: Data(contentsOf: file)) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+    }
+}
+
+/// Chrome's rule for pages that start downloads on their own: one per click or key press,
+/// and a second before the next one asks. The answer holds for the rest of the page.
+/// A click or key counts for the page on screen in the window that got it, not for every tab.
+@MainActor enum AutoDownloads {
+    struct State { var input: TimeInterval; var document: UUID; var count = 0; var verdict: Bool?; var asking = false }
+    enum Decision { case allow, ask, refuse }
+    /// Stamped on every button press and key-down (see `note`): one stamp per click, shared
+    /// by that click's `mousedown`, `mouseup` and `click`, so neither a pop-up nor a download
+    /// gets two goes out of one press.
+    static var lastInput: TimeInterval = 0
+    /// The window `lastInput` went to.
+    private static weak var lastInputWindow: NSWindow?
+    /// Called from every window that hosts a page (browser, Peek, pop-up, call popout), so
+    /// a click in any of them counts as the user's.
+    static func note(_ event: NSEvent) {
+        if [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].contains(event.type) {
+            lastInput = event.timestamp
+            lastInputWindow = event.window
+        }
+    }
+
+    /// The stamp a page's download counts against: the last click or key if it went to the
+    /// window the page is in while the page is showing there, otherwise the page's own
+    /// previous stamp, so input elsewhere neither grants it another download nor lifts its
+    /// Don't Allow. A page with no stamp yet starts from the latest.
+    nonisolated static func input(_ last: TimeInterval, to inputWindow: ObjectIdentifier?,
+                                  page pageWindow: ObjectIdentifier?, hidden: Bool,
+                                  previous: TimeInterval?) -> TimeInterval {
+        guard let previous else { return last }
+        return inputWindow != nil && inputWindow == pageWindow && !hidden ? last : previous
+    }
+
+    static func decide(_ state: inout State?, input: TimeInterval, document: UUID) -> Decision {
+        if state == nil { state = State(input: input, document: document) }
+        // A page that navigates itself without a click keeps its count. An Allow ends with the
+        // page; a Don't Allow lasts until you click or type, or a page re-loading itself
+        // (every download starts a new document) would bring the sheet straight back.
+        if state!.document != document { state!.document = document; if state!.verdict == true { state!.verdict = nil } }
+        if state!.input != input { state!.input = input; state!.count = 0; if state!.verdict == false { state!.verdict = nil } }
+        state!.count += 1
+        if state!.count == 1 || state!.verdict == true { return .allow }
+        // While the question is up, more downloads are dropped rather than stacking sheets.
+        if state!.verdict == false || state!.asking { return .refuse }
+        state!.asking = true
+        return .ask
+    }
+
+    /// Calls `done` with whether the download may go ahead.
+    /// Answers exactly once: if AppKit drops the sheet without calling back, WebKit still
+    /// gets its decision (it raises on an uncalled handler).
+    private final class Once: @unchecked Sendable {
+        var answer: (@MainActor (Bool) -> Void)?
+        init(_ answer: @escaping @MainActor (Bool) -> Void) { self.answer = answer }
+        @MainActor func callAsFunction(_ yes: Bool) { let a = answer; answer = nil; a?(yes) }
+        deinit { if let answer { MainActor.assumeIsolated { answer(false) } } }
+    }
+
+    static func gate(_ tab: Tab, web: WKWebView, done answer: @escaping @MainActor (Bool) -> Void) {
+        let done = Once(answer)
+        let document = tab.readingDocumentGeneration
+        let stamp = input(lastInput, to: lastInputWindow.map(ObjectIdentifier.init),
+                          page: web.window.map(ObjectIdentifier.init),
+                          hidden: web.isHiddenOrHasHiddenAncestor, previous: tab.autoDownloads?.input)
+        switch decide(&tab.autoDownloads, input: stamp, document: document) {
+        case .allow: done(true)
+        case .refuse: done(false)
+        case .ask:
+            // A hidden tab (a playing media tab stays in the window) can't raise the sheet over
+            // the one on screen: its extra download is refused rather than asked.
+            guard let window = web.window, window.isVisible, !web.isHiddenOrHasHiddenAncestor,
+                  window.attachedSheet == nil else { tab.autoDownloads?.asking = false; done(false); return }
+            let alert = NSAlert()
+            // The page on screen, not WebKit's url, which names a pending load's destination.
+            alert.messageText = "Allow \(SitePermissions.Scope(url: tab.currentURL, profileID: tab.profileID)?.origin ?? "this site") to download multiple files?"
+            alert.informativeText = "The site is trying to download more files without you clicking."
+            alert.addButton(withTitle: "Don’t Allow")
+            let allow = alert.addButton(withTitle: "Allow")
+            // Not clickable at once, so a page can't land the sheet under a click it asked for.
+            allow.isEnabled = false
+            Task { try? await Task.sleep(for: SitePermissionPrompt.armDelay); allow.isEnabled = true }
+            // Clears the question even if AppKit drops the sheet without calling back.
+            let asked = Once { [weak tab] yes in tab?.autoDownloads?.asking = false; done(yes) }
+            alert.beginSheetModal(for: window) { [weak tab] response in
+                MainActor.assumeIsolated {
+                    guard let tab else { return asked(false) }
+                    let yes = response == .alertSecondButtonReturn
+                    if tab.autoDownloads?.document == document { tab.autoDownloads?.verdict = yes }
+                    asked(yes && tab.readingDocumentGeneration == document)
+                }
+            }
+        }
     }
 }

@@ -289,9 +289,12 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             }
             if enabled.contains(.favourites) {
                 let urls = defaults.stringArray(forKey: TabStore.defaultsKey(.favourite, pid)) ?? []
+                let names = defaults.dictionary(forKey: ProfileManager.defaultsKey("tidyTitleOverrides", pid)) as? [String: String]
                 for (index, raw) in urls.enumerated() where web(URL(string: raw)) {
+                    // A locked row's name at the same url stays with that row.
+                    let name = URL(string: raw).map { TidyTitles.shadowsLockedRow($0, in: pid, besides: nil) } == true ? nil : names?[raw]
                     out.append(ICloudItem(category: .favourites, id: stable("\(pid)|\(raw)"), profileID: pid, parentID: nil,
-                        fields: ["url": try data(raw), "position": try data(index), "customName": try data((defaults.dictionary(forKey: ProfileManager.defaultsKey("tidyTitleOverrides", pid)) as? [String: String])?[raw])]))
+                        fields: ["url": try data(raw), "position": try data(index), "customName": try data(name)]))
                 }
             }
             if enabled.contains(.spaceTemplates) {
@@ -663,14 +666,21 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         else { all.append(space) }
         try ICloudApplyContext.check()
         guard try saveSpaces(all, for: pid) else { throw CocoaError(.fileWriteUnknown) }
-        var mirrors = [(kind, shape)]
+        var mirrors = [(kind, shape)], shapeChanged = false
         if let movedSource { mirrors.append((movedSource.kind, movedSource.shape)) }
         for (section, savedShape) in mirrors {
             let key = TabStore.shapeKey(section, space: sid, profileID: pid)
             let bytes = try data(savedShape)
             try ICloudApplyContext.check()
+            if defaults.data(forKey: key) != bytes { shapeChanged = true }
             defaults.set(bytes, forKey: key)
             guard defaults.data(forKey: key) == bytes else { throw CocoaError(.fileWriteUnknown) }
+        }
+        // A legacy Space's folders (and their locks) live only in defaults, so spaces.json
+        // may not change. Saved Library cards key on `spacesRevision`; move it once.
+        if shapeChanged, space.layout == nil {
+            profiles.shapesChanged()
+            spacesCache[pid] = (profiles.spacesRevision, all)
         }
     }
 
@@ -803,12 +813,12 @@ private extension TabStore {
             let current = updated.filter { $0.kind == .pinned }
             let replacement = layout.tabs.filter { $0.kind == .pinned }.map { page in
                 if let old = current.first(where: { $0.id == page.id }) {
-                    old.workspaceName = page.customName ?? ""
+                    old.workspaceName = TidyTitles.restoredName(page.customName ?? "", at: page.savedURL, in: profileID, besides: old)
                     return old
                 }
                 let tab = makeBlankTab(as: .pinned, id: page.id)
                 tab.restore(url: page.url, home: page.savedURL, parked: Parked(title: page.title))
-                tab.workspaceName = page.customName ?? ""
+                tab.workspaceName = TidyTitles.restoredName(page.customName ?? "", at: page.savedURL, in: profileID, besides: tab)
                 return tab
             }
             let kept = Set(replacement.map(\.id))

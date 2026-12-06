@@ -91,6 +91,20 @@ final class ReadingQueueImageTests: XCTestCase {
         XCTAssertFalse(ReadingQueueImages.allowedRedirect(URL(string: "https://example.test")!, count: 6))
         XCTAssertTrue(ReadingQueueImages.allowedRedirect(URL(string: "https://example.test")!, count: 5))
     }
+    func testImagesStayOnThePagesSecurityLevelAndOffTheLocalNetwork() {
+        let page = URL(string: "https://news.example/story")!, url = { URL(string: $0)! }
+        XCTAssertEqual(ReadingQueueImages.fetchable(url("http://cdn.example/a.png"), article: page), url("https://cdn.example/a.png"))
+        XCTAssertNil(ReadingQueueImages.fetchable(url("http://192.168.1.1/admin.png"), article: page))
+        XCTAssertNil(ReadingQueueImages.fetchable(url("https://localhost/a.png"), article: page))
+        for host in ["0.0.0.0", "localhost.", "[::ffff:127.0.0.1]"] {
+            XCTAssertNil(ReadingQueueImages.fetchable(url("https://\(host)/a.png"), article: page), host)
+        }
+        XCTAssertEqual(ReadingQueueImages.fetchable(url("http://nas.local/a.png"), article: url("http://nas.local/post")),
+                       url("http://nas.local/a.png"), "a page on the LAN keeps its own images")
+        XCTAssertFalse(ReadingQueueImages.allowedRedirect(url("http://cdn.example/a.png"), from: url("https://cdn.example/b.png"), count: 1))
+        XCTAssertFalse(ReadingQueueImages.allowedRedirect(url("https://10.0.0.2/a.png"), from: url("https://cdn.example/b.png"), count: 1))
+        XCTAssertTrue(ReadingQueueImages.allowedRedirect(url("https://img.example/a.png"), from: url("https://cdn.example/b.png"), count: 1))
+    }
     func testRasterRoundTrip() throws {
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         let raster = try XCTUnwrap(ReadingQueueImages.raster(png))

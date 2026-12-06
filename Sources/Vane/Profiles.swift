@@ -460,6 +460,9 @@ struct Space: Identifiable, Codable, Equatable {
     @Published private(set) var hasUnsavedProfileChanges = false
     /// Invalidates Library cards in every window when any profile saves its Spaces.
     @Published private(set) var spacesRevision = 0
+    /// A folder shape stored outside spaces.json changed (legacy Spaces keep theirs in
+    /// defaults). Cached Space snapshots must reload, as for a metadata write.
+    func shapesChanged() { spacesRevision += 1 }
     /// One order for every profile's Spaces: what the swipe, the footer dots and Manage
     /// Spaces walk. Empty until the first reorder, which is each profile's own order, one
     /// profile after another. It only decides how profiles interleave; within a profile
@@ -688,11 +691,7 @@ struct Space: Identifiable, Codable, Equatable {
             Passwords.deleteAll(profileID: id)
             SitePermissions.resetAll(profileID: id)
             Self.removeArchivedPreferences(for: id)
-            for key in ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions", ExtensionHost.baseKey,
-                        ExtensionHost.identifiersKey, ExtensionHost.namesKey, ExtensionHost.disabledKey, ExtensionHost.bookmarksKey, ExtensionConsent.baseKey,
-                        HTTPSOnly.exceptionsKey, "actAsChromeHosts",
-                        "extensionSettings", "extensionContentSettings", "extensionMinimumFontSize",
-                        ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"] {
+            for key in Self.deletedProfileKeys {
                 UserDefaults.vane.removeObject(forKey: Self.defaultsKey(key, id))
             }
             _ = ScopedPaths.replace(nil, at: DownloadLocation.directoryKey(id))
@@ -709,8 +708,13 @@ struct Space: Identifiable, Codable, Equatable {
         EaselStore.forget(id, directory: directory)
         do { try ReadingQueueStore.forget(profileID: id, directory: directory) }
         catch { Toasts.show("Could not remove offline articles: \(error.localizedDescription)") }
-        if !sandboxed { EaselWindow.forget(id) }
+        if !sandboxed {
+            EaselWindow.forget(id)
+            // Every recovery point holds this profile's history and Easels too.
+            Task { await BackupController.shared.forgetRecoveryPoints() }
+        }
         TidyTitles.forget(id)
+        ClosedTabs.forget(profileID: id)
         Zoom.forget(profile: id)
         SiteBoosts.forget(profile: id, deleting: true)
         CertificateTrust.forget(profile: id)
@@ -765,11 +769,7 @@ struct Space: Identifiable, Codable, Equatable {
             _ = try? await Passwords.perform { Passwords.deleteAll(profileID: id) }
             SitePermissions.resetAll(profileID: id)
             Self.removeArchivedPreferences(for: id)
-            for key in ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions", ExtensionHost.baseKey,
-                        ExtensionHost.identifiersKey, ExtensionHost.namesKey, ExtensionHost.disabledKey, ExtensionHost.bookmarksKey, ExtensionConsent.baseKey,
-                        HTTPSOnly.exceptionsKey, "actAsChromeHosts",
-                        "extensionSettings", "extensionContentSettings", "extensionMinimumFontSize",
-                        ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"] {
+            for key in Self.deletedProfileKeys {
                 UserDefaults.vane.removeObject(forKey: Self.defaultsKey(key, id))
             }
             _ = ScopedPaths.replace(nil, at: DownloadLocation.directoryKey(id))
@@ -784,8 +784,13 @@ struct Space: Identifiable, Codable, Equatable {
         RecoverySnapshots.forget(profileID: id, in: directory)
         Downloads.forget(id, in: directory)
         await EaselStore.waitForRetirement(profileID: id, directory: directory)
-        if !sandboxed { EaselWindow.forget(id) }
+        if !sandboxed {
+            EaselWindow.forget(id)
+            // Every recovery point holds this profile's history and Easels too.
+            Task { await BackupController.shared.forgetRecoveryPoints() }
+        }
         TidyTitles.forget(id)
+        ClosedTabs.forget(profileID: id)
         Zoom.forget(profile: id)
         SiteBoosts.forget(profile: id, deleting: true)
         CertificateTrust.forget(profile: id)
@@ -798,6 +803,16 @@ struct Space: Identifiable, Codable, Equatable {
         if sandboxed { try? fm.removeItem(at: Self.faviconDir(for: id, in: directory)) }
         return true
     }
+
+    /// A deleted profile lives on in every recovery point, so deleting one clears them all;
+    /// the confirmation says so, as Clear History does.
+    static let recoveryNote = " All local recovery points are also deleted, including other profiles’. Exported backups are kept."
+
+    /// Per-profile defaults a deleted profile takes with it. Both delete paths use this list.
+    static let deletedProfileKeys = ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions",
+        ExtensionHost.baseKey, ExtensionHost.identifiersKey, ExtensionHost.namesKey, ExtensionHost.disabledKey, ExtensionHost.bookmarksKey,
+        ExtensionConsent.baseKey, HTTPSOnly.exceptionsKey, "actAsChromeHosts", "developerSites", "translateNever", "lastSpace", ExtensionPins.key,
+        "extensionSettings", "extensionContentSettings", "extensionMinimumFontSize", ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"]
 
     static func removeArchivedPreferences(for id: UUID, defaults: UserDefaults = .vane) {
         defaults.removeObject(forKey: defaultsKey("archivedTabs", id))
@@ -873,7 +888,7 @@ struct Space: Identifiable, Codable, Equatable {
                 guard let storeID else { return }
                 WKWebsiteDataStore.remove(forIdentifier: storeID) { error in
                     // Not fatal — the data is already gone — but never silent again.
-                    if let error { NSLog("Vane: profile store \(id) not unregistered: \(error)") }
+                    if let error { NSLog("Vane: profile store %@ not unregistered: %@", id.uuidString, String(describing: error)) }
                 }
             }
         }

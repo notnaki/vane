@@ -136,6 +136,27 @@ import SQLite3
         XCTAssertEqual(updated.colorHex, "#FF0000")
     }
 
+    /// A legacy Space keeps its folders in defaults, not in spaces.json, so a synced lock
+    /// leaves the Space metadata unchanged. Library cards cache rows by `spacesRevision`;
+    /// the lock must still invalidate them, or a saved card keeps showing the folder's tabs.
+    func testRemoteLockOnLegacySpaceFolderInvalidatesSavedSpaceCards() async throws {
+        let (_, defaults, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        let space = manager.createSpace(name: "Legacy", in: pid)
+        XCTAssertNil(manager.spaces(for: pid).first { $0.id == space.id }?.layout)
+        let folder = Folder(name: "Open")
+        let shape = Pins(entries: [.init(row: .folder(folder), parent: nil)])
+        defaults.set(try JSONEncoder().encode(shape), forKey: TabStore.shapeKey(.pinned, space: space.id, profileID: pid))
+        var folders = try await adapter.capture([.sidebarFolders])
+        XCTAssertEqual(folders.count, 1)
+        folders[0].fields["requiresAuthentication"] = try JSONEncoder().encode(true)
+        let revision = manager.spacesRevision
+        try await adapter.apply(folders, deleted: [], enabled: [.sidebarFolders])
+        let saved = try JSONDecoder().decode(Pins.self, from: XCTUnwrap(defaults.data(forKey: TabStore.shapeKey(.pinned, space: space.id, profileID: pid))))
+        XCTAssertEqual(saved.folder(folder.id)?.requiresAuthentication, true)
+        XCTAssertGreaterThan(manager.spacesRevision, revision, "a synced folder lock must invalidate cached Space cards")
+    }
+
     func testIncomingPinIdentitySurvivesCaptureAndDisabledParentDeletion() async throws {
         let (_, _, manager, adapter) = try fixture()
         let profile = manager.create(name: "Other")

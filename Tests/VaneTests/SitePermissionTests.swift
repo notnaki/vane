@@ -39,6 +39,17 @@ import XCTest
         return window
     }
 
+    func testAGrantRightAsTheBubbleAppearsIsIgnored() {
+        let shown = ContinuousClock.now
+        XCTAssertFalse(SitePermissionPrompt.accepts(.alertFirstButtonReturn, shownAt: shown, now: shown + .milliseconds(100)))
+        XCTAssertFalse(SitePermissionPrompt.accepts(.alertSecondButtonReturn, shownAt: shown, now: shown + .milliseconds(100)))
+        XCTAssertFalse(SitePermissionPrompt.accepts(.alertFirstButtonReturn, shownAt: nil))
+        XCTAssertFalse(SitePermissionPrompt.accepts(.OK, shownAt: shown, now: shown + .milliseconds(100)), "device choosers' Connect")
+        XCTAssertTrue(SitePermissionPrompt.accepts(.alertFirstButtonReturn, shownAt: shown, now: shown + .milliseconds(600)))
+        XCTAssertTrue(SitePermissionPrompt.accepts(.abort, shownAt: shown, now: shown), "saying no is never delayed")
+        XCTAssertTrue(SitePermissionPrompt.accepts(.alertThirdButtonReturn, shownAt: shown, now: shown))
+    }
+
     private func waitForPrompt(_ window: NSWindow) async throws -> SitePermissionPrompt {
         let deadline = ContinuousClock.now + .seconds(5)
         while SitePermissions.activePrompt(in: window) == nil, ContinuousClock.now < deadline {

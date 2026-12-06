@@ -1,4 +1,5 @@
 import AppKit
+import JavaScriptCore
 import WebKit
 import XCTest
 @testable import vane
@@ -38,6 +39,38 @@ import XCTest
         // Code that would close the guard's block and run everywhere never runs at all.
         let escape: [String: Any] = ["id": "c", "matches": ["https://example.com/*"], "js": [["code": "} window.evil = 1; {"]]]
         XCTAssertNil(ExtensionUserScriptsAPI.source(escape, allowed: [".*"]))
+    }
+
+    func testAUserScriptSkipsSitesTheUserTurnedTheExtensionOffFor() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("user-scripts-denied-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let manifest: [String: Any] = ["manifest_version": 3, "name": "Scripts", "version": "1.0",
+                                       "permissions": ["userScripts"], "host_permissions": ["<all_urls>"]]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+        context.setPermissionStatus(.grantedExplicitly, for: try XCTUnwrap(WKWebExtension.MatchPattern(string: "<all_urls>")))
+        context.setPermissionStatus(.deniedExplicitly, for: URL(string: "https://blocked.example/login")!)
+        let sites = ExtensionUserScriptsAPI.sites(of: context)
+        let script: [String: Any] = ["id": "a", "matches": ["<all_urls>"], "js": [["code": "globalThis.ran = true"]]]
+        let source = try XCTUnwrap(ExtensionUserScriptsAPI.source(script, allowed: sites.allowed, denied: sites.denied))
+        func runs(on url: String) throws -> Bool {
+            let js = try XCTUnwrap(JSContext())
+            js.evaluateScript("var location = { href: \(String(decoding: try JSONSerialization.data(withJSONObject: [url]), as: UTF8.self))[0] };")
+            js.evaluateScript(source)
+            XCTAssertNil(js.exception)
+            return js.evaluateScript("globalThis.ran === true").toBool()
+        }
+        XCTAssertTrue(try runs(on: "https://open.example/"))
+        XCTAssertFalse(try runs(on: "https://blocked.example/account"), "A site turned off stays off under a broader grant")
+        XCTAssertFalse(try runs(on: "https://www.blocked.example/"))
+    }
+
+    func testRemovingAnotherExtensionAlwaysAsksTheUser() {
+        XCTAssertTrue(ExtensionManagementAPI.confirmsUninstall(self: false, requested: false))
+        XCTAssertTrue(ExtensionManagementAPI.confirmsUninstall(self: false, requested: true))
+        XCTAssertTrue(ExtensionManagementAPI.confirmsUninstall(self: true, requested: true))
+        XCTAssertFalse(ExtensionManagementAPI.confirmsUninstall(self: true, requested: false))
     }
 
     func testExecuteChecksTheOriginAsLocationSpellsIt() {

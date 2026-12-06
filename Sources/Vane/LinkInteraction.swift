@@ -85,6 +85,21 @@ enum LinkInteraction {
         }
     }
 
+    /// A script's click opens no tabs, splits, Peeks or Little Vane windows (by modifier or
+    /// by routing rule) without the user behind it, and takes no focus. Where the click
+    /// would have opened a Peek or tab beside the page — a pinned tab's other-site link —
+    /// it loads in the tab instead, as the page could do itself by setting its location;
+    /// a link that turns out to be a download stays a download. A `target=_blank` link
+    /// goes WebKit's own pop-up path, which asks the site's Pop-ups answer.
+    nonisolated static func scripted(_ action: Action, canPeek: Bool, target: Target = .main) -> Action {
+        switch action {
+        case .tab where !canPeek: .navigate
+        case .tab, .peek: target == .newWindow ? .popup(floating: false) : .navigate
+        case .split, .little: .navigate
+        default: action
+        }
+    }
+
     nonisolated static func hint(to url: URL, context: Context,
                                  modifiers: NSEvent.ModifierFlags,
                                  preferences: Preferences = .init()) -> String? {

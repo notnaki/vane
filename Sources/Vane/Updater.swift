@@ -1140,7 +1140,7 @@ extension Release {
             } catch {
                 // The supervisor must accept the relaunch before this process quits.
                 // Preserve the installed update and keep the browser usable on failure.
-                NSLog("[vane] relaunch helper failed: \(error.localizedDescription)")
+                NSLog("[vane] relaunch helper failed: %@", error.localizedDescription)
                 Toasts.stick("Update installed — quit and reopen Vane", id: toastID)
                 return
             }

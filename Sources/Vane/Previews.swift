@@ -359,7 +359,7 @@ import WebKit
                     guard !Task.isCancelled, self.latest == id else { return }
                     await destination.deleteCookie(cookie)
                 }
-                for cookie in cookies {
+                for cookie in Previews.speculative(cookies) {
                     guard !Task.isCancelled, self.latest == id else { return }
                     await destination.setCookie(cookie)
                 }
@@ -1092,10 +1092,26 @@ import WebKit
     // WKUserContentController retains its handlers and WKWebView's delegates are the same
     // object here, so this holds Previews weakly — the same reason WeakHandler exists.
 
+    /// A hover is not a visit: the page pointing here may be any site, so SameSite=Strict
+    /// cookies stay home, as they do for Chrome's prerendering from another site.
+    nonisolated static func speculative(_ cookies: [HTTPCookie]) -> [HTTPCookie] {
+        cookies.filter { $0.sameSitePolicy != .sameSiteStrict }
+    }
+
     @MainActor private final class Bridge: NSObject, WKNavigationDelegate, WKUIDelegate,
                                            WKScriptMessageHandler {
         weak var owner: Previews?
         init(_ owner: Previews) { self.owner = owner }
+        // Nobody asked for a page they only pointed at to use the camera, mic or location.
+        #if compiler(>=6.4)
+        @available(macOS 27.0, *)
+        func webView(_ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+                     initiatedByFrame frame: WKFrameInfo,
+                     decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
+        #endif
+        func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                     initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                     decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
 
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
             guard m.frameInfo.isMainFrame, let native = m.body as? NSString,

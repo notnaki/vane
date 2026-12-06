@@ -38,6 +38,9 @@ import SwiftUI
         /// already showing into the wrong sidebar. `nil` means every window, which is what a
         /// toast about the app itself rather than about a page wants.
         var owner: ObjectIdentifier? = nil
+        /// Set for a toast a page caused (a blocked pop-up): its verb ignores a click until
+        /// then, so a page can't put "Allow" under a click it is expecting.
+        var armedAt: ContinuousClock.Instant? = nil
     }
 
     /// The pure part: what is on screen and in what order.
@@ -92,10 +95,12 @@ import SwiftUI
     /// Automatic page notices may fill an empty ordinary slot, but must not replace an
     /// action the user can still take — including one held past its expiry by hovering.
     static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
-                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false) {
+                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false,
+                     raisedByPage: Bool = false) {
         guard replacingCurrent || shared.queue.latest == nil else { return }
         shared.put(Toast(text: text, action: action, wraps: wraps,
-                         owner: store.map(ObjectIdentifier.init)))
+                         owner: store.map(ObjectIdentifier.init),
+                         armedAt: raisedByPage ? .now + SitePermissionPrompt.armDelay : nil))
     }
 
     /// Up it goes, and whatever was showing goes with it — clock, hover and all. Dropping
@@ -148,7 +153,8 @@ import SwiftUI
     /// under it a line later.
     func act(_ toast: Toast) {
         guard let current = queue.showing.first(where: { $0.id == toast.id }),
-              current.actionGeneration == toast.actionGeneration else { return }
+              current.actionGeneration == toast.actionGeneration,
+              current.armedAt.map({ ContinuousClock.now >= $0 }) ?? true else { return }
         dismiss(current)
         current.action?.run()
     }

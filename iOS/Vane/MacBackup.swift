@@ -80,6 +80,10 @@ enum MacBackup {
             }
 
             let spaces = try files["spaces\(suffix).json"].flatMap { try JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? []
+            // The pages of rows in locked folders: a name kept under one of these urls stays off the favourites.
+            var lockedURLs = Set<String>(), lockedRows = Set<String>()
+            // Pinned rows wait until every Space's locked rows are known.
+            var pinnedRows: [(identity: String, space: UUID, url: URL, page: [String: Any]?, order: Int, parent: UUID?, locked: Bool)] = []
             for (index, space) in spaces.enumerated() {
                 guard let sid = uuid(space["id"]) else { continue }
                 if space["name"] as? String != "Synced Space" || space["colorHex"] != nil || space["icon"] != nil || space["colors"] != nil {
@@ -116,6 +120,19 @@ enum MacBackup {
                         }
                     }
                 }
+                // A row is locked when a folder above it is; a parent always comes earlier.
+                for section in [1, 2] {
+                    var locked = Set<String>()
+                    for entry in try shape(section) {
+                        let inLocked = (entry["parent"] as? String).map(locked.contains) == true
+                        if let folder = row(entry, "folder") as? [String: Any], let id = folder["id"] as? String,
+                           inLocked || folder["requiresAuthentication"] as? Bool == true { locked.insert(id) }
+                        guard inLocked, let tab = row(entry, "tab") as? String else { continue }
+                        lockedRows.insert(tab)
+                        let page = (layout?["tabs"] as? [[String: Any]])?.first { $0["id"] as? String == tab }
+                        lockedURLs.formUnion(page.map { [$0["url"], $0["home"]].compactMap { $0 as? String } } ?? [tab])
+                    }
+                }
                 // Which kept Pinned folder each tab row sits in.
                 var parents: [String: UUID] = [:]
                 for entry in try shape(1) {
@@ -130,17 +147,27 @@ enum MacBackup {
                     let pageID = uuid(page?["id"])?.uuidString
                     let identity = pageID ?? stable("\(pid)|\(sid)|\(url)|\(order)")
                     let parent = pageID.flatMap { parents[$0] } ?? parents[url.absoluteString]
-                    let f: [String: Data] = ["url": try enc(url), "title": try enc(page?["title"] as? String ?? ""),
-                        "customName": try enc(page?["customName"] as? String), "position": try enc(order),
-                        "spaceID": try enc(sid), "parentFolderID": try enc(parent)]
-                    _ = add(ICloudItem(category: .pinnedTabs, id: identity, profileID: pid, parentID: sid.uuidString, fields: f))
+                    pinnedRows.append((identity, sid, url, page, order, parent,
+                                       pageID.map(lockedRows.contains) == true || lockedRows.contains(url.absoluteString)))
                 }
             }
 
             let names = prefs["tidyTitleOverrides\(suffix)"] as? [String: String]
+            for pinned in pinnedRows {
+                // A saved name that is only its url's name, while a locked row stands for that
+                // url, is the locked row's, not this row's (as the Mac restores it).
+                var customName = pinned.page?["customName"] as? String
+                let urls = [pinned.url.absoluteString] + [pinned.page?["home"] as? String].compactMap { $0 }
+                if !pinned.locked, let name = customName,
+                   urls.contains(where: { lockedURLs.contains($0) && names?[$0] == name }) { customName = nil }
+                let f: [String: Data] = ["url": try enc(pinned.url), "title": try enc(pinned.page?["title"] as? String ?? ""),
+                    "customName": try enc(customName), "position": try enc(pinned.order),
+                    "spaceID": try enc(pinned.space), "parentFolderID": try enc(pinned.parent)]
+                _ = add(ICloudItem(category: .pinnedTabs, id: pinned.identity, profileID: pid, parentID: pinned.space.uuidString, fields: f))
+            }
             for (index, raw) in (prefs["pinnedTabs\(suffix)"] as? [String] ?? []).enumerated() where URL(string: raw).map(web) == true {
                 _ = add(ICloudItem(category: .favourites, id: stable("\(pid)|\(raw)"), profileID: pid, parentID: nil,
-                    fields: ["url": try enc(raw), "position": try enc(index), "customName": try enc(names?[raw])]))
+                    fields: ["url": try enc(raw), "position": try enc(index), "customName": try enc(lockedURLs.contains(raw) ? nil : names?[raw])]))
             }
         }
         let order = Array((disk["spaceOrder"] as? [Any] ?? []).compactMap(uuid).prefix(caps[.spaces]!))

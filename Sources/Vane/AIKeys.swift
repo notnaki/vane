@@ -36,22 +36,23 @@ enum AIKeys {
         do { return try saveChecked(key, account: account, namespace: namespace, admission: {}) }
         catch { return errSecUserCanceled }
     }
+    /// A key always goes into a newly added item, never an update of the matched one:
+    /// SecItemUpdate keeps that item's access list, and matching public attributes do not
+    /// prove Vane created it. The added item trusts this app alone. It is added before the
+    /// previous item is removed (see `KeychainReplace`), so a failed save keeps the saved key.
     private static func saveChecked(_ key: String, account: String, namespace: String?, admission: () throws -> Void) throws -> OSStatus {
         try lane.withLock {
             let q = query(account: account, namespace: namespace)
-            let value = [kSecValueData as String: Data(key.utf8)]
             try admission()
-            let updated = SecItemUpdate(q as CFDictionary, value as CFDictionary)
-            guard updated == errSecItemNotFound else {
-                if updated == errSecSuccess { NotificationCenter.default.post(name: .vaneSecretsChanged, object: nil) }
-                return updated
+            var item = q
+            item[kSecValueData as String] = Data(key.utf8)
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            item[kSecAttrCreator as String] = KeychainReplace.creator
+            let outcome = KeychainReplace.add(item) { SecItemDelete(q as CFDictionary) }
+            if outcome.status == errSecSuccess {
+                NotificationCenter.default.post(name: .vaneSecretsChanged, object: nil)
             }
-            var add = q.merging(value) { _, new in new }
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            try admission()
-            let status = SecItemAdd(add as CFDictionary, nil)
-            if status == errSecSuccess { NotificationCenter.default.post(name: .vaneSecretsChanged, object: nil) }
-            return status
+            return outcome.status
         }
     }
     static func remove(account: String, namespace: String?) -> OSStatus {
@@ -72,6 +73,19 @@ enum AIKeys {
             let status = delete(q as CFDictionary)
             if status == errSecSuccess { NotificationCenter.default.post(name: .vaneSecretsChanged, object: nil) }
             return status == errSecSuccess || status == errSecItemNotFound
+        }
+    }
+
+    /// Finishes or removes items an interrupted save left in this instance's exact service
+    /// (see `KeychainReplace.settle`).
+    static func settlePending(namespace: String?, finish: Bool,
+                              operations: KeychainReplace.Operations = .init()) -> KeychainReplace.Settled {
+        lane.withLock {
+            var q = query(account: "", namespace: namespace)
+            q.removeValue(forKey: kSecAttrAccount as String)
+            let settled = KeychainReplace.settle(q, finish: finish, operations: operations)
+            if settled.finished > 0 { NotificationCenter.default.post(name: .vaneSecretsChanged, object: nil) }
+            return settled
         }
     }
 

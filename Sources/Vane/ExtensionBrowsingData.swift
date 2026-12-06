@@ -54,6 +54,14 @@ import WebKit
         return !(excluded ?? []).contains { matches(record, host: $0) }
     }
 
+    /// The finished rows `chrome.downloads` shows, started at or after `since`. Rows it
+    /// hides, such as Media's screenshots, are not the extension's to clear.
+    static func forgetDownloads(in downloads: Downloads, since: Date) {
+        for item in ExtensionDownloads.visible(downloads.items) where !item.status.isLive && item.started >= since {
+            downloads.forget(item)
+        }
+    }
+
     static func answer(_ operation: String, _ arguments: [String: Any], profileID: UUID) async throws -> Any {
         if operation == "settings" {
             // What Vane's Clear Browsing Data dialog starts with: all of history.
@@ -86,8 +94,7 @@ import WebKit
             }
         }
         if chosen.contains("downloads") {
-            let downloads = Downloads.manager(for: profileID)
-            for item in downloads.items where !item.status.isLive && item.started >= since { downloads.forget(item) }
+            forgetDownloads(in: Downloads.manager(for: profileID), since: since)
         }
         var types = chosen.reduce(into: Set<String>()) { $0.formUnion(website[$1] ?? []) }
         guard web, !types.isEmpty else { return NSNull() }

@@ -82,8 +82,8 @@ import LocalAuthentication
     typealias Authenticate = @MainActor (String, @escaping @MainActor (Bool) -> Void) -> LAContext?
     /// Evaluates Touch ID on the pane's embedded context.
     typealias Inline = @MainActor (LAContext, String, @escaping @MainActor (Bool) -> Void) -> LAContext?
-    static let requiredKey = "passwordsRequireAuthentication"
-    static var required: Bool { UserDefaults.vane.object(forKey: requiredKey) as? Bool ?? true }
+    nonisolated static let requiredKey = "passwordsRequireAuthentication"
+    static var required: Bool { !SecurityOptOut.isOff(requiredKey) }
     static let shared = PasswordPaneLock(observing: true)
 
     /// The one profile whose list is open; nil when locked.

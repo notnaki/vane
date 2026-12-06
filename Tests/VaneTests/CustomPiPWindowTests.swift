@@ -3,6 +3,14 @@ import XCTest
 @testable import vane
 
 @MainActor final class CustomPiPWindowTests: XCTestCase {
+    func testReturnToTabNeedsARealClick() {
+        XCTAssertTrue(PictureInPicture.followsAClick(secondsSinceMouseUp: 0.2), "the user hit ⤢")
+        XCTAssertFalse(PictureInPicture.followsAClick(secondsSinceMouseUp: 30), "the page left PiP on its own")
+        XCTAssertFalse(PictureInPicture.followsAClick(secondsSinceMouseUp: 0.2, secondsSinceBrowserMouseUp: 0.2),
+                       "the click was on a tab in the sidebar, not on the PiP panel")
+        XCTAssertTrue(PictureInPicture.followsAClick(secondsSinceMouseUp: 0.2, secondsSinceBrowserMouseUp: 4))
+    }
+
     func testLiveAndMalformedPlaybackRangesAreHandled() {
         let live = PictureInPicture.Playback(from: ["playing": true, "position": 42.0, "duration": Double.infinity,
                                                    "ranges": [[30.0, 50.0], [70.0, 90.0], [5.0, 2.0]]])

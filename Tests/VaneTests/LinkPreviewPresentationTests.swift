@@ -3,6 +3,17 @@ import XCTest
 @testable import vane
 
 @MainActor final class LinkPreviewPresentationTests: XCTestCase {
+    func testAHoverSendsNoStrictCookies() throws {
+        func cookie(_ name: String, sameSite: HTTPCookieStringPolicy?) throws -> HTTPCookie {
+            var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: "1", .domain: "bank.test", .path: "/"]
+            if let sameSite { properties[.sameSitePolicy] = sameSite.rawValue }
+            return try XCTUnwrap(HTTPCookie(properties: properties))
+        }
+        let sent = Previews.speculative([try cookie("session", sameSite: .sameSiteStrict),
+                                         try cookie("prefs", sameSite: .sameSiteLax), try cookie("plain", sameSite: nil)])
+        XCTAssertEqual(sent.map(\.name), ["prefs", "plain"])
+    }
+
     func testChangedAISettingsRejectCachedSummaryOnRehover() {
         TestEnvironment.prepare()
         let previews = Previews(), tab = vane.Tab(isPrivate: true)

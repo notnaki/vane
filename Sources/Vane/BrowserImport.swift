@@ -168,7 +168,10 @@ enum BrowserImport {
             guard !relative.isEmpty, !relative.hasPrefix("Vane"), !relative.hasPrefix("CEF"),
                   !known.contains(where: { rootPath == $0 || rootPath.hasPrefix($0 + "/") }),
                   seen.insert(rootPath).inserted else { continue }
-            let name = displayName(String(relative))
+            var name = displayName(String(relative))
+            // Cookie import reads the Keychain secret of the browser by this name; a folder
+            // only shaped like one must not pass for it.
+            if ChromiumCookies.identity(browser: name) != nil { name += " (\(relative))" }
             if file == "Local State" {
                 out += chromiumProfiles(browser: name, root: root).filter {
                     fm.fileExists(atPath: $0.path.appendingPathComponent("History").path)
@@ -1197,6 +1200,9 @@ enum BrowserImport {
         out.append(("discovery: a root inside a named browser's folder is not listed again",
                     otherBrowsers(in: support, known: [support.appendingPathComponent("Cra").standardizedFileURL.path])
                         .map(\.browser).sorted() == ["Atlas", "Sval"]))
+        touch("com.foo.chrome/Local State"); touch("com.foo.chrome/Default/History"); touch("com.foo.chrome/Default/Sessions/Session_1")
+        out.append(("discovery: a shape-found folder never borrows a real browser's Safe Storage identity",
+                    otherBrowsers(in: support, known: []).allSatisfy { ChromiumCookies.identity(browser: $0.browser) == nil }))
 
         let json = """
         {"roots": {

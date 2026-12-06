@@ -208,10 +208,10 @@ import WebKit
         window.contentView = web
         window.isReleasedWhenClosed = false
         window.delegate = self
-        // Whose page this is matters more than the extension's say: show its host.
-        observations.append(web.observe(\.url, options: [.initial]) { [weak window] web, _ in
-            MainActor.assumeIsolated { window?.subtitle = web.url?.host ?? "" }
-        })
+        // Whose page this is matters more than the extension's say: show its origin, set at
+        // each commit (see didCommit) — WebKit's url names a pending load's destination
+        // while the old page is still on screen.
+        window.subtitle = Self.subtitle(web.url)
         return window
     }
 
@@ -273,6 +273,17 @@ import WebKit
     // ponytail: `timeoutMsForNonInteractive` caps at Chrome's minute.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if !interactive, abortOnLoad { cancel("User interaction required.") }
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        webView.window?.subtitle = Self.subtitle(webView.url)
+    }
+
+    /// Scheme shown only when it is not https, so a plain-http sign-in page says so.
+    nonisolated static func subtitle(_ url: URL?) -> String {
+        guard let url, let host = url.host else { return "" }
+        let port = url.port.map { ":\($0)" } ?? ""
+        return url.scheme?.lowercased() == "https" ? host + port : "\(url.scheme ?? "")://\(host)\(port)"
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {

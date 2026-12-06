@@ -368,6 +368,14 @@ enum FileAccessDisk {
         return !rule.children
     }
 
+    /// Whether the innermost rule around `path` closes it: unlike `isBlocked`, a folder that
+    /// merely holds a closed one (home holds `~/Library`) is not.
+    nonisolated static func isClosed(_ path: String, rules: [Rule]) -> Bool {
+        let path = path.lowercased()
+        let around = rules.filter { contains($0.path.lowercased(), path) }.max { $0.path.count < $1.path.count }
+        return around.map { !$0.children } ?? false
+    }
+
     /// What inside a repository's `.git` a site may still write: the object store, refs and
     /// logs a web Git client needs. `config`, `hooks/` and the rest can run code, as can
     /// anything under `.mvn` (Maven's wrapper), so they stay read-only at any depth, as

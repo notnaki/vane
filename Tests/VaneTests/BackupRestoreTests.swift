@@ -109,6 +109,8 @@ import XCTest
         for profileID in [ProfileManager.defaultID, work.id] {
             decisions.merge(try rememberedSecurityDecisions(profileID: profileID)) { _, new in new }
         }
+        decisions[PasswordFillGate.requiredKey] = false
+        decisions[PasswordPaneLock.requiredKey] = false
         for (key, value) in decisions { source.defaults.set(value, forKey: key) }
         source.defaults.set("https://home.example", forKey: "homepage")
         source.defaults.set(false, forKey: "httpsOnly")
@@ -135,6 +137,47 @@ import XCTest
         XCTAssertEqual(target.defaults.string(forKey: "homepage"), "https://home.example")
         XCTAssertEqual(target.defaults.object(forKey: "httpsOnly") as? Bool, false)
         XCTAssertEqual(target.defaults.string(forKey: "httpsOnlyExceptionsLabel"), "ordinary setting")
+    }
+
+    func testRestoreKeepsThisMacsExtensionState() throws {
+        let source = try fixture(), target = try fixture()
+        let work = source.seed().create(name: "Work")
+        var keys: [String] = []
+        for profileID in [ProfileManager.defaultID, work.id] {
+            for base in BackupLibrary.localExtensionStateKeys {
+                let key = ProfileManager.defaultsKey(base, profileID)
+                keys.append(key)
+                source.defaults.set("from the backup", forKey: key)
+            }
+        }
+        let localDisabled = ProfileManager.defaultsKey(ExtensionHost.disabledKey, ProfileManager.defaultID)
+        target.defaults.set(["/Applications/Vane extensions/turned-off"], forKey: localDisabled)
+        source.defaults.set("https://home.example", forKey: "homepage")
+        let restore = BackupRestore(library: target.library)
+        try restore.prepare(source.library.capture(reason: .manual))
+        XCTAssertEqual(try restore.recoverAtLaunch(), .restored)
+
+        for key in keys where key != localDisabled {
+            XCTAssertNil(target.defaults.object(forKey: key), "Extension state follows this Mac: \(key)")
+        }
+        XCTAssertEqual(target.defaults.stringArray(forKey: localDisabled), ["/Applications/Vane extensions/turned-off"])
+        XCTAssertEqual(target.defaults.string(forKey: "homepage"), "https://home.example")
+    }
+
+    func testRestoreKeepsOffEveryExtensionEitherSideTurnedOff() throws {
+        let source = try fixture(), target = try fixture()
+        let work = source.seed().create(name: "Work")
+        let main = ProfileManager.defaultsKey(ExtensionHost.disabledKey, ProfileManager.defaultID)
+        let other = ProfileManager.defaultsKey(ExtensionHost.disabledKey, work.id)
+        source.defaults.set(["/extensions/a", "/extensions/b"], forKey: main)
+        source.defaults.set(["/extensions/c"], forKey: other)
+        target.defaults.set(["/extensions/b", "/extensions/d"], forKey: main)
+        let restore = BackupRestore(library: target.library)
+        try restore.prepare(source.library.capture(reason: .manual))
+        XCTAssertEqual(try restore.recoverAtLaunch(), .restored)
+
+        XCTAssertEqual(target.defaults.stringArray(forKey: main), ["/extensions/a", "/extensions/b", "/extensions/d"])
+        XCTAssertEqual(target.defaults.stringArray(forKey: other), ["/extensions/c"], "a new Mac keeps the backup's turned-off list")
     }
 
     func testInterruptedRestoreRollsBackRememberedSecurityDecisionsExactly() throws {

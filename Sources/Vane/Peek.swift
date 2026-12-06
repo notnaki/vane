@@ -497,6 +497,10 @@ import WebKit
 /// object is cheaper than a kept-delegates array for something there is at most one of.
 final class PeekWindow: NSWindow, NSWindowDelegate {
     override var canBecomeKey: Bool { true }
+    override func sendEvent(_ event: NSEvent) {
+        MainActor.assumeIsolated { AutoDownloads.note(event) }
+        super.sendEvent(event)
+    }
     /// ⌘W arrives here through `TabStore.closeOrArchive`, which a Peek's store answers as a
     /// Little Arc's does. AppKit's own `performClose` beeps on a window with no close button.
     override func performClose(_ sender: Any?) { MainActor.assumeIsolated { Peek.close() } }

@@ -720,7 +720,7 @@ private struct EaselCanvas: View {
     }
 }
 
-private struct EaselCard: View {
+struct EaselCard: View {
     let item: EaselItem
     let selected: Bool
     let profileID: UUID
@@ -735,6 +735,7 @@ private struct EaselCard: View {
     let textEditingChanged: (Bool) -> Void
     var interactive = true
     @State private var textEditing = false
+    @State var liveElsewhere: String?
     @State private var textDraft = ""
     @FocusState private var textFocused: Bool
     @State private var movement = CGSize.zero
@@ -781,6 +782,7 @@ private struct EaselCard: View {
             .onAppear {
                 if selected && item.kind == .text && item.text.isEmpty { editContent() }
             }
+            .onChange(of: live) { liveElsewhere = nil }
             .onChange(of: selected) { if !selected { saveText() } }
             .onChange(of: editRequest) { if selected && editRequest != nil { editContent() } }
             .onDisappear { saveText(); textEditingChanged(false) }
@@ -866,9 +868,18 @@ private struct EaselCard: View {
         case .image:
             VStack(spacing: 0) {
                 if live, let url = EaselItem.webURL(item.source) {
-                    EaselLiveView(url: url, profileID: profileID).id(profileID)
+                    EaselLiveView(url: url, profileID: profileID, elsewhere: { liveElsewhere = $0 }).id(profileID)
                 } else { Feel07EaselImageView(data: item.image) }
                 HStack {
+                    if live, let host = liveElsewhere {
+                        Label("Now on \(host)", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption.weight(.semibold)).lineLimit(1).truncationMode(.head)
+                            .padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.18), in: .capsule)
+                            .foregroundStyle(Color(red: 0.54, green: 0.35, blue: 0))
+                            .layoutPriority(1)
+                            .accessibilityLabel("Live view is now on \(host)")
+                    }
                     Text(item.text).font(.caption).lineLimit(1)
                     Spacer()
                     if interactive {

@@ -11,6 +11,12 @@ import WebKit
 @MainActor enum ExtensionManagementAPI {
     nonisolated static let permission = "management"
 
+    /// Whether `uninstall` asks the user first. Removing another extension always does, as in
+    /// Chrome; an extension removing itself asks only when it passed `showConfirmDialog`.
+    nonisolated static func confirmsUninstall(self selfUninstall: Bool, requested: Bool) -> Bool {
+        !selfUninstall || requested
+    }
+
     /// Required, MV3 only, as the other stand-ins.
     nonisolated static func declared(_ manifest: [String: Any]) -> Bool {
         manifest["manifest_version"] as? Int == 3 && (manifest["permissions"] as? [String])?.contains(permission) == true
@@ -207,7 +213,7 @@ extension ExtensionHost {
                 guard hasOwnPageGesture(context) else { throw Failure("chrome.management.uninstall requires a user gesture.") }
             }
             let id = runtimeID(of: entry.path) ?? ""
-            if arguments["confirm"] as? Bool == true {
+            if ExtensionManagementAPI.confirmsUninstall(self: selfUninstall, requested: arguments["confirm"] as? Bool == true) {
                 let alert = StyledAlert()
                 alert.symbol = "puzzlepiece.extension"
                 alert.messageText = "Remove “\(entry.name)” from this profile?"

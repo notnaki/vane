@@ -933,6 +933,13 @@ import WebKit
             try require(newsletter as? Bool == false, "automatic username fill ignores newsletter forms")
         }
 
+        /// Capture ignores script-dispatched `submit` events (`isTrusted` is false), so the
+        /// fixture submits the way a page does: `requestSubmit()` fires a trusted event.
+        /// The page-world listener only stops the navigation.
+        static func trustedSubmit(_ form: String) -> String {
+            "(function (f) { f.addEventListener('submit', function (e) { e.preventDefault(); }, {once: true}); f.requestSubmit(); })(\(form));"
+        }
+
         private func passwordCapture(_ tab: Tab) async throws {
             // Exercise the production script in its own world, without keychain writes.
             let world = WKContentWorld.world(name: "vane-password-capture-check")
@@ -958,7 +965,7 @@ import WebKit
             for (name, html, account, password) in cases {
                 let encoded = String(decoding: try JSONSerialization.data(withJSONObject: [html]), as: UTF8.self)
                 let before = capture.offers.count
-                _ = try await js(tab, "document.body.innerHTML = (" + encoded + ")[0]; document.forms[0].dispatchEvent(new Event('submit', {bubbles:true,cancelable:true}));")
+                _ = try await js(tab, "document.body.innerHTML = (" + encoded + ")[0]; " + Self.trustedSubmit("document.forms[0]"))
                 try await wait(name) { capture.offers.count > before }
                 try require(capture.offers.last?.0 == account && capture.offers.last?.1 == password, name)
             }
@@ -979,7 +986,7 @@ import WebKit
                 document.getElementById('unrelated').dispatchEvent(new Event('input', {bubbles:true}));
                 """)
             var before = capture.offers.count
-            _ = try await js(tab, "document.getElementById('secretForm').dispatchEvent(new Event('submit', {bubbles:true}));")
+            _ = try await js(tab, Self.trustedSubmit("document.getElementById('secretForm')"))
             try await wait("independent form capture") { capture.offers.count > before }
             try require(capture.offers.last?.0 == "", "a password-only form cannot inherit another form's account")
             _ = try await js(tab, """
@@ -988,7 +995,7 @@ import WebKit
                 document.getElementById('step').innerHTML = '<input type=password value=step-secret>';
                 """)
             before = capture.offers.count
-            _ = try await js(tab, "document.getElementById('step').dispatchEvent(new Event('submit', {bubbles:true}));")
+            _ = try await js(tab, Self.trustedSubmit("document.getElementById('step')"))
             try await wait("username-step capture") { capture.offers.count > before }
             try require(capture.offers.last?.0 == "step@example.test", "a password step retains its own removed username")
             let submittedCount = capture.offers.count

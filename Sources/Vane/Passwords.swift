@@ -151,10 +151,7 @@ enum Passwords {
         return try serviceLane.sync {
             defer { invalidate() }
             guard origin != IntegrationTokens.legacyOrigin else { throw Failure(status: errSecParam) }
-            var add = query(origin: origin, account: account, profileID: profileID)
-            if !origin.isDefaultPort { add[kSecAttrPort as String] = origin.port }
-            add[kSecValueData as String] = Data(password.utf8)
-            add[kSecAttrLabel as String] = "\(origin.url.absoluteString) (Vane)"
+            let add = newItem(origin: origin, account: account, password: password, profileID: profileID)
             try checkServiceCancellation()
             try admission()
             let status = SecItemAdd(add as CFDictionary, nil)
@@ -165,16 +162,37 @@ enum Passwords {
             else { throw Failure(status: status) }
             try checkServiceCancellation()
             try admission()
-            let updated = SecItemUpdate([kSecValuePersistentRef as String: existing] as CFDictionary,
-                                        [kSecValueData as String: Data(password.utf8)] as CFDictionary)
-            guard updated == errSecSuccess else { throw Failure(status: updated) }
+            try replace(existing, with: add)
             secretDidChange()
         }
     }
 
-    /// Keychain changes the identity in place and refuses primary-key collisions. No
-    /// add/delete window or replacement of the owned item's ACL. macOS may refresh
-    /// its opaque reference when primary-key attributes change.
+    /// The attributes of a fresh Vane-created item for this login.
+    private static func newItem(origin: PasswordOrigin, account: String, password: String,
+                                profileID: UUID) -> [String: Any] {
+        var add = query(origin: origin, account: account, profileID: profileID)
+        if !origin.isDefaultPort { add[kSecAttrPort as String] = origin.port }
+        add[kSecValueData as String] = Data(password.utf8)
+        add[kSecAttrLabel as String] = "\(origin.url.absoluteString) (Vane)"
+        return add
+    }
+
+    /// A changed secret always goes into a newly added item rather than an update of the
+    /// existing one: SecItemUpdate keeps that item's access list, and an item matched only
+    /// by its public attributes is not proof that Vane created it. The new item gets the
+    /// default access list, which trusts this app alone. It is added before the existing
+    /// item is removed (see `KeychainReplace`), so a failed save keeps the saved login.
+    private static func replace(_ existing: Data, with add: [String: Any]) throws {
+        let outcome = KeychainReplace.add(add) {
+            SecItemDelete([kSecClass as String: kSecClassInternetPassword,
+                           kSecValuePersistentRef as String: existing] as CFDictionary)
+        }
+        guard outcome.status == errSecSuccess else { throw Failure(status: outcome.status) }
+    }
+
+    /// Like a save, an edit writes a newly added item (see `replace`). A changed identity is
+    /// added before the old item is removed, so a primary-key collision is refused with the
+    /// original login still in place.
     static func editChecked(_ login: Login, origin: PasswordOrigin, account: String,
                             password: String, profileID: UUID) throws {
         return try serviceLane.sync {
@@ -184,13 +202,23 @@ enum Passwords {
             guard let ref = try referenceChecked(origin: login.origin, account: login.account, profileID: profileID)
             else { throw Failure(status: errSecItemNotFound) }
             try checkServiceCancellation()
-            let status = SecItemUpdate([kSecValuePersistentRef as String: ref] as CFDictionary, [
-                kSecAttrServer as String: origin.host, kSecAttrProtocol as String: origin.keychainProtocol,
-                kSecAttrPort as String: origin.isDefaultPort ? 0 : origin.port,
-                kSecAttrAccount as String: account, kSecValueData as String: Data(password.utf8),
-                kSecAttrLabel as String: "\(origin.url.absoluteString) (Vane)",
-            ] as CFDictionary)
-            guard status == errSecSuccess else { throw Failure(status: status) }
+            let add = newItem(origin: origin, account: account, password: password, profileID: profileID)
+            if origin == login.origin && account == login.account {
+                try replace(ref, with: add)
+            } else {
+                let added = SecItemAdd(add as CFDictionary, nil)
+                guard added == errSecSuccess else { throw Failure(status: added) }
+                let removed = SecItemDelete([kSecClass as String: kSecClassInternetPassword,
+                                             kSecValuePersistentRef as String: ref] as CFDictionary)
+                guard removed == errSecSuccess || removed == errSecItemNotFound else {
+                    // Keep one login, not two: withdraw the copy just added.
+                    if let fresh = try? referenceChecked(origin: origin, account: account, profileID: profileID) {
+                        SecItemDelete([kSecClass as String: kSecClassInternetPassword,
+                                       kSecValuePersistentRef as String: fresh] as CFDictionary)
+                    }
+                    throw Failure(status: removed)
+                }
+            }
             secretDidChange()
             if origin == login.origin {
                 renameUse(origin: origin, from: login.account, to: account, profileID: profileID)
@@ -805,7 +833,9 @@ enum Passwords {
                                  keychain: IntegrationTokens.Keychain = .system) -> Bool {
         return serialized {
             defer { invalidate() }
-            guard deleteOwnedInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain) else { return false }
+            guard deleteOwnedInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain),
+                  settlePendingInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain, finish: false).complete
+            else { return false }
             secretDidChange()
             let integrations = IntegrationTokens.deleteEverything(dataDir: dataDir, keychain: keychain)
             let ai = AIKeys.deleteEverything(namespace: dataDir.map { UserDefaults.suiteName(forDataDir: $0) }, delete: keychain.delete)
@@ -850,10 +880,40 @@ enum Passwords {
         return serialized {
             defer { invalidate() }
             guard deleteOwnedInternetPasswords(profileID: profileID, dataDir: dataDir, keychain: keychain) else { return }
+            if !settlePendingInternetPasswords(profileID: profileID, dataDir: dataDir, keychain: keychain, finish: false).complete {
+                NSLog("[vane] Profile credentials could not all be erased")
+            }
             secretDidChange()
             if !IntegrationTokens(profileID: profileID, dataDir: dataDir, keychain: keychain, lastUsed: [:]).deleteAll() {
                 NSLog("[vane] Profile integration credentials could not be erased")
             }
+        }
+    }
+
+    /// Saves an interruption left part way (see `KeychainReplace`): each one is finished if
+    /// nothing else holds its login now, and removed otherwise. Run once at launch, for this
+    /// data directory only.
+    @discardableResult static func settleInterruptedSaves(dataDir: String? = Store.overrideDirectory,
+                                                         keychain: IntegrationTokens.Keychain = .system) -> Bool {
+        return serialized {
+            let passwords = settlePendingInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain, finish: true)
+            if passwords.finished > 0 { invalidate(); secretDidChange() }
+            let tokens = IntegrationTokens.settlePending(dataDir: dataDir, keychain: keychain)
+            let ai = AIKeys.settlePending(namespace: dataDir.map { UserDefaults.suiteName(forDataDir: $0) }, finish: true,
+                operations: .init(add: keychain.add, update: keychain.update, delete: keychain.delete, copy: keychain.copy))
+            return passwords.complete && tokens.complete && ai.complete
+        }
+    }
+
+    private static func settlePendingInternetPasswords(profileID: UUID?, dataDir: String?,
+                                                       keychain: IntegrationTokens.Keychain, finish: Bool) -> KeychainReplace.Settled {
+        var query: [String: Any] = [kSecClass as String: kSecClassInternetPassword]
+        let scope = profileID.flatMap { namespace(profileID: $0, dataDir: dataDir) }
+        if let scope { query[kSecAttrSecurityDomain as String] = scope }
+        return KeychainReplace.settle(query, finish: finish,
+            operations: .init(add: keychain.add, update: keychain.update, delete: keychain.delete, copy: keychain.copy)) { item in
+            let itemDomain = item[kSecAttrSecurityDomain as String] as? String
+            return profileID != nil ? owns(scope: scope, itemDomain: itemDomain) : ownsInstance(dataDir: dataDir, itemDomain: itemDomain)
         }
     }
 
@@ -1004,6 +1064,13 @@ struct PasswordChoice: Equatable {
     /// Which row Return would fill. The first is what Chromium highlights, and it is the
     /// one `Passwords.rank` put there.
     var selected = 0
+    /// A script can focus the login under a Return or a click the user meant for something
+    /// else, so neither fills until the list has been up for the arm delay or walked with ↑↓.
+    var openedAt = ContinuousClock.now
+    var walked = false
+    func armed(now: ContinuousClock.Instant = .now) -> Bool {
+        walked || now - openedAt >= SitePermissionPrompt.armDelay
+    }
 }
 
 /// WKUserContentController retains its handlers, and the handler here is the Tab that owns

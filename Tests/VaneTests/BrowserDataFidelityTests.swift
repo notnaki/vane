@@ -42,6 +42,17 @@ import SQLite3
                               hasHistory: true, hasBookmarks: true)
     }
 
+    func testSecretExportIsOwnerOnlyEvenOverAReadableFile() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("vane-secret-\(UUID()).csv")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("old".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        try Export.write("url,username,password\n", to: file, secret: true)
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "url,username,password\n")
+    }
+
     func testHTMLVariationsPreserveNestedPathUnicodeAndMultilineText() {
         let entries = Export.parseNetscapeEntries("""
             <!DOCTYPE NETSCAPE-Bookmark-file-1>

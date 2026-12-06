@@ -23,6 +23,12 @@ import SwiftUI
         return live.first { $0.window === window }?.tab
     }
 
+    /// Pop-ups a now-locked tab opened (and theirs, which carry the same opener) go with it:
+    /// they show its site and sit outside the folder.
+    static func close(openedBy locked: Set<Tab.ID>) {
+        for controller in live where controller.opener.map(locked.contains) == true { controller.window?.close() }
+    }
+
     static func forget(profileID: UUID) {
         for controller in live.filter({ $0.tab.profileID == profileID }) {
             controller.window?.close()
@@ -60,7 +66,9 @@ import SwiftUI
         window.contentView = content
         location.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         location.textColor = .secondaryLabelColor
-        location.lineBreakMode = .byTruncatingTail
+        // Origin only, so the end that must stay in view is the registrable domain:
+        // `a.example.com.b.example` loses its front, not "b.example".
+        location.lineBreakMode = .byTruncatingHead
         location.isSelectable = true
         location.setAccessibilityLabel("Website address")
         let page = NSHostingView(rootView: WebsitePopupPage(tab: tab).font(Look.text))
@@ -86,8 +94,9 @@ import SwiftUI
                 return origin.popup(configuration, placement: placement, opener: self.opener, features: features)
             }
             let child = Tab(popup: configuration, isPrivate: self.tab.isPrivate, profileID: self.tab.profileID)
-            Self.open(child, origin: self.origin, opener: self.opener,
-                      features: features, focus: Popup.takesFocus(placement))
+            let controller = Self.open(child, origin: self.origin, opener: self.opener,
+                                       features: features, focus: Popup.takesFocus(placement) && !Popup.quiet)
+            if Popup.quiet, Popup.takesFocus(placement) { controller.window?.orderFront(nil) }
             return child.web
         }
         tab.onClose = { [weak self] in
@@ -108,7 +117,8 @@ import SwiftUI
     private func showLocation(_ url: URL?) {
         let address = url.flatMap(SiteBoosts.origin) ?? "about:blank"
         location.stringValue = address
-        window?.title = address == "about:blank" ? "Website Popup" : address
+        // Private: the title reaches the Window menu, Dock and Mission Control (see WindowTitle).
+        window?.title = tab.isPrivate ? "Website Popup — Incognito" : address == "about:blank" ? "Website Popup" : address
     }
 
     /// Honor requested dimensions while keeping native close controls reachable.
@@ -151,7 +161,7 @@ private struct WebsitePopupPage: View {
 
 private final class WebsiteDialogWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
-        MainActor.assumeIsolated { PasswordChooser.handlePointer(event) }
+        MainActor.assumeIsolated { AutoDownloads.note(event); PasswordChooser.handlePointer(event) }
         if event.type == .keyDown, event.keyCode == 53,
            MainActor.assumeIsolated({ PasswordChooser.dismiss(in: self) }) { return }
         super.sendEvent(event)

@@ -7,6 +7,8 @@ import WebKit
 struct EaselLiveView: NSViewRepresentable {
     let url: URL
     let profileID: UUID
+    /// The host the page is on when that's a different site than `url`, else nil.
+    var elsewhere: (String?) -> Void = { _ in }
     func makeCoordinator() -> Delegate { Delegate(profileID: profileID) }
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -18,13 +20,18 @@ struct EaselLiveView: NSViewRepresentable {
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
         context.coordinator.source = url
+        context.coordinator.elsewhere = elsewhere
         web.load(URLRequest(url: url))
         return web
     }
-    func updateNSView(_ web: WKWebView, context: Context) { Self.update(web, source: url, delegate: context.coordinator) }
+    func updateNSView(_ web: WKWebView, context: Context) {
+        context.coordinator.elsewhere = elsewhere
+        Self.update(web, source: url, delegate: context.coordinator) }
     static func update(_ web: WKWebView, source: URL, delegate: Delegate) {
         guard delegate.source != source else { return }
         delegate.source = source
+        delegate.committed = nil
+        delegate.elsewhere(nil)
         delegate.upgradedHosts.removeAll()
         web.load(URLRequest(url: source))
     }
@@ -36,7 +43,25 @@ struct EaselLiveView: NSViewRepresentable {
         let profileID: UUID
         var source: URL?
         var upgradedHosts: Set<String> = []
+        /// The page the preview settled on. Redirects before it are the source's own business.
+        var committed: URL?
+        var elsewhere: (String?) -> Void = { _ in }
         init(profileID: UUID) { self.profileID = profileID }
+        /// Redirects still follow, so the card names the site when it isn't the source's.
+        /// `URL.host` is the ASCII (punycode) form, so a look-alike name can't pass as the real one.
+        static func elsewhere(source: URL?, now: URL?) -> String? {
+            // Whole hosts, not Peek's two-label guess: a.github.io and b.github.io are different sites.
+            func bare(_ url: URL) -> String? { url.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } }
+            guard let source, let now, bare(source) != bare(now) else { return nil }
+            return now.host
+        }
+        /// The preview has no address bar, so once a page is up a cross-site link the user
+        /// clicks opens in a browser tab, where the address shows. Script and server redirects
+        /// still follow, so sign-in bounces keep working.
+        static func leaves(_ url: URL, committed: URL?) -> Bool {
+            guard let committed else { return false }
+            return !Peek.sameSite(committed, url)
+        }
         enum Policy: Equatable { case allow, cancel, upgrade(URL) }
         func policy(url: URL, mainFrame: Bool) -> Policy {
             guard EaselItem.webURL(url.absoluteString) != nil else { return .cancel }
@@ -53,12 +78,22 @@ struct EaselLiveView: NSViewRepresentable {
             if url?.scheme?.lowercased() == "https" { upgradedHosts.removeAll() }
         }
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { finished(url: web.url) }
+        func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) {
+            committed = web.url
+            elsewhere(Self.elsewhere(source: source, now: web.url))
+        }
         func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
             guard let url = action.request.url, EaselItem.webURL(url.absoluteString) != nil else {
                 decisionHandler(.cancel); return
             }
             guard action.targetFrame != nil, !action.shouldPerformDownload else { decisionHandler(.cancel); return }
+            if action.targetFrame?.isMainFrame == true, action.navigationType == .linkActivated,
+               Self.leaves(url, committed: committed) {
+                decisionHandler(.cancel)
+                SavedReaderLivePage.open(url, profileID: profileID)
+                return
+            }
             switch policy(url: url, mainFrame: action.targetFrame?.isMainFrame == true) {
             case .allow: decisionHandler(.allow)
             case .cancel: decisionHandler(.cancel)

@@ -65,6 +65,7 @@ import WebKit
       // Keep the isolated world's native accessors instead of reading form properties.
       var elementTagName = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName').get;
       var elementGetAttribute = Element.prototype.getAttribute;
+      var documentDomain = Object.getOwnPropertyDescriptor(Document.prototype, 'domain').get;
       var formElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
       function isForm(el) {
         try { return elementTagName.call(el) === 'FORM'; } catch (_) { return false; }
@@ -528,6 +529,8 @@ import WebKit
           if (!liveDocument()) return;
           // An embedded form needs explicit focus; discovery alone cannot choose a frame.
           if (m.ready && window !== topWindow && !document.hasFocus()) return;
+          // A document fill() refuses gets no list either, so nothing asks to unlock.
+          if ((m.focus || m.ready) && relaxed()) return;
           if (m.focus || m.ready) {
             m.target = token(targetPair());
             var p = targetPair(true);
@@ -742,6 +745,15 @@ import WebKit
           if (retired || !attachedDocument()) return;
           discoverFrames(observe()); ready();
         });
+        // A document that set document.domain shares its DOM with other hosts that did the
+        // same, and so does a frame whose different-origin parent can reach it. Neither is
+        // filled. Native getters: a named element can shadow document.domain.
+        function relaxed() {
+          try {
+            if (documentDomain.call(document) !== new URL(window.origin).hostname) return true;
+            return !!frameCopy && accessibleWindow(window.parent) && window.parent.origin !== window.origin;
+          } catch (_) { return true; }
+        }
         // A list opened by focusing a field fills only while the focus is still in that
         // login. A page can keep the blur from reaching these listeners, so ask the
         // document. activeElement survives the window losing key to a row click or prompt.
@@ -750,6 +762,7 @@ import WebKit
           return !!active && (active === p.user || active === p.pass);
         }
         function fill(account, password, automatic, target, continuation, focused) {
+          if (relaxed()) return false;
           var p = targetPair();
           if (!visible(p) || (target && token(p) !== target)) { return false; }
           if (!focusedFrame() || (focused && !holdsFocus(p))) return false;
@@ -1068,7 +1081,8 @@ import WebKit
           // would deserialize it a second time in this world. Only another frame asks.
           if (!armed.size) return;
           disarmExpired();
-          if (!armed.size || !e.source || e.source === topWindow) return;
+          // A page can dispatch its own MessageEvent; only one the browser delivered counts.
+          if (!e.isTrusted || !armed.size || !e.source || e.source === topWindow) return;
           var data = e.data, nonce = data && typeof data === 'object' ? data.vanePasswordFrame : null;
           if (typeof nonce !== 'string' || !armed.has(nonce)) return;
           armed.delete(nonce);

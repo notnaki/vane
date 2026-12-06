@@ -173,6 +173,8 @@ import WebKit
         let camera = remembered(scope: scope, type: .camera)
         let microphone = remembered(scope: scope, type: .microphone)
         let once = tabID.flatMap { onceAnswers[$0]?[scope] } ?? []
+        // Notification Center keeps delivered ones outside Vane; private tabs say no, as Chrome's do.
+        if type == .notifications, scope.privateTabID != nil { return false }
         if type == .location || type == .popups || type == .notifications {
             return remembered(scope: scope, type: type) ?? (once.contains(type) ? true : nil)
         }
