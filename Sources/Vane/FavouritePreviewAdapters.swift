@@ -72,6 +72,8 @@ struct DOMFavouritePreviewAdapter: Sendable {
         """
         (() => {
         const unknown = () => ({state:'unknown', account:'', items:[]});
+        // A half-parsed document could yield a partial list.
+        if (document.readyState === 'loading') return unknown();
         \(identityBody)
         if (!account) {
           if (document.querySelector('input[type="password"], form[action="/session"], input[type="email"]'))

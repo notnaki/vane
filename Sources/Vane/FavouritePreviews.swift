@@ -445,6 +445,8 @@ struct FavouriteSessionFingerprint: Equatable {
     private var retry: Task<Void, Never>?
     private var generation = 0
     private var reads = 0
+    private var finished = false
+    private var polling = false
 
     func load(_ context: FavouritePreviewContext) async -> FavouritePreviewResult {
         cancel()
@@ -483,15 +485,22 @@ struct FavouriteSessionFingerprint: Equatable {
         // Retire the page, including timers/media, instead of leaving a hidden service polling.
         web?.load(URLRequest(url: URL(string: "about:blank")!))
         host?.orderOut(nil); host?.contentView = nil; host?.close(); host = nil; web = nil
-        context = nil; reads = 0
+        context = nil; reads = 0; finished = false; polling = false
         let pending = continuation; continuation = nil; pending?.resume(returning: result)
     }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { if webView === web { extract() } }
+    // Read as soon as the document is parsed instead of waiting for every subresource.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { if webView === web, !polling { extract() } }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === web else { return }
+        // After the full load, unrecognised pages give up after ~2.4 s rather than the 8 s deadline.
+        finished = true; reads = 0
+        if !polling { extract() }
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { if webView === web { finish(.unavailable) } }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { if webView === web { finish(.unavailable) } }
     private func extract() {
-        guard let web, let context, continuation != nil, reads < 6 else { finish(.unavailable); return }
-        reads += 1
+        guard let web, let context, continuation != nil, !finished || reads < 24 else { finish(.unavailable); return }
+        reads += 1; polling = true
         let ticket = generation, adapter = DOMFavouritePreviewAdapter(service: context.service)
         web.evaluateJavaScript(adapter.script, in: nil, in: .defaultClient) { [weak self] result in
             guard let self, self.generation == ticket else { return }
@@ -503,7 +512,7 @@ struct FavouriteSessionFingerprint: Equatable {
             }
             if parsed != .unavailable { self.finish(parsed); return }
             self.retry = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
                 guard let self, self.generation == ticket else { return }
                 self.extract()
             }
