@@ -223,6 +223,20 @@ final class SpyContext: LAContext {
         }
     }
 
+    func testIdleRelocksButInteractionKeepsItOpen() async throws {
+        let profile = UUID()
+        let stub = StubAuthenticator(); stub.answer = true
+        // Idle is well above the touch interval so a stalled runner cannot relock early.
+        let lock = lock(stub, idle: .seconds(2))
+        lock.unlock(profile)
+        for _ in 0..<6 {
+            try await Task.sleep(for: .milliseconds(100))
+            lock.touch()
+        }
+        XCTAssertTrue(lock.isUnlocked(profile), "Interaction within the idle window must keep the pane open")
+        try await compatibilityWait { !lock.isUnlocked(profile) }
+    }
+
     func testClosingSettingsRelocks() throws {
         SettingsWindow.show(tab: "general")
         let window = try XCTUnwrap(NSApp.windows.first(where: { SettingsWindow.holds($0) }))
@@ -371,4 +385,5 @@ private struct DeleteFailure: LocalizedError { var errorDescription: String? { "
         window.close()
         try await compatibilityWait { deletes == 1 }
     }
+
 }

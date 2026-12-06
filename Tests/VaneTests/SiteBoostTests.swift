@@ -260,4 +260,28 @@ import XCTest
         XCTAssertEqual(SiteBoosts.value(origin: "http://boost.test:8080", tab: tab), SiteBoost())
         XCTAssertEqual(SiteBoosts.value(origin: "https://other.test", tab: tab), boost)
     }
+
+    func testPersistentResetUpdatesMatchingTabsAndPreservesAnotherProfile() async throws {
+        let profile = UUID(), otherProfile = UUID()
+        let tab = try await page(isPrivate: false, profile: profile)
+        let sibling = try await page(isPrivate: false, profile: profile)
+        let other = try await page(isPrivate: false, profile: otherProfile)
+        addTeardownBlock { @MainActor in SiteBoosts.forget(profile: profile); SiteBoosts.forget(profile: otherProfile) }
+        var boost = SiteBoost(); boost.textColor = "#123456"; boost.scriptEnabled = true
+        SiteBoosts.set(boost, origin: "https://boost.test", tab: tab)
+        SiteBoosts.set(boost, origin: "https://boost.test", tab: other)
+        XCTAssertEqual(SiteBoosts.value(origin: "https://boost.test", tab: sibling), boost)
+        try await compatibilityWait {
+            try await self.visual("getComputedStyle(document.getElementById('copy')).color", tab: sibling) as? String == "rgb(18, 52, 86)"
+        }
+        SiteBoosts.forget(host: "boost.test", tab: tab)
+        try await compatibilityWait {
+            try await self.visual("getComputedStyle(document.getElementById('copy')).color !== 'rgb(18, 52, 86)'", tab: sibling) as? Bool == true
+        }
+        XCTAssertEqual(SiteBoosts.value(origin: "https://boost.test", tab: sibling), SiteBoost())
+        XCTAssertEqual(SiteBoosts.value(origin: "https://boost.test", tab: other), boost)
+        let restored = try await visual("getComputedStyle(document.getElementById('copy')).color", tab: sibling) as? String
+        if restored == "rgb(18, 52, 86)" { XCTFail(try await documentDiagnostics(sibling)) }
+        XCTAssertNotEqual(restored, "rgb(18, 52, 86)")
+    }
 }

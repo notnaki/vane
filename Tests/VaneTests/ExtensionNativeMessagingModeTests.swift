@@ -300,10 +300,21 @@ extension ExtensionNativeMessagingErrorTests {
     }
 
     func testReviewedSequentialRetriesYieldToTheExtensionPageTimer() async throws {
+        try await exerciseSequentialRetries(approvedModes: [false, true], injectObservedHide: false)
+    }
+
+    private func exerciseSequentialRetries(approvedModes: [Bool], injectObservedHide: Bool,
+                                           revertInjectedHide: Bool = false,
+                                           withdrawLaunchReadiness: Bool = false) async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared
-        for approved in [false, true] {
-            try await withNativeModeFixture(retryPage: true) { fixture in
+        let lifecycleTrace = NativeModePageTrace(window: nil)
+        defer { lifecycleTrace.close() }
+        let launch = NativeModeInteractionReadiness()
+        for approved in approvedModes {
+            lifecycleTrace.record("before fixture approved=\(approved)")
+            try await withNativeModeFixture(retryPage: true, lifecycleTrace: lifecycleTrace,
+                                            launchReadiness: { launch.observe() }) { fixture in
                 if approved { _ = try await fixture.host.setNativeMessagingErrorCompatibility(true, for: fixture.folder.path) { _ in true } }
                 let foregroundDeadline = ContinuousClock.now + .seconds(5)
                 try await waitNativeModePage("retry fixture launch readiness", deadline: foregroundDeadline) {
@@ -337,11 +348,70 @@ extension ExtensionNativeMessagingErrorTests {
                 let diagnostics = {
                     "approved=\(approved), hidden=\(NSApp.isHidden), actionInvoked=\(actionInvoked), policy=\(NSApp.activationPolicy().rawValue), background=\(context.webExtension.hasBackgroundContent), loading=\(web.isLoading), title=\(web.title ?? "nil"), url=\(web.url?.absoluteString ?? "nil"), owner=\(web.window === window), visible=\(window.isVisible), active=\(NSApp.isActive), key=\(window.isKeyWindow), keyWindow=\(NSApp.keyWindow?.windowNumber ?? -1), frontmostPID=\(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1), titleGate=\(web.title == "Sequential retry fixture"), trace=\(trace.events.joined(separator: " | "))"
                 }
+                if injectObservedHide {
+                    // Inject only after the original exact-owner foreground gate.
+                    let hiddenBeforeInjection = NSApp.isHidden
+                    guard !hiddenBeforeInjection else { throw ExtensionHost.Failure("Controlled hide requires an initially unhidden owner") }
+                    fixture.cleanupInjectedHide = {
+                        guard web.window == nil && !window.isVisible else {
+                            throw ExtensionHost.Failure("Injected-hide cleanup requires the owned presentation to be closed")
+                        }
+                        if !hiddenBeforeInjection && NSApp.isHidden {
+                            NSApp.unhideWithoutActivation()
+                            try await self.waitNativeModePage("controlled injected hide restored during teardown") { !NSApp.isHidden }
+                            print("NATIVE_MODE_HIDE_CLEANUP restored=true windowClosed=true loopRunning=\(NSApp.isRunning)")
+                        }
+                    }
+                    NSApp.hide(nil)
+                    try await waitNativeModePage("observable injected application hide") {
+                        NSApp.isHidden && !window.isVisible && web.window === window
+                    }
+                    try await waitNativeModePage("hidden control document loaded") {
+                        !web.isLoading && web.title == "Sequential retry fixture" && web.window === window
+                    }
+                    let count = NativeModeRetryResult()
+                    web.callAsyncJavaScript("return window.nativeRetryActionStarts;", arguments: [:], in: nil, in: .page) {
+                        count.value = $0
+                    }
+                    try await waitNativeModePage("hidden control action count") { count.value != nil }
+                    let initialActionStarts = try count.value?.get() as? Int
+                    XCTAssertEqual(initialActionStarts, 0)
+                    guard initialActionStarts == 0 else { throw ExtensionHost.Failure("Hidden control action already started") }
+                    print("NATIVE_MODE_HIDE_CONTROL observedHidden=\(NSApp.isHidden) visible=\(window.isVisible) owner=\(web.window === window) actionInvoked=\(actionInvoked) actionStarts=\(initialActionStarts ?? -1)")
+                    var oldPreparationTimedOut = false
+                    do {
+                        try await waitNativeModePage("old preparation after observed hide", diagnostics: diagnostics, ready)
+                    } catch {
+                        guard error.localizedDescription.hasPrefix("Timed out: old preparation after observed hide") else { throw error }
+                        oldPreparationTimedOut = true
+                    }
+                    XCTAssertTrue(oldPreparationTimedOut, "The original preparation must reject a hidden owner without starting the action")
+                    guard oldPreparationTimedOut else { throw ExtensionHost.Failure("Old preparation unexpectedly admitted the hidden control") }
+                    XCTAssertFalse(actionInvoked)
+                    XCTAssertTrue(NSApp.isHidden && !window.isVisible && web.window === window)
+                    count.value = nil
+                    web.callAsyncJavaScript("return window.nativeRetryActionStarts;", arguments: [:], in: nil, in: .page) {
+                        count.value = $0
+                    }
+                    try await waitNativeModePage("action count after old preparation timeout") { count.value != nil }
+                    let actionStartsAfterOldPreparation = try count.value?.get() as? Int
+                    XCTAssertEqual(actionStartsAfterOldPreparation, 0)
+                    guard actionStartsAfterOldPreparation == 0 else { throw ExtensionHost.Failure("Old preparation started the hidden control action") }
+                    print("NATIVE_MODE_OLD_PREPARATION timeout=true actionInvoked=\(actionInvoked) actionStarts=\(actionStartsAfterOldPreparation ?? -1)")
+                    if revertInjectedHide {
+                        // Match the CI end state: the hide is over before preparation samples it.
+                        NSApp.unhideWithoutActivation()
+                        try await waitNativeModePage("reverted hide leaves the owner inactive", diagnostics: diagnostics) {
+                            !NSApp.isHidden && window.isVisible && !(NSApp.isActive && window.isKeyWindow)
+                        }
+                    }
+                }
                 #if DEBUG
                 var before = 0
                 #endif
                 let result = NativeModeRetryResult()
-                try await withAdmittedNativeModeRetryPage(web, window: window, context: context,
+                launch.withdrawNext = withdrawLaunchReadiness
+                let readmissions = try await withAdmittedNativeModeRetryPage(web, window: window, context: context,
                     fixture: fixture, trace: trace, diagnostics: diagnostics, ready: ready) { deadline in
                     try Task.checkCancellation()
                     guard ready() && !NSApp.isHidden else { throw ExtensionHost.Failure("Retry owner withdrew before action") }
@@ -356,8 +426,14 @@ extension ExtensionNativeMessagingErrorTests {
                         result.value = $0
                     }
                 }
+                if withdrawLaunchReadiness {
+                    XCTAssertTrue(launch.withdrew, "The control must withdraw actual loop readiness before action")
+                    XCTAssertTrue(launch.recovered, "Preparation must observe launch recovery before starting native retries")
+                }
+                if injectObservedHide { XCTAssertEqual(readmissions, 1, "One observed application hide requires exactly one owned readmission") }
                 try await waitNativeModePage("bounded retries and page timer") { result.value != nil }
                 let values = try XCTUnwrap(try result.value?.get() as? [String: Any])
+                if injectObservedHide { XCTAssertEqual(values["actionStarts"] as? Int, 1) }
                 XCTAssertEqual(values["attempts"] as? Int, 3)
                 XCTAssertEqual(values["errors"] as? Int, 3)
                 XCTAssertEqual(values["replies"] as? Int, 0)
@@ -383,13 +459,15 @@ extension ExtensionNativeMessagingErrorTests {
         }
     }
 
-    /// The five-second budget covers document and presentation admission;
+    /// Preparation owns a single recovery from an observed application hide.
+    /// The original five-second budget covers document and presentation admission;
     /// the retry action starts synchronously in the accepted owner sample.
     private func withAdmittedNativeModeRetryPage(_ web: WKWebView, window: NSWindow,
         context: WKWebExtensionContext, fixture: NativeModeFixture, trace: NativeModePageTrace,
-        diagnostics: () -> String, ready: () -> Bool, action: (ContinuousClock.Instant) throws -> Void) async throws {
+        diagnostics: () -> String, ready: () -> Bool, action: (ContinuousClock.Instant) throws -> Void) async throws -> Int {
         let application = NSApplication.shared
         let deadline = ContinuousClock.now + .seconds(5)
+        var readmissions = 0
         while true {
             try Task.checkCancellation()
             let launchReady = try fixture.isReadyForInteraction()
@@ -400,6 +478,9 @@ extension ExtensionNativeMessagingErrorTests {
                   fixture.host.installed.contains(where: { $0 === context }),
                   web.configuration.webExtensionController === fixture.host.controller else {
                 throw ExtensionHost.Failure("Retry presentation owner closed or was superseded " + diagnostics())
+            }
+            guard trace.applicationHideCount <= 1 else {
+                throw ExtensionHost.Failure("Retry application hid a second time before action " + diagnostics())
             }
             if launchReady && !application.isHidden && ready() && web.url == context.optionsPageURL {
                 guard ContinuousClock.now < deadline else {
@@ -412,7 +493,17 @@ extension ExtensionNativeMessagingErrorTests {
                     continue
                 }
                 try action(deadline)
-                return
+                return readmissions
+            }
+            // The hide may already be reverted from outside (CI), leaving the
+            // owner unhidden but inactive, so readmit on lost foreground too.
+            if trace.applicationHideCount == 1 && readmissions == 0
+                && (application.isHidden || !application.isActive || !window.isKeyWindow) {
+                readmissions = 1
+                trace.record("readmit observed application hide once")
+                application.unhideWithoutActivation()
+                window.makeKeyAndOrderFront(nil)
+                application.activate(ignoringOtherApps: true)
             }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -420,6 +511,7 @@ extension ExtensionNativeMessagingErrorTests {
 
     @MainActor private final class NativeModePageTrace: NSObject, WKNavigationDelegate {
         private(set) var events: [String] = []
+        private(set) var applicationHideCount = 0
         private var ownerIsClosing = false
         private var isRecording = true
         private weak var owner: NSWindow?
@@ -429,16 +521,23 @@ extension ExtensionNativeMessagingErrorTests {
             owner = window
             super.init()
             for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-                         NSWindow.willCloseNotification, NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+                         NSWindow.willCloseNotification, NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+                         NSApplication.willHideNotification, NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
                 let windowEvent = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.willCloseNotification].contains(name)
                 if windowEvent && window == nil { continue }
                 let owner: Any? = windowEvent ? window : nil
                 observers.append(NotificationCenter.default.addObserver(forName: name, object: owner, queue: .main) { [weak self] note in
                     let event = note.name.rawValue
+                    let willHide = note.name == NSApplication.willHideNotification
+                    let didHide = note.name == NSApplication.didHideNotification
                     let ownerClosing = note.name == NSWindow.willCloseNotification
                     MainActor.assumeIsolated {
+                        if didHide { self?.applicationHideCount += 1 }
                         if ownerClosing { self?.ownerIsClosing = true }
                         self?.record(event)
+                        if willHide {
+                            self?.record("willHide stack=" + Thread.callStackSymbols.joined(separator: " | "))
+                        }
                     }
                 })
             }
@@ -481,18 +580,23 @@ extension ExtensionNativeMessagingErrorTests {
 
     private static let nativePermission = WKWebExtension.Permission(rawValue: "nativeMessaging")
 
-    private func withNativeModeFixture(required: [String] = ["storage", "nativeMessaging"], optional: [String] = ["cookies"], startOff: Bool = true, hasBackground: Bool = false, retryPage: Bool = false,
+    private func withNativeModeFixture(required: [String] = ["storage", "nativeMessaging"], optional: [String] = ["cookies"], startOff: Bool = true, hasBackground: Bool = false, retryPage: Bool = false, lifecycleTrace: NativeModePageTrace? = nil,
+        launchReadiness: @escaping @MainActor @Sendable () -> Bool = { true },
         _ body: @MainActor (NativeModeFixture) async throws -> Void) async throws {
         TestEnvironment.prepare()
         let application = NSApplication.shared
         let originalPolicy = application.activationPolicy()
+        lifecycleTrace?.record("fixture capture originalPolicy=\(originalPolicy.rawValue)")
         defer {
             // Covers acquisition failures too; successful acquisitions are closed
             // and joined below before this caller-owned policy is restored.
             if application.activationPolicy() != originalPolicy {
+                lifecycleTrace?.record("restore policy request=\(originalPolicy.rawValue)")
                 application.setActivationPolicy(originalPolicy)
+                lifecycleTrace?.record("restore policy returned")
             }
         }
+        lifecycleTrace?.record("before acquire requestedPolicy=\(retryPage ? "regular" : String(originalPolicy.rawValue))")
         // A preceding fixture's policy restoration can still be pending in AppKit.
         // Admit an explicit target instead of inferring a policy that may change
         // between the async loop's construction and its first main-loop turn.
@@ -501,8 +605,10 @@ extension ExtensionNativeMessagingErrorTests {
         // caller's policy only after the owned loop has joined.
         let targetPolicy: NSApplication.ActivationPolicy = retryPage ? .regular
             : (originalPolicy == .prohibited ? .accessory : originalPolicy)
-        let loop = try await NativeFixtureApplicationLoop.acquire(activationPolicy: targetPolicy)
+        let loop = try await NativeFixtureApplicationLoop.acquire(activationPolicy: targetPolicy, launchReadiness: launchReadiness)
+        lifecycleTrace?.record("after acquire")
         let fixture = NativeModeFixture(hasBackground: hasBackground, retryPage: retryPage,
+                                        verifyRunning: { try loop.verifyRunning() },
                                         isReadyForInteraction: { try loop.isReadyForInteraction() })
         var failure: (any Error)?
         do {
@@ -516,6 +622,12 @@ extension ExtensionNativeMessagingErrorTests {
             }
             try await body(fixture)
         } catch { failure = error }
+        // Body defers close the exact presentation before restoring its injected
+        // hidden state. Keep the admitted loop alive for this observable cleanup.
+        do { try await fixture.cleanupInjectedHide?() }
+        catch { if failure == nil { failure = error } else { XCTFail("Injected-hide cleanup: \(error)") } }
+        // Release captured presentation objects before retiring their backend.
+        fixture.cleanupInjectedHide = nil
         // Invalidation tests can have forgotten the first host. Retire any new
         // restoration before releasing the exact profile and its scoped backend.
         for profile in fixture.profiles {
@@ -530,9 +642,22 @@ extension ExtensionNativeMessagingErrorTests {
         try? FileManager.default.removeItem(at: fixture.folder)
         do { try await NativeFixtureProfileCleanup.release(fixture.profiles) }
         catch { if failure == nil { failure = error } else { XCTFail("Mode fixture profile cleanup: \(error)") } }
+        lifecycleTrace?.record("before loop close")
         do { try await loop.close() }
         catch { if failure == nil { failure = error } else { XCTFail("Mode fixture loop cleanup: \(error)") } }
+        lifecycleTrace?.record("after loop join running=\(application.isRunning)")
         if let failure { throw failure }
+    }
+}
+
+@MainActor private final class NativeModeInteractionReadiness {
+    var withdrawNext = false
+    private(set) var withdrew = false
+    private(set) var recovered = false
+    func observe() -> Bool {
+        if withdrawNext { withdrawNext = false; withdrew = true; return false }
+        if withdrew { recovered = true }
+        return true
     }
 }
 
@@ -544,9 +669,12 @@ extension ExtensionNativeMessagingErrorTests {
     lazy var host = ExtensionHost.host(for: profile)
     private let hasBackground: Bool
     private let retryPage: Bool
+    let verifyRunning: @MainActor () throws -> Void
     let isReadyForInteraction: @MainActor () throws -> Bool
-    init(hasBackground: Bool, retryPage: Bool, isReadyForInteraction: @escaping @MainActor () throws -> Bool) {
-        self.hasBackground = hasBackground; self.retryPage = retryPage
+    var cleanupInjectedHide: (@MainActor () async throws -> Void)?
+    init(hasBackground: Bool, retryPage: Bool, verifyRunning: @escaping @MainActor () throws -> Void,
+         isReadyForInteraction: @escaping @MainActor () throws -> Bool) {
+        self.hasBackground = hasBackground; self.retryPage = retryPage; self.verifyRunning = verifyRunning
         self.isReadyForInteraction = isReadyForInteraction
     }
     var store: ExtensionCodeStore { ExtensionCodeStore(profileID: profile) }

@@ -1367,8 +1367,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
 
     /// Says it is key without taking key from whatever the person running this is typing in.
     private final class KeyFixtureWindow: NSWindow {
-        var reportsKey = true
-        override var isKeyWindow: Bool { reportsKey }
+        override var isKeyWindow: Bool { true }
     }
 
     private final class SecretReads: @unchecked Sendable {

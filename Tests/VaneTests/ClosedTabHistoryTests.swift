@@ -86,6 +86,17 @@ import XCTest
         }
     }
 
+    func testDifferentProfileReopensOnlyURLWithoutImportingHistory() async throws {
+        let source = store(), destination = store()
+        let tab = source.newBlankTab()
+        for path in ["/origin-only", "/current"] { try await load(path, in: tab) }
+        source.close(tab.id)
+        let reopened = try reopen(in: destination)
+        try await settled("/current", in: reopened)
+        XCTAssertEqual(reopened.profileID, destination.profileID)
+        XCTAssertFalse(reopened.web.canGoBack, "Session state belongs to its original profile")
+    }
+
     func testPrivateDestinationReopensOnlyURLWithoutImportingHistory() async throws {
         let source = store(), destination = store(isPrivate: true)
         let tab = source.newBlankTab()
@@ -96,4 +107,5 @@ import XCTest
         XCTAssertTrue(reopened.isPrivate)
         XCTAssertFalse(reopened.web.canGoBack)
     }
+
 }
