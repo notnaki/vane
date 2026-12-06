@@ -801,7 +801,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         .separator(),
         menu("Find", [
             item(.find) { Windows.current?.openFind() },
-            // Not `finderItem`: Vane's find bar is WebKit's search, not an NSTextFinder,
+            // Not `performTextFinderAction:`: Vane's find bar is WebKit's search, not an NSTextFinder,
             // so these run the bar's own next/previous — which is also what the ⌘G the
             // event monitor sees runs. See Find.advance.
             item(.findNext) { Find.advance(forward: true) },

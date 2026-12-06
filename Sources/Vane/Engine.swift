@@ -822,8 +822,8 @@ struct TitleReveal: Equatable, Sendable {
     /// Which profile's data this tab reads and writes. Never changes for the life of the tab.
     let profileID: UUID
 
-    /// The profile-scoped singletons this tab must use. `Store.shared` and friends resolve to
-    /// the *active* profile, which is the wrong one for a background window.
+    /// The profile-scoped singletons this tab must use. Anything resolved through the *active*
+    /// profile is the wrong one for a background window.
     var history: Store { Store.store(for: profileID) }
     var favicons: Favicons { Favicons.cache(for: profileID) }
     var extensions: ExtensionHost { ExtensionHost.host(for: profileID) }

@@ -135,7 +135,7 @@ enum Standard {
 
     /// A standard menu item: the selector from the table, no target, so AppKit dispatches it
     /// down the responder chain. A title the table does not know gets a dead item rather than
-    /// a wrong one — `installed` then reports the row as missing, which is the point.
+    /// a wrong one.
     @MainActor static func item(_ title: String) -> NSMenuItem {
         guard let row = row(title), let name = row.selectorName else {
             return NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -186,7 +186,4 @@ enum Standard {
         }
         return hasBrowser ? .browser : .none
     }
-
-    // MARK: - check
-
 }

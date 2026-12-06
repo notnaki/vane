@@ -458,7 +458,7 @@ import FoundationModels
     /// of the `for await`, or cancel the consuming task, and `onTermination` cancels the
     /// inference task and releases the concurrency slot. Generation stops; it does not run on
     /// in the background. The timeout, the input budget and the fenced ask-last prompt are
-    /// the same ones `summarize` uses.
+    /// the same ones the other asks here use.
     ///
     /// One contract to honour: **a final empty element means "discard everything I showed
     /// you"**. Partial text cannot be length-checked while it is still growing, so the

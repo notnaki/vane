@@ -297,7 +297,7 @@ import SwiftUI
         // With no browser window the url goes into the one being opened for it, so it comes
         // up on the page instead of behind the new-tab bar; an existing window gets a tab.
         //
-        // The window has to be the same kind as this one — see `canHand`. A private page
+        // The window has to be the same kind as this one. A private page
         // goes to a Private Window of the same profile and, if none is up, to a fresh one;
         // it never falls through to an ordinary window, which would write the page into
         // history and keep its cookies.

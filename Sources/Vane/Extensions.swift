@@ -18,8 +18,6 @@ import WebKit
 // Incognito has an empty, non-persistent controller of its own, plus a non-persistent
 // website data store and a fresh WKUserContentController per Tab.
 //
-// `configuration(for:)` below is the same thing spelled for a call site that has a store.
-//
 // Menu, Settings, and the command palette present ExtensionManagement for a profile.
 
 /// Host for Apple's WebExtension API. Owns the one controller, the loaded contexts, and

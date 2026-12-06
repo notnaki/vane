@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Preferences that are not owned by the thing they configure. Everything else already has
-/// a home (`Settings` in Develop.swift, `Blocker.enabled`, `Search.current`) and is read
+/// a home (`Settings` in Develop.swift, `Blocker.enabled(for:)`, `Search.current`) and is read
 /// straight from there.
 @MainActor enum Prefs {
     static var folderUnlockMethod: FolderUnlockMethod {

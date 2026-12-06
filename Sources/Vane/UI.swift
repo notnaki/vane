@@ -855,7 +855,7 @@ private struct BrowserPaletteOverlayContent: View {
 }
 
 /// The window's ground: the space's colour, derived the way Arc derives a theme
-/// (`Look.ground`), laid over the behind-window blur behind the sidebar *and* behind the gap
+/// from the hex, laid over the behind-window blur behind the sidebar *and* behind the gap
 /// around the card, which is what makes the card read as floating on something rather than
 /// sitting in a grey box. A space with no colour of its own wears its profile's — Arc has
 /// no colourless space, and a grey slab was what the old fallback amounted to.
@@ -5044,7 +5044,7 @@ private struct StripRow: View {
     /// Which way the window reads. A right-to-left one draws the leading pane on the right,
     /// so the answer mirrors — `DropInfo.location` is in the row's own coordinate space,
     /// which counts up to the right whichever way the window reads, while the alignment the
-    /// half is drawn with mirrors itself. See `Landing.drawsLeft`.
+    /// half is drawn with mirrors itself.
     @Environment(\.layoutDirection) private var direction
 
     var body: some View {
@@ -5082,7 +5082,7 @@ private struct StripRow: View {
         // cut into and out of the tree, and the half under it slides across as the pointer
         // crosses the middle instead of blinking. `.leading`/`.trailing` are the window's,
         // not the screen's — SwiftUI mirrors them under a right-to-left layout, which is
-        // exactly the mirror `Landing.side` puts into the answer. See `Landing.drawsLeft`.
+        // exactly the mirror `Landing.side` puts into the answer.
         .overlay {
             Color.clear
                 .overlay(alignment: half == .trailing ? .trailing : .leading) {

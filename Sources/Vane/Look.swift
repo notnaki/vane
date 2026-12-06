@@ -837,7 +837,7 @@ enum Look {
     static let peekBadgeSize: CGFloat = 18
     static let peekBadgeIcon: CGFloat = 12
     static let peekBadgeRadius: CGFloat = 5
-    /// Its scrim. Deliberately not `Look.scrim`: that one sits under a 760pt bar in the
+    /// Its scrim. Deliberately not `Look.scrimOpacity`: that one sits under a 760pt bar in the
     /// middle of the window, where the page around it is plainly still there. A Peek covers
     /// four fifths of the window, so the strip left over has to read as *behind* on its own,
     /// and at 0.12 it read as a page that had simply gone a shade darker.
@@ -867,7 +867,7 @@ extension Color {
 /// surfaces add `Look.barMaterial` under `Look.barFill`, never Liquid Glass.
 /// `.fullScreenUI` because it is the most transparent material AppKit has (44 % opaque in a
 /// probe over white and black; `.underWindowBackground` read as good as opaque), and the
-/// whole point is the wallpaper reading through `Look.groundColor` on top of it.
+/// whole point is the wallpaper reading through the Space's ground on top of it.
 struct WindowGlass: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .fullScreenUI
     func makeNSView(context: Context) -> NSVisualEffectView {
