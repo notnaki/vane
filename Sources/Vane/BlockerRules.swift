@@ -162,6 +162,29 @@ extension Blocker {
         return BlockerConversion(json: String(decoding: data, as: UTF8.self), report: report, scriptlets: scriptlets.text)
     }
 
+    /// WebKit caps each compiled list at 150,000 rules. Exceptions only cancel
+    /// earlier rules in their own list, so every chunk needs the complete tail.
+    nonisolated static func ruleChunks(_ json: String, ruleLimit: Int = 150_000) throws -> [String] {
+        guard ruleLimit > 0 else { throw BlockerFiles.Failure("Invalid compiled rule limit.") }
+        let rules = try JSONDecoder().decode([BlockRule].self, from: Data(json.utf8))
+        if rules.count <= ruleLimit { return [json] }
+        let exceptions = rules.filter(\.isException)
+        let blocks = rules.filter { !$0.isException }
+        let capacity = ruleLimit - exceptions.count
+        guard capacity > 0 else {
+            throw BlockerFiles.Failure("Filter exceptions exceed WebKit’s per-list limit. Previous rules remain active.")
+        }
+        guard blocks.count / capacity + (blocks.count % capacity == 0 ? 0 : 1) <= 8 else {
+            throw BlockerFiles.Failure("The selected filters exceed the eight compiled-list limit. Previous rules remain active.")
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
+        return try stride(from: 0, to: blocks.count, by: capacity).map { offset in
+            let chunk = Array(blocks[offset..<min(offset + capacity, blocks.count)]) + exceptions
+            return String(decoding: try encoder.encode(chunk), as: UTF8.self)
+        }
+    }
+
     private nonisolated static func unsupportedReason(_ line: String) -> String {
         if [":has-text(", ":-abp-", ":style(", ":remove(", ":matches-css", ":upward(", ":xpath(", ":nth-ancestor(", ":watch-attr("].contains(where: line.contains) {
             return "Procedural selector"

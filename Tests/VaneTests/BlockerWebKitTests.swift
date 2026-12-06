@@ -53,6 +53,90 @@ import XCTest
         }
     }
 
+    func testChunkedPoliciesBlockRequestsAndHideElementsWhilePreservingCrossListExceptions() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let server = try BlockerFixtureServer()
+        let base = try await server.start()
+        defer { server.stop() }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try XCTUnwrap(WKContentRuleListStore(url: directory))
+        for (override, excepted, expected) in [("", false, [false, false]),
+                                               ("@@/ad.js$script", false, [true, false]),
+                                               ("/ad.js$script,badfilter", false, [true, false]),
+                                               ("@@/unrelated$script", false, [false, false]),
+                                               ("", true, [true, true])] {
+            let conversion = Blocker.convertSources(["/ad.js$script\n##.ad\n||unused.invalid^\n||another.invalid^", override],
+                                                    excludingHosts: excepted ? ["127.0.0.1"] : [])
+            let lists = try await Blocker.compileRuleLists(conversion.json, store: store, ruleLimit: 2)
+            XCTAssertGreaterThan(lists.count, 1)
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            lists.forEach(configuration.userContentController.add)
+            let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 500, height: 300), configuration: configuration)
+            let navigation = BlockerNavigationFixture()
+            web.navigationDelegate = navigation
+            let window = NSWindow(contentRect: web.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = web
+            defer { web.stopLoading(); web.navigationDelegate = nil; window.close() }
+            web.load(URLRequest(url: base))
+            let deadline = Date().addingTimeInterval(10)
+            while !navigation.finished, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(navigation.finished)
+            let result = try await web.evaluateJavaScript("[window.adLoaded === true, getComputedStyle(document.querySelector('.ad')).display !== 'none']") as? [Bool]
+            XCTAssertEqual(result, expected, "override \(override), site exception \(excepted)")
+            for list in lists { try await store.removeContentRuleList(forIdentifier: list.identifier) }
+        }
+    }
+
+    func testRepresentativeRulesFromAllFourSubscriptionsBlockActualRequests() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let paths = ["/88/tag.min.js", "/__utm.js", "/1_cookie.js", "/adscript.js"]
+        let server = try BlockerFixtureServer(scriptPaths: paths + ["/control.js"])
+        let base = try await server.start()
+        defer { server.stop() }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try XCTUnwrap(WKContentRuleListStore(url: directory))
+        // Network samples from EasyList, EasyPrivacy, Cookie Notices and Liste FR.
+        var texts = paths
+        texts.append("###ACCETTA_COOKIES")
+        if let sourceDirectory = ProcessInfo.processInfo.environment["VANE_FILTER_LIST_DIRECTORY"] {
+            texts = try ["easylist", "easyprivacy", "easylist-cookie", "liste-fr"].map {
+                try BlockerFiles.readText(URL(fileURLWithPath: sourceDirectory).appendingPathComponent($0 + ".txt"))
+            }
+        }
+        let conversion = try Blocker.convertBoundedSources(texts)
+        let lists = try await Blocker.compileRuleLists(conversion.json, store: store,
+                                                       ruleLimit: texts.count == 5 ? 2 : 150_000)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        lists.forEach(configuration.userContentController.add)
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 500, height: 300), configuration: configuration)
+        let navigation = BlockerNavigationFixture()
+        web.navigationDelegate = navigation
+        let window = NSWindow(contentRect: web.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = web
+        defer { web.stopLoading(); web.navigationDelegate = nil; window.close() }
+        web.load(URLRequest(url: base))
+        let deadline = Date().addingTimeInterval(10)
+        while !navigation.finished, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(navigation.finished)
+        let loaded = try await web.evaluateJavaScript("window.fixtureLoaded") as? [String]
+        XCTAssertEqual(loaded, ["/control.js"])
+        let hidden = try await web.evaluateJavaScript("getComputedStyle(document.getElementById('ACCETTA_COOKIES')).display === 'none'") as? Bool
+        XCTAssertEqual(hidden, true)
+        for path in paths { XCTAssertEqual(server.requestCount(path), 0, path) }
+        XCTAssertEqual(server.requestCount("/control.js"), 1)
+        for list in lists { try await store.removeContentRuleList(forIdentifier: list.identifier) }
+    }
+
     func testExactSiteExceptionAllowsBlockedRequestsAndCosmeticsOnlyOnThatHost() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared
@@ -100,15 +184,22 @@ private final class BlockerFixtureServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "vane-blocker-fixture")
     private var base: String = ""
-    init() throws {
+    private let lock = NSLock()
+    private var requests: [String: Int] = [:]
+    func requestCount(_ path: String) -> Int { lock.withLock { requests[path, default: 0] } }
+    init(scriptPaths: [String] = ["/ad.js"]) throws {
         listener = try NWListener(using: .tcp, on: .any)
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { return }
             connection.start(queue: self.queue)
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
                 let request = String(decoding: data ?? Data(), as: UTF8.self)
-                let script = request.hasPrefix("GET /ad.js ")
-                let body = script ? "window.adLoaded = true;" : "<html><body><div class='ad'>Ad</div><script src='\(self.base)/ad.js'></script></body></html>"
+                let path = request.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+                self.lock.withLock { self.requests[path, default: 0] += 1 }
+                let script = scriptPaths.contains(path)
+                let scripts = scriptPaths.map { "<script src='\(self.base)\($0)'></script>" }.joined()
+                let encodedPath = String(decoding: try! JSONEncoder().encode(path), as: UTF8.self)
+                let body = script ? "window.adLoaded = true; (window.fixtureLoaded ??= []).push(\(encodedPath));" : "<!doctype html><html><body><div class='ad'>Ad</div><div id='ACCETTA_COOKIES'>Cookies</div>\(scripts)</body></html>"
                 let type = script ? "application/javascript" : "text/html"
                 let response = "HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
                 connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
