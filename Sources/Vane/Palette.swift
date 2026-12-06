@@ -925,6 +925,9 @@ struct CommandField: NSViewRepresentable {
                         .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
                 }
                 .buttonStyle(.plain)
+                // Mouse-only, like every button in the bar: the field keeps the keyboard.
+                // With Keyboard Navigation on, a focusable button here takes ⌘T's focus (#907).
+                .focusable(false)
                 .opacity(lit || on ? 1 : 0)
                 .allowsHitTesting(lit || on)
                 .animation(animations ? Look.quick : nil, value: lit || on)
@@ -1367,7 +1370,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                         .padding(.vertical, Look.barRowGap)
                         .background(chromeTheme.barSelected, in: .capsule)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).focusable(false)
                     .fixedSize()
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
                     .accessibilityLabel("Searching \(keyword.name). Click to leave it")
@@ -1380,7 +1383,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                             .padding(.vertical, Look.barRowGap)
                             .background(bangColor, in: .capsule)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).focusable(false)
                     .fixedSize()
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
                     .accessibilityLabel("Searching \(activeBang.name). Click to leave site search")
@@ -1413,7 +1416,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                         }
                         .font(Look.rowText).foregroundStyle(Look.barTrailing)
                     }
-                    .buttonStyle(.plain).fixedSize()
+                    .buttonStyle(.plain).focusable(false).fixedSize()
                     .accessibilityLabel("Search \(candidate.engine.name), press Tab to activate")
                 }
                 // The scope chip: with ⇥ on, the field says what it is searching, so a bar
@@ -1437,7 +1440,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                         Text("⇥ Actions").font(Look.rowText)
                             .foregroundStyle(Look.barTrailing)
                     }
-                    .buttonStyle(.plain).fixedSize()
+                    .buttonStyle(.plain).focusable(false).fixedSize()
                     .accessibilityLabel("Search actions, press Tab to activate")
                     .transition(.opacity)
                 }
