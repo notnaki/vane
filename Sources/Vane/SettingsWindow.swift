@@ -1576,6 +1576,7 @@ private struct AdvancedPane: View {
     @State private var afterCrash = Prefs.afterCrash
     @State private var toastSeconds = Prefs.toastSeconds
     @State private var stackSplits = Prefs.stackSplits
+    @State private var frequentSpaces = Prefs.keepFrequentSpacesReady
 
     var body: some View {
         Pane(spacing: Look.inset / 2) {
@@ -1612,6 +1613,13 @@ private struct AdvancedPane: View {
                     }
                     Footnote("Automatic turns on below 20% battery while unplugged. Always On keeps it active on any power source; Off disables it.")
                     Footnote("While active, eligible idle tabs sleep after five minutes, hover link previews pause, and sidebar motion is reduced. Active pages, pinned tabs, media, private tabs, and unfinished forms stay protected. Sleeping tabs reload when you return.")
+                }
+                SettingsCard {
+                    SettingsRow("Keep frequent Spaces ready (Experimental)", icon: "bolt.horizontal", tint: .green) {
+                        Toggle("Keep frequent Spaces ready", isOn: $frequentSpaces).labelsHidden()
+                            .onChange(of: frequentSpaces) { Prefs.keepFrequentSpacesReady = frequentSpaces }
+                    }
+                    Footnote("Learns which Spaces you keep switching back to and keeps the tab you left each one on loaded, so returning is instant. Uses more memory; when macOS runs low on memory, the tab still unloads. Nothing leaves this Mac.")
                 }
                 KeepLoadedCard()
                 SettingsSection("Diagnostics") { PerformanceSettingsCard() }

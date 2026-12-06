@@ -3703,6 +3703,8 @@ struct Stash {
     weak var parkedIn: NSWindow?
     /// True while this store is behind another profile's in the same window.
     var isParked: Bool { parkedIn != nil }
+    /// When this window arrived in the Space it shows. See `SpaceHabits`.
+    var spaceArrival: (space: UUID, at: Date)?
     /// Every live store, oldest first — the parked ones included.
     static let storesChanged = PassthroughSubject<Void, Never>()
     static var all: [TabStore] = [] {
@@ -5370,6 +5372,7 @@ struct Stash {
                 switchSpace(to: requested)
             }
         }
+        if currentSpaceID != leaving { SpaceHabits.switched(self, to: currentSpaceID) }
     }
 
     private func switchSpace(to requested: Space) {
