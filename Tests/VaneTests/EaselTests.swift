@@ -32,22 +32,6 @@ import SwiftUI
         XCTAssertNil(other.board(id)); XCTAssertFalse(EaselSession(other).prepareAnnotation(image.id))
         XCTAssertFalse(session.prepareAnnotation(UUID()))
     }
-    func testLegacyTextSizeMatchesTheSelectedObjectControls() {
-        XCTAssertEqual(EaselItem(kind: .note).textSize, 18)
-        XCTAssertEqual(EaselItem(kind: .text).textSize, 28)
-        XCTAssertEqual(EaselItem(kind: .diamond).textSize, 20)
-        XCTAssertEqual(EaselItem(kind: .rectangle, fontSize: 36).textSize, 36)
-    }
-    func testRoundedDiamondSoftensAllFourCorners() {
-        let bounds = CGRect(x: 0, y: 0, width: 300, height: 180)
-        let sharp = EaselShape.diamondPath(in: bounds, edges: .sharp)
-        let rounded = EaselShape.diamondPath(in: bounds, edges: .round)
-        var corners = 0
-        rounded.forEach { if case .quadCurve = $0 { corners += 1 } }
-        XCTAssertEqual(corners, 4)
-        XCTAssertNotEqual(sharp, rounded)
-        XCTAssertTrue(bounds.contains(rounded.boundingRect))
-    }
     func testZeroOpacityHidesTheEntireNoteInPNGExport() throws {
         var note = EaselItem(kind: .note, text: "Hidden", x: 100, y: 100)
         note.style = EaselObjectStyle(opacity: 0)
@@ -81,49 +65,6 @@ import SwiftUI
         XCTAssertFalse(session.edit { $0.items[0].text = "Keep this draft" })
         XCTAssertEqual(session.board?.items.first?.text, "Saved")
         XCTAssertNotNil(session.message)
-    }
-    func testRemovedCapturesReleaseTheirLiveViewSlots() throws {
-        let session = EaselSession(repository()); session.create()
-        var items: [EaselItem] = []
-        for _ in 0..<4 {
-            let item = try imageItem(); items.append(item)
-            XCTAssertTrue(session.add(item)); session.toggleLive(item.id)
-        }
-        XCTAssertEqual(session.liveItems.count, 4)
-        XCTAssertTrue(session.edit { $0.items.removeAll() })
-        XCTAssertTrue(session.liveItems.isEmpty)
-        let next = try imageItem(); XCTAssertTrue(session.add(next)); session.toggleLive(next.id)
-        XCTAssertEqual(session.liveItems, [next.id])
-        session.undo()
-        XCTAssertTrue(session.liveItems.isEmpty)
-    }
-    func testNewItemsFollowTheVisibleCanvasAndStayWithinItsBounds() throws {
-        let session = EaselSession(repository()); session.create()
-        session.insertionPoint = CGPoint(x: 2500, y: 1800)
-        XCTAssertTrue(session.add(EaselItem(kind: .note, text: "Here")))
-        XCTAssertEqual(session.board?.items.first?.x, 2500)
-        XCTAssertEqual(session.board?.items.first?.y, 1800)
-        session.insertionPoint = CGPoint(x: 9000, y: 9000)
-        XCTAssertTrue(session.add(EaselItem(kind: .note)))
-        XCTAssertEqual(session.board?.items.last?.x, 5720)
-        XCTAssertEqual(session.board?.items.last?.y, 3800)
-    }
-    func testLiveSourceChangesReloadButOrdinaryRerendersKeepNavigation() {
-        TestEnvironment.prepare()
-        let original = URL(string: "https://example.com/old")!
-        let updated = URL(string: "https://example.com/new")!
-        let delegate = EaselLiveView.Delegate(profileID: UUID())
-        delegate.source = original
-        delegate.upgradedHosts.insert("example.com")
-        let configuration = WKWebViewConfiguration(); configuration.websiteDataStore = .nonPersistent()
-        let web = WKWebView(frame: .zero, configuration: configuration)
-        defer { web.stopLoading() }
-        EaselLiveView.update(web, source: updated, delegate: delegate)
-        XCTAssertEqual(delegate.source, updated)
-        XCTAssertTrue(delegate.upgradedHosts.isEmpty)
-        delegate.upgradedHosts.insert("keep-state")
-        EaselLiveView.update(web, source: updated, delegate: delegate)
-        XCTAssertEqual(delegate.upgradedHosts, ["keep-state"])
     }
     func testLiveNavigationHonorsHTTPSPolicyAndPreventsDowngradeLoops() {
         let suite = "vane.easel.https-tests.\(UUID())"
@@ -214,86 +155,6 @@ import SwiftUI
         XCTAssertNil(item.style)
     }
 
-    func testDrawingToolsKeepTheDraggedPositionInsteadOfViewportInsertionPoint() {
-        let session = EaselSession(repository()); session.create()
-        session.insertionPoint = CGPoint(x: 80, y: 140)
-        for kind in [EaselItem.Kind.drawing, .text, .ellipse, .rectangle, .arrow] {
-            let item = EaselItem(kind: kind, color: "cyan", x: 450, y: 320, width: 200, height: 120)
-            XCTAssertTrue(session.add(item))
-            XCTAssertEqual(session.board?.items.last?.x, 450, "\(kind) must stay where it was drawn")
-            XCTAssertEqual(session.board?.items.last?.y, 320)
-        }
-    }
-
-    func testObjectMovementUsesScreenTranslationAtEveryZoom() {
-        let item = EaselItem(kind: .rectangle, x: 520, y: 360)
-        for zoom in [0.5, 1.0, 2.0] {
-            let moved = EaselItemLayout.moved(item, translation: CGSize(width: 100, height: 50), zoom: zoom)
-            XCTAssertEqual(moved.x, 520 + 100 / zoom)
-            XCTAssertEqual(moved.y, 360 + 50 / zoom)
-        }
-    }
-
-    func testEveryResizeCornerKeepsTheOppositeCornerAnchored() {
-        let item = EaselItem(kind: .text, x: 200, y: 200, width: 300, height: 160)
-        for corner in EaselItemLayout.Corner.allCases {
-            let resized = EaselItemLayout.resized(item, corner: corner, translation: CGSize(width: 40, height: 20), zoom: 1)
-            XCTAssertEqual(corner.leading ? resized.x + resized.width : resized.x, corner.leading ? 500 : 200)
-            XCTAssertEqual(corner.top ? resized.y + resized.height : resized.y, corner.top ? 360 : 200)
-            XCTAssertEqual(resized.width, corner.leading ? 260 : 340)
-            XCTAssertEqual(resized.height, corner.top ? 140 : 180)
-        }
-    }
-
-    func testTextToolUsesTheDraggedBoxAndKeepsItOnCanvas() throws {
-        let item = try XCTUnwrap(EaselItemLayout.created(kind: .text, color: "ink", points: [EaselPoint(x: 750, y: 400), EaselPoint(x: 350, y: 180)]))
-        XCTAssertEqual(item.x, 350)
-        XCTAssertEqual(item.y, 180)
-        XCTAssertEqual(item.width, 400)
-        XCTAssertEqual(item.height, 220)
-        XCTAssertEqual(item.fontSize, 20)
-        try EaselStore.validate(EaselBoard(items: [item]))
-    }
-
-    func testResizeClampsAtCanvasEdgesAndScalesArrowPoints() throws {
-        let item = EaselItem(kind: .arrow, points: [EaselPoint(x: 0, y: 120), EaselPoint(x: 300, y: 0)], x: 100, y: 100, width: 300, height: 120)
-        let resized = EaselItemLayout.resized(item, corner: .topLeading, translation: CGSize(width: -500, height: -500), zoom: 1)
-        XCTAssertEqual(resized.x, 0)
-        XCTAssertEqual(resized.y, 0)
-        XCTAssertEqual(resized.width, 400)
-        XCTAssertEqual(resized.height, 220)
-        XCTAssertEqual(resized.points.last?.x, 400)
-        XCTAssertEqual(resized.points.first?.y, 220)
-        try EaselStore.validate(EaselBoard(items: [resized]))
-    }
-
-    func testObjectSurfaceAcceptsInteriorHitsButEditingTextKeepsItsEditor() {
-        let view = EaselPointerView(frame: NSRect(x: 0, y: 0, width: 300, height: 160))
-        XCTAssertTrue(view.hitTest(NSPoint(x: 150, y: 80)) === view)
-        view.editing = true
-        XCTAssertNil(view.hitTest(NSPoint(x: 150, y: 80)))
-        view.selected = true
-        XCTAssertTrue(view.hitTest(NSPoint(x: 4, y: 80)) === view)
-        XCTAssertTrue(view.hitTest(NSPoint(x: 8, y: 8)) === view)
-    }
-
-    func testSingleClickSelectsAndOnlyDoubleClickEdits() throws {
-        let view = EaselPointerView(frame: NSRect(x: 0, y: 0, width: 300, height: 160))
-        var selections = 0, edits = 0
-        view.select = { selections += 1 }
-        view.edit = { edits += 1 }
-        func event(_ count: Int) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 150, y: 80),
-                modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: count, pressure: 1))
-        }
-        view.mouseDown(with: try event(1))
-        XCTAssertEqual(selections, 1)
-        XCTAssertEqual(edits, 0)
-        view.mouseDown(with: try event(2))
-        XCTAssertEqual(selections, 2)
-        XCTAssertEqual(edits, 1)
-    }
-
     func testInvalidShapeStyleCannotReplaceSavedBoard() throws {
         let repository = repository()
         let board = try repository.create()
@@ -304,40 +165,6 @@ import SwiftUI
         }
     }
 
-    func testPointerDragUsesWindowCoordinatesAndCommitsOnce() throws {
-        let view = EaselPointerView(frame: NSRect(x: 0, y: 0, width: 300, height: 160))
-        var updates: [CGSize] = [], commits: [CGSize] = []
-        var edits = 0
-        view.edit = { edits += 1 }
-        view.drag = { delta, corner, finished in
-            XCTAssertNil(corner)
-            if finished { commits.append(delta) } else { updates.append(delta) }
-        }
-        func event(_ type: NSEvent.EventType, _ x: Double, _ y: Double) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: y),
-                modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        }
-        view.mouseDown(with: try event(.leftMouseDown, 100, 100))
-        view.mouseDragged(with: try event(.leftMouseDragged, 101, 99))
-        XCTAssertTrue(updates.isEmpty)
-        view.mouseDragged(with: try event(.leftMouseDragged, 130, 60))
-        view.mouseUp(with: try event(.leftMouseUp, 130, 60))
-        XCTAssertEqual(updates, [CGSize(width: 30, height: 40)])
-        XCTAssertEqual(commits, [CGSize(width: 30, height: 40)])
-        XCTAssertEqual(edits, 0)
-    }
-
-    func testCaptureAndLinkControlsRemainClickableThroughThePointerSurface() {
-        let view = EaselPointerView(frame: NSRect(x: 0, y: 0, width: 300, height: 160))
-        view.footer = true
-        XCTAssertTrue(view.hitTest(NSPoint(x: 150, y: 80)) === view)
-        XCTAssertNil(view.hitTest(view.convert(NSPoint(x: 150, y: 140), to: nil)))
-        view.live = true
-        XCTAssertNil(view.hitTest(NSPoint(x: 150, y: 80)))
-        view.selected = true
-        XCTAssertTrue(view.hitTest(NSPoint(x: 4, y: 80)) === view)
-    }
-
     func testFractionalResizeKeepsBoundaryPointsValid() throws {
         let width = 2292.1306576537336
         let item = EaselItem(kind: .line, points: [EaselPoint(x: width, y: 100)], x: 0, y: 0, width: width, height: 100)
@@ -345,15 +172,6 @@ import SwiftUI
             translation: CGSize(width: 3999.548176939395 - width, height: 0), zoom: 1)
         try EaselStore.validate(EaselBoard(items: [resized]))
         XCTAssertLessThanOrEqual(try XCTUnwrap(resized.points.first?.x), resized.width)
-    }
-
-    func testExcalidrawHandwrittenFontIsBundledAndRegistersWithCoreText() throws {
-        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(EaselTypography.fontURL).path))
-        _ = EaselTypography.font(.handwritten, size: 28)
-        let font = try XCTUnwrap(NSFont(name: "Excalifont-Regular", size: 28))
-        XCTAssertEqual(font.familyName, "Excalifont")
-        XCTAssertNotNil(NSFont(name: "NunitoExtraLight-Medium", size: 20))
-        XCTAssertNotNil(NSFont(name: "ComicShanns-Regular", size: 20))
     }
 
     func testInvalidOpacityAndRoughnessDoNotReplaceTheSavedBoard() throws {

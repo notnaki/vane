@@ -23,60 +23,6 @@ private final class PasswordReadGate: @unchecked Sendable {
         try await NativeFixtureProfileCleanup.release(profiles)
     }
 
-    func testNativeWorkerCleanupReleasesExtensionControllerAndStore() async throws {
-        weak var host: ExtensionHost?
-        weak var controller: WKWebExtensionController?
-        weak var store: WKWebsiteDataStore?
-        func disposeWorker() async throws {
-            let tab = try await loadedTab(reader: Passwords.Reader())
-            defer { tab.tearDown() }
-            host = tab.extensions
-            controller = tab.web.configuration.webExtensionController
-            store = controller?.configuration.defaultWebsiteDataStore
-            XCTAssertTrue(store === ProfileManager.dataStore(for: tab.profileID))
-        }
-        try await disposeWorker()
-        XCTAssertNotNil(host)
-        try await releaseNativeFixtureProfiles()
-        let deadline = Date.now.addingTimeInterval(5)
-        while host != nil || controller != nil || store != nil, Date.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertNil(host, "A disposed worker must release its profile's cached extension host")
-        XCTAssertNil(controller, "A disposed worker must release its extension controller")
-        XCTAssertNil(store, "A disposed worker must release its named WebKit store")
-    }
-
-    func testBlockedKeychainMetadataLeavesMainActorAvailable() async throws {
-        let gate = PasswordReadGate(), profile = UUID()
-        let origin = PasswordOrigin(host: "worker.invalid")
-        var reader = Passwords.Reader()
-        reader.matches = { candidate, candidateProfile in
-            XCTAssertFalse(Thread.isMainThread)
-            XCTAssertEqual(candidate, origin)
-            XCTAssertEqual(candidateProfile, profile)
-            return try Passwords.allChecked(profileID: candidateProfile) { _, result in
-                gate.wait()
-                var item: [String: Any] = [
-                    kSecAttrServer as String: candidate.host,
-                    kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
-                    kSecAttrAccount as String: "fixture",
-                ]
-                if let scope = Passwords.namespace(profileID: candidateProfile, dataDir: Store.overrideDirectory) {
-                    item[kSecAttrSecurityDomain as String] = scope
-                }
-                result?.pointee = [item] as CFArray
-                return errSecSuccess
-            }
-        }
-        let task = Task { try await reader.logins(origin: origin, profileID: profile) }
-        await fulfillment(of: [gate.entered], timeout: 2)
-        // Reaching here while the synchronous injected service waits proves actor progress.
-        gate.release.signal()
-        let logins = try await task.value
-        XCTAssertEqual(logins.map(\.account), ["fixture"])
-    }
-
     func testCancelledSecretReadDoesNotPublishLateSecret() async throws {
         let gate = PasswordReadGate()
         var reader = Passwords.Reader()

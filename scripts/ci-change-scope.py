@@ -8,8 +8,6 @@ import subprocess
 import sys
 
 
-ROUTING_FILES = {"scripts/ci-change-scope.py", "scripts/test-ci-change-scope.py",
-                 "scripts/test-checks-workflow.py"}
 WORKFLOW = ".github/workflows/checks.yml"
 WEBSITE_FILES = {"docs/.nojekyll", "docs/CNAME", "docs/robots.txt", "docs/sitemap.xml",
                  "scripts/check-site-rendering.swift", "docs/versions/galaxy-v2/VERSION.txt",
@@ -19,7 +17,7 @@ WEBSITE_SUFFIXES = {".html", ".css", ".js", ".cjs", ".svg", ".png", ".jpg", ".jp
 
 
 def routing_only_workflow_change(base, head):
-    """Routing can use its own fixtures; changes to app jobs still build the app."""
+    """Only the scope and aggregate jobs changed; changes to app jobs still build the app."""
     versions = []
     headers = []
     for ref in (base, head):
@@ -34,12 +32,12 @@ def routing_only_workflow_change(base, head):
         starts = list(re.finditer(r"^  ([a-z][a-z0-9-]*):\n", body, re.MULTILINE))
         jobs = {match[1]: body[match.end():starts[i + 1].start() if i + 1 < len(starts) else len(body)]
                 for i, match in enumerate(starts)}
-        if not {"changes", "checks", "source", "build", "native", "packaging", "prune-caches"} <= jobs.keys():
+        if not {"changes", "checks", "build", "native", "packaging", "prune-caches"} <= jobs.keys():
             return False
         versions.append(jobs)
     before, after = versions
     return headers[0] == headers[1] and before.keys() == after.keys() and all(
-        before[name] == after[name] for name in before if name not in {"changes", "checks", "routing"})
+        before[name] == after[name] for name in before if name not in {"changes", "checks"})
 
 
 def cheap_checks_only(path):
@@ -48,7 +46,7 @@ def cheap_checks_only(path):
     # Sources/ and still run the Mac checks.
     if parts and parts[0] == "iOS" or path == ".github/workflows/ios.yml":
         return True
-    if path in ROUTING_FILES or path in WEBSITE_FILES:
+    if path in WEBSITE_FILES:
         return True
     if parts and parts[0] == "docs" and PurePosixPath(path).suffix in WEBSITE_SUFFIXES:
         return True

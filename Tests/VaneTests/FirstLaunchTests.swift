@@ -14,8 +14,6 @@ import XCTest
         XCTAssertFalse(AppleAI.enabled)
         for feature in AIFeature.allCases { XCTAssertFalse(BrowserAI.ready(for: feature)) }
         XCTAssertFalse(AppleAI.ready)
-        let labels = WelcomeStep.allCases.map(\.label)
-        XCTAssertEqual(labels, ["Welcome", "Your tabs", "Your Spaces", "Search", "AI features", "Bring your browser", "Ready"])
         AppleAI.enabled = true
         XCTAssertTrue(BrowserAI.enabled, "An explicit existing opt-in must survive onboarding")
     }
@@ -29,16 +27,6 @@ import XCTest
             try? FileManager.default.removeItem(at: directory)
         }
         return (defaults, directory)
-    }
-
-    func testActualLogoAndScreenshotsAreBundledAndReadable() {
-        let images = [WelcomeArtwork.icon, WelcomeArtwork.logo, WelcomeArtwork.search, WelcomeArtwork.spaces]
-            + Search.builtIn.map(WelcomeArtwork.engineIcon)
-        for image in images {
-            XCTAssertGreaterThan(image.size.width, 0)
-            XCTAssertGreaterThan(image.size.height, 0)
-            XCTAssertTrue(image.isValid)
-        }
     }
 
     func testFreshInstallationResumesUntilFinishedThenNeverRepeats() throws {

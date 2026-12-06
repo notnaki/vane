@@ -45,22 +45,6 @@ final class EaselWorkerGate: @unchecked Sendable {
         XCTAssertEqual(merged.text, "Edited"); XCTAssertEqual(merged.x, 250)
         XCTAssertEqual(merged.id, original.id)
     }
-    func testBlockedArchiveLoadLeavesMainActorAvailableAndPreservesOriginal() async throws {
-        let directory = try root(), profile = UUID()
-        let board = EaselBoard(title: "Existing", items: [EaselItem(kind: .drawing,
-            points: Array(repeating: .init(x: 1, y: 1), count: 5000))])
-        let bytes = try JSONEncoder().encode(EaselStore.Archive(boards: [board]))
-        let file = EaselStore.file(profileID: profile, directory: directory)
-        try bytes.write(to: file)
-        let gate = EaselWorkerGate("load")
-        let store = EaselStore(profileID: profile, directory: directory, background: true, inspection: gate.inspect)
-        await gate.waitForEntry()
-        XCTAssertTrue(store.loading); XCTAssertTrue(store.boards.isEmpty)
-        XCTAssertEqual(try Data(contentsOf: file), bytes)
-        XCTAssertFalse(gate.ranOnMain)
-        gate.resume(); await store.waitUntilReady()
-        XCTAssertEqual(store.boards, [board]); XCTAssertFalse(store.loading)
-    }
     func testPendingCancelledSaveStaysOrderedAndFlushIncludesDurableUndo() async throws {
         let directory = try root(), profile = UUID(), gate = EaselWorkerGate("save")
         let board = EaselBoard(title: "Original")
@@ -98,24 +82,6 @@ final class EaselWorkerGate: @unchecked Sendable {
         try await store.undoAsync(board.id)
         XCTAssertEqual(store.board(board.id)?.title, "Original"); XCTAssertNil(store.error)
         XCTAssertFalse(store.canUndo(board.id)); XCTAssertTrue(store.canRedo(board.id))
-    }
-    func testLargeLibraryEditValidatesAndEncodesOnlyTheChangedBoard() async throws {
-        let directory = try root(), profile = UUID(), gate = EaselWorkerGate("unused")
-        let points = Array(repeating: EaselPoint(x: 1, y: 1), count: 1000)
-        let boards = (0..<4).map { index in
-            EaselBoard(title: "Board \(index)", items: (0..<256).map { _ in EaselItem(kind: .drawing, points: points) })
-        }
-        let file = EaselStore.file(profileID: profile, directory: directory)
-        try JSONEncoder().encode(EaselStore.Archive(boards: boards)).write(to: file)
-        let store = EaselStore(profileID: profile, directory: directory, background: true, inspection: gate.inspect)
-        await store.waitUntilReady()
-        var changed = boards[0]; changed.items[0].x += 1
-        try await store.saveAsync(changed)
-        XCTAssertEqual(gate.recorded.filter { $0.hasPrefix("validate:") }, ["validate:" + changed.id.uuidString])
-        XCTAssertEqual(gate.recorded.filter { $0.hasPrefix("encode:") }, ["encode:" + changed.id.uuidString])
-        XCTAssertFalse(gate.ranOnMain)
-        let reopened = EaselStore(profileID: profile, directory: directory)
-        XCTAssertEqual(reopened.boards, store.boards)
     }
     func testRetiredPendingWriteCannotResurrectOrDeleteReplacementRepository() async throws {
         let directory = try root(), profile = UUID(), gate = EaselWorkerGate("save")

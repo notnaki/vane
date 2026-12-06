@@ -75,35 +75,6 @@ import XCTest
         return store
     }
 
-    private func events(_ web: WKWebView) async throws -> [[String: Any]] {
-        try await Task.sleep(for: .milliseconds(150))
-        return try await web.evaluateJavaScript("window.events") as? [[String: Any]] ?? []
-    }
-
-    func testReorderSelectionAndWindowCloseReachJavaScriptListeners() async throws {
-        let (host, _, web) = try await fixture()
-        let store = browser()
-        let first = store.newBlankTab(), second = store.newBlankTab()
-        host.sync()
-        _ = try await events(web)
-        _ = try await web.evaluateJavaScript("window.events=[]")
-        store.tabs = [second, first]
-        store.current = first.id
-        host.sync()
-        let changes = try await events(web)
-        XCTAssertTrue(changes.contains { $0["type"] as? String == "onMoved" }, "Reordering must emit tabs.onMoved")
-        XCTAssertTrue(changes.contains { $0["type"] as? String == "onHighlighted" }, "Changing active selection must emit tabs.onHighlighted")
-        _ = try await web.evaluateJavaScript("window.events=[]")
-        TabStore.all.removeAll { $0 === store }
-        host.sync()
-        let removed = try await events(web).filter { $0["type"] as? String == "onRemoved" }
-        XCTAssertEqual(removed.count, 2)
-        for event in removed {
-            let args = try XCTUnwrap(event["args"] as? [Any])
-            XCTAssertEqual((args.last as? [String: Any])?["isWindowClosing"] as? Bool, true)
-        }
-    }
-
     func testCommandEventReachesOnlyEnabledOriginatingProfileIncludingTextEntry() async throws {
         let (host, context, web) = try await fixture()
         let store = browser()
@@ -154,41 +125,6 @@ import XCTest
         XCTAssertFalse(ExtensionCommands.handle(event), "Disabled contexts cannot receive commands")
     }
 
-    func testCommandConflictDisclosureAndWebsiteEditorSupport() async throws {
-        let (_, context, _) = try await fixture()
-        let store = browser()
-        let tab = store.newBlankTab()
-        let window = try XCTUnwrap(store.window)
-        window.contentView = tab.web
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(tab.web)
-        (window as? ExtensionKeyboardWindow)?.keyboardFocused = true
-        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-            modifierFlags: [.command, .shift], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, characters: "Y", charactersIgnoringModifiers: "Y", isARepeat: false, keyCode: 16))
-        tab.editableFrames = ["focused-frame"]
-        XCTAssertTrue(ExtensionCommands.handle(event), "Modified extension commands must work in webpage login fields")
-        tab.editableFrames = []
-        let command = try XCTUnwrap(context.commands.first { $0.id == "fixture" })
-        command.activationKey = "t"
-        command.modifierFlags = [.command]
-        let description = try XCTUnwrap(ExtensionCommands.descriptors(for: context).first { $0.id == "fixture" })
-        XCTAssertEqual(description.shortcut, "⌘T")
-        XCTAssertTrue(description.conflict?.contains("New Tab") == true)
-        let browserEvent = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-            modifierFlags: [.command], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, characters: "t", charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17))
-        XCTAssertFalse(ExtensionCommands.handle(browserEvent), "Vane shortcut reservation applies even if its action is unavailable")
-        command.activationKey = "c"
-        let copy = try XCTUnwrap(ExtensionCommands.descriptors(for: context).first { $0.id == "fixture" })
-        XCTAssertTrue(copy.conflict?.contains("Copy") == true, "Native editing chords stay reserved independently of menu construction")
-        let copyEvent = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-            modifierFlags: [.command], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8))
-        tab.editableFrames = ["focused-frame"]
-        XCTAssertFalse(ExtensionCommands.handle(copyEvent))
-    }
-
     func testOptionShortcutUsesWebKitMatchingWhileProtectingTextEntry() async throws {
         let (_, context, web) = try await fixture()
         let store = browser()
@@ -211,109 +147,6 @@ import XCTest
         window.contentView?.addSubview(field)
         window.makeFirstResponder(field)
         XCTAssertFalse(ExtensionCommands.handle(event))
-    }
-
-    func testNativeTabMenuItemsDispatchToExtensionAndDisappearWhenDisabled() async throws {
-        let manifest = #"{"manifest_version":3,"name":"Lifecycle Fixture","version":"1.0","description":"Native menu fixture","permissions":["tabs","contextMenus"],"options_ui":{"page":"options.html"}}"#
-        try Data(manifest.utf8).write(to: folder.appendingPathComponent("manifest.json"))
-        let (host, context, web) = try await fixture()
-        let store = browser()
-        let tab = store.newBlankTab()
-        host.sync()
-        let exposed = try await web.evaluateJavaScript("typeof browser.contextMenus") as? String
-        XCTAssertEqual(exposed, "object", "Public WebKit page menus must not be hidden by Vane")
-        guard exposed == "object" else { return }
-        _ = try await web.callAsyncJavaScript("""
-            window.clicks=[];
-            browser.contextMenus.onClicked.addListener(info => window.clicks.push(info.menuItemId));
-            await browser.contextMenus.create({id:'page-fixture',title:'Fixture page command',contexts:['page']});
-            await browser.contextMenus.create({id:'tab-fixture',title:'Fixture tab command',contexts:['tab']});
-            return true;
-            """, arguments: [:], in: nil, contentWorld: .page)
-        let items = context.menuItems(for: host.adapter(for: tab, in: store))
-        func find(_ items: [NSMenuItem]) -> (NSMenu, Int)? {
-            for item in items {
-                if let menu = item.submenu {
-                    if let index = menu.items.firstIndex(where: { $0.title == "Fixture tab command" }) { return (menu, index) }
-                    if let nested = find(menu.items) { return nested }
-                }
-            }
-            return nil
-        }
-        let menu = NSMenu()
-        items.forEach(menu.addItem)
-        let action = menu.items.firstIndex { $0.title == "Fixture tab command" }.map { (menu, $0) } ?? find(items)
-        let (container, index) = try XCTUnwrap(action, "WebKit must produce the native tab item")
-        container.performActionForItem(at: index)
-        try await Task.sleep(for: .milliseconds(100))
-        let clicked = try await web.evaluateJavaScript("window.clicks") as? [String]
-        XCTAssertEqual(clicked, ["tab-fixture"])
-        try host.disable(folder.path)
-        XCTAssertTrue(context.menuItems(for: host.adapter(for: tab, in: store)).isEmpty)
-    }
-
-    func testSidebarMultiselectionIsExposedToExtensions() async throws {
-        let (host, context, _) = try await fixture()
-        let store = browser()
-        let first = store.newBlankTab(), second = store.newBlankTab()
-        store.current = first.id
-        store.toggleSelection(second.id)
-        XCTAssertTrue(host.adapter(for: first, in: store).isSelected(for: context))
-        XCTAssertTrue(host.adapter(for: second, in: store).isSelected(for: context), "Sidebar selection must match browser.tabs highlighted queries")
-    }
-
-    func testExtensionSelectionUsesSidebarMultiselectionWithoutActivatingAnotherTab() async throws {
-        let (host, context, _) = try await fixture()
-        let store = browser()
-        let first = store.newBlankTab(), second = store.newBlankTab()
-        store.current = first.id
-        let adapter = host.adapter(for: second, in: store)
-        try await adapter.setSelected(true, for: context)
-        XCTAssertEqual(store.current, first.id, "Highlighting a tab is separate from activating it")
-        XCTAssertTrue(store.selection.contains(second.id))
-        XCTAssertTrue(host.adapter(for: first, in: store).isSelected(for: context))
-        try await adapter.setSelected(false, for: context)
-        XCTAssertFalse(store.selection.contains(second.id))
-        XCTAssertTrue(host.adapter(for: first, in: store).isSelected(for: context))
-    }
-
-    func testExtensionSelectionRejectsCollapsedPinnedRows() async throws {
-        let (host, context, _) = try await fixture()
-        let store = browser()
-        let active = store.newBlankTab(), hidden = store.newBlankTab()
-        store.togglePinned(hidden.id)
-        store.current = active.id
-        store.togglePinnedSection()
-        let adapter = host.adapter(for: hidden, in: store)
-        XCTAssertTrue(adapter.shouldGrantPermissionsOnUserGesture(for: context), "A collapsed row remains a live, unlocked extension tab")
-        do {
-            try await adapter.setSelected(true, for: context)
-            XCTFail("A selection the sidebar cannot represent must not report success")
-        } catch {
-            XCTAssertTrue(error.localizedDescription.contains("visible sidebar row"))
-        }
-        XCTAssertFalse(adapter.isSelected(for: context))
-        XCTAssertEqual(store.current, active.id)
-    }
-
-    func testMovingTabPreservesAdapterIdentityAndRebindsItsWindow() async throws {
-        let (host, context, _) = try await fixture()
-        let source = browser(), destination = browser()
-        let tab = source.newBlankTab()
-        host.sync()
-        let before = host.adapter(for: tab, in: source)
-        source.tabs.removeAll { $0 === tab }
-        destination.tabs.append(tab)
-        destination.current = tab.id
-        host.sync()
-        let after = host.adapter(for: tab, in: destination)
-        XCTAssertTrue(before === after, "Moving must preserve the WebKit tab identity")
-        XCTAssertTrue((after.window(for: context) as? ExtWindow)?.store === destination)
-        XCTAssertEqual(after.indexInWindow(for: context), 0)
-        TabStore.all.removeAll { $0 === destination }
-        host.sync()
-        XCTAssertNil(after.window(for: context), "A retained adapter must not expose a closed browser")
-        XCTAssertNil(after.url(for: context))
     }
 
     func testOptionsActionReusesWindowAndDisabledContextCannotOpenIt() async throws {

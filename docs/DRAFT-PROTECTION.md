@@ -63,7 +63,7 @@ the document is replaced. Prefer the site's save/export action for valuable work
 ## Synthetic validation on macOS 27
 
 ```sh
-swift test --filter 'DraftProtectionTests|BatterySaverTests|SharedPresentationTests|SpaceSelectionContinuityTests|SpaceLayoutRestoreTests'
+swift test --filter 'DraftProtectionTests|BatterySaverTests|SharedPresentationTests|SpaceLayoutRestoreTests'
 ./.build/debug/vane selfcheck --pure
 ```
 

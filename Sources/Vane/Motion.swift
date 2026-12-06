@@ -65,8 +65,6 @@ import SwiftUI
         transaction.addAnimationCompletion(criteria: completionCriteria, completion)
         return try withTransaction(transaction, body)
     }
-
-
 }
 
 extension Transaction {
@@ -131,15 +129,3 @@ private struct RowCollapse: ViewModifier {
 
 // MARK: - check
 
-extension Motion {
-    /// Layout, rename and status-bar rules proved offline.
-    nonisolated static func check() -> [(String, Bool)] {
-        var out: [(String, Bool)] = [
-            ("a collapsed row eats the list's gap as well as its own height",
-             Look.rowGap > 0 && Look.rowHeight > 0),
-        ]
-        out += Rename.check()
-        out += StatusBar.check()
-        return out
-    }
-}

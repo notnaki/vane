@@ -11,7 +11,7 @@ extension Prefs {
 }
 /// Arc's "Quit Arc?" — the question a stray ⌘Q gets, as pure decisions: which terminate is
 /// a keystroke worth asking about, and which is a Dock Quit, a logout or a script that must
-/// never be held up. `selfcheck --pure` drives every row without a keyboard.
+/// never be held up.
 enum QuitAsk {
     /// Exactly ⌘Q, and nothing else. ⇧⌘Q is the system's log-out chord and arrives here
     /// through the quit Apple Event it sends us; a terminate that carries any other keystroke
@@ -46,39 +46,6 @@ enum QuitAsk {
     /// longer calls fresh does too — and asking again nests a second modal loop on the very
     /// window the first one owns. While the question is up the only answer is the user's.
     nonisolated static func refuses(whileAsking: Bool) -> Bool { whileAsking }
-
-    static func check() -> [(String, Bool)] {
-        [
-            ("⌘Q is the chord that asks",
-             isQuitChord(type: .keyDown, characters: "q", flags: [.command])),
-            ("a capital Q under ⇧ is not it: ⇧⌘Q is the system's log-out chord",
-             !isQuitChord(type: .keyDown, characters: "q", flags: [.command, .shift])),
-            ("⌥⌘Q is not it either",
-             !isQuitChord(type: .keyDown, characters: "q", flags: [.command, .option])),
-            ("a bare Q typed into a page is not a quit",
-             !isQuitChord(type: .keyDown, characters: "q", flags: [])),
-            ("another key held under ⌘ is not a quit",
-             !isQuitChord(type: .keyDown, characters: "w", flags: [.command])),
-            ("a terminate carrying no keystroke at all — a logout, a script, an installer — is not",
-             !isQuitChord(type: .keyDown, characters: nil, flags: [.command])),
-            ("nor one carrying the key *up*, or a click",
-             !isQuitChord(type: .keyUp, characters: "q", flags: [.command])
-                && !isQuitChord(type: .leftMouseUp, characters: "q", flags: [.command])),
-            ("caps lock and the numeric-pad bit do not stop a real ⌘Q being one",
-             isQuitChord(type: .keyDown, characters: "q",
-                         flags: [.command, .numericPad, .capsLock])),
-            ("the Dock's Quit arrives as the 'quit' Apple Event, and quits at once",
-             isQuitAppleEvent(class: 0x6165_7674, id: 0x7175_6974)),
-            ("an open-documents event is not a quit",
-             !isQuitAppleEvent(class: 0x6165_7674, id: 0x6F64_6F63)),
-            ("a keystroke from this moment is fresh", isFresh(10.0, now: 10.2)),
-            ("a ⌘Q AppKit still calls current a minute later is not", !isFresh(10, now: 70)),
-            ("a second ⌘Q — or the Dock's Quit — while the card is up is cancelled before "
-             + "anything else is asked, rather than quitting behind it or nesting a second "
-             + "card inside the first", refuses(whileAsking: true)),
-            ("with no card up a terminate is examined as usual", !refuses(whileAsking: false)),
-        ]
-    }
 }
 
 /// Arrival order matters when Finder and external links arrive during recovery.
@@ -273,7 +240,6 @@ enum QuitAsk {
         ICloudController.resumeIfRunning()
         if bootstrapTask == nil { bootstrapIngress.complete() }
     }
-
 
     /// ⌘Q with `Prefs.warnBeforeQuit` on and an open user window puts up Arc's "Quit Vane?"
     /// and quits only on its answer. Only a real, fresh ⌘Q is asked about, and the chord is

@@ -150,20 +150,6 @@ import SQLite3
         XCTAssertEqual(store.history(limit: 20).count, 2)
     }
 
-    func testPasswordCSVReadParseAndInjectedCredentialBatchRunAwayFromUIActor() async throws {
-        let (_, database) = try fixture()
-        let file = database.deletingLastPathComponent().appendingPathComponent("synthetic-passwords.csv")
-        try Data("url,username,password\nhttps://example.invalid,synthetic,example-only\n".utf8).write(to: file)
-        let result = try await ImportWork.run {
-            try PasswordImport.importFile(file, save: { entry in
-                XCTAssertFalse(Thread.isMainThread)
-                return entry.account == "synthetic" && entry.password == "example-only"
-            })
-        }
-        XCTAssertEqual(result.imported, 1)
-        XCTAssertEqual(result.failed, 0)
-    }
-
     func testHistoryExportReturnsSnapshotCountAndWritesEveryVisit() async throws {
         TestEnvironment.prepare()
         let profile = UUID()

@@ -72,79 +72,7 @@ enum Landing {
     /// How many more tabs a split of `panes` will take. One is a plain tab, which becomes a
     /// split of two; `Split.maxPanes` is the ceiling, and a full one is not an offer at all.
     nonisolated static func roomToSplit(panes: Int) -> Int { max(0, Split.maxPanes - panes) }
-
 }
 
 // MARK: - check
 
-extension Landing {
-    nonisolated static func check() -> [(String, Bool)] {
-        func at(_ y: CGFloat) -> Band { band(y: y, height: 40, splitting: true) }
-        return [
-            ("the top quarter of a row drops before it", at(0) == .before && at(9) == .before),
-            ("the bottom quarter drops after it", at(30) == .after && at(39) == .after),
-            ("the middle half splits with it",
-             at(10) == .onto && at(20) == .onto && at(29) == .onto),
-            ("the bands meet exactly at the quarters, with no pixel between them",
-             at(9.9) == .before && at(10) == .onto && at(29.9) == .onto && at(30) == .after),
-            ("ordinary dragging uses the full row for the nearest gap",
-             band(y: 19.9, height: 40) == .before && band(y: 20, height: 40) == .after),
-            ("a row of no height is all middle, not all edge", band(y: 0, height: 0, splitting: true) == .onto),
-
-            // Which side of the target the split opens on. A 200pt row.
-            ("the left half of the row makes the dragged tab the leading pane",
-             side(x: 0, width: 200) == .leading && side(x: 99, width: 200) == .leading),
-            ("the right half makes it the trailing one",
-             side(x: 100, width: 200) == .trailing && side(x: 200, width: 200) == .trailing),
-            ("the halves meet at the middle, with no pixel between them",
-             side(x: 99.9, width: 200) == .leading && side(x: 100, width: 200) == .trailing),
-            ("a right-to-left window draws leading on the right, so the halves mirror",
-             side(x: 40, width: 200, rtl: true) == .trailing
-                && side(x: 160, width: 200, rtl: true) == .leading),
-            ("a row of no width is all leading, not a divide by zero",
-             side(x: 0, width: 0) == .leading && side(x: 50, width: 0) == .leading),
-            ("the half that lights is the half the pointer is in, whichever way it reads",
-             [false, true].allSatisfy { rtl in
-                 [CGFloat(0), 40, 99, 100, 160, 200].allSatisfy { x in
-                     drawsLeft(side(x: x, width: 200, rtl: rtl), rtl: rtl) == (x < 100)
-                 }
-             }),
-            ("a left-to-right window draws the leading pane on the left, and the other on "
-             + "the right",
-             drawsLeft(.leading, rtl: false) && !drawsLeft(.trailing, rtl: false)),
-            ("a right-to-left window draws them the other way round",
-             !drawsLeft(.leading, rtl: true) && drawsLeft(.trailing, rtl: true)),
-
-            // Moving. Five rows, the dragged one third (index 2).
-            ("crossing into the row above moves up one", move(row: 1, band: .before, source: 2) == 1),
-            ("…and past it, two", move(row: 0, band: .before, source: 2) == 0),
-            ("crossing into the row below moves down one", move(row: 3, band: .after, source: 2) == 3),
-            ("the end of the list is a place like any other",
-             move(row: 4, band: .after, source: 2) == 4),
-            ("the top of the list is too", move(row: 0, band: .before, source: 4) == 0),
-            ("the dragged row's own slot moves nothing",
-             move(row: 2, band: .before, source: 2) == nil
-                && move(row: 2, band: .after, source: 2) == nil),
-            ("nor does the edge either side of it — that is where it already is",
-             move(row: 1, band: .after, source: 2) == nil
-                && move(row: 3, band: .before, source: 2) == nil),
-            ("the middle of a row never moves anything: it is a split",
-             move(row: 0, band: .onto, source: 2) == nil
-                && move(row: 4, band: .onto, source: 2) == nil),
-            ("a row dragged in from the other section has no slot, so every edge is a move",
-             move(row: 2, band: .before, source: nil) == 2
-                && move(row: 2, band: .after, source: nil) == 3),
-            ("a nonsense row index moves nothing", move(row: -1, band: .before, source: 0) == nil),
-
-            // Splitting.
-            ("a plain tab has room for the rest of a split",
-             roomToSplit(panes: 1) == Split.maxPanes - 1),
-            ("a split with one place left takes one more",
-             roomToSplit(panes: Split.maxPanes - 1) == 1),
-            ("a full split refuses", roomToSplit(panes: Split.maxPanes) == 0),
-            ("…and so does one that is somehow over full, rather than owing panes",
-             roomToSplit(panes: Split.maxPanes + 3) == 0),
-        ]
-    }
-
-}

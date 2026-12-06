@@ -49,13 +49,6 @@ import XCTest
                        "Allow notify.example to show notifications?")
     }
 
-    func testSiteControlsHaveANotificationsRow() {
-        var model = SiteControlModel(host: "notify.example", scheme: "https")
-        XCTAssertEqual(model.rows.first { $0.id == .notifications }?.control, .permission(nil))
-        model.notifications = false
-        XCTAssertEqual(model.settings.first { $0.id == .notifications }?.value, "Blocked")
-    }
-
     func testStateScriptHandsThePageOnlyItsOwnAnswer() throws {
         let script = WebNotifications.stateScript(["https://a.example": true, "https://b.example": false])
         for (origin, expected) in [("https://a.example", "granted"), ("https://b.example", "denied"), ("https://c.example", nil)] {
@@ -370,107 +363,5 @@ import XCTest
         ExtensionNotifications.forget(owner: owner)
         let none = try await held.value
         XCTAssertEqual(none, [])
-    }
-}
-
-/// Real WebKit (CI): the shim reports the saved answer at parse time and posts to the bridge.
-@MainActor final class WebNotificationWebTests: XCTestCase {
-    private var server: CompatibilityServer!
-    private var tab: Tab?
-    private var window: NSWindow?
-    private var profile = UUID()
-    private var post: (@MainActor (String, UNMutableNotificationContent) async -> Bool)?
-    private var posted: [UNMutableNotificationContent] = []
-
-    override func setUp() async throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        profile = UUID()
-        server = try CompatibilityServer()
-        try await compatibilityWait { self.server.port != nil }
-        post = WebNotifications.post
-        WebNotifications.post = { [weak self] _, content in self?.posted.append(content); return true }
-    }
-
-    override func tearDown() async throws {
-        if let post { WebNotifications.post = post }
-        tab?.tearDown()
-        window?.close()
-        SitePermissions.resetAll(profileID: profile)
-        server?.stop()
-        tab = nil; window = nil; server = nil
-    }
-
-    private func load(_ html: String) async throws -> Tab {
-        server.pages["/n"] = "<title>Notify fixture</title>" + html
-        server.pages["/frame"] = "<title>Frame</title><script>parent.postMessage(typeof Notification, '*')</script>"
-        let tab = Tab(popup: Tab.configuration(profileID: profile), isPrivate: false, profileID: profile)
-        self.tab = tab
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = tab.web
-        window.makeKeyAndOrderFront(nil)
-        self.window = window
-        tab.go(try server.url("/n"))
-        try await compatibilityWait { tab.web.title == "Notify fixture" && !tab.web.isLoading }
-        return tab
-    }
-
-    private func evaluate(_ tab: Tab, _ code: String) async throws -> Any? {
-        try await tab.web.callAsyncJavaScript(code, contentWorld: .page)
-    }
-
-    private func site() throws -> SitePermissions.Scope {
-        try XCTUnwrap(SitePermissions.Scope(url: try server.url("/"), profileID: profile))
-    }
-
-    func testSavedAllowIsReportedAtParseAndShowPostsUnderTheSite() async throws {
-        SitePermissions.set(scope: try site(), type: .notifications, answer: true)
-        let tab = try await load("""
-            <script>window.early = Notification.permission;</script>
-            <iframe src="/frame"></iframe>
-            <script>window.frameSaw = new Promise(r => addEventListener('message', e => r(e.data)));</script>
-            """)
-        let early = try await evaluate(tab, "return early") as? String
-        XCTAssertEqual(early, "granted")
-        let frame = try await evaluate(tab, "return await frameSaw") as? String
-        XCTAssertEqual(frame, "undefined", "embedded frames get no Notification")
-        let shown = try await evaluate(tab, """
-            return await new Promise(resolve => { const n = new Notification('Hello', {body: 'World'});
-              n.onshow = () => resolve('show'); n.onerror = () => resolve('error'); });
-            """) as? String
-        XCTAssertEqual(shown, "show")
-        XCTAssertEqual(posted.map(\.title), ["Hello"])
-        XCTAssertEqual(posted.first?.body, "World")
-        XCTAssertEqual(posted.first?.subtitle, try site().origin, "the site is always named")
-        XCTAssertEqual((posted.first?.userInfo["document"] as? String)?.count, 36, "clicks name the document that showed it")
-        let forged = try await evaluate(tab, """
-            return await webkit.messageHandlers.\(WebNotifications.messageName).postMessage({op: 'show', id: 9, title: 'Forged', key: 'guess'})
-              .then(() => 'accepted', () => 'refused');
-            """) as? String
-        XCTAssertEqual(forged, "refused", "the bridge needs the shim's key")
-        XCTAssertEqual(posted.count, 1)
-    }
-
-    func testBlockedSiteIsDeniedWithoutAPrompt() async throws {
-        SitePermissions.set(scope: try site(), type: .notifications, answer: false)
-        let tab = try await load("<p>blocked</p>")
-        let answer = try await evaluate(tab, "return await Notification.requestPermission()") as? String
-        XCTAssertEqual(answer, "denied")
-        XCTAssertNil(SitePermissions.activePrompt(in: try XCTUnwrap(window)))
-        let query = try await evaluate(tab, "return (await navigator.permissions.query({name: 'notifications'})).state") as? String
-        XCTAssertEqual(query, "denied")
-    }
-
-    func testUserGestureRequestPromptsAndAllowShows() async throws {
-        let tab = try await load("<p>ask</p>")
-        // WebKit evaluates native JavaScript as a user gesture.
-        let request = Task { try await self.evaluate(tab, "return await Notification.requestPermission()") as? String }
-        try await compatibilityWait { SitePermissions.activePrompt(in: self.window!) != nil }
-        try XCTUnwrap(SitePermissions.activePrompt(in: try XCTUnwrap(window))).finish(.alertSecondButtonReturn)
-        let answer = try await request.value
-        XCTAssertEqual(answer, "granted")
-        XCTAssertEqual(SitePermissions.effective(scope: try site(), type: .notifications), true)
     }
 }

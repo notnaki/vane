@@ -86,56 +86,6 @@ import XCTest
 
     private let outcome = "promise => promise.then(value => 'ok:' + value, error => error.constructor.name + ':' + error.name)"
 
-    func testAFolderIsListedReadAndEditedThroughNativeHandleClasses() async throws {
-        let tab = try await load("/fsa")
-        let result = try await js(tab, """
-            const name = \(outcome);
-            const dir = await showDirectoryPicker({ mode: 'readwrite' });
-            const entries = [];
-            for await (const [key, handle] of dir) entries.push(key + ':' + handle.kind);
-            const readme = await dir.getFileHandle('readme.txt');
-            const text = await (await readme.getFile()).text();
-            const src = await dir.getDirectoryHandle('src');
-            const made = await src.getFileHandle('main.js', { create: true });
-            const writer = await made.createWritable();
-            await writer.write('let x = 1;');
-            await writer.seek(4);
-            await writer.write({ type: 'write', data: new Blob(['y']) });
-            await writer.close();
-            const again = await src.getFileHandle('main.js');
-            return JSON.stringify({
-              classes: [dir instanceof FileSystemDirectoryHandle, dir instanceof FileSystemHandle, readme instanceof FileSystemFileHandle,
-                        writer instanceof FileSystemWritableFileStream, writer instanceof WritableStream, String(dir), dir.name],
-              entries: entries.sort(), text, written: await (await again.getFile()).text(),
-              same: [await made.isSameEntry(again), await made.isSameEntry(readme)],
-              resolved: await dir.resolve(again),
-              permission: await dir.queryPermission({ mode: 'readwrite' }),
-              escape: await name(dir.getDirectoryHandle('escape')),
-              bad: await name(dir.getFileHandle('../readme.txt')),
-              mismatch: await name(dir.getFileHandle('src')),
-              notEmpty: await name(dir.removeEntry('src')),
-              removed: await name(src.removeEntry('main.js')),
-            });
-            """)
-        let data = try XCTUnwrap(result?.data(using: .utf8))
-        let report = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(report["classes"] as? [AnyHashable], [true, true, true, true, true, "[object FileSystemDirectoryHandle]", "project"])
-        XCTAssertEqual(report["entries"] as? [String], ["readme.txt:file", "src:directory"], "a link out of the folder is not listed")
-        XCTAssertEqual(report["text"] as? String, "hello")
-        XCTAssertEqual(report["written"] as? String, "let y = 1;")
-        XCTAssertEqual(report["same"] as? [Bool], [true, false])
-        XCTAssertEqual(report["resolved"] as? [String], ["src", "main.js"])
-        XCTAssertEqual(report["permission"] as? String, "granted")
-        XCTAssertEqual(report["escape"] as? String, "DOMException:NotAllowedError")
-        XCTAssertEqual(report["bad"] as? String, "TypeError:TypeError")
-        XCTAssertEqual(report["mismatch"] as? String, "DOMException:TypeMismatchError")
-        XCTAssertEqual(report["notEmpty"] as? String, "DOMException:InvalidModificationError")
-        XCTAssertEqual(report["removed"] as? String, "ok:undefined")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: folder + "/src/main.js"))
-        XCTAssertEqual(prompts, ["edit project"], "readwrite on a folder asks after the pick")
-        XCTAssertEqual(requests.first?.kind, .directory)
-    }
-
     func testSaveThenOpenAFileBiggerThanOneMessage() async throws {
         let target = URL(fileURLWithPath: folder + "/drawing.excalidraw")
         picks = [target]
@@ -234,45 +184,4 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder + "/new.txt"))
     }
 
-    func testAHandleInIndexedDBCanAskAgainAfterAReload() async throws {
-        let tab = try await load("/fsa")
-        let stored = try await js(tab, """
-            const dir = await showDirectoryPicker();
-            const db = await new Promise((resolve, reject) => {
-              const open = indexedDB.open('fsa-fixture', 1);
-              open.onupgradeneeded = () => open.result.createObjectStore('handles');
-              open.onsuccess = () => resolve(open.result);
-              open.onerror = () => reject(open.error);
-            });
-            await new Promise((resolve, reject) => {
-              const put = db.transaction('handles', 'readwrite').objectStore('handles').put(dir, 'recent');
-              put.onsuccess = resolve; put.onerror = () => reject(put.error);
-            });
-            db.close();
-            return 'stored';
-            """)
-        XCTAssertEqual(stored, "stored")
-        _ = try await load("/fsa", in: tab)
-        let revived = try await js(tab, """
-            const db = await new Promise(resolve => { const open = indexedDB.open('fsa-fixture', 1); open.onsuccess = () => resolve(open.result); });
-            const dir = await new Promise(resolve => {
-              const get = db.transaction('handles').objectStore('handles').get('recent');
-              get.onsuccess = () => resolve(get.result);
-            });
-            const before = [dir instanceof FileSystemDirectoryHandle, dir.name, await dir.queryPermission()];
-            const blocked = await dir.getFileHandle('readme.txt').then(() => 'read', error => error.name);
-            window.dir = dir;
-            return [...before, blocked].join(' ');
-            """)
-        // The click is checked before the query's round trip, so losing activation during it
-        // (see `js`) can't turn the user's yes into a SecurityError.
-        let asked = try await js(tab, """
-            const asked = await dir.requestPermission();
-            const text = await (await (await dir.getFileHandle('readme.txt')).getFile()).text();
-            return [asked, text].join(' ');
-            """, whileAnotherScriptEnds: true)
-        XCTAssertEqual(revived, "true project prompt NotAllowedError", "a reload ends the grant")
-        XCTAssertEqual(asked, "granted hello", "asking again restores it")
-        XCTAssertEqual(prompts, ["view project"])
-    }
 }

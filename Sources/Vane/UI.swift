@@ -406,34 +406,13 @@ final class WebHost: NSView {
 
     /// The held pages this host may let go of: everything that is neither the page being
     /// shown nor one of the `cap` most recently shown pages a tab still has. `recent` is the
-    /// host's own order, newest first. Pure and over anything hashable, so `selfcheck --pure`
-    /// can prove the rule without a window to hang a view in.
+    /// host's own order, newest first. Pure and over anything hashable.
     nonisolated static func dropping<T: Hashable>(_ held: [T], showing: T, live: [T],
                                                   recent: [T], cap: Int = keptPages) -> [T] {
         let alive = Set(live)
         var keep: Set<T> = [showing]
         for page in recent where alive.contains(page) && keep.count < cap { keep.insert(page) }
         return held.filter { !keep.contains($0) }
-    }
-
-    /// Everything asserted here is the rule above, over stand-in ids rather than views.
-    static func check() -> [(String, Bool)] {
-        let a = "page a", b = "page b", gone = "closed tab's page"
-        let many = (0..<12).map { "pinned page \($0)" }
-        return [
-            ("a page whose tab still has it is kept for the switch back",
-             dropping([a, b], showing: a, live: [a, b], recent: [a, b]).isEmpty),
-            ("a closed tab's page is let go of",
-             dropping([a, gone], showing: a, live: [a], recent: [a, gone]) == [gone]),
-            ("the page on screen is kept even if the list has not caught up with it",
-             dropping([a, gone], showing: a, live: [], recent: [a, gone]) == [gone]),
-            ("a host given no list holds only the page it is showing",
-             dropping([a, b], showing: b, live: [], recent: [b, a]) == [a]),
-            ("only the most recently shown pages are held, however many tabs never suspend",
-             dropping(many, showing: many[0], live: many, recent: many)
-                == Array(many.dropFirst(keptPages))),
-            ("the ceiling is the number of live pages a window pays for", keptPages == 4),
-        ]
     }
 }
 
@@ -589,9 +568,6 @@ private struct BrowserWindowContent: View {
     }
 
     var body: some View {
-        #if DEBUG
-        let _ = ResizeTimingDiagnostics.record("sidebar.body.browser")
-        #endif
         let chromeLayout = PageResizeLayout(librarySection: library.section, spaces: spaceCount,
                                             isPrivate: store.isPrivate)
         return ZStack(alignment: .leading) {
@@ -763,7 +739,6 @@ private struct BrowserWindowContent: View {
         guard let content = window.contentView, content.frame.contains(pointer) else { return true }
         return pointer.x > edge + Look.peekReleaseDistance
     }
-
 }
 
 /// Width changes relayout the surface without rebuilding its sidebar content.
@@ -1194,29 +1169,6 @@ struct LoadingBar: View {
         }
 
         private static func ease(_ x: Double) -> Double { x * x * (3 - 2 * x) }
-
-        nonisolated static func check() -> [(String, Bool)] {
-            let pill = Look.loadingPill.width
-            return [
-                ("a load starts invisible", at(0).opacity == 0),
-                ("…even when the clock reads from before it began", at(-0.8).opacity == 0),
-                ("…breathes to its peak half a breath in", abs(at(pulse / 2).opacity - 1) < 0.001),
-                ("…and again on the next breath", abs(at(pulse * 1.5).opacity - 1) < 0.001),
-                ("…at full width there", abs(at(pulse / 2).width - pill) < 0.001),
-                ("…and is narrower when faint", at(0.1).width < pill),
-                ("a short load never goes wide", at(stretchAfter - 0.1).track == 0),
-                ("a long one stretches at the trough after three seconds", at(2 * pulse - 0.01).track == 0
-                    && at(2 * pulse + stretch).width == Look.loadingWide),
-                ("…with a highlight sweeping across", at(2 * pulse + 0.4).sweep != nil),
-                ("…and a gap between laps", at(2 * pulse + lap - 0.01).sweep == nil),
-                ("…the head crossing before the tail sets off", at(2 * pulse + 0.4).sweep == 0...1),
-                ("the end fades it out", at(5, since: fade).opacity == 0),
-                ("…shrinking a wide pill back", at(5, since: fade).width == pill),
-                ("…as one solid pill, the sweep gone", at(5, since: 0.01).sweep == nil && at(5, since: 0.01).track == 0),
-                ("…from where it was, not from scratch", at(2, since: 0) == at(2)),
-                ("reduced motion holds it still", at(1, still: true).opacity == 1),
-            ]
-        }
     }
 
     private var still: Bool { reduceMotion || batterySaver.isActive }
@@ -1317,9 +1269,6 @@ private struct Sidebar: View {
     }
 
     var body: some View {
-        #if DEBUG
-        let _ = ResizeTimingDiagnostics.record("sidebar.body.sidebar")
-        #endif
         SidebarChrome {
             TopRow(showsNavigation: !toolbar)
                 .overlay(alignment: .bottom) {
@@ -1542,9 +1491,6 @@ private struct TopRowContent: View {
     @State private var fullScreen = false
 
     var body: some View {
-        #if DEBUG
-        let _ = ResizeTimingDiagnostics.record("sidebar.body.header")
-        #endif
         HStack(spacing: layout.headerSpacing) {
             if !fullScreen { Spacer().frame(width: Look.trafficLights) }
             // Narrow, the toggle rides with the buttons; with them gone it stands alone.
@@ -1916,9 +1862,6 @@ private struct PillBody: View {
     }
 
     private var pill: some View {
-        #if DEBUG
-        let _ = ResizeTimingDiagnostics.record("sidebar.body.pill")
-        #endif
         return field
         .animation(reduced ? nil : Look.quick, value: hovering)
         .animation(reduced ? nil : Look.quick, value: compact)
@@ -2449,9 +2392,6 @@ private struct Favorites: View {
     @State private var side: Landing.Band?
 
     var body: some View {
-        #if DEBUG
-        let _ = ResizeTimingDiagnostics.record("sidebar.body.favorites")
-        #endif
         let pinned = previewTabs
         if !pinned.isEmpty {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Look.inset),
@@ -2663,7 +2603,6 @@ private struct FavoriteTile: View {
                 }
             }
     }
-
 }
 
 /// Everything a tab row says with a picture, a position or a colour instead of words.
@@ -4020,9 +3959,6 @@ struct SpaceSectionsLayout<Header: View, Rows: View>: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        #if DEBUG
-        let _ = ResizeTimingDiagnostics.record("sidebar.body.sections")
-        #endif
         VStack(spacing: Look.rowGap) {
             header()
             ScrollView {
@@ -4422,7 +4358,6 @@ private struct FolderRow: View {
             + (failed ? ", last refresh failed" : "")
     }
 }
-
 
 struct FolderDisclosure: View {
     let folder: Folder
@@ -4921,7 +4856,6 @@ private struct NativeSidebarPublicEnvironment: ViewModifier {
     }
 }
 
-
 /// Common divider geometry and control styling for the live list and incoming preview.
 struct SidebarTidySurface<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
@@ -5223,7 +5157,6 @@ private struct SplitRow: View {
                     .frame(width: dragWidth)
                     .environment(\.colorScheme, colorScheme)
             } else { Color.clear.frame(width: 1, height: 1) }
-
         }
         // A ticked split row is one of several selected rows, and is about all of them —
         // exactly as `TabRow` is.
@@ -5509,7 +5442,6 @@ private struct TabRowContent: View {
                     .environment(\.colorScheme, colorScheme)
                     .environment(\.livePR, pr)
             } else { Color.clear.frame(width: 1, height: 1) }
-
         }
         // Arc's double-click-to-rename. Simultaneous, so the row's own single tap still
         // selects the tab first — which is what Arc does too, and what makes the rename

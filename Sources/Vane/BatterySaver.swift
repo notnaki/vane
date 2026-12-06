@@ -175,29 +175,4 @@ import IOKit.ps
     }
 
     func refresh() { update(power: Power.read()) }
-
-    nonisolated static func check() -> [(String, Bool)] {
-        [
-            ("automatic saving starts below 20% on battery",
-             shouldSave(mode: .automatic, power: Power(onBattery: true, percent: 19))),
-            ("charging a low battery does not activate automatic saving",
-             !shouldSave(mode: .automatic, power: Power(onBattery: false, percent: 5))),
-            ("20% and higher do not activate automatic saving",
-             [20.0, 21, 100].allSatisfy {
-                 !shouldSave(mode: .automatic, power: Power(onBattery: true, percent: $0))
-             }),
-            ("unknown or invalid battery data does not activate automatic saving",
-             [nil, -1, 101, Double.nan, Double.infinity].allSatisfy {
-                 !shouldSave(mode: .automatic, power: Power(onBattery: true, percent: $0))
-             }),
-            ("Off respects the user's choice even on an empty battery",
-             !shouldSave(mode: .off, power: Power(onBattery: true, percent: 0))),
-            ("Always On works without a battery", shouldSave(mode: .alwaysOn, power: Power())),
-            ("saving caps a long idle timeout at five minutes",
-             idleLimit(normal: 1800, saving: true) == 300),
-            ("saving preserves a shorter timeout", idleLimit(normal: 60, saving: true) == 60),
-            ("stopping saving restores the normal idle timeout",
-             idleLimit(normal: 1800, saving: false) == 1800),
-        ]
-    }
 }

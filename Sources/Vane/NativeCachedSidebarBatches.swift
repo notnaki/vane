@@ -340,8 +340,6 @@ struct NativeSidebarDisclosureLayout {
         private var origins: [String: CGFloat] = [:]
         private var edges: [String: CGFloat] = [:]
         private var clips: [String: CGFloat] = [:]
-        private(set) var indexProbes = 0
-        var indexedContributionCount: Int { changedIndices.count }
         init(layout: NativeSidebarDisclosureLayout, visibility: NativeSidebarDisclosureVisibility) {
             self.layout = layout
             self.visibility = visibility
@@ -358,7 +356,6 @@ struct NativeSidebarDisclosureLayout {
             var lower = 0
             var upper = changedIndices.count
             while lower < upper {
-                indexProbes += 1
                 let middle = (lower + upper) / 2
                 if changedIndices[middle] < bound { lower = middle + 1 }
                 else { upper = middle }
@@ -920,13 +917,6 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     }
 }
 
-#if DEBUG
-/// What SwiftUI itself answers for a row host, for the test that holds its shortcut to it.
-@MainActor protocol NativeSidebarRowHostFocusProbe { var hostedAcceptsFirstResponder: Bool { get } }
-extension NativeSidebarBatchHostingView: NativeSidebarRowHostFocusProbe {
-    var hostedAcceptsFirstResponder: Bool { hostedAnswer }
-}
-#endif
 /// Immutable ownership can produce interleaved roots after a reorder. Empty
 /// slots are not controls and must pass pointer/drop hits to the actual row root.
 @MainActor private final class NativeSidebarBatchHostingView<Content: View>: NSHostingView<NativeSidebarBatchRoot<Content>> {
@@ -967,7 +957,6 @@ extension NativeSidebarBatchHostingView: NativeSidebarRowHostFocusProbe {
         if !rootView.inherited.values.isEnabled || LibrarySidebarCover.hidesSidebar(in: window) { return false }
         return super.acceptsFirstResponder
     }
-    fileprivate var hostedAnswer: Bool { super.acceptsFirstResponder }
     /// Keyboard navigation hands a row its focus directly, without asking first.
     override func becomeFirstResponder() -> Bool {
         if LibrarySidebarCover.hidesSidebar(in: window) { return false }
@@ -1101,8 +1090,7 @@ private final class NativeBatchMouseObservation {
         weak var value: NativeSidebarRowLayoutView?
         init(_ value: NativeSidebarRowLayoutView) { self.value = value }
     }
-    // Bound inactive native graphs across sections; keep a diagnostic opt-out.
-    private let retainsInactiveOwners = ProcessInfo.processInfo.environment["VANE_RETAIN_INACTIVE_SPACE_ROW_OWNERS"] != "0"
+    // Bound inactive native graphs across sections.
     private struct InactiveOwners {
         let entries: [UUID: Entry]
         let ownership: [String: UUID]
@@ -1199,8 +1187,6 @@ private final class NativeBatchMouseObservation {
     var stagingEnabled: Bool { false }
     var attachedLogicalRows: Int { mounted.reduce(0) { $0 + (groups[$1]?.count ?? 0) } }
     var cachedLogicalRows: Int { cache.keys.reduce(0) { $0 + (groups[$1]?.count ?? 0) } }
-    /// Hidden rows kept warm; never counted among an owner's logical rows.
-    var parkedRows: Int { parked.values.reduce(0) { $0 + $1.count } }
     var attachedGraphCount: Int { mounted.count }
     var nominalAttachedGraphBudget: Int { usesThreeBatchBudget ? requestedMaxGraphBudget + 2 : 0 }
     var attachedGraphBudgetExceeded: Bool {
@@ -1350,7 +1336,6 @@ private final class NativeBatchMouseObservation {
     }
 
     private func changeScope(_ next: SidebarNativeReadinessScope?) {
-        guard retainsInactiveOwners else { return }
         if !configuredScope {
             visitMayBeArchived = mayRetain(next)
             interactionLease = InteractionLease(owner: self, visit: visit)
@@ -1427,7 +1412,7 @@ private final class NativeBatchMouseObservation {
         let previousOrder = rows
         let previousGroups = groups
         let previousRows = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        if retainsInactiveOwners { observeOwner(owner) }
+        observeOwner(owner)
         changeScope(environment.sidebarNativeReadinessScope)
         if !sameScope { disclosureKnownRows.removeAll() }
         disclosureKnownRows = disclosureKnownRows.filter { modelIDs.contains($0.key) }
@@ -1896,15 +1881,6 @@ private final class NativeBatchMouseObservation {
         return groups.values.contains { $0.contains { $0.rollout != nil } }
             || sample.visibility.rowCount != CGFloat(rows.count)
             || rows.contains { sample.progress(for: $0.id) != 1 }
-    }
-    var disclosureDiagnosticString: String {
-        let slots = groups.values.flatMap { $0 }
-        return "rows=\(rows.count) settled=\(String(describing: disclosureSample?.isSettled))"
-            + " sampledCount=\(String(describing: disclosureSample?.visibility.rowCount))"
-            + " baselineCount=\(String(describing: disclosureSample?.baseline.count))"
-            + " sharedFrame=\(disclosureFrame != nil) opening=\(slots.filter { $0.rollout?.closing == false }.count)"
-            + " closing=\(slots.filter { $0.rollout?.closing == true }.count) bounds=\(bounds) clips=\(clipsToBounds)"
-            + " disabled=\(transaction.disablesAnimations) animated=\(transaction.animation != nil)"
     }
     fileprivate func presentDisclosure(_ sample: NativeSidebarDisclosureSample?) {
         guard !disposed, let sample else { return }

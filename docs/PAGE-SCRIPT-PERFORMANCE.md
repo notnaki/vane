@@ -106,7 +106,7 @@ scriptlets. Treat these as a rough before/after diagnostic, not a guarantee.
 
 ## Page load with many iframes — 2026-12-03
 
-`PageLoadProbeTests` (opt-in, `VANE_PAGE_LOAD_PROFILE=1`) times a page with 0 and
+A since-removed opt-in probe timed a page with 0 and
 30 same-origin iframes, bare WebKit against `Tab.contentController`'s scripts, then
 leaves each script out in turn. Medians of 12 runs, `loadEventStart`, M1 Max under
 load from other agents (rough diagnostic):
@@ -124,17 +124,10 @@ saves about 20 ms on this same-origin worst case; cross-origin frames skip it.
 
 ## Repeat and validate
 
-Run the same diagnostic harness at both revisions on a quiet logged-in Mac,
-keeping the harness identical when testing an older source revision:
+Focused correctness checks:
 
 ```sh
-VANE_PAGE_SCRIPT_PROFILE=1 swift test --filter PageScriptPerformanceTests/testInjectedScriptDiagnostics
-```
-
-Normal focused correctness/work-count checks:
-
-```sh
-swift test --filter 'PageScriptPerformanceTests|SiteBoost.*Tests|PasswordAutofillTests|PasswordOriginTests|MediaControlsWebKitTests|DraftProtectionTests'
+swift test --filter 'SiteBoost.*Tests|PasswordAutofillTests|PasswordOriginTests|DraftProtectionTests'
 ./.build/debug/vane selfcheck --pure
 ```
 

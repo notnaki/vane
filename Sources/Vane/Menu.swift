@@ -137,9 +137,6 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 /// child of that window — is in front, and the frontmost browser window when there is no key
 /// window at all. `performMiniaturize:` on a borderless window does nothing, which is what
 /// ⌘M did while a Peek was up. The rule itself is `Standard.minimizeTarget`, proved offline.
-///
-/// Not private: `Standard.installed` asks it what the menu item's enabled state should be,
-/// which is the one way to prove the item and the keystroke cannot drift apart.
 @MainActor func minimizeVictim() -> NSWindow? {
     let key = NSApp.keyWindow
     let browser = Windows.main?.window

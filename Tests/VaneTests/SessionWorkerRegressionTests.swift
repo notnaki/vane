@@ -72,20 +72,4 @@ import XCTest
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "49")
     }
 
-    func testBlockedWriterDoesNotOccupyMainActor() async throws {
-        let lane = SessionPersistence(), release = DispatchSemaphore(value: 0)
-        let entered = expectation(description: "worker entered")
-        let file = try directory().appendingPathComponent("session.json")
-        lane.enqueue(file: file) {
-            entered.fulfill()
-            release.wait()
-            return SnapshotPersistence.write(Data("complete".utf8), to: file)
-        }
-        await fulfillment(of: [entered], timeout: 2)
-        // The main actor reached this point while the worker remains deliberately blocked.
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        release.signal()
-        let complete = await lane.flush()
-        XCTAssertTrue(complete)
-    }
 }

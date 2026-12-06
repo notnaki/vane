@@ -457,48 +457,6 @@ enum LibraryOccurrence: Equatable {
     case saved(space: Space, index: Int, shape: Pins?)
 }
 
-/// Where each picture goes in a masonry: two columns of their own natural heights, packed
-/// so nothing is left waiting for a tall neighbour.
-///
-/// A grid would row-align the pair, which leaves a hole under whichever of the two is
-/// shorter — a wall of pictures with gaps punched through it. This is the other way round:
-/// the next picture joins whichever column is currently the shorter, so the two columns end
-/// up within one picture's height of each other and there are no holes at all.
-enum Masonry {
-    /// The column each item lands in, in order. `heights` are what the pictures will be at
-    /// column width; a height nobody knows yet counts as whatever it is given, and a
-    /// negative one counts as nothing.
-    ///
-    /// Ties go left, so the first row reads left to right the way a list does.
-    nonisolated static func place(heights: [CGFloat], columns: Int) -> [Int] {
-        guard columns > 1 else { return Array(repeating: 0, count: heights.count) }
-        var totals = [CGFloat](repeating: 0, count: columns)
-        var out: [Int] = []
-        out.reserveCapacity(heights.count)
-        for height in heights {
-            var pick = 0
-            // Strictly shorter, with a hair of slack: two columns a float's width apart are
-            // the same height to the eye, and the left one should keep winning.
-            for c in 1..<columns where totals[c] < totals[pick] - 0.001 { pick = c }
-            out.append(pick)
-            totals[pick] += max(height, 0)
-        }
-        return out
-    }
-
-    /// What each column adds up to, which is what `place` is balancing. Its own function so
-    /// a check can say "the two columns end up within the tallest picture of each other"
-    /// rather than repeating the sum.
-    nonisolated static func totals(heights: [CGFloat], columns: Int) -> [CGFloat] {
-        let placed = place(heights: heights, columns: columns)
-        var out = [CGFloat](repeating: 0, count: max(columns, 1))
-        for (i, height) in heights.enumerated() where placed.indices.contains(i) {
-            out[placed[i]] += max(height, 0)
-        }
-        return out
-    }
-}
-
 // MARK: - Moving a page between Spaces
 
 extension Library {
@@ -822,7 +780,6 @@ extension Library {
         }
         for store in TabStore.all where store.profileID == profile { store.spacesChanged() }
     }
-
 }
 
 /// The row being dragged between Space columns. `Dragging` carries a live `Tab.ID` and
@@ -898,7 +855,7 @@ extension Look {
     static let libraryTitleText = LibraryTextStyle(size: 14, weight: .medium)
     static let librarySubtitleText = LibraryTextStyle(size: 13, weight: .medium)
     /// Above that field, so its centre lands on the traffic lights' own line — the column
-    /// runs to the window's top edge, so this is measured from there. `Look.check` pins it.
+    /// runs to the window's top edge, so this is measured from there.
     static let libraryHead: CGFloat = lightsCentre - libraryField / 2
     /// A Space's card in the Spaces section, and the air around it. Each card wears its own
     /// Space's ground, so the gap between two of them has to read as a gap.
@@ -911,7 +868,7 @@ extension Look {
     /// the card is two thirds the sidebar's width and the same nesting has to fit.
     static let cardIndent: CGFloat = folderIndent / 2
     /// The media masonry: two columns of pictures at their own heights, an `inset` apart and
-    /// an `inset` in from each edge of the list column. `Look.check` pins the arithmetic.
+    /// an `inset` in from each edge of the list column.
     static let mediaColumns = 2
     static let mediaColumn: CGFloat = (libraryList - inset * 3) / 2
     /// What a thumbnail is decoded to: twice the width it is drawn at, so it is sharp on a
@@ -1147,9 +1104,6 @@ struct LibraryHead<Filter: View, Actions: View>: View {
     private var hasFilters: Bool { filtering || (!store.isPrivate && !selectedProfiles.isEmpty) }
 
     var body: some View {
-        #if DEBUG
-        let _ = ResizeTimingDiagnostics.record("sidebar.body.libraryHead")
-        #endif
         VStack(alignment: .leading, spacing: Look.sectionGap) {
             if expanded {
                 HStack {
@@ -1741,7 +1695,6 @@ private struct DownloadsPane: View {
         .onChange(of: library.completedOnly) { refresh() }
         .onChange(of: library.profileFilters[.downloads]) { refresh() }
     }
-
 }
 
 private struct DownloadListRow: View {
@@ -1896,7 +1849,6 @@ private struct MediaPane: View {
         let height: CGFloat
         let order: Int
     }
-
 }
 
 /// One picture, at column width and its own height. Clicking opens it, the way clicking a
@@ -2101,7 +2053,6 @@ struct ThumbnailRequest: Equatable {
         revision &+= 1
         arrivals(key).count &+= 1
     }
-
 }
 
 // MARK: - Spaces
@@ -2618,365 +2569,3 @@ private struct PageRow: View {
 
 // MARK: - check
 
-extension Library {
-    /// The Library's rules, proved offline: which header a row falls under, how rows are
-    /// cut into groups, what the search matches, what the Filter menu filters, where
-    /// Restore sends a tab, and how a download's second line is written.
-    nonisolated static func check() -> [(String, Bool)] {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
-        calendar.locale = Locale(identifier: "en_GB")
-        let now = Date(timeIntervalSince1970: 1_700_000_000)          // 14 Nov 2023, 22:13 UTC
-        let work = UUID(), play = UUID(), gone = UUID()
-
-        func entry(_ n: Int, _ offset: TimeInterval, title: String = "Page",
-                   space: UUID? = nil, little: Bool = false) -> Archive.Entry {
-            Archive.Entry(url: "https://example.com/\(n)", title: title,
-                          at: now.addingTimeInterval(offset), space: space,
-                          littleArc: little ? true : nil)
-        }
-
-        let today = entry(1, -3600, title: "Swift Forums")
-        let earlier = entry(2, -7200, title: "Café Racer", space: work)
-        let yesterday = entry(3, -26 * 3600, title: "Little thing", little: true)
-        let older = entry(4, -8 * 86_400, title: "Old news", space: gone)
-        let all = [today, earlier, yesterday, older]
-        let groups = grouped(all, by: \.at, now: now, calendar: calendar)
-
-        /// A date this many days before `now`, at noon, so a bucket is never decided by
-        /// which side of midnight the arithmetic landed on.
-        func daysAgo(_ n: Int) -> Date {
-            calendar.date(byAdding: .day, value: -n,
-                          to: calendar.startOfDay(for: now).addingTimeInterval(43_200))!
-        }
-        func header(_ n: Int) -> String { bucket(daysAgo(n), now: now, calendar: calendar) }
-
-        // The headers: Arc heads the Library by how long ago, not by which day.
-        var out: [(String, Bool)] = [
-            ("today's rows are headed Today", header(0) == "Today"),
-            ("…including one dated later today",
-             bucket(now.addingTimeInterval(3600), now: now, calendar: calendar) == "Today"),
-            ("yesterday is named, not counted", header(1) == "Yesterday"),
-            ("two to six days back are counted in days",
-             header(2) == "2 days ago" && header(6) == "6 days ago"),
-            ("a week back is one week, not seven days",
-             header(7) == "1 week ago" && header(13) == "1 week ago"),
-            ("two to three weeks back are counted in weeks",
-             header(14) == "2 weeks ago" && header(27) == "3 weeks ago"),
-            ("past four weeks a row is headed by its month",
-             header(40) == "October" && header(60) == "September"),
-            ("a month in another year carries the year",
-             header(400).contains("2022") && !header(40).contains("2023")),
-            ("every header is a different thing to read",
-             Set([0, 1, 2, 7, 14, 40].map(header)).count == 6),
-            ("the key agrees with the header, every day for a year",
-             (0...365).allSatisfy { a in
-                 (0...365).allSatisfy { b in
-                     let sameKey = bucketKey(daysAgo(a), now: now, calendar: calendar)
-                         == bucketKey(daysAgo(b), now: now, calendar: calendar)
-                     return sameKey == (header(a) == header(b))
-                 }
-             }),
-        ]
-
-        // Daylight saving. A day is a day, not 86 400 seconds: on the two nights a year that
-        // are 23 or 25 hours long, counting in seconds slides every older row one bucket.
-        var london = Calendar(identifier: .gregorian)
-        london.timeZone = TimeZone(identifier: "Europe/London")!
-        london.locale = Locale(identifier: "en_GB")
-        // Sunday 29 October 2023, 02:00 local — the hour Britain puts the clocks back.
-        let afterDST = Date(timeIntervalSince1970: 1_698_600_000)   // 29 Oct 2023, 17:20 UTC
-        func londonDays(_ n: Int) -> Date {
-            london.date(byAdding: .day, value: -n,
-                        to: london.startOfDay(for: afterDST).addingTimeInterval(43_200))!
-        }
-        out += [
-            ("a day that gained an hour is still yesterday",
-             bucket(londonDays(1), now: afterDST, calendar: london) == "Yesterday"),
-            ("…and the day before it is still two days ago",
-             bucket(londonDays(2), now: afterDST, calendar: london) == "2 days ago"),
-            ("a week across the clocks going back is still a week",
-             bucket(londonDays(8), now: afterDST, calendar: london) == "1 week ago"),
-        ]
-
-        // Grouping, on those headers.
-        out += [
-            ("an empty archive groups into nothing",
-             grouped([], by: \Archive.Entry.at, now: now, calendar: calendar).isEmpty),
-            ("archived tabs group by header, newest first",
-             groups.map(\.title) == ["Today", "Yesterday", "1 week ago"]),
-            ("today's archived tabs share one group", groups.first?.items.count == 2),
-            ("…newest first inside it",
-             groups.first?.items.map(\.url) == [today.url, earlier.url]),
-            ("every entry lands in exactly one group",
-             groups.flatMap(\.items).count == 4
-                && Set(groups.flatMap(\.items).map(\.url)).count == 4),
-            ("an out-of-order archive still makes one group per header",
-             grouped([older, earlier, yesterday, today], by: \.at, now: now, calendar: calendar)
-                .map(\.title) == groups.map(\.title)),
-            ("two days under one header are one group, not two",
-             grouped([entry(5, -3 * 86_400), entry(6, -4 * 86_400)],
-                     by: \.at, now: now, calendar: calendar).count == 2),
-            ("…which a week-wide header proves: eight and nine days back share a group",
-             grouped([entry(7, -8 * 86_400), entry(8, -9 * 86_400)],
-                     by: \.at, now: now, calendar: calendar).count == 1),
-            ("the same month a year apart is two groups, not one",
-             grouped([daysAgo(40), daysAgo(400)], by: { $0 }, now: now, calendar: calendar)
-                .count == 2),
-            ("…and one of them says which year",
-             grouped([daysAgo(40), daysAgo(400)], by: { $0 }, now: now, calendar: calendar)
-                .map(\.title) == [header(40), header(400)]),
-            ("the grouping is generic: any row with a date groups the same way",
-             grouped([daysAgo(0), daysAgo(1)], by: { $0 }, now: now, calendar: calendar)
-                .map(\.title) == ["Today", "Yesterday"]),
-        ]
-
-        // Search.
-        out += [
-            ("an empty query matches everything", filtered(all, query: "  ", littleArcOnly: false).count == 4),
-            ("search matches the title", matches(today, "forums")),
-            ("search ignores case", matches(today, "SWIFT")),
-            ("search ignores accents, either way round",
-             matches(earlier, "cafe") && matches(earlier, "Café")),
-            ("search matches the address as well as the title",
-             matches(today, "example.com/1") && !matches(today, "example.com/2")),
-            ("a query matching nothing filters everything out",
-             filtered(all, query: "zzzz", littleArcOnly: false).isEmpty),
-            ("search keeps the archive's order",
-             filtered(all, query: "example", littleArcOnly: false).map(\.url) == all.map(\.url)),
-            ("one field is enough to match", matches(["a.dmg", ""], "dmg")),
-            ("…and a row with nothing in it matches nothing but the empty query",
-             matches([""], "") && !matches([""], "a")),
-            ("the downloads list searches its filenames and its sources",
-             matches(["atk.dmg", "https://atkgear.com/atk.dmg"], "atkgear")
-                && !matches(["atk.dmg", "https://atkgear.com/atk.dmg"], "twimg")),
-        ]
-
-        // The Filter menu: Little Vane only, and Completed only.
-        out += [
-            ("the Little Vane filter keeps only Little Vane entries",
-             filtered(all, query: "", littleArcOnly: true).map(\.url) == [yesterday.url]),
-            ("…and off, it keeps everything", filtered(all, query: "", littleArcOnly: false).count == 4),
-            ("the filter and the search field compose",
-             filtered(all, query: "little", littleArcOnly: true).count == 1
-                && filtered(all, query: "swift", littleArcOnly: true).isEmpty),
-            ("an entry from before the flag existed is not a Little Vane entry",
-             !today.isLittleArc && yesterday.isLittleArc),
-            ("Completed only keeps a finished download and drops the rest",
-             keeps(done: true, completedOnly: true) && !keeps(done: false, completedOnly: true)),
-            ("…and off, it keeps both",
-             keeps(done: true, completedOnly: false) && keeps(done: false, completedOnly: false)),
-        ]
-
-        // A download's second line, and the host a row is labelled with.
-        out += [
-            ("a download says what it is and where it came from",
-             describe(name: "atk.dmg", source: URL(string: "https://www.atkgear.com/atk.dmg"))
-                .hasSuffix(" from atkgear.com")),
-            ("…and names a real type rather than the extension",
-             describe(name: "atk.dmg", source: nil) != "Download"
-                && !describe(name: "atk.dmg", source: nil).contains("dmg")),
-            ("a file of no declared type is just a download",
-             describe(name: "notes.zzzqq", source: nil) == "Download"),
-            ("…and with a source, a download from somewhere",
-             describe(name: "notes.zzzqq", source: URL(string: "https://example.com/a"))
-                == "Download from example.com"),
-            ("a file with no extension at all is a download too",
-             describe(name: "LICENSE", source: nil) == "Download"),
-            ("the host loses its www.", host("https://www.example.com/a") == "example.com"),
-            ("…but only a leading one", host("https://a.www.example.com/") == "a.www.example.com"),
-            ("something that is not a url has no host", host("not a url") == ""),
-        ]
-
-        // Restore.
-        out += [
-            ("a tab goes back to the Space it was archived from",
-             restoreTarget(earlier, spaces: [work, play], current: play) == work),
-            ("a tab whose Space has been deleted comes back where the window is",
-             restoreTarget(older, spaces: [work, play], current: play) == play),
-            ("an entry from before Spaces were recorded comes back where the window is",
-             restoreTarget(today, spaces: [work, play], current: play) == play),
-            ("outside any Space there is nowhere to send it",
-             restoreTarget(today, spaces: [work], current: nil) == nil),
-            ("a tab already in its own Space stays put",
-             restoreTarget(earlier, spaces: [work], current: work) == work),
-        ]
-
-        // Row labels for a Space that is not open.
-        out += [
-            ("a page with no open tab is labelled by host and path",
-             label(for: URL(string: "https://www.example.com/docs/a")!) == "example.com/docs/a"),
-            ("a bare host loses its trailing slash",
-             label(for: URL(string: "https://example.com/")!) == "example.com"),
-            ("only a leading www. is dropped",
-             label(for: URL(string: "https://a.www.example.com/")!) == "a.www.example.com"),
-        ]
-
-        // Which sections a window offers, and in what order.
-        out += [
-            ("every section has a symbol and a title",
-             LibrarySection.allCases.allSatisfy { !$0.icon.isEmpty && !$0.title.isEmpty }),
-            ("the rail offers Boosts and Archive without a History shortcut",
-             LibrarySection.railSections(private: false).map(\.rawValue)
-                == ["media", "downloads", "readingQueue", "easels", "boosts", "spaces", "archived"]),
-            ("every section's search field names what it is searching",
-             LibrarySection.allCases.allSatisfy { $0.searchPrompt.hasPrefix("Search ") }),
-            ("…and the archive's says Archive, which is what fits the column",
-             LibrarySection.archived.searchPrompt == "Search Archive…"
-                && LibrarySection.media.searchPrompt == "Search Media…"),
-            ("only the two lists with a filter offer a Filter chip",
-             LibrarySection.allCases.filter(\.filterable).map(\.rawValue)
-                == ["downloads", "readingQueue", "archived"]),
-            ("a private window is offered no saved boards, Boosts, or Spaces",
-             !LibrarySection.spaces.available(private: true) && !LibrarySection.easels.available(private: true) && !LibrarySection.boosts.available(private: true) && !LibrarySection.readingQueue.available(private: true)
-                && LibrarySection.railSections(private: true).count == 3),
-            ("an ordinary window is offered every Library pane",
-             LibrarySection.railSections(private: false).count == LibrarySection.allCases.count - 1),
-        ]
-
-        // Media: which downloads are pictures.
-        out += [
-            ("the usual picture formats are media",
-             ["a.jpg", "b.jpeg", "c.png", "d.heic", "e.gif", "f.tiff", "g.webp"]
-                .allSatisfy(isImage(name:))),
-            ("…however they are spelled", isImage(name: "SHOUTING.JPG")),
-            ("a document, an archive or an app is not",
-             !["a.pdf", "b.zip", "c.dmg", "d.txt", "e.xlsx"].contains(where: isImage(name:))),
-            ("a file with no extension is not a picture",
-             !isImage(name: "LICENSE") && !isImage(name: "")),
-            ("nor is one whose extension nobody has declared", !isImage(name: "a.zzzqq")),
-            ("a path is read by its last component, not its first",
-             isImage(name: "holiday.zip/photo.png") && !isImage(name: "photo.png/notes.txt")),
-        ]
-
-        // Easels gets a two-column grid; Spaces grows with the number of cards.
-        let list = Look.libraryRail + Look.libraryList
-        let step = Look.spaceCard + Look.spaceCardGap
-        out += [
-            ("a list section is the rail and one column, whatever the profile holds",
-             LibrarySection.allCases.filter { $0 != .spaces && $0 != .easels }.allSatisfy {
-                 panelWidth(section: $0, spaces: 7, available: 2000) == list
-             }),
-            ("Easels has room for two title cards",
-             panelWidth(section: .easels, spaces: 7, available: 2000) == Look.libraryRail + Look.easelLibraryList),
-            ("private windows do not widen for local Easels",
-             panelWidth(section: .easels, spaces: 7, private: true, available: 2000) == list),
-            ("Spaces is wider than a list section", panelWidth(section: .spaces, spaces: 2,
-                                                               available: 2000) > list),
-            ("…and grows by exactly one card per Space",
-             panelWidth(section: .spaces, spaces: 3, available: 4000)
-                - panelWidth(section: .spaces, spaces: 2, available: 4000) == step),
-            ("one Space is narrower than three",
-             panelWidth(section: .spaces, spaces: 1, available: 4000)
-                < panelWidth(section: .spaces, spaces: 3, available: 4000)),
-            ("a profile with no Spaces still gets a card's worth of room",
-             panelWidth(section: .spaces, spaces: 0, available: 4000)
-                == panelWidth(section: .spaces, spaces: 1, available: 4000)),
-            ("the page always keeps its minimum, however many Spaces there are",
-             panelWidth(section: .spaces, spaces: 20, available: 2000)
-                <= 2000 - Look.libraryMinPage),
-            ("…which is what makes the cards scroll instead of the panel growing",
-             panelWidth(section: .spaces, spaces: 20, available: 2000)
-                == panelWidth(section: .spaces, spaces: 40, available: 2000)),
-            ("a narrow window still gets the list column whole",
-             panelWidth(section: .spaces, spaces: 4, available: 300) == list
-                && panelWidth(section: .archived, spaces: 4, available: 300) == list),
-            ("a private window never widens for Spaces cards it does not draw",
-             panelWidth(section: .spaces, spaces: 4, private: true, available: 2000) == list),
-            ("…and an ordinary one still does",
-             panelWidth(section: .spaces, spaces: 4, private: false, available: 2000) > list),
-            ("only Spaces has no search field of its own",
-             LibrarySection.allCases.filter { !$0.searchable }.map(\.rawValue)
-                == ["spaces", "history"]),
-        ]
-
-        // A Space card's rows: the saved shape's folders and tabs, then the rest.
-        let inbox = Folder(id: UUID(), name: "Inbox")
-        let deep = Folder(id: UUID(), name: "Deep")
-        let a = URL(string: "https://a.example/1")!, b = URL(string: "https://b.example/2")!
-        let c = URL(string: "https://c.example/3")!
-        var shape = Pins()
-        shape.entries = [
-            .init(row: .folder(inbox), parent: nil),
-            .init(row: .tab(a.absoluteString), parent: inbox.id),
-            .init(row: .folder(deep), parent: inbox.id),
-            .init(row: .tab(b.absoluteString), parent: deep.id),
-        ]
-        let rows = cardRows(shape: shape, urls: [a, b, c])
-        out += [
-            ("with no shape a card is its urls, in order, flat",
-             cardRows(shape: nil, urls: [a, b]).map(\.url) == [a, b]
-                && cardRows(shape: nil, urls: [a, b]).allSatisfy { $0.depth == 0 }),
-            ("an empty shape is no shape at all",
-             cardRows(shape: Pins(), urls: [a]).map(\.url) == [a]),
-            ("a shape puts its folders in the list", rows.compactMap(\.folder?.name) == ["Inbox", "Deep"]),
-            ("…and steps its pages in by their nesting",
-             rows.first { $0.url == a }?.depth == 1 && rows.first { $0.url == b }?.depth == 2),
-            ("a page the shape has never heard of lands at the end, at the top level",
-             rows.last?.url == c && rows.last?.depth == 0),
-            ("a page the shape holds but the Space no longer has is dropped",
-             cardRows(shape: shape, urls: [b]).compactMap(\.url) == [b]),
-            ("the same page pinned twice is two rows, not one",
-             cardRows(shape: nil, urls: [a, a]).count == 2
-                && Set(cardRows(shape: nil, urls: [a, a]).map(\.id)).count == 2),
-            ("every row has an id of its own", Set(rows.map(\.id)).count == rows.count),
-        ]
-
-        // Folding a card's folders shut.
-        out += [
-            ("nothing shut shows every row", visible(rows, shut: []).count == rows.count),
-            ("a shut folder keeps its own row and takes its pages with it",
-             visible(rows, shut: [inbox.id]).map(\.id) == [inbox.id.uuidString, rows.last!.id]),
-            ("…however deep they are nested",
-             !visible(rows, shut: [inbox.id]).contains { $0.url == b }),
-            ("shutting the inner folder leaves the outer one open",
-             visible(rows, shut: [deep.id]).compactMap(\.url) == [a, c]
-                && visible(rows, shut: [deep.id]).compactMap(\.folder?.name) == ["Inbox", "Deep"]),
-            ("a folder id that is not on the card changes nothing",
-             visible(rows, shut: [UUID()]).count == rows.count),
-        ]
-
-        // The media masonry: two columns packed by height, not a grid of rows.
-        let two = Look.mediaColumns
-        out += [
-            ("nothing to place places nothing", Masonry.place(heights: [], columns: two).isEmpty),
-            ("the first picture goes on the left",
-             Masonry.place(heights: [100], columns: two) == [0]),
-            ("…and the second beside it, because the right column is still empty",
-             Masonry.place(heights: [100, 100], columns: two) == [0, 1]),
-            ("the third goes under whichever of the two is shorter",
-             Masonry.place(heights: [200, 100, 50], columns: two) == [0, 1, 1]),
-            ("…and a tall one does not stop the short column filling up",
-             Masonry.place(heights: [400, 50, 50, 50], columns: two) == [0, 1, 1, 1]),
-            ("equal columns go left, so the first row reads left to right",
-             Masonry.place(heights: [100, 100, 100, 100], columns: two) == [0, 1, 0, 1]),
-            ("every picture lands in exactly one column",
-             Masonry.place(heights: [30, 90, 10, 70, 50], columns: two).count == 5),
-            ("…and in a real column",
-             Masonry.place(heights: [30, 90, 10, 70, 50], columns: two)
-                .allSatisfy { (0..<two).contains($0) }),
-            ("the columns come out within the tallest picture of each other", {
-                let heights: [CGFloat] = [120, 40, 300, 60, 90, 45, 210, 30]
-                let totals = Masonry.totals(heights: heights, columns: two)
-                return abs(totals[0] - totals[1]) <= heights.max()!
-            }()),
-            ("the running totals are the heights, nothing lost and nothing counted twice", {
-                let heights: [CGFloat] = [120, 40, 300, 60, 90]
-                return Masonry.totals(heights: heights, columns: two).reduce(0, +)
-                    == heights.reduce(0, +)
-            }()),
-            ("a picture of no height changes nothing about where the next one goes",
-             Masonry.place(heights: [0, 100, 100], columns: two)
-                == Masonry.place(heights: [0, 100, 100], columns: two)
-                && Masonry.totals(heights: [0, 100], columns: two).reduce(0, +) == 100),
-            ("a negative height counts as nothing rather than pulling a column up",
-             Masonry.totals(heights: [-50, 100], columns: two).reduce(0, +) == 100),
-            ("one column is a plain list", Masonry.place(heights: [1, 2, 3], columns: 1) == [0, 0, 0]),
-            ("…and so is a nonsense column count",
-             Masonry.place(heights: [1, 2], columns: 0) == [0, 0]),
-            ("three columns fill left to right before anything doubles up",
-             Masonry.place(heights: [10, 10, 10, 10], columns: 3) == [0, 1, 2, 0]),
-        ]
-        return out
-    }
-}

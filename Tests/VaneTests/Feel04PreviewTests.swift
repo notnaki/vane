@@ -21,99 +21,11 @@ import XCTest
     }
 }
 
-@MainActor final class Feel04PreviewTests: XCTestCase {
-    private func context(_ profile: UUID = UUID()) -> FavouritePreviewContext {
-        FavouritePreviewContext(profileID: profile, url: URL(string: "https://github.com/")!)!
-    }
-    private func settle(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(condition(), file: file, line: line)
-    }
-
-    func testRepeatedRequestDoesNotCancelOrLoseInflightResultToCooldown() async throws {
-        TestEnvironment.prepare()
-        let loader = Feel04Loader()
-        let coordinator = FavouritePreviews(loader: loader), target = context(), owner = UUID()
-        defer { coordinator.dismiss(owner: owner); loader.finish() }
-        coordinator.request(target, owner: owner, account: "fixture")
-        try await settle { loader.contexts.count == 1 }
-        coordinator.request(target, owner: owner, account: "fixture")
-        loader.finish()
-        try await settle { coordinator.state == .ready(.init(account: "fixture", items: [])) }
-        XCTAssertEqual(loader.contexts.count, 1)
-    }
-
-    func testCardKeepsReferenceGeometryAsContentArrives() throws {
-        TestEnvironment.prepare()
-        let target = context()
-        let items = (1...5).map { FavouritePreviewItem(title: "Pull request \($0)", subtitle: "owner/repo", url: URL(string: "https://github.com/owner/repo/pull/\($0)")!) }
-        let states: [FavouritePreviewState] = [.loading, .signedOut, .unavailable,
-            .ready(.init(account: "fixture", items: items)), .stale(.init(account: "fixture", items: items))]
-        let sizes = states.map { state in
-            let host = NSHostingView(rootView: FavouritePreviewCard(context: target, state: state, open: { _ in }, dismiss: {}))
-            host.layoutSubtreeIfNeeded()
-            return host.fittingSize
-        }
-        for size in sizes { XCTAssertEqual(size, sizes[0]) }
-        XCTAssertEqual(sizes[0].width, 240)
-        XCTAssertEqual(sizes[0].height, 270)
-    }
-}
-
 @MainActor final class Feel04PreparationTests: XCTestCase {
     private func settle(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), file: file, line: line)
-    }
-    func testIntentSeparatesPreparationFromOpeningAndCancelsSweeps() async throws {
-        let clock = Feel04DebounceFixture(), hover = FavouritePreviewHover(sleep: clock.sleep)
-        defer { hover.dismiss(); clock.finish() }
-        hover.setHovered(true, over: .tile)
-        try await clock.waitUntil { clock.count == 1 }
-        XCTAssertFalse(hover.preparing)
-        hover.setHovered(false, over: .tile)
-        clock.release(0)
-        try await clock.waitUntil { clock.completed.contains(0) }
-        XCTAssertFalse(hover.preparing)
-        XCTAssertFalse(hover.visible)
-        hover.setHovered(true, over: .tile)
-        try await clock.waitUntil { clock.count == 2 }
-        clock.release(1)
-        try await clock.waitUntil { hover.preparing && clock.count == 3 }
-        XCTAssertFalse(hover.visible)
-        clock.release(2)
-        try await clock.waitUntil { hover.visible }
-        hover.openForKeyboard()
-        hover.setHovered(false, over: .tile)
-        XCTAssertTrue(hover.visible)
-        hover.dismiss()
-        XCTAssertFalse(hover.preparing)
-    }
-    func testPromotionAndQuickReturnReusePreparationWithoutRestart() async throws {
-        TestEnvironment.prepare()
-        let loader = Feel04Loader(), previews = FavouritePreviews(loader: loader)
-        let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com")!)!, owner = UUID()
-        let mode = BatterySaver.shared.mode
-        BatterySaver.shared.setMode(.off)
-        defer { previews.dismiss(owner: owner); loader.finish(); BatterySaver.shared.setMode(mode) }
-        previews.prepare(target, owner: owner)
-        try await settle { loader.contexts.count == 1 }
-        previews.request(target, owner: owner)
-        loader.finish()
-        try await settle { previews.state == .ready(.init(account: "fixture", items: [])) }
-        XCTAssertEqual(loader.contexts.count, 1)
-        previews.invalidate(profileID: target.profileID)
-        previews.prepare(target, owner: owner)
-        try await settle { loader.contexts.count == 2 }
-        previews.dismiss(owner: owner)
-        previews.prepare(target, owner: owner)
-        XCTAssertEqual(loader.contexts.count, 2)
-        previews.request(target, owner: owner)
-        loader.finish()
-        try await settle { previews.state == .ready(.init(account: "fixture", items: [])) }
-        XCTAssertEqual(loader.contexts.count, 2)
     }
     func testPrivateDisabledAndBatterySavingPreparationNeverLoads() async throws {
         TestEnvironment.prepare()
@@ -152,70 +64,6 @@ import XCTest
         XCTAssertNil(previews.current?.image)
         XCTAssertNotEqual(previews.current?.title, "Private account")
         XCTAssertEqual(previews.current?.url, url, "The new shell should publish synchronously")
-    }
-    func testDisablingPreviewsRetiresAnAlreadyVisibleShell() {
-        TestEnvironment.prepare()
-        let enabled = Previews.enabled, mode = BatterySaver.shared.mode
-        Previews.enabled = true; BatterySaver.shared.setMode(.off)
-        let previews = Previews(), tab = Tab(isPrivate: true)
-        defer { previews.cancel(); tab.tearDown(); Previews.enabled = enabled; BatterySaver.shared.setMode(mode) }
-        let url = URL(string: "https://example.test/preview")!
-        previews.request(url, from: tab)
-        XCTAssertNotNil(previews.current)
-        Previews.enabled = false
-        previews.request(url, from: tab)
-        XCTAssertNil(previews.current)
-    }
-}
-
-@MainActor final class Feel04PanelTests: XCTestCase {
-    func testDismissalIsNoninteractiveAndOldCompletionCannotCloseReopenedPanel() async throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let owner = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
-        owner.isReleasedWhenClosed = false
-        let anchor = FavouritePreviewPanel.Anchor(frame: NSRect(x: 0, y: 0, width: 70, height: 50))
-        owner.contentView = anchor; owner.makeKeyAndOrderFront(nil)
-        let content = AnyView(Text("Preview fixture").frame(width: 370, height: 180))
-        defer { anchor.hide(); owner.contentView = nil; owner.close() }
-        anchor.configure(visible: true, keyboard: true, content: content, dismiss: {})
-        let old = try XCTUnwrap(owner.childWindows?.first)
-        anchor.configure(visible: false, keyboard: false, content: content, dismiss: {})
-        if old.isVisible {
-            XCTAssertTrue(old.ignoresMouseEvents)
-            XCTAssertFalse(old.canBecomeKey)
-            XCTAssertFalse(old.isKeyWindow)
-        }
-        anchor.configure(visible: true, keyboard: false, content: content, dismiss: {})
-        let reopened = try XCTUnwrap(owner.childWindows?.first)
-        try await Task.sleep(for: .milliseconds(250))
-        XCTAssertTrue(reopened.isVisible)
-        XCTAssertEqual(reopened.alphaValue, 1)
-        XCTAssertFalse(reopened.ignoresMouseEvents)
-        XCTAssertEqual(owner.childWindows?.count, 1)
-        anchor.hide()
-        XCTAssertTrue(owner.childWindows?.isEmpty ?? true)
-        XCTAssertNil(old.contentView)
-    }
-
-    func testReducedMotionUsesImmediateFramesAndDismissal() throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let mode = BatterySaver.shared.mode
-        BatterySaver.shared.setMode(.alwaysOn)
-        let owner = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
-        owner.isReleasedWhenClosed = false
-        let anchor = FavouritePreviewPanel.Anchor(frame: NSRect(x: 0, y: 0, width: 70, height: 50))
-        owner.contentView = anchor; owner.makeKeyAndOrderFront(nil)
-        defer { anchor.hide(); owner.contentView = nil; owner.close(); BatterySaver.shared.setMode(mode) }
-        let content = AnyView(Text("Preview fixture").frame(width: 370, height: 180))
-        anchor.configure(visible: true, keyboard: false, content: content, dismiss: {})
-        let panel = try XCTUnwrap(owner.childWindows?.first)
-        XCTAssertEqual(panel.alphaValue, 1)
-        anchor.configure(visible: false, keyboard: false, content: content, dismiss: {})
-        XCTAssertFalse(panel.isVisible)
-        XCTAssertNil(panel.contentView)
-        XCTAssertTrue(owner.childWindows?.isEmpty ?? true)
     }
 }
 

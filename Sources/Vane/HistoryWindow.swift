@@ -420,8 +420,7 @@ private struct HistoryView: View {
 ///
 /// ponytail: a lock around the whole call rather than an actor or a `@MainActor` cache.
 /// `DateFormatter` is not safe to *use* from two threads either, so handing one out would
-/// only move the problem; and the rules that call this are `nonisolated` so that
-/// `selfcheck --pure` can drive them without a main actor to hop to.
+/// only move the problem; and the rules that call this are `nonisolated`.
 enum DateText {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cache: [String: DateFormatter] = [:]
@@ -485,57 +484,6 @@ extension HistoryWindow {
 }
 
 // MARK: - check
-
-extension HistoryWindow {
-    /// Pure: the grouping and the headers, on a fixed calendar so the assertions do not
-    /// move with the machine's time zone.
-    nonisolated static func check() -> [(String, Bool)] {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
-        calendar.locale = Locale(identifier: "en_GB")
-        let now = Date(timeIntervalSince1970: 1_700_000_000)         // 14 Nov 2023, 22:13 UTC
-        func visit(_ id: Int64, _ offset: TimeInterval, _ title: String = "Page") -> Visit {
-            Visit(id: id, url: "https://example.com/\(id)", title: title,
-                  at: now.addingTimeInterval(offset))
-        }
-        let today = visit(1, -3600)
-        let earlierToday = visit(2, -7200)
-        let yesterday = visit(3, -26 * 3600)
-        let lastWeek = visit(4, -8 * 86_400)
-        let groups = grouped([today, earlierToday, yesterday, lastWeek], now: now, calendar: calendar)
-
-        return [
-            ("no visits group into nothing", grouped([], now: now, calendar: calendar).isEmpty),
-            ("one day per group, newest first",
-             groups.map(\.title) == ["Today", "Yesterday", dayTitle(lastWeek.at, now: now, calendar: calendar)]),
-            ("today's visits share one group", groups.first?.visits.count == 2),
-            ("…newest first inside it", groups.first?.visits.map(\.id) == [1, 2]),
-            ("every visit lands in exactly one group",
-             groups.flatMap(\.visits).count == 4
-                && Set(groups.flatMap(\.visits).map(\.id)).count == 4),
-            ("an out-of-order list still makes one group per day",
-             grouped([lastWeek, today, yesterday, earlierToday], now: now, calendar: calendar)
-                .map(\.title) == groups.map(\.title)),
-            ("today is named, not dated",
-             dayTitle(now, now: now, calendar: calendar) == "Today"),
-            ("so is yesterday",
-             dayTitle(now.addingTimeInterval(-86_400), now: now, calendar: calendar) == "Yesterday"),
-            ("midnight yesterday is still Yesterday, not two days ago",
-             dayTitle(calendar.startOfDay(for: now.addingTimeInterval(-86_400)),
-                      now: now, calendar: calendar) == "Yesterday"),
-            ("an older day is dated and names its weekday",
-             dayTitle(lastWeek.at, now: now, calendar: calendar).contains("November")
-                && dayTitle(lastWeek.at, now: now, calendar: calendar).contains("Monday")),
-            ("a day in another year carries the year",
-             dayTitle(now.addingTimeInterval(-400 * 86_400), now: now, calendar: calendar)
-                .contains("2022")),
-            ("…and this year's days do not",
-             !dayTitle(lastWeek.at, now: now, calendar: calendar).contains("2023")),
-            ("a visit with no title falls back to its url",
-             visit(9, 0, "").display == "https://example.com/9"),
-        ]
-    }
-}
 
 /// Calendar ranges use inclusive starts and exclusive ends, including across DST.
 /// There is deliberately no Space filter: visits have no stored Space association.

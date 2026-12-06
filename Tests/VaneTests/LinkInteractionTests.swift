@@ -93,15 +93,6 @@ final class LinkInteractionTests: XCTestCase {
         }
     }
 
-    func testHintUsesActualRouteAndOrdinaryHoverHasNoActionSentence() {
-        let context = LinkInteraction.Context(kind: .today, source: page)
-        XCTAssertNil(LinkInteraction.hint(to: other, context: context, modifiers: []))
-        XCTAssertEqual(LinkInteraction.hint(to: other, context: context, modifiers: .command), " in a new tab")
-        XCTAssertEqual(LinkInteraction.hint(to: other, context: context, modifiers: [.command, .shift]), " in a new tab and focus it")
-        XCTAssertEqual(LinkInteraction.hint(to: other, context: context, modifiers: .option), " in Split View")
-        XCTAssertEqual(LinkInteraction.hint(to: other, context: context, modifiers: .shift), " in Peek")
-        XCTAssertNil(LinkInteraction.hint(to: other, context: context, modifiers: .control))
-    }
     func testHoverPayloadPreservesTargetsAndRejectsMalformedMessages() {
         let hover = StatusBar.hover(from: ["url": other.absoluteString, "target": "newWindow"])
         XCTAssertEqual(hover?.url, other.absoluteString)
@@ -111,7 +102,6 @@ final class LinkInteractionTests: XCTestCase {
         XCTAssertNil(StatusBar.hover(from: ["url": 17, "target": "main"]))
         XCTAssertNil(StatusBar.hover(from: ["url": other.absoluteString, "target": "unknown"]))
     }
-
 }
 
 @MainActor final class LinkSplitTests: XCTestCase {

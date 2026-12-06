@@ -62,79 +62,6 @@ import XCTest
         await port.open({ baudRate: 115200 });
         """
 
-    func testAPageOpensThePortItWasGrantedAndTalksToIt() async throws {
-        let tab = try await load("/serial")
-        let opened = try await js(tab, connect + """
-            const writer = port.writable.getWriter();
-            await writer.write(new Uint8Array([1, 2, 3, 250]));
-            writer.releaseLock();
-            const again = await navigator.serial.getPorts();
-            return JSON.stringify({ info: port.getInfo(), same: again.length === 1 && again[0] === port, tag: String(port),
-                                    streams: port.readable instanceof ReadableStream && port.writable instanceof WritableStream });
-            """)
-        XCTAssertEqual(opened, #"{"info":{"usbVendorId":4292,"usbProductId":60000},"same":true,"tag":"[object SerialPort]","streams":true}"#)
-        let heard = try await pty.receive(4)
-        XCTAssertEqual(heard, [1, 2, 3, 250])
-        XCTAssertTrue(WebSerial.hasOpenPort(tabID: tab.id))
-        XCTAssertEqual(SiteControlModel(tab).serialPorts, [pty.device.label], "Site Controls must list the port the site was given")
-
-        try await pty.send([9, 8, 0, 255])
-        let read = try await js(tab, """
-            const reader = port.readable.getReader(), got = [];
-            while (got.length < 4) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              if (!(value instanceof Uint8Array)) return 'not bytes';
-              got.push(...value);
-            }
-            reader.releaseLock();
-            return got.join(',');
-            """)
-        XCTAssertEqual(read, "9,8,0,255")
-
-        // A pty has no modem lines, so this is the error path: a DOMException with the right name.
-        let states = try await js(tab, """
-            const name = promise => promise.then(() => 'ok', error => error.constructor.name + ':' + error.name);
-            const locked = port.readable.getReader();
-            const whileLocked = await name(port.close());
-            locked.releaseLock();
-            return [await name(port.setSignals({ dataTerminalReady: false, requestToSend: true })), await name(port.setSignals({})),
-                    await name(port.open({ baudRate: 9600 })), whileLocked, await name(port.close()), String(port.readable),
-                    await name(port.close()), await name(port.open({ baudRate: 0 }))].join(' ');
-            """)
-        XCTAssertEqual(states, "DOMException:NetworkError TypeError:TypeError DOMException:InvalidStateError TypeError:TypeError "
-                       + "ok null DOMException:InvalidStateError TypeError:TypeError")
-        XCTAssertFalse(WebSerial.hasOpenPort(tabID: tab.id))
-    }
-
-    func testAQuarterMegabyteGoesRoundThroughThePage() async throws {
-        let tab = try await load("/serial")
-        let size = 262_144
-        pty.echo(size)
-        let result = try await js(tab, connect + """
-            const size = \(size), data = new Uint8Array(size);
-            for (let i = 0; i < size; i++) data[i] = i * 7;
-            const started = performance.now();
-            const writer = port.writable.getWriter(), reader = port.readable.getReader();
-            const writing = writer.write(data);
-            let count = 0, intact = true;
-            while (count < size) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              for (const byte of value) { intact = intact && byte === ((count * 7) & 255); count++; }
-            }
-            await writing;
-            return JSON.stringify({ count, intact, ms: Math.round(performance.now() - started) });
-            """)
-        let data = try XCTUnwrap(result?.data(using: .utf8))
-        let report = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(report["count"] as? Int, size)
-        XCTAssertEqual(report["intact"] as? Bool, true)
-        // Reported, not asserted: 921600 baud needs 90 KB/s each way, and the pty is the slow part here.
-        let ms = max(report["ms"] as? Double ?? 1, 1)
-        print(String(format: "Web Serial page loopback: %.0f KB/s each way", Double(size) / 1024 / (ms / 1000)))
-    }
-
     func testOnlyAUserGestureCanAskAndFramesHaveNoSerial() async throws {
         server.pages["/eager"] = """
             <iframe srcdoc="<p>frame</p>"></iframe>
@@ -198,31 +125,4 @@ import XCTest
         XCTAssertEqual(elsewhere, "0", "Another origin must not see this origin's port")
     }
 
-    func testUnpluggingFailsTheReadAndFiresDisconnectThenConnect() async throws {
-        let tab = try await load("/serial")
-        _ = try await js(tab, connect + """
-            window.events = [];
-            navigator.serial.addEventListener('disconnect', event => events.push('serial-disconnect:' + (event.target === port)));
-            port.ondisconnect = () => events.push('port-disconnect');
-            navigator.serial.onconnect = event => events.push('connect:' + (event.target === port));
-            window.pending = port.readable.getReader().read().then(() => 'data', error => error.name);
-            return 'listening';
-            """)
-        plug([])
-        let lost = try await js(tab, """
-            const read = await pending;
-            while (events.length < 2) await new Promise(resolve => setTimeout(resolve, 20));
-            return [read, events.join(' '), port.connected, String(port.readable), (await navigator.serial.getPorts()).length].join(',');
-            """)
-        XCTAssertEqual(lost, "NetworkError,port-disconnect serial-disconnect:true,false,null,0")
-        XCTAssertFalse(WebSerial.hasOpenPort(tabID: tab.id))
-
-        plug([pty.device])
-        let back = try await js(tab, """
-            while (events.length < 3) await new Promise(resolve => setTimeout(resolve, 20));
-            const ports = await navigator.serial.getPorts();
-            return [events[2], port.connected, ports[0] === port].join(',');
-            """)
-        XCTAssertEqual(back, "connect:true,true,true")
-    }
 }

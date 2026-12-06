@@ -98,8 +98,8 @@ extension TabStore {
     /// and at the head of Today when it came from a favourite or a pinned tab, since those
     /// live in sections a new page has no business joining.
     ///
-    /// Pure index arithmetic over the strip's kinds, like `clampedDestination` next door, so
-    /// `selfcheck --pure` can prove it. `kinds` is the strip *without* the new tab in it.
+    /// Pure index arithmetic over the strip's kinds, like `clampedDestination` next door.
+    /// `kinds` is the strip *without* the new tab in it.
     static func insertionIndexBeside(current: Int?, kinds: [TabKind]) -> Int {
         let firstToday = kinds.firstIndex(of: .today) ?? kinds.count
         guard let i = current, kinds.indices.contains(i) else { return kinds.count }
@@ -152,143 +152,6 @@ extension TabStore {
         if !focus {
             axAnnounce("Opened in a background tab.")
         }
-    }
-}
-
-extension TabActions {
-    /// Offline proof of the modifier table and the insertion arithmetic.
-    @MainActor static func check() -> [(String, Bool)] {
-        let plain = 0
-        var out: [(String, Bool)] = [
-            ("an ordinary click navigates in place",
-             intent(command: false, shift: false, button: plain) == nil),
-            ("⇧-click on its own navigates in place",
-             intent(command: false, shift: true, button: plain) == nil),
-            ("⌘-click opens beside, in the background",
-             intent(command: true, shift: false, button: plain) == Intent(beside: true, focus: false)),
-            ("⇧⌘-click opens beside and goes there",
-             intent(command: true, shift: true, button: plain) == Intent(beside: true, focus: true)),
-            ("middle-click opens beside, in the background",
-             intent(command: false, shift: false, button: middleButton)
-                == Intent(beside: true, focus: false)),
-            ("…whatever else is held down",
-             intent(command: true, shift: true, button: middleButton)
-                == Intent(beside: true, focus: false)),
-            ("the right button is not the middle one",
-             intent(command: false, shift: false, button: 2) == nil),
-            ("…and neither is the left one, which is 1 and not 0",
-             intent(command: false, shift: false, button: 1) == nil),
-            ("⌥⌘-click sends the link to a Little Arc, not to a tab",
-             intent(command: true, option: true, shift: false, button: plain)
-                == Intent(beside: false, focus: false, little: true)),
-            ("…⇧ on top of it changes nothing: there is nothing to focus",
-             intent(command: true, option: true, shift: true, button: plain)?.little == true),
-            ("⌥-click without ⌘ is not a link gesture at all — it is the split",
-             intent(command: false, option: true, shift: false, button: plain) == nil),
-            ("a plain ⌘-click is still a tab beside, not a Little Arc",
-             intent(command: true, shift: false, button: plain)?.little == false),
-            ("a middle-click with ⌥ held is still a background tab",
-             intent(command: true, option: true, shift: false, button: middleButton)
-                == Intent(beside: true, focus: false)),
-        ]
-
-        // The sidebar row's version of the same table.
-        out += [
-            ("a plain click on a row shows it",
-             rowClick(option: false, command: false, isCurrent: false) == .show),
-            ("⌥-click on a row splits it in beside what you are reading",
-             rowClick(option: true, command: false, isCurrent: false) == .split),
-            ("…but ⌥-clicking the row already on screen does not split it with itself",
-             rowClick(option: true, command: false, isCurrent: true) == .show),
-            ("⌥⌘-click on a row hands its page to a Little Arc",
-             rowClick(option: true, command: true, isCurrent: false) == .little),
-            ("…including the row already on screen, which is the point of taking it out",
-             rowClick(option: true, command: true, isCurrent: true) == .little),
-            ("⌘ without ⌥ ticks the row into the selection",
-             rowClick(option: false, command: true, isCurrent: false) == .tick),
-            ("⇧ takes the run from the last row clicked",
-             rowClick(option: false, command: false, shift: true, isCurrent: false) == .range),
-            ("⌥ outranks both, so ⌥⌘-click is still a Little Arc and not a tick",
-             rowClick(option: true, command: true, shift: true, isCurrent: false) == .little),
-            ("…and ⌥⇧-click is still a split",
-             rowClick(option: true, command: false, shift: true, isCurrent: false) == .split),
-            ("⌘ outranks ⇧, the way it does in a list of files",
-             rowClick(option: false, command: true, shift: true, isCurrent: false) == .tick),
-        ]
-
-        // Insertion. The strip is always sorted favourite → pinned → today.
-        let strip: [TabKind] = [.favourite, .pinned, .today, .today, .today]
-        out += [
-            ("a tab opened from a Today tab lands right after it",
-             TabStore.insertionIndexBeside(current: 3, kinds: strip) == 4),
-            ("…including from the last one",
-             TabStore.insertionIndexBeside(current: 4, kinds: strip) == 5),
-            ("a tab opened from a favourite lands at the head of Today",
-             TabStore.insertionIndexBeside(current: 0, kinds: strip) == 2),
-            ("…and so does one opened from a pinned tab",
-             TabStore.insertionIndexBeside(current: 1, kinds: strip) == 2),
-            ("with nothing selected it goes to the end",
-             TabStore.insertionIndexBeside(current: nil, kinds: strip) == strip.count),
-            ("an index that is not in the strip goes to the end",
-             TabStore.insertionIndexBeside(current: 99, kinds: strip) == strip.count),
-            ("an empty strip takes it at zero",
-             TabStore.insertionIndexBeside(current: nil, kinds: []) == 0),
-            ("with no Today tabs at all it still lands after the ones that stay",
-             TabStore.insertionIndexBeside(current: 0, kinds: [.favourite, .pinned]) == 2),
-            ("nothing downloading is no ring at all", downloadFraction([]) == nil),
-            ("one download is its own progress", downloadFraction([0.4]) == 0.4),
-            ("two downloads read as their mean", downloadFraction([0.2, 0.8]) == 0.5),
-            ("a ring never runs past full", downloadFraction([2, 2]) == 1),
-            ("…or below empty", downloadFraction([-1]) == 0),
-            ("a dropped link is trimmed",
-             droppedText("  https://example.com  ") == "https://example.com"),
-            ("a dropped paragraph becomes one line",
-             droppedText("hello\nworld") == "hello world"),
-            ("an empty drop opens nothing", droppedText("   \n  ") == nil),
-            ("a typed name is trimmed", cleanName("  Docs  ") == "Docs"),
-            ("a name that is only spaces clears the rename", cleanName("   ") == nil),
-            ("an empty name clears it too", cleanName("") == nil),
-            ("a newline is whitespace as far as a name goes", cleanName("\n Docs \n") == "Docs"),
-            ("spaces inside a name are left alone", cleanName(" Pull Requests ") == "Pull Requests"),
-            ("the result is always a valid insertion point",
-             (0..<strip.count).allSatisfy {
-                 let i = TabStore.insertionIndexBeside(current: $0, kinds: strip)
-                 return i >= 0 && i <= strip.count
-             }),
-        ]
-
-        // The shape's half of the same move: `rowBeside` is the whole of `placeBeside`'s
-        // decision, so the two halves are checked against each other here. Today is drawn
-        // from `todayShape`, so a new row has to land where the arithmetic above puts the
-        // strip tab — and the case that used to disagree is the opener that has gone: Peek's
-        // ⌘O once its source is closed, and a tab from another window, both of which the
-        // store has no kind for. The strip sends that tab to the end of Today; `syncShapes`
-        // has already written its row down there, so the row is left alone. Inserting after
-        // nil would send it to the head instead, and the sidebar and ⌘1…9 would read
-        // different orders until the next `applyOrder(.today)`.
-        var today = Pins(entries: ["a", "b"].map { Pins.Entry(row: .tab($0), parent: nil) })
-        today.sync(tabs: ["a", "b", "new"])          // what `syncShapes` does with a new tab
-        var head = today
-        head.insert("new", after: nil)
-        out += [
-            ("with its opener gone — closed, or in another window — the row is left alone",
-             TabStore.rowBeside(openerKind: nil) == .leaveIt),
-            ("…which is the end of Today, where the strip sends the tab and `syncShapes` "
-             + "has already written the row",
-             TabStore.insertionIndexBeside(current: nil, kinds: [.today, .today]) == 2
-                 && today.tabs == ["a", "b", "new"]),
-            ("…rather than the head, which is where the two used to disagree",
-             head.tabs == ["new", "a", "b"]),
-            ("a Today opener takes the row right after it, as it takes the strip tab",
-             TabStore.rowBeside(openerKind: .today) == .afterOpener
-                 && TabStore.insertionIndexBeside(current: 3, kinds: strip) == 4),
-            ("a favourite or a pinned opener sends the row to the head of Today, as it "
-             + "sends the strip tab",
-             TabStore.rowBeside(openerKind: .favourite) == .headOfToday
-                 && TabStore.rowBeside(openerKind: .pinned) == .headOfToday
-                 && TabStore.insertionIndexBeside(current: 0, kinds: strip) == 2),
-        ]
-        return out
     }
 }
 

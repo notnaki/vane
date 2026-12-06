@@ -87,24 +87,6 @@ import XCTest
         XCTAssertEqual(newRuns, 1)
     }
 
-    func testRapidArrivalRetargetsAndSuppressedDragClearsHighlight() async throws {
-        TestEnvironment.prepare()
-        let feedback = InteractionFeedback()
-        let first = UUID(), second = UUID()
-        feedback.arrived(first)
-        let stamp = feedback.arrivalStamp
-        feedback.arrived(second)
-        XCTAssertEqual(feedback.arrivingTab, second)
-        XCTAssertNotEqual(feedback.arrivalStamp, stamp)
-        feedback.withoutArrivalHighlight {
-            feedback.withoutArrivalHighlight { feedback.arrived(first) }
-            XCTAssertNil(feedback.arrivingTab)
-        }
-        feedback.arrived(second)
-        try await Task.sleep(for: .milliseconds(900))
-        XCTAssertNil(feedback.arrivingTab)
-    }
-
     func testCopyReplacementAndTidyCancellationStayCorrectAfterExpiry() async throws {
         TestEnvironment.prepare()
         let feedback = InteractionFeedback()

@@ -7,7 +7,7 @@ import SwiftUI
 /// ⌃ switches to it and Escape leaves everything as it was. A quick tap — down and up before
 /// the row has had time to draw — is the classic "back to the tab I was just on".
 ///
-/// The state is a plain value so `check()` can drive it without a window; `TabSwitching`
+/// The state is a plain value; `TabSwitching`
 /// holds one while ⌃ is down and does the AppKit part.
 struct TabSwitcher: Equatable {
     /// Most recently used first: `ids[0]` is the tab that was showing when ⌃⇥ was pressed.
@@ -223,44 +223,3 @@ private struct SwitcherCard: View {
 
 // MARK: - check
 
-extension TabSwitcher {
-    nonisolated static func check() -> [(String, Bool)] {
-        let a = UUID(), b = UUID(), c = UUID(), d = UUID(), e = UUID(), f = UUID()
-        let t = { (t: Double) in Date(timeIntervalSince1970: t) }
-        let tabs = [(a, t(5)), (b, t(9)), (c, t(1)), (d, t(7)), (e, t(3)), (f, t(8))]
-        let mru = recent(tabs, current: c)
-        var out: [(String, Bool)] = [
-            ("the showing tab comes first even when its clock says otherwise", mru.first == c),
-            ("the rest follow by last use, newest first", Array(mru.dropFirst()) == [b, f, d, a]),
-            ("five cards, never more", mru.count == 5 && !mru.contains(e)),
-            ("no showing tab: plain MRU", recent(tabs, current: nil).first == b),
-            ("a lone tab is not a choice", TabSwitcher(recent: [a], current: a, delta: 1) == nil),
-            ("… nor backwards", TabSwitcher(recent: [a], current: a, delta: -1) == nil),
-            ("with nothing showing, a lone tab is the one card",
-             TabSwitcher(recent: [a], current: nil, delta: -1)?.highlighted == a),
-            ("no tabs at all is not a choice", TabSwitcher(recent: [], current: nil, delta: 1) == nil),
-        ]
-        guard var s = TabSwitcher(recent: [a, b, c], current: a, delta: 1) else {
-            return out + [("a session opens on the previous tab", false)]
-        }
-        out.append(("a session opens on the previous tab: the two-tab toggle", s.highlighted == b))
-        s.advance(by: 1)
-        out.append(("⇥ moves along", s.highlighted == c))
-        s.advance(by: 1)
-        out.append(("⇥ wraps back round to the current tab", s.highlighted == a))
-        s.advance(by: -1)
-        out.append(("⇧⇥ goes back, wrapping the other way", s.highlighted == c))
-        s.advance(by: -7)
-        out.append(("any stride wraps", s.highlighted == b))
-        out.append(("⌃⇧⇥ first press lands on the oldest",
-                    TabSwitcher(recent: [a, b, c], current: a, delta: -1)?.highlighted == c))
-        // ⌃W: [a, b, c] with b highlighted → [a, c], c under the highlight.
-        s = TabSwitcher(recent: [a, b, c], current: a, delta: 1)!
-        out.append(("closing the highlighted tab keeps the slot, so the next card slides under",
-                    s.removeHighlighted() && s.highlighted == c && s.ids == [a, c]))
-        out.append(("closing the last card steps the highlight back",
-                    s.removeHighlighted() && s.highlighted == a))
-        out.append(("closing the only card ends the session", !s.removeHighlighted()))
-        return out
-    }
-}

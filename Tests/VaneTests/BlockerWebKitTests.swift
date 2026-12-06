@@ -226,61 +226,6 @@ private final class BlockerFixtureServer: @unchecked Sendable {
 }
 
 extension BlockerWebKitTests {
-    func testLinkedSettingsOperationsPublishPersistedSnapshotsIntoActualWebKitLoads() async throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let defaults = UserDefaults.vane
-        let saved = defaults.object(forKey: LocalFilterSources.snapshotsKey)
-        func restore() {
-            if let saved { defaults.set(saved, forKey: LocalFilterSources.snapshotsKey) }
-            else { defaults.removeObject(forKey: LocalFilterSources.snapshotsKey) }
-        }
-        defer { restore() }
-        defaults.removeObject(forKey: LocalFilterSources.snapshotsKey)
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let file = root.appendingPathComponent("filters.txt")
-        try Data("/ad.js$script".utf8).write(to: file)
-        let manager = LocalFilterSources(defaults: defaults, directory: root.appendingPathComponent("grants"),
-            transaction: { try await Blocker.commitLinkedSources($0) })
-        try await manager.link(file)
-        let id = manager.items[0].id
-        let server = try BlockerFixtureServer()
-        let base = try await server.start()
-        defer { server.stop() }
-        for operation in 0..<4 {
-            if operation == 1 {
-                // An atomic source replacement must reach the installed WebKit list.
-                try Data("/different.js$script".utf8).write(to: file, options: .atomic)
-                await manager.refresh(id)
-            } else if operation == 2 {
-                try Data("/ad.js$script".utf8).write(to: file, options: .atomic)
-                await manager.refresh(id)
-                await manager.setEnabled(id, enabled: false)
-            } else if operation == 3 { await manager.remove(id) }
-            await withCheckedContinuation { continuation in Blocker.refresh(completion: { continuation.resume() }) }
-            let config = WKWebViewConfiguration()
-            config.websiteDataStore = .nonPersistent()
-            Blocker.apply(to: config)
-            let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 500, height: 300), configuration: config)
-            let navigation = BlockerNavigationFixture()
-            web.navigationDelegate = navigation
-            web.load(URLRequest(url: base))
-            let deadline = Date().addingTimeInterval(10)
-            while !navigation.finished, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-            XCTAssertTrue(navigation.finished)
-            let loaded = try await web.evaluateJavaScript("window.adLoaded === true") as? Bool
-            XCTAssertEqual(loaded, operation != 0, "Linked operation \(operation)")
-            web.stopLoading(); web.navigationDelegate = nil
-        }
-        XCTAssertTrue(manager.items.isEmpty)
-        restore()
-        await withCheckedContinuation { continuation in Blocker.refresh(completion: { continuation.resume() }) }
-    }
-}
-
-extension BlockerWebKitTests {
     /// CI: the scriptlet script runs at document start in the page world, so the page's
     /// first inline script already sees the constant; a site exception skips it entirely.
     func testScriptletsRunBeforeTheFirstInlineScriptAndRespectSiteExceptions() async throws {

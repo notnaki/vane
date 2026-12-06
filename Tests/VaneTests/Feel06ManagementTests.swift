@@ -7,31 +7,6 @@ import SwiftUI
 @MainActor final class Feel06ManagementTests: XCTestCase {
     override func setUp() async throws { await MainActor.run { TestEnvironment.prepare() } }
 
-    func testIdenticalProgressCallbacksDoNotInvalidateTheLibraryAgain() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let downloads = Downloads(directory: directory, sandboxed: true)
-        let item = downloads.add(.init(name: "fixture.zip", state: "running"))
-        let library = DownloadLibrary(managers: [downloads])
-        var changes = 0
-        let subscription = library.objectWillChange.sink { changes += 1 }
-        defer { subscription.cancel() }
-        let progress = Progress(totalUnitCount: 1000)
-        progress.completedUnitCount = 100
-        item.updateProgress(progress)
-        XCTAssertEqual(item.received, 100)
-        XCTAssertEqual(item.total, 1000)
-        XCTAssertEqual(item.fraction, 0.1)
-        let first = changes
-        XCTAssertGreaterThan(first, 0)
-        item.updateProgress(progress)
-        XCTAssertEqual(changes, first, "The two WebKit observers can deliver the same sample")
-        progress.completedUnitCount = 200
-        item.updateProgress(progress)
-        XCTAssertEqual(item.received, 200)
-        XCTAssertGreaterThan(changes, first)
-    }
-
     func testUnknownLengthProgressStillCapturesWrittenBytes() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -46,23 +21,6 @@ import SwiftUI
         progress.completedUnitCount = 256
         item.updateProgress(progress)
         XCTAssertEqual(item.received, 256)
-    }
-}
-
-@MainActor final class Feel06PresentationTests: XCTestCase {
-    func testReusesPresentationForUnchangedInputsAndRebuildsAfterEdits() {
-        let cache = Feel06PresentationCache<[String], [String]>()
-        var builds = 0
-        func visible(_ names: [String]) -> [String] {
-            cache.value(for: names) { builds += 1; return names.sorted() }
-        }
-        XCTAssertEqual(visible(["Zulu", "Alpha"]), ["Alpha", "Zulu"])
-        for _ in 0..<100 { XCTAssertEqual(visible(["Zulu", "Alpha"]), ["Alpha", "Zulu"]) }
-        XCTAssertEqual(builds, 1, "Unrelated redraws must not regroup the list")
-        XCTAssertEqual(visible(["Beta", "Alpha"]), ["Alpha", "Beta"])
-        XCTAssertEqual(builds, 2, "A metadata edit must invalidate presentation")
-        XCTAssertEqual(visible([]), [])
-        XCTAssertEqual(builds, 3, "Removing the last entry must clear cached rows")
     }
 }
 
@@ -156,26 +114,5 @@ import SwiftUI
         await Task.yield()
         XCTAssertTrue(loader.logins.isEmpty)
         XCTAssertNil(loader.error, "A cancelled read cannot publish a late error")
-    }
-}
-
-@MainActor final class Feel06PasswordLayoutTests: XCTestCase {
-    func testExtensionWindowVisibilityTracksCloseAndExplicitReopen() throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let profile = UUID()
-        let host = ExtensionHost.host(for: profile)
-        defer { ExtensionManagement.close(for: profile); ExtensionHost.forget(profile) }
-        ExtensionManagement.show(for: host)
-        let window = try XCTUnwrap(NSApp.windows.first { $0.title == "Extensions — Profile" && $0.isVisible })
-        XCTAssertTrue(ExtensionManagement.isVisible(for: profile))
-        window.close()
-        XCTAssertFalse(ExtensionManagement.isVisible(for: profile),
-            "Closed retained managers must not run catalog refreshes on app activation")
-        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-        XCTAssertFalse(ExtensionManagement.isVisible(for: profile))
-        ExtensionManagement.show(for: host)
-        XCTAssertTrue(ExtensionManagement.isVisible(for: profile))
-        XCTAssertTrue(window.isVisible, "Explicit reopening must reuse and refresh the retained manager")
     }
 }

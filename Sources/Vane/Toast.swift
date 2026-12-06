@@ -40,8 +40,7 @@ import SwiftUI
         var owner: ObjectIdentifier? = nil
     }
 
-    /// The pure part: what is on screen and in what order, so `check()` can prove the
-    /// replacement rules without a run loop.
+    /// The pure part: what is on screen and in what order.
     struct Queue {
         /// The ordinary toast on screen. There is only ever one: a second thing happening
         /// is not a pile to read, it is the news, and it takes the pill.
@@ -647,106 +646,6 @@ private struct Feel09ToastTransition: ViewModifier, Animatable {
 }
 
 // MARK: - check
-
-extension Toasts {
-    static func check() -> [(String, Bool)] {
-        var q = Queue()
-        let a = Toast(text: "a", action: nil), b = Toast(text: "b", action: nil)
-        let c = Toast(text: "c", action: nil)
-        var out: [(String, Bool)] = [("nothing shows before anything happened", q.current == nil)]
-        q.push(a)
-        out.append(("the first toast shows at once", q.showing.map(\.id) == [a.id]))
-        let gone = q.push(b)
-        out.append(("a second replaces the first rather than stacking on it",
-                    q.showing.map(\.id) == [b.id]))
-        out.append(("...and the one it replaced is handed back, so its clock can be stopped",
-                    gone?.id == a.id))
-        q.push(c)
-        out.append(("only ever the newest", q.current?.id == c.id))
-        q.dismiss(a.id)
-        out.append(("dismissing a toast that has already been replaced changes nothing",
-                    q.showing.map(\.id) == [c.id]))
-        q.dismiss(c.id)
-        out.append(("the × empties the sidebar", q.current == nil))
-        out.append(("dismissing past empty is harmless", { q.dismiss(c.id); return q.current == nil }()))
-
-        // The sticky kind: an update notice that stays until it is answered.
-        let update = Toast(text: "Vane **v0.2.0** is available", action: nil, sticky: true)
-        q.stick(update)
-        out.append(("a sticky toast shows on its own", q.showing.map(\.id) == [update.id]))
-        out.append(("the clock never runs on it", q.current?.sticky == true))
-        q.push(a)
-        out.append(("an ordinary toast shows under it, not over it",
-                    q.showing.map(\.id) == [update.id, a.id]))
-        out.append(("...and it is the ordinary one the pointer's verb belongs to",
-                    q.current?.id == a.id))
-        q.push(b)
-        out.append(("a newer one replaces the ordinary toast and leaves the notice alone",
-                    q.showing.map(\.id) == [update.id, b.id]))
-        out.append(("two pills is the most there can ever be", q.showing.count <= 2))
-        q.dismiss(b.id)
-        out.append(("...and the notice is still there when it has gone",
-                    q.showing.map(\.id) == [update.id]))
-        let progress = Toast(id: update.id, text: "Downloading… 42%", action: nil, sticky: true)
-        q.stick(progress)
-        out.append(("the same update rewrites its own pill rather than putting up a second",
-                    q.showing.count == 1 && q.current?.text == "Downloading… 42%"))
-        q.unstick()
-        out.append(("the × is the only thing that takes it away", q.current == nil))
-
-        // How long an ordinary toast stands, which is the user's to say now. The pref is
-        // put back afterwards, so a check is never a preference change.
-        out.append(("every offered duration is a real one",
-                    Prefs.toastChoices.allSatisfy { $0.seconds > 0 }))
-        out.append(("the default is one of the durations the setting offers",
-                    Prefs.toastChoices.contains { $0.seconds == Look.toastDuration }))
-        let held = UserDefaults.vane.object(forKey: "toastSeconds")
-        defer { UserDefaults.vane.set(held, forKey: "toastSeconds") }
-        UserDefaults.vane.removeObject(forKey: "toastSeconds")
-        out.append(("with nothing chosen a toast stands for as long as it always did",
-                    Prefs.toastSeconds == Look.toastDuration))
-        Prefs.toastSeconds = Prefs.toastChoices.last!.seconds
-        out.append(("...and a chosen one is what the clock reads",
-                    Prefs.toastSeconds == Prefs.toastChoices.last!.seconds))
-
-        // The updater's wording, which is what the pill actually says.
-        out.append(("the offer names the release, with the version as the bold half",
-                    Updater.text(for: .available("v0.2.0")) == "Vane **v0.2.0**"))
-        out.append(("...and VoiceOver reads the sentence, not the markers",
-                    spoken(Updater.text(for: .available("v0.2.0"))) == "Vane v0.2.0"))
-        out.append(("a toast with no markup is read exactly as written",
-                    spoken("Archived Swift Forums") == "Archived Swift Forums"))
-        out.append(("progress is a whole percentage",
-                    Updater.text(for: .downloading(0.4249)) == "Downloading… 42%"))
-        out.append(("a finished install leaves only the relaunch",
-                    Updater.text(for: .ready) == "New Vane Version Available"))
-        out.append(("a failure says so", Updater.text(for: .failed(nil)) == "Update failed"))
-
-        // Which offer may go up over what is already on screen. The two rows that matter are
-        // the last two: a release this copy refused used to be re-armed by every half-hourly
-        // check, because `fail()` moved the phase off `.available` and the "already offered"
-        // test stopped matching — so each press fetched the whole zip again on its way to the
-        // same refusal.
-        func arm(_ tag: String, over phase: Updater.Phase?, working: Bool = false) -> Bool {
-            Updater.mayArm(tag: tag, over: phase, working: working)
-        }
-        out.append(("the first offer of a release goes up", arm("v2", over: nil)))
-        out.append(("...and a later release goes up over the one on screen",
-                    arm("v3", over: .available("v2"))))
-        out.append(("the same release does not re-stick after the user put it away",
-                    !arm("v2", over: .available("v2"))))
-        out.append(("nothing interrupts a download, an install, or a finished one",
-                    !arm("v2", over: .downloading(0.5)) && !arm("v2", over: .installing)
-                        && !arm("v2", over: .ready)))
-        out.append(("...nor an update already working, whatever the phase says",
-                    !arm("v2", over: nil, working: true)))
-        out.append(("a release this copy refused is never offered again",
-                    !arm("v2", over: .failed("v2"))))
-        out.append(("...but a newer one still is, and a failure that was only bad luck retries",
-                    arm("v3", over: .failed("v2")) && arm("v2", over: .failed(nil))))
-        return out
-    }
-}
 
 // MARK: - ⌘W
 

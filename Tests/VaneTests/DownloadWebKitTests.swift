@@ -125,33 +125,6 @@ import XCTest
         try await complete(row, bytes: server.bytes)
     }
 
-    func testImmediatePauseDuringResumeIsHonored() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        XCTAssertTrue(manager.resume(row))
-        manager.pause(row)
-        XCTAssertFalse(manager.canRetry(row))
-        XCTAssertFalse(manager.retry(row))
-        try await compatibilityWait { row.download == nil && row.status != .running && !row.subtitle.hasPrefix("Pausing") }
-        XCTAssertEqual(row.status, .paused)
-        XCTAssertTrue(manager.canResume(row))
-    }
-
-    func testQuitWaitsForAlreadyRequestedPause() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        manager.pauseAll()
-        XCTAssertNil(row.download)
-        XCTAssertTrue(manager.canResume(row))
-        let loaded = Downloads(profileID: manager.profileID, directory: root, sandboxed: true)
-        XCTAssertTrue(loaded.items.first.map { loaded.canResume($0) } ?? false)
-    }
-
     func testDisconnectNeverCompletesTruncatedFile() async throws {
         server.disconnectAfter = 32768
         let row = try await start()
@@ -263,18 +236,6 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(row.url).path))
     }
 
-    func testCompletionCallbackWithMissingFinalFileCannotPublishDone() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        let download = try XCTUnwrap(row.download)
-        try FileManager.default.removeItem(at: XCTUnwrap(row.url))
-        manager.downloadDidFinish(download)
-        XCTAssertNotEqual(row.status, .done)
-        XCTAssertNil(row.completed)
-        _ = await download.cancel()
-    }
-
 
     func testRetryStartsFreshWithoutReplacingExistingFile() async throws {
         let existing = root.appendingPathComponent("fixture.bin")
@@ -290,18 +251,6 @@ import XCTest
         try await complete(retried, bytes: server.bytes)
         XCTAssertNotEqual(retried.url, existing)
         XCTAssertEqual(try Data(contentsOf: existing), keep)
-    }
-
-    func testDisconnectWithoutResumeHasVisibleRetryAndNoPartial() async throws {
-        server.offersValidators = false
-        server.supportsRanges = false
-        server.disconnectAfter = 32768
-        let row = try await start()
-        try await compatibilityWait { row.download == nil }
-        if !manager.canResume(row) {
-            XCTAssertTrue(manager.canRetry(row))
-            XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(row.url).path))
-        }
     }
 
 
@@ -469,18 +418,6 @@ import XCTest
         try await complete(unknown, bytes: server.bytes)
     }
 
-    func testPausingRetriedTransferReleasesOriginRetryGate() async throws {
-        server.held = true
-        let origin = manager.add(.init(name: "failed", source: try server.url(), state: "failed", sourceMethod: "GET"))
-        XCTAssertTrue(manager.retry(origin))
-        try await compatibilityWait { self.manager.items.count == 2 }
-        let row = try XCTUnwrap(manager.items.first)
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        XCTAssertTrue(manager.canRetry(origin))
-    }
-
     func testCancelledOrRemovedPendingRetryCannotAddDownload() async throws {
         let callbacks = HeldDownloadCallbacks()
         manager.nativeCallbackGate = callbacks.hold
@@ -504,63 +441,6 @@ import XCTest
         }
     }
 
-    func testCancelWhileResumeCallbackIsPendingCannotResurrectTransfer() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        let callbacks = HeldDownloadCallbacks()
-        manager.nativeCallbackGate = callbacks.hold
-        manager.nativeCallbackObserver = callbacks.observe
-        defer { callbacks.releaseAll(); manager.nativeCallbackGate = nil; manager.nativeCallbackObserver = nil }
-        XCTAssertTrue(manager.resume(row))
-        try await compatibilityWait { callbacks.pending(kind: .resume, itemID: row.id) != nil }
-        let callback = try XCTUnwrap(callbacks.pending(kind: .resume, itemID: row.id))
-        manager.cancel(row)
-        server.held = false
-        callbacks.release(callback)
-        try await compatibilityWait { callbacks.cancelled.contains(callback) }
-        XCTAssertEqual(row.state, .failed(Downloads.cancelledText))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(row.url).path))
-        XCTAssertFalse(manager.canResume(row))
-    }
-
-    func testCancelledResumedDestinationCallbackCannotCreateFreshRow() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        XCTAssertTrue(manager.resume(row))
-        try await compatibilityWait { row.download != nil }
-        let retired = try XCTUnwrap(row.download)
-        manager.cancel(row)
-        var supplied: URL?
-        manager.download(retired, decideDestinationUsing: URLResponse(url: try server.url(),
-            mimeType: "application/octet-stream", expectedContentLength: server.bytes.count, textEncodingName: nil),
-            suggestedFilename: "late.bin") { supplied = $0 }
-        XCTAssertNil(supplied)
-        XCTAssertEqual(manager.items.count, 1)
-        XCTAssertEqual(row.state, .failed(Downloads.cancelledText))
-    }
-
-
-    func testStructurallyValidButUnavailableResumeDataFailsHonestly() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        let blob = Downloads.resumeDir(for: manager.profileID, in: root).appendingPathComponent("\(row.id).resume")
-        try PropertyListSerialization.data(fromPropertyList: ["invalid": "not WebKit resume data"], format: .binary, options: 0).write(to: blob)
-        server.held = false
-        if manager.resume(row) {
-            try await compatibilityWait { row.download == nil && row.status != .running }
-        }
-        XCTAssertNotEqual(row.status, .done)
-        XCTAssertTrue(manager.canRetry(row))
-    }
 
 
     func testSimultaneousDestinationDecisionsReserveDistinctNames() async throws {

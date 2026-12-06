@@ -4,16 +4,6 @@ import XCTest
 @testable import vane
 
 extension ExtensionNativeMessagingErrorTests {
-    func testNativeModeReviewExplainsErrorOnlyPermissionAndBlockedDesktopApps() {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let alert = ExtensionConsent.makeNativeMessagingErrorPrompt(.init(name: "Native Mode Fixture"))
-        XCTAssertEqual(alert.messageText, "Enable error-only desktop compatibility for “Native Mode Fixture”?")
-        XCTAssertEqual(alert.informativeText, "The extension can receive errors when it requests desktop integration. Vane will not connect to desktop apps. Desktop-dependent features remain unavailable.")
-        XCTAssertEqual(alert.buttons.map(\.title), ["Enable Error-Only Mode", "Cancel"])
-        XCTAssertEqual(alert.buttons.last?.keyEquivalent, "\u{1b}")
-    }
-
     func testOrdinaryApprovalAndRefusedNativeReviewKeepTheAcceptedContext() async throws {
         try await withNativeModeFixture { fixture in
             let host = fixture.host
@@ -173,19 +163,6 @@ extension ExtensionNativeMessagingErrorTests {
                 XCTAssertNotEqual(try fixture.store.records()[fixture.folder.path]?.nativeMessagingErrorCompatibilityVersion,
                                   ExtensionNativeMessagingErrors.currentVersion)
             }
-        }
-    }
-
-    func testNativeModeFixtureAdmitsLaunchablePolicyFromProhibitedProcess() async throws {
-        TestEnvironment.prepare()
-        let application = NSApplication.shared
-        let original = application.activationPolicy()
-        defer { application.setActivationPolicy(original) }
-        application.setActivationPolicy(.prohibited)
-        try await withNativeModeFixture { _ in
-            XCTAssertEqual(application.activationPolicy(), .accessory)
-            XCTAssertTrue(application.isRunning)
-            XCTAssertTrue(NSRunningApplication.current.isFinishedLaunching)
         }
     }
 

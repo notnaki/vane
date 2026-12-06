@@ -136,13 +136,6 @@ enum Palette {
         return max(1, min(wanted, Int(max(0, rows))))
     }
 
-    /// The slot drawn as hovered. Results are rewritten in place under a still pointer, so
-    /// hover belongs to the slot, not to whichever result stood in it; a slot the list no
-    /// longer has is not lit.
-    static func litSlot(hover: Int?, rowCount: Int) -> Int? {
-        hover.flatMap { $0 < rowCount ? $0 : nil }
-    }
-
     /// Whether an edit may complete inline: typing forward, or typing over the address ⌘L
     /// opened with selected. A delete, a cut or a paste over the middle turns it off until
     /// the next character.
@@ -450,7 +443,7 @@ enum Palette {
              rank("zzz", words, key: { $0 }).isEmpty),
             ("rank puts the best match first",
              rank("hn", words, key: { $0 }).first == "Hacker News"),
-        ] + PaletteCommand.check()
+        ]
     }
 }
 
@@ -525,23 +518,18 @@ enum PaletteMode {
     var prompt: String { "Search or Enter URL…" }
 }
 
-
-/// A native scrim anchor exposes its actual compositor opacity, including the
-/// enclosing search fade, for presentation diagnostics.
+/// The search scrim, drawn by a native layer under the enclosing search fade.
 private struct PaletteScrimSurface: NSViewRepresentable {
     let opacity: Double
-    let gesture: SpaceGesture
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         view.wantsLayer = true
         view.setAccessibilityElement(false)
-        gesture.paletteScrimView = view
         return view
     }
 
     func updateNSView(_ view: NSView, context: Context) {
-        gesture.paletteScrimView = view
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         view.layer?.backgroundColor = NSColor.black.withAlphaComponent(opacity).cgColor
@@ -1202,8 +1190,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // and VoiceOver should never land on a full-screen unlabelled rectangle.
                 Color.clear
                     .background {
-                        PaletteScrimSurface(opacity: sidebarAddress ? 0 : Look.scrimOpacity,
-                                            gesture: store.spaceGesture)
+                        PaletteScrimSurface(opacity: sidebarAddress ? 0 : Look.scrimOpacity)
                             .allowsHitTesting(false)
                     }
                     .contentShape(.rect)

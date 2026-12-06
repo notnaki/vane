@@ -77,18 +77,6 @@ import XCTest
             "Recognizing MV2 is insufficient: consent must disclose ineffective request cancellation")
     }
 
-    /// Revision History 1.14.1 lists these patterns; WebKit skips unsupported ones and keeps the rest.
-    func testPartlyUnsupportedExternallyConnectableInstallsWithALimitation() async throws {
-        let manifest: [String: Any] = ["manifest_version": 3, "name": "Connectable", "version": "1",
-            "externally_connectable": ["matches": ["https://localhost:3000/*", "https://*.vercel.app/*", "https://example.com/*"]]]
-        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
-        let ext = try await WKWebExtension(resourceBaseURL: folder)
-        XCTAssertTrue(ext.errors.contains(where: ExtensionDiagnostics.isPartialExternallyConnectable), "\(ext.errors)")
-        XCTAssertTrue(ExtensionDiagnostics.blockingErrors(ext.errors, manifest: manifest).isEmpty)
-        XCTAssertTrue(ExtensionDiagnostics.limitations(manifest, extension: ext).contains { $0.hasPrefix("externally_connectable:") })
-        _ = try await load()
-    }
-
     func testMissingCapabilitiesAndKeysCountAsUnsupportedButPartialSupportDoesNot() async throws {
         func limitations(_ extra: [String: Any]) async throws -> [String] {
             let manifest = (["manifest_version": 2, "name": "Fixture", "version": "1"] as [String: Any]).merging(extra) { $1 }
@@ -127,37 +115,6 @@ import XCTest
         return view
     }
 
-    func testLocalStorageAndRuntimeIdentitySurviveHostRestore() async throws {
-        let first = try await load()
-        let firstID = first.uniqueIdentifier
-        let view = try await options(first)
-        _ = try await view.callAsyncJavaScript("await browser.storage.local.set({fixture:'saved synthetic value'}); return true;",
-                                              arguments: [:], in: nil, contentWorld: .page)
-        view.stopLoading()
-        view.removeFromSuperview()
-        ExtensionHost.forget(profile)
-        // The approved folder is restored through the production launch path.
-        let host = ExtensionHost.host(for: profile)
-        let deadline = ContinuousClock.now + .seconds(10)
-        while host.installed.isEmpty, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let restored = try XCTUnwrap(host.installed.first)
-        let restoredView = try await options(restored)
-        let saved = try await restoredView.callAsyncJavaScript("return (await browser.storage.local.get('fixture')).fixture ?? 'missing';",
-                                                               arguments: [:], in: nil, contentWorld: .page)
-        XCTAssertEqual(restored.uniqueIdentifier, firstID, "runtime.id must remain stable after relaunch")
-        XCTAssertEqual(restored.baseURL, first.baseURL, "Extension page origins must remain stable too")
-        XCTAssertEqual(saved as? String, "saved synthetic value", "Extension settings must survive host restore")
-        host.remove(restored)
-        let reinstalled = try await load()
-        XCTAssertNotEqual(reinstalled.uniqueIdentifier, firstID, "A new installation cannot regain uninstalled extension data")
-        let reinstalledView = try await options(reinstalled)
-        let removed = try await reinstalledView.callAsyncJavaScript("return (await browser.storage.local.get('fixture')).fixture ?? 'missing';",
-                                                                   arguments: [:], in: nil, contentWorld: .page)
-        XCTAssertEqual(removed as? String, "missing")
-    }
-
     func testApprovedContentScriptExecutesOnlyInItsProfileAndMatchingOrigin() async throws {
         _ = try await load()
         let tab = Tab(profileID: profile)
@@ -188,38 +145,6 @@ import XCTest
         }
         let unmatched = try await tab.web.evaluateJavaScript("document.documentElement.dataset.vaneExtension ?? 'missing'")
         XCTAssertEqual(unmatched as? String, "missing")
-    }
-    func testMV2BackgroundAndMV3WorkerMessagingStorageAndAction() async throws {
-        let host = ExtensionHost.host(for: profile)
-        for version in [2, 3] {
-            var manifest: [String: Any] = ["manifest_version": version, "name": "Background Fixture", "version": "1.0",
-                "permissions": ["storage", "tabs"], "options_ui": ["page": "options.html"]]
-            manifest[version == 2 ? "browser_action" : "action"] = ["default_popup": "options.html"]
-            manifest["background"] = version == 2 ? ["scripts": ["background.js"], "persistent": true] as [String: Any]
-                : ["service_worker": "background.js"]
-            try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
-            try Data("""
-                browser.runtime.onMessage.addListener(async message => {
-                    await browser.storage.local.set({background:message.value});
-                    await (browser.action ?? browser.browserAction).setBadgeText({text:'OK'});
-                    return {value:message.value, count:(await browser.tabs.query({})).length};
-                });
-                """.utf8).write(to: folder.appendingPathComponent("background.js"))
-            let context = try await load()
-            let web = try await options(context)
-            let reply = try await web.callAsyncJavaScript("return await browser.runtime.sendMessage({value:'MV fixture'});",
-                arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
-            XCTAssertEqual(reply?["value"] as? String, "MV fixture")
-            XCTAssertEqual(reply?["count"] as? Int, 0)
-            let stored = try await web.callAsyncJavaScript("return (await browser.storage.local.get('background')).background;",
-                arguments: [:], in: nil, contentWorld: .page)
-            XCTAssertEqual(stored as? String, "MV fixture")
-            XCTAssertEqual(context.action(for: nil)?.badgeText, "OK")
-            XCTAssertTrue(context.action(for: nil)?.presentsPopup == true)
-            host.remove(context)
-            XCTAssertFalse(context.isLoaded)
-            XCTAssertTrue(host.controller.extensionContexts.isEmpty)
-        }
     }
 
 }

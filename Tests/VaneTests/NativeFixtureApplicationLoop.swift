@@ -58,14 +58,10 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
     private let generation = UUID()
     private let requestedPolicy: NSApplication.ActivationPolicy?
     private let requiredPolicy: NSApplication.ActivationPolicy
-    private let afterPolicyRequest: (@MainActor @Sendable () -> Void)?
     private let eventTag = Int.random(in: 1...Int.max)
     private let beforeHeartbeat: @MainActor @Sendable () async -> Void
     private let launchReadiness: @MainActor @Sendable () -> Bool
-    private let afterRunReturn: (@MainActor @Sendable () -> Void)?
-    private let policyPollScheduled: (@MainActor @Sendable () -> Void)?
     private var policyPollTimer: CFRunLoopTimer?
-    var policyPollPendingForTesting: Bool { policyPollTimer != nil }
     private lazy var entryGate = NativeApplicationLoopEntryGate(generation: generation)
     private var admission: CheckedContinuation<Void, any Error>?
     private var pendingLaunchAdmission: NativeFixtureLaunchAdmission?
@@ -89,18 +85,12 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
     static let interactionPolicyGrace: Duration = .seconds(1)
 
     private init(activationPolicy: NSApplication.ActivationPolicy?,
-                 afterPolicyRequest: (@MainActor @Sendable () -> Void)?,
                  beforeHeartbeat: @escaping @MainActor @Sendable () async -> Void,
-                 launchReadiness: @escaping @MainActor @Sendable () -> Bool,
-                 afterRunReturn: (@MainActor @Sendable () -> Void)?,
-                 policyPollScheduled: (@MainActor @Sendable () -> Void)?) {
+                 launchReadiness: @escaping @MainActor @Sendable () -> Bool) {
         requestedPolicy = activationPolicy
         requiredPolicy = activationPolicy ?? NSApplication.shared.activationPolicy()
-        self.afterPolicyRequest = afterPolicyRequest
         self.beforeHeartbeat = beforeHeartbeat
         self.launchReadiness = launchReadiness
-        self.afterRunReturn = afterRunReturn
-        self.policyPollScheduled = policyPollScheduled
     }
     private var isCurrent: Bool { Self.ownerGeneration == generation && !closed }
 
@@ -126,13 +116,9 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
 
     static func acquire(activationPolicy: NSApplication.ActivationPolicy? = nil,
                         beforeHeartbeat: @escaping @MainActor @Sendable () async -> Void = {},
-                        launchReadiness: @escaping @MainActor @Sendable () -> Bool = { true },
-                        afterPolicyRequest: (@MainActor @Sendable () -> Void)? = nil,
-                        afterRunReturn: (@MainActor @Sendable () -> Void)? = nil,
-                        policyPollScheduled: (@MainActor @Sendable () -> Void)? = nil) async throws -> NativeFixtureApplicationLoop {
-        let lease = NativeFixtureApplicationLoop(activationPolicy: activationPolicy, afterPolicyRequest: afterPolicyRequest,
-            beforeHeartbeat: beforeHeartbeat, launchReadiness: launchReadiness,
-            afterRunReturn: afterRunReturn, policyPollScheduled: policyPollScheduled)
+                        launchReadiness: @escaping @MainActor @Sendable () -> Bool = { true }) async throws -> NativeFixtureApplicationLoop {
+        let lease = NativeFixtureApplicationLoop(activationPolicy: activationPolicy,
+            beforeHeartbeat: beforeHeartbeat, launchReadiness: launchReadiness)
         try await lease.start()
         if Task.isCancelled { lease.record(.cancelled) }
         do {
@@ -196,8 +182,6 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
         pendingLaunchAdmission = state
         print("Native fixture AppKit policy request: requested=\(requestedPolicy.rawValue) accepted=\(accepted) before=\(before.rawValue) after=\(after.rawValue)")
         if let firstFailure { return firstFailure }
-        // A synchronous fault seam cannot restart either existing deadline.
-        afterPolicyRequest?()
         return nil
     }
 
@@ -233,7 +217,6 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
         }
         enteredRun = true
         NSApplication.shared.run()
-        afterRunReturn?()
         runReturned = true
         if !stopRequested { record(.unexpectedLoopReturn) }
         heartbeat?.cancel()
@@ -517,7 +500,6 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
         policyPollTimer = timer
         CFRunLoopAddTimer(CFRunLoopGetMain(), timer, CFRunLoopMode.commonModes)
         print("Native fixture AppKit loop: waitingForOriginalPolicy=true")
-        policyPollScheduled?()
         return true
     }
 

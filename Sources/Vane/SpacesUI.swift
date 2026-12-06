@@ -94,20 +94,6 @@ import UniformTypeIdentifiers
     var joinNativeGround: ((ThemeWashSurface) -> ((Space?) -> Void)?)?
     var nativeGroundDidUpdate: (() -> Void)?
     var colourDuration = Look.spaceSlideDuration
-    weak var paletteScrimView: NSView?
-    /// Read the scrim's actual compositor opacity, including its enclosing fade.
-    var presentedPaletteScrimOpacity: Double {
-        guard let view = paletteScrimView, view.window != nil,
-              let presented = view.layer?.presentation() else { return 0 }
-        var opacity = Double(presented.backgroundColor?.alpha ?? 0)
-        var layer: CALayer? = presented
-        while let current = layer {
-            if current.isHidden { return 0 }
-            opacity *= Double(current.opacity)
-            layer = current.superlayer
-        }
-        return min(1, max(0, opacity))
-    }
     var pull: CGFloat {
         get { read(\.pull) }
         set { write(\.pull, newValue) }
@@ -427,9 +413,6 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
     }
 
     var body: some View {
-        #if DEBUG
-        let _ = ResizeTimingDiagnostics.record("sidebar.body.strip")
-        #endif
         let readinessScope = SidebarNativeReadinessScope(store: store, spaceID: store.currentSpaceID)
         let readinessSections = declareNativePopulation(readinessScope)
 
@@ -1214,7 +1197,6 @@ private struct SpaceSwipe: ViewModifier {
 /// the ends, the one-commit rule — lives in the pure state machine, where `check()` can hold
 /// it to account.
 @MainActor final class SwipeMonitor {
-    var isInstalled: Bool { monitor != nil }
     private(set) var preparedSlides: [UUID: ProfileSpaceSlide] = [:]
     private var preparation: DispatchWorkItem?
     private var preparationNotBefore: TimeInterval = 0

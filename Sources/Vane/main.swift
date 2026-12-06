@@ -4,8 +4,8 @@ import SwiftUI
 // ponytail: no AppDelegate, no @main App struct — plain top-level bootstrap, same shape
 // as Vesta. Everything below is retained because it is global.
 let args = Array(CommandLine.arguments.dropFirst())
-// Before AppKit is touched at all: the pure checks must not need a window server.
-if args.first == "selfcheck", args.contains("--pure") { SelfCheck.run(pureOnly: true) }
+// Before AppKit is touched at all: the checks must not need a window server.
+if args.first == "selfcheck" { SelfCheck.run() }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
@@ -13,7 +13,6 @@ app.setActivationPolicy(.regular)
 // offer a window. That is the whole of the delegate; see AppLifecycle.swift.
 app.delegate = AppLifecycle.shared
 if args.first == "drmcheck"  { DRMCheck.run(url: args.dropFirst().first) }
-if args.first == "selfcheck" { SelfCheck.run() }
 if args.first == "browsercheck" { BrowserChecks.run() }
 if args.first == "browsercheck-cleanup" { BrowserChecks.cleanupStore() }
 if args.first == "extensioncheck" { ExtensionAppChecks.run() }
@@ -148,7 +147,6 @@ if args.first == "import" {
     // a crash or a backup may already have; it is not a timing.
     if !Crash.didCrashLastLaunch, backupLaunchResult != .restored { PerformanceLog.recordLaunch() }
     if !FirstLaunch.presentIfNeeded() { URLHandling.promptIfNotDefaultOnce() }
-
 }
 // Install GetURL before starting AppKit: early launch events join the recovery gate.
 URLHandling.registerAppleEventHandler()

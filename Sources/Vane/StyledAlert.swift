@@ -124,20 +124,8 @@ import SwiftUI
         if let first = window.initialFirstResponder { window.makeFirstResponder(first) }
     }
 
-    #if DEBUG
-    /// Tests answer a modal card here instead of showing it, so they can render the real
-    /// screen without a window. Never set in the app.
-    static var testResponder: ((StyledAlert) -> NSApplication.ModalResponse)?
-    #endif
-
     @discardableResult
     func runModal() -> NSApplication.ModalResponse {
-        #if DEBUG
-        if let responder = Self.testResponder {
-            if buttons.isEmpty { addButton(withTitle: "OK") }
-            return responder(self)
-        }
-        #endif
         prepare { NSApp.stopModal(withCode: $0) }
         window.center()
         DispatchQueue.main.async { self.focusInitialResponder() }

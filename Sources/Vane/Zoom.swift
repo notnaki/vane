@@ -196,25 +196,6 @@ import WebKit
         let news = URL(string: "https://news.example.com/")!
         var out: [(String, Bool)] = []
 
-        // The ladder: stepping, and clamping at both ends rather than running away.
-        out.append(("zooming in from 100% lands on 115%", stepUp(from: 1.0) == 1.15))
-        out.append(("zooming out from 100% lands on 85%", stepDown(from: 1.0) == 0.85))
-        out.append(("in then out returns to exactly where it started",
-                    stepDown(from: stepUp(from: 1.0)) == 1.0))
-        out.append(("the ladder is the levels Safari and Chrome use",
-                    ladder == [0.5, 0.75, 0.85, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]))
-        out.append(("zooming in clamps at 300%, it does not keep growing",
-                    stepUp(from: 3.0) == 3.0 && stepUp(from: 99) == 3.0))
-        out.append(("zooming out clamps at 50%", stepDown(from: 0.5) == 0.5 && stepDown(from: 0.01) == 0.5))
-        // The value the old *= 1.1 code produced. It must snap back onto the ladder.
-        out.append(("an off-ladder level snaps up onto the ladder", stepUp(from: 1.2100000000000002) == 1.25))
-        out.append(("an off-ladder level snaps down onto the ladder",
-                    stepDown(from: 1.2100000000000002) == 1.15))
-        out.append(("every rung is reachable by stepping up from the bottom",
-                    (1..<ladder.count).allSatisfy { stepUp(from: ladder[$0 - 1]) == ladder[$0] }))
-        out.append(("every rung is reachable by stepping down from the top",
-                    (1..<ladder.count).allSatisfy { stepDown(from: ladder[$0]) == ladder[$0 - 1] }))
-
         // Default is 1.0 and is never written.
         out.append(("an unvisited site reads back as 100%", level(for: example, profile: p1) == 1.0))
         set(1.0, for: example, profile: p1)

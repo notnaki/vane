@@ -45,8 +45,7 @@ use `vane` as shorthand for that path.
 | --- | --- |
 | `vane` | Open the browser, restoring the last session when enabled. |
 | `vane https://example.com` | Open a URL in the browser. |
-| `vane selfcheck --pure` | Run checks that need neither a keychain nor a window server. |
-| `vane selfcheck` | Run the full local checks, including keychain and WebKit checks. |
+| `vane selfcheck` | Run the in-app checks; they need neither a keychain nor a window server (`--pure` is accepted and changes nothing). |
 | `vane browsercheck` | Run real WebKit checks inside a signed, isolated app bundle; use the smoke-test script below. |
 | `vane import passwords.csv` | Import a browser password CSV into the login keychain. |
 | `vane drmcheck` | Probe which encrypted-media key systems WebKit can initialize. |
@@ -82,13 +81,10 @@ local validation. Required PR CI still applies before merging.
 
 ### CI overview
 
-CI checks the diff and runs the website scene and CI routing regression tests
-in separate Linux jobs. The fixtures run alongside scope detection so app compilation
-can begin early; both jobs must pass the final gate. The root `.gitignore`, root Markdown files, Markdown under `docs/`,
+CI checks the diff in a Linux job and selects the checks to run. The root `.gitignore`, root Markdown files, Markdown under `docs/`,
 Markdown issue/PR templates, and website HTML, CSS, JavaScript, images, and fonts
 under `docs/` take this fast path and the final `checks` gate, without macOS builds
-or native tests. The routing classifier and its two regression scripts also use
-the fast path. Edits to `checks.yml` qualify only when the job inventory and all
+or native tests. Edits to `checks.yml` qualify only when the job inventory and all
 jobs except change detection and the final gate, plus workflow-wide settings, are unchanged; edits to native
 build/test jobs still require the full path. Changes combining only these files
 also take the fast path. Any other path (including nested `.gitignore` files),
@@ -187,9 +183,6 @@ compiles the authentication core and tests a generated three-tier client chain
 against a local TLS server that trusts only its root. It needs no window server or
 user keychain changes and removes its generated keys and server on exit. Add
 `--rollover` to exercise a same-subject CA rollover with a partial local chain.
-`swift test --jobs 1 --filter ClientCertificateChallengeTests` needs a window server
-and checks the native chooser, cancellation, navigation, and tab closure using an
-injected provider of generated in-memory identities.
 
 ### Extension desktop error compatibility
 
@@ -245,11 +238,9 @@ python3 scripts/run-native-tests.py --jobs 1
 scripts/check-app-icons.sh
 scripts/check-cloud-ai.sh
 bash scripts/test-cli-import.sh .build/debug/vane
-python3 scripts/test-ci-source-state.py
-python3 scripts/test-release-workflow.py
-python3 scripts/test-packaged-resources.py
+python3 scripts/test-update-channel.py
+python3 scripts/test-native-fixture-runner.py
 ./make-app.sh debug
-python3 scripts/test-default-browser-prompt.py
 ./scripts/test-build-dmg.sh
 bash scripts/test-update-installer.sh Vane.app --unsigned
 scripts/test-updater-recovery.sh
@@ -291,9 +282,8 @@ Opt-in performance measurements and their scripts:
 
 - [Startup and session restoration](STARTUP-PERFORMANCE.md) (`scripts/profile-startup.py`).
   Build first and use a quiet profiling window.
-- [Sidebar presentation](SIDEBAR_PERFORMANCE.md) (`scripts/profile-sidebar-presentation.py`).
 - [UI responsiveness](UI-RESPONSIVENESS.md) (`scripts/ui-responsiveness-fixture.py`).
-- [Injected page scripts](PAGE-SCRIPT-PERFORMANCE.md) (`VANE_PAGE_SCRIPT_PROFILE`).
+- [Injected page scripts](PAGE-SCRIPT-PERFORMANCE.md).
 - [CI performance](CI-PERFORMANCE.md): shard balancing and native build reuse
   (`scripts/ci-native-reuse.py`).
 
@@ -308,132 +298,6 @@ switching and deletion, tab ordering, Battery Saver, media permission popups and
 lifetimes, requesting-frame ownership and synthetic capture revocation, Easels, page
 capture, and other browser UI behavior. Search fixtures include a large history
 database, keyboard selection, live history changes, and private windows.
-
-### Active tab close diagnostics
-
-The native tab-close regression mounts the full browser window, closes the active
-page, and verifies that its web view stays released while the neighbour and pruned
-Today outline reach their actual native presentation. Related regressions cover
-pinned-page unload, two- and three-pane split closure under normal and Battery
-Saver motion policies, and late resume callbacks on retired tabs. Split fixtures
-verify the actual surviving native owner after the handoff. The timing fixture is opt-in:
-
-```sh
-VANE_UI_PERFORMANCE=1 python3 scripts/run-native-tests.py --jobs 1 --filter TabCloseLatencyTests
-```
-
-It records three closes each with 10, 40, and 300 tabs, reporting synchronous handler
-and first forced layout costs. These are main-thread work measurements, not displayed
-frame rates or machine-independent timing limits.
-
-### History performance budget
-
-The native History rendering performance budget is a separate, opt-in release benchmark
-on a quiet logged-in Mac. It retains its 100 ms limit; hosted debug CI cannot separate
-Vane work from window-server activation and timer scheduling. History correctness,
-profile isolation, search cancellation and input-thread search checks remain in the
-routine test suite.
-
-```sh
-VANE_UI_PERFORMANCE=1 swift test -c release -Xswiftc -enable-testing --filter HistoryResponsivenessTests
-```
-
-Store, bookmark presentation/filtering, Library filtering, cancellation drain, and
-repeated session-write measurements also have an opt-in release fixture. It uses
-isolated synthetic profiles (10,000/240,000 visits and 1,000/10,000 displayed
-bookmarks) and prints measurements without machine-sensitive timing assertions:
-
-```sh
-VANE_STORE_PERFORMANCE=1 swift test -c release -Xswiftc -enable-testing --filter StoreLatencyBenchmarks
-# Native search-field focus, including empty and superseded queries:
-VANE_STORE_PERFORMANCE=1 swift test -c release -Xswiftc -enable-testing --filter BookmarkPresentationTests
-```
-
-The Library swipe fixture uses 300 tabs and 2,000 archived entries to report first-update
-and subsequent native layout costs, browser invalidations, and window visibility. Forced
-layout can run with an occluded test window; these numbers measure main-thread update
-work, not displayed frame rate. Set `VANE_LIBRARY_PERF_TABS` to compare other sidebar sizes.
-
-```sh
-VANE_UI_PERFORMANCE=1 swift test --filter LibrarySwipeTests.testPopulatedArchiveSwipeTiming
-# Small-sidebar Library and Space swipe comparisons:
-VANE_UI_PERFORMANCE=1 VANE_LIBRARY_PERF_TABS=10 swift test --filter 'LibrarySwipeTests.testPopulatedArchiveSwipeTiming|SidebarViewportPerformanceTests.testSpaceSwipeLayoutTiming'
-```
-
-`SidebarViewportPerformanceTests` also guards viewport-only row mounting, saved
-scroll offsets, access to the last row, and bounded production tab controls while scrolling.
-For a 300-tab vertical scroll comparison in both directions:
-
-```sh
-VANE_UI_PERFORMANCE=1 swift test --filter SidebarViewportPerformanceTests.testPopulatedSidebarScrollTiming
-```
-
-This reports median, p95, and maximum forced layout cost. Layout work under 8.33 ms leaves CPU
-headroom for a 120 Hz display; these timings do not establish displayed frame rate.
-
-For the smaller sidebar path, the 22-tab retention fixture checks a seven-tab folder,
-hidden input anchors, row spacing, and control reuse while scrolling. The opt-in run
-also reports scroll layout timings:
-
-```sh
-VANE_UI_PERFORMANCE=1 swift test --filter SidebarRowRetentionTests
-```
-
-Sidebars with at most 40 tabs and folders retain unlocked row controls between disclosure
-changes. Larger outlines keep viewport-only mounting. This fixture uses parked local pages;
-use the affected profile and active website as well when investigating reported stutter.
-The native-host regression
-`SpaceNativeRenderingTests.testFolderDisclosureDefersHiddenSpacePreparationAndDisposal`
-uses the reported 26-tab outline with adjacent Spaces. It checks that hidden preview
-hosting trees are retired and rebuilt after folder disclosure settles, rather than
-competing with the input or animation frames.
-
-Search opening and typing diagnostics use the production native browser window with
-20 and 300 parked tabs. They report forced opening layout, the largest 2 ms input
-heartbeat gap during opening, and worst native field-edit/layout cost, without a CI
-timing limit. Hidden adjacent Space preview preparation must stay paused until search
-closes and its dismissal fade finishes.
-
-Unchanged prepared sidebars survive search presentation, suggestion updates, and vertical
-scrolling. A claimed Space surface updates its outgoing native scroll viewport before
-travel; structural changes and folder-protection revocation still invalidate immediately.
-Hiding the sidebar suspends its gesture input and keeps valid hidden captures. Revealing
-it validates their geometry after travel; profile/window teardown releases them fully.
-The tab, folder, split and favourite row hierarchy observes `SidebarObservation`, which
-forwards structure, selection, rename and protection changes synchronously. General
-window visibility and search publications do not invalidate that entire hierarchy.
-`SidebarObservationTests` verifies both the publication boundary and mounted-view updates.
-`SpaceNativeRenderingTests` checks cache identity across search/scroll, the actual native
-scroll position, rapid profile reversals, and synchronous protection invalidation. Visible
-animation fixtures activate their test window and restore the prior activation policy.
-
-```sh
-VANE_UI_PERFORMANCE=1 swift test --filter SearchPresentationPerformanceTests
-```
-
-`LiveSidebarResponsivenessTests` mounts the production browser host with three loaded
-WebKit documents, a selected page in the content card, and 47 archived entries in the
-closed Library. Its normal run serves a
-150-card HTML document over local HTTP and checks that folder disclosure, search edits,
-and tab selection preserve the page and its input. Timing runs compare 28- and 300-tab
-outlines through native scroll events and AppKit's normal display cycle, without forcing
-whole-window layout on each input. They check that events reach the intended list, keep
-vertical scrolling out of Space navigation, and report input admission separately from
-field readiness and main-thread display-callback gaps. To exercise a public website in
-the content card instead:
-
-```sh
-VANE_UI_PERFORMANCE=1 VANE_LIVE_SITE_URL=https://obsidian.md/ swift test --filter LiveSidebarResponsivenessTests
-```
-
-Only three pages are loaded; the remaining rows are suspended tabs. These timings measure
-native input and display-cycle availability, not compositor-presented frame rate or the
-cost of loading hundreds of websites. Verify frame presentation separately in the affected
-profile with its actual pages, using the target display refresh rate. A 60 Hz session
-cannot establish 120 FPS.
-Run timing diagnostics on an unlocked, otherwise idle desktop and keep the fixture
-visible. The fixture skips detected occlusion; also discard a run if the desktop locks
-or another workload interferes, even if AppKit still reports the window as visible.
 
 The native sidebar keeps each row in a stable hosting owner and attaches owners around
 the visible viewport. The normal resident range is 24 rows; canonical owner boundaries
@@ -458,26 +322,6 @@ joined target context separately, including p50, average, p95, p99, maximum and 
 tails. Compositor transactions alone do not prove changing pixels or a window's FPS.
 The trace arms on the first physical sidebar scroll; relaunch the same signed app after
 functional checks so those checks do not consume the measurement interval.
-
-The offline recorder and analysis checks are:
-
-```sh
-python3 scripts/test-ui-frame-recording.py
-python3 scripts/test-ui-frame-analysis.py
-python3 scripts/test-ui-scroll-trace-analysis.py
-```
-
-Folder-opening diagnostics report toggle time, opening/closing layout, run-loop gaps, and
-mounted native tab controls for 20/300-tab folders. `commit_*_ms` is the time between
-committed updates of the disclosure curve, the figure that has to fit one display frame;
-`swiftui_owner_frames` and `carrier_owner_frames` count the row owners SwiftUI placed
-again against those a native carrier moved. They also guard against repeated
-lock scans in an unprotected 3,000-tab strip and inactive-tab scans in the offscreen
-media layer:
-
-```sh
-VANE_UI_PERFORMANCE=1 swift test --filter FolderOpeningPerformanceTests
-```
 
 Run comparisons on the same quiet logged-in Mac, with the same fixtures and build
 configuration. Coordinate with other profiling/build tasks before collecting
@@ -509,14 +353,9 @@ python3 scripts/check-browser-smoke.py
 # Opt-in lifecycle measurement: 100 tab/window cycles, 25 suspend/resume cycles,
 # 200 parked rows, 30s settling before/after, and 60s idle sampling.
 python3 scripts/check-browser-smoke.py --lifecycle
-
-# Opt-in Find retention and preview timer diagnostics. Build before reserving a
-# quiet profiling window; the measurements then use the existing test executable.
-swift build --build-tests
-VANE_LIFECYCLE_MEASURE=1 swift test --skip-build --filter 'LifecycleEfficiencyTests|PreviewLoadingPerformanceTests'
 ```
 
-### Public media and full selfcheck
+### Public media
 
 For an opt-in network-dependent public streaming pass on a graphical test Mac:
 
@@ -528,13 +367,6 @@ This separately samples 90 seconds per clear/FairPlay Shaka demo asset, with
 pause/seek/resume and player unload/reload. It uses no service accounts and does not
 verify subscription playback, cross-network calls or system capture revocation. Exact
 outcomes and limits belong in [the compatibility log](REAL-SITE-COMPATIBILITY.md).
-
-The full `selfcheck` uses a keychain and a window server. Run it locally when those
-services are available:
-
-```sh
-./Vane.app/Contents/MacOS/Vane selfcheck
-```
 
 For updater transport, transaction, native recovery, and unchanged notarized-candidate
 checks, see [release validation](RELEASING.md#updater-and-distribution-validation).

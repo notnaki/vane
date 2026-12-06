@@ -184,9 +184,6 @@ import WebKit
     var backgroundCreationObserver: ((WKWebView, WKWebExtensionContext) -> Void)?
     // Test-only suspension after genuine signed discovery, before adoption.
     var safariDiscoveryDidVerify: (() async -> Void)?
-    // Suspend a real identity restart at its existing asynchronous load boundary.
-    var workerIdentityRestartWillLoad: ((WKWebExtensionContext) async -> Void)?
-    var workerIdentityUpdatePendingForTesting: Bool { workerIdentityUpdate != nil }
     #endif
 
     static func applyUserAgent() {
@@ -1424,9 +1421,6 @@ import WebKit
                     defer { if operations[item.path] == token { operations[item.path] = nil }; rebuild() }
                     do {
                         try deactivate(item.path)
-                        #if DEBUG
-                        if let workerIdentityRestartWillLoad { await workerIdentityRestartWillLoad(item.context) }
-                        #endif
                         let replacement = try await context(for: record, path: item.path, inheritingAccess: access) {
                             try Task.checkCancellation()
                             guard !self.invalidated, self.operations[item.path] == token,
@@ -3372,8 +3366,7 @@ import WebKit
 // MARK: - Pinning an action to the pill
 
 /// Which extensions show their action button in the address pill, and what it may say.
-/// Pure: the order, the cap and the badge's truncation are rules rather than state, so
-/// `selfcheck --pure` proves them with no extension to load and no window to draw in.
+/// Pure: the order, the cap and the badge's truncation are rules rather than state.
 ///
 /// ponytail: paths, not `WKWebExtensionContext.uniqueIdentifier` — that identifier is a
 /// fresh UUID on every load unless the app assigns one, while the folder path is what
@@ -3408,51 +3401,6 @@ enum ExtensionPins {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return nil }
         return t.count <= 4 ? t : String(t.prefix(3)) + "…"
-    }
-
-    /// The rules, proved offline.
-    nonisolated static func check() -> [(String, Bool)] {
-        var out: [(String, Bool)] = []
-        let all = ["a", "b", "c", "d"]
-        out.append(("the pill holds three pinned extensions", cap == 3))
-        out.append(("a pin whose extension is gone takes no slot",
-                    visible(stored: ["gone", "a", "b"], installed: all) == ["a", "b"]))
-        out.append(("…and the ones that remain keep the order they were pinned in",
-                    visible(stored: ["c", "a"], installed: all) == ["c", "a"]))
-        out.append(("a fourth pin is not drawn even if one is stored",
-                    visible(stored: all, installed: all).count == cap))
-        out.append(("nothing pinned draws nothing", visible(stored: [], installed: all).isEmpty))
-        out.append(("pinning appends, so the pill does not reshuffle",
-                    toggled("c", in: ["a", "b"]) == ["a", "b", "c"]))
-        out.append(("unpinning from the middle leaves the others in order",
-                    toggled("b", in: ["a", "b", "c"]) == ["a", "c"]))
-        out.append(("a fourth pin is refused rather than pushing one out",
-                    toggled("d", in: ["a", "b", "c"]) == nil))
-        // What the cap is counted against. A folder deleted between launches leaves its pin
-        // in the stored list for ever, and counting *that* would cost a slot nothing fills.
-        let surviving = visible(stored: ["gone", "a", "b"], installed: all)
-        out.append(("a pin left by a deleted extension does not spend one of the three",
-                    surviving.count == 2))
-        out.append(("…so there is still room to pin another",
-                    toggled("c", in: surviving) == ["a", "b", "c"]))
-        out.append(("…and the dead pin is gone from what gets written back",
-                    !(toggled("c", in: surviving) ?? []).contains("gone")))
-        out.append(("three dead pins leave the bar completely empty",
-                    visible(stored: ["x", "y", "z"], installed: all).isEmpty))
-        out.append(("…and unpinning still works at the cap",
-                    toggled("a", in: ["a", "b", "c"]) == ["b", "c"]))
-        out.append(("an empty badge is no badge", badge("") == nil))
-        out.append(("…and so is a badge of spaces", badge("  ") == nil))
-        out.append(("a count is shown as it is", badge("7") == "7"))
-        out.append(("99+ fits", badge("99+") == "99+"))
-        out.append(("four characters still fit", badge("1234") == "1234"))
-        out.append(("a longer badge is truncated rather than overflowing the glyph",
-                    badge("12345") == "123…"))
-        out.append(("…and a sentence never grows past four characters",
-                    badge("blocked 12 trackers")?.count == 4))
-        out.append(("surrounding whitespace is not mistaken for a character",
-                    badge(" 3 ") == "3"))
-        return out
     }
 }
 

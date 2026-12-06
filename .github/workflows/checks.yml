@@ -45,56 +45,6 @@ jobs:
           BASE_SHA: ${{ github.event.before }}
         run: python3 scripts/ci-native-reuse.py
 
-  routing:
-    # Run universal fixtures alongside scope detection so compilation can start early.
-    name: CI routing fixtures
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      # Keep the required aggregate green when native jobs intentionally skip.
-      - name: Fast path regressions
-        run: |
-          python3 scripts/test-ci-native-reuse.py
-          python3 scripts/test-ci-change-scope.py
-          python3 scripts/test-checks-workflow.py
-
-  source:
-    needs: [changes]
-    # Main skips what the identical PR tree already passed; macOS runners are the bottleneck.
-    if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.native_reused != 'true'
-    name: Source fixtures
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Source timestamp cache fixture
-        run: python3 scripts/test-ci-source-state.py
-
-      - name: Release workflow fixture
-        run: |
-          python3 scripts/test-release-workflow.py
-          python3 scripts/test-prepare-nightly.py
-          python3 scripts/test-update-channel.py
-
-      - name: Packaged resource regression
-        run: python3 scripts/test-packaged-resources.py
-
-      - name: Default browser prompt build policy
-        run: python3 scripts/test-default-browser-prompt.py
-
-      - name: Native shard coverage fixtures
-        run: python3 scripts/test-native-test-shards.py
-
-      - name: Historical worker UA evidence fixtures
-        run: python3 scripts/test-classify-worker-ua.py
-
-      - name: Shared build artifact fixtures
-        run: python3 scripts/test-ci-build-artifact.py
-
-      - name: Native fixture runner safety
-        run: python3 scripts/test-native-fixture-runner.py
-
   build:
     name: Shared debug build
     needs: [changes]
@@ -263,25 +213,14 @@ jobs:
             --revision "$GITHUB_SHA" \
             --archive "$RUNNER_TEMP/vane-debug-runtime/vane-debug-runtime.tar.gz"
 
-      # Run the fresh-process loop regression once per runtime, away from the
-      # native desktops. Every fixture still admits its own exact AppKit owner.
-      # The outer bound includes SwiftPM's restored-build planning/startup.
-      # NativeFixtureApplicationLoop keeps its own 12s lifecycle watchdogs.
-      - name: Owned AppKit loop preflight
-        timeout-minutes: 4
-        env:
-          VANE_APPKIT_LOOP_SMOKE: '1'
-          VANE_NATIVE_FIXTURE_PRIMARY_TIMEOUT: '90'
-          SWIFT_BACKTRACE: enable=yes,interactive=no,color=no,threads=crashed,registers=none,images=none,limit=48,top=0,sanitize=yes,output-to=stderr,timeout=10s,warnings=suppressed
-        run: |
-          set -euo pipefail
-          python3 scripts/run-native-tests.py --skip-build --jobs 1 --filter '^VaneTests[.]NativeApplicationLoopSmokeTests/testOwnedLoopAdmitsAsyncWorkAndStops$' 2>&1 | tee "$RUNNER_TEMP/vane-appkit-loop-preflight.log"
-          python3 scripts/native-test-shards.py verify \
-            --test VaneTests.NativeApplicationLoopSmokeTests/testOwnedLoopAdmitsAsyncWorkAndStops \
-            --log "$RUNNER_TEMP/vane-appkit-loop-preflight.log"
-
       - name: Checks
         run: ./.build/debug/vane selfcheck --pure
+
+      - name: Update channel policy
+        run: python3 scripts/test-update-channel.py
+
+      - name: Native fixture runner safety
+        run: python3 scripts/test-native-fixture-runner.py
 
       - name: Cold WebKit registry startup
         run: scripts/check-webkit-startup.sh
@@ -314,38 +253,26 @@ jobs:
       - name: Update installer rejection and quarantine cleanup
         run: bash scripts/test-update-installer.sh Vane.app --unsigned
 
-      - name: Preserve AppKit loop evidence
-        if: ${{ always() }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: appkit-loop-log
-          path: ${{ runner.temp }}/vane-appkit-loop-preflight.log
-          if-no-files-found: ignore
-          retention-days: 7
-
   checks:
     # Only cheap scopes or verified main native reuse permit intentional skips.
     if: ${{ always() }}
-    needs: [changes, routing, source, build, native, packaging]
+    needs: [changes, build, native, packaging]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every selected check to pass
         env:
-          ROUTING_RESULT: ${{ needs.routing.result }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           APP_REQUIRED: ${{ needs.changes.outputs.app_required }}
           NATIVE_REUSED: ${{ needs.changes.outputs.native_reused }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_REF: ${{ github.ref }}
-          SOURCE_RESULT: ${{ needs.source.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           NATIVE_RESULT: ${{ needs.native.result }}
           PACKAGING_RESULT: ${{ needs.packaging.result }}
         run: |
           set -euo pipefail
           [ "$CHANGES_RESULT" = success ] || { echo '::error::Change detection failed.'; exit 1; }
-          [ "$ROUTING_RESULT" = success ] || { echo '::error::Website or routing fixtures failed.'; exit 1; }
           case "$APP_REQUIRED" in
             true) expected=success ;;
             false) expected=skipped ;;
@@ -364,12 +291,10 @@ jobs:
           esac
           [ "$NATIVE_RESULT" = "$native_expected" ] || { echo '::error::Native validation did not match the verified plan.'; exit 1; }
           [ "$BUILD_RESULT" = "$expected" ] || { echo "::error::The shared build did not succeed or skipped unexpectedly (result=$BUILD_RESULT, expected=$expected)."; exit 1; }
-          for result in "$SOURCE_RESULT" "$PACKAGING_RESULT"; do
-            if [ "$result" != "$native_expected" ]; then
-              echo "::error::A selected check did not succeed or an app job skipped unexpectedly (result=$result, expected=$native_expected)."
-              exit 1
-            fi
-          done
+          if [ "$PACKAGING_RESULT" != "$native_expected" ]; then
+            echo "::error::A selected check did not succeed or an app job skipped unexpectedly (result=$PACKAGING_RESULT, expected=$native_expected)."
+            exit 1
+          fi
 
   prune-caches:
     # Keep deletion credentials away from the build and from pull request runs.

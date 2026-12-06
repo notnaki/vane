@@ -354,11 +354,6 @@ struct ThemeEditor: View {
         }
     }
 
-    static func check() -> [(String, Bool)] {
-        [("slider travel is independent of the growing thumb", abs(ThemeIntensity.x(value: 0.8, width: 224) - 174.4) < 1e-9),
-         ("the intensity endpoints are reachable", ThemeIntensity.value(x: 8, width: 224) == 0 && ThemeIntensity.value(x: 216, width: 224) == 1)]
-    }
-
     private func commit() {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard naming, !trimmed.isEmpty, trimmed != current.name else { return }

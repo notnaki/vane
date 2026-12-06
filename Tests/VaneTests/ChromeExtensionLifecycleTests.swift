@@ -202,19 +202,6 @@ import XCTest
         web?.stopLoading()
     }
 
-    func testRealStoreDownloadAndBackgroundWhenRequested() async throws {
-        guard ProcessInfo.processInfo.environment["VANE_STORE_LIVE_CHECK"] == "1" else {
-            throw XCTSkip("Set VANE_STORE_LIVE_CHECK=1 for the real store download/runtime check.")
-        }
-        let source = try ChromeWebStore(input: "eimadpbcbfnmbkopoojfekhnkhdbieeh")
-        let host = ExtensionHost.host(for: profile)
-        let accepted = try await host.installStore(source, review: { _ in true })
-        XCTAssertTrue(accepted)
-        XCTAssertEqual(host.installed.first?.uniqueIdentifier, source.id)
-        XCTAssertEqual(host.installed.first?.webExtension.displayName, "Dark Reader")
-        XCTAssertNil(host.entries.first?.failure)
-    }
-
     func testExplicitStoreInstallRepairsUnreadableMetadataWithoutChangingOrigin() async throws {
         let host = ExtensionHost.host(for: profile)
         _ = try await install(host)

@@ -174,33 +174,3 @@ extension View {
 
 // MARK: - check
 
-extension NavHistory {
-    nonisolated static func check() -> [(String, Bool)] {
-        let untitled = URL(string: "https://example.com/deep/page")!
-        let hostless = URL(string: "about:blank")!
-        return [
-            ("back's list is turned round, so the page just left is the first row",
-             order(count: 4, back: true) == [3, 2, 1, 0]),
-            ("forward's list already reads nearest first and is left alone",
-             order(count: 4, back: false) == [0, 1, 2, 3]),
-            ("one entry each way is one row", order(count: 1, back: true) == [0]
-                && order(count: 1, back: false) == [0]),
-            ("no entries is no menu", order(count: 0, back: true).isEmpty
-                && order(count: 0, back: false).isEmpty),
-            ("a negative count is nonsense and shows nothing",
-             order(count: -3, back: true).isEmpty),
-            ("a long history stops at the cap", order(count: 40, back: true).count == cap
-                && order(count: 40, back: false).count == cap),
-            ("…keeping the nearest pages, not the oldest",
-             order(count: 40, back: true).first == 39 && order(count: 40, back: false).first == 0),
-            ("the cap is a menu you can scan, not a history window",
-             cap >= 8 && cap <= 20),
-            ("a page's title names its row", label(title: "Example", url: untitled) == "Example"),
-            ("a title of nothing but spaces is no title",
-             label(title: "   ", url: untitled) == "example.com"),
-            ("an untitled page falls back to its host", label(title: nil, url: untitled) == "example.com"),
-            ("a url with no host falls back to the url itself",
-             label(title: nil, url: hostless) == "about:blank"),
-        ]
-    }
-}

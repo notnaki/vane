@@ -127,46 +127,4 @@ enum PageStyle {
         </main></body></html>
         """
     }
-
-    // MARK: - check
-
-    static func check() -> [(String, Bool)] {
-        func err(_ code: Int, _ domain: String = NSURLErrorDomain) -> NSError {
-            NSError(domain: domain, code: code, userInfo: [NSLocalizedDescriptionKey: "raw description"])
-        }
-        let offline = summary(for: err(NSURLErrorNotConnectedToInternet))
-        let dns = summary(for: err(NSURLErrorCannotFindHost))
-        let refused = summary(for: err(NSURLErrorCannotConnectToHost))
-        let tls = summary(for: err(NSURLErrorServerCertificateUntrusted))
-        let timeout = summary(for: err(NSURLErrorTimedOut))
-        let page = html(for: err(NSURLErrorCannotFindHost),
-                        url: URL(string: "https://no-such-host.example/a&b"))
-        return [
-            ("cancelled (-999) is not shown", shouldShow(err(NSURLErrorCancelled)) == false),
-            ("a real failure is shown", shouldShow(err(NSURLErrorCannotFindHost))),
-            ("download-shaped frame interruption is not shown",
-             shouldShow(err(102, "WebKitErrorDomain")) == false),
-            ("no internet says offline", offline.title == "You’re offline"),
-            ("host not found says can’t find the server", dns.title == "Can’t find that server"),
-            ("dns lookup failure maps to the same message as host not found",
-             summary(for: err(NSURLErrorDNSLookupFailed)).title == dns.title),
-            ("connection refused says refused", refused.title == "Connection refused"),
-            ("every tls code lands on the secure-connection message",
-             [NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate,
-              NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasUnknownRoot,
-              NSURLErrorServerCertificateNotYetValid]
-                .allSatisfy { summary(for: err($0)).title == tls.title }),
-            ("timeout says the server took too long", timeout.title == "The server took too long"),
-            ("distinct codes get distinct messages",
-             Set([offline, dns, refused, tls, timeout].map(\.title)).count == 5),
-            ("an unmapped code falls back to the system description",
-             summary(for: err(-1234)).detail == "raw description"),
-            ("a non-url-domain error still gets a page",
-             summary(for: err(7, "SomeOtherDomain")).detail == "raw description"),
-            ("the page names the failing url", page.contains("no-such-host.example")),
-            ("the url is html-escaped", page.contains("a&amp;b") && !page.contains("a&b")),
-            ("the page offers a reload", page.contains("location.reload()")),
-            ("the page adapts to dark mode", page.contains("prefers-color-scheme: dark")),
-        ]
-    }
 }

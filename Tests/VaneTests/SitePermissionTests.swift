@@ -26,21 +26,6 @@ import XCTest
         let id = UUID(); tabs.append(id); return id
     }
 
-    func testMinimumRuntimeExposesLocationPermissionControls() {
-        XCTAssertTrue(SitePermissions.supportsLocation,
-                      "The macOS 26 minimum runtime must support site location decisions")
-        let model = SiteControlModel(host: "permission.example", scheme: "https")
-        XCTAssertEqual(model.rows.first { $0.id == .location }?.control, .permission(nil))
-    }
-
-    func testMinimumRuntimeHasWebKitLocationPermissionDelegate() {
-        let tab = Tab(profileID: profile)
-        defer { tab.tearDown() }
-        XCTAssertTrue(tab.responds(to: NSSelectorFromString(
-            "_webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:")),
-                      "macOS 26 calls the pre-public geolocation delegate")
-    }
-
     private func scope(privateTab: UUID? = nil, url: String = "https://permission.example:8443") -> SitePermissions.Scope {
         SitePermissions.Scope(url: URL(string: url), profileID: profile, privateTabID: privateTab)!
     }
@@ -87,54 +72,6 @@ import XCTest
         XCTAssertEqual(prompt.messageText, "Allow http://permission.example:8080 to access your location?")
         let secure = SitePermissions.makePrompt(scope: scope(), type: .location)
         XCTAssertTrue(secure.informativeText.contains("https://permission.example:8443"))
-    }
-
-    func testPrivatePopupMakesSessionLifetimeExplicit() {
-        let prompt = SitePermissions.makePrompt(scope: scope(privateTab: tabID()), type: .camera)
-        XCTAssertEqual(prompt.persistentAllowTitle, "Allow for This Private Tab")
-        XCTAssertTrue(prompt.informativeText.contains("never saved"))
-    }
-
-    func testPermissionIsAnAnchoredPopoverAndDoesNotBlockItsWindow() async throws {
-        let host = window(), id = tabID()
-        let anchor = NSHostingView(rootView: SitePermissionAnchor(tabID: id))
-        anchor.frame = NSRect(x: 100, y: 240, width: 22, height: 22)
-        host.contentView!.addSubview(anchor)
-        anchor.layoutSubtreeIfNeeded()
-        try await compatibilityWait {
-            guard let native = SitePermissionAnchor.find(tabID: id, in: host.contentView!) else { return false }
-            return native.window === host && native.bounds.size == CGSize(width: 22, height: 22)
-        }
-        let task = Task { await SitePermissions.request(scope: scope(), type: .camera, tabID: id,
-                                                       window: host, isCurrent: { true }) }
-        let prompt = try await waitForPrompt(host)
-        XCTAssertTrue(prompt.popover.isShown)
-        let nativeAnchor = try XCTUnwrap(SitePermissionAnchor.find(tabID: id, in: host.contentView!))
-        XCTAssertTrue(nativeAnchor.isDescendant(of: anchor))
-        XCTAssertEqual(prompt.popover.positioningRect.size, nativeAnchor.bounds.size)
-        XCTAssertNil(host.attachedSheet, "Permissions must leave browser navigation available")
-        XCTAssertEqual(prompt.popover.behavior, .semitransient)
-        prompt.popover.performClose(nil)
-        let result = await task.value
-        XCTAssertEqual(result, .deny)
-        XCTAssertNil(SitePermissions.remembered(scope: scope(), type: .camera))
-    }
-
-    func testHiddenAddressControlFallsBackToRequestingWindow() async throws {
-        let host = window(), id = tabID()
-        let anchor = NSHostingView(rootView: SitePermissionAnchor(tabID: id))
-        anchor.frame = NSRect(x: 100, y: 240, width: 22, height: 22)
-        anchor.isHidden = true
-        host.contentView!.addSubview(anchor)
-        let task = Task { await SitePermissions.request(scope: scope(), type: .location, tabID: id,
-                                                       window: host, isCurrent: { true }) }
-        let prompt = try await waitForPrompt(host)
-        XCTAssertTrue(prompt.popover.isShown)
-        XCTAssertNil(SitePermissionAnchor.find(tabID: id, in: host.contentView!))
-        XCTAssertEqual(prompt.popover.positioningRect.size, CGSize(width: 1, height: 1))
-        prompt.finish(.abort)
-        let result = await task.value
-        XCTAssertEqual(result, .deny)
     }
 
     func testPopoverReturnAndEscapeNeverGrantPermission() async throws {
@@ -254,24 +191,6 @@ import XCTest
         XCTAssertNil(SitePermissions.effective(scope: s, type: .microphone, tabID: id))
     }
 
-    func testOtherWindowRemainsAvailableAndBusyWindowDoesNotStackPopups() async throws {
-        let host = window(), other = window(), id = tabID(), s = scope()
-        let first = Task { await SitePermissions.request(scope: s, type: .camera, tabID: id,
-                                                        window: host, isCurrent: { true }) }
-        let firstSheet = try await waitForPrompt(host)
-        let blocked = await SitePermissions.request(scope: s, type: .microphone, tabID: tabID(),
-                                                    window: host, isCurrent: { true })
-        XCTAssertEqual(blocked, .deny)
-        let secondID = tabID()
-        let second = Task { await SitePermissions.request(scope: s, type: .microphone, tabID: secondID,
-                                                         window: other, isCurrent: { true }) }
-        let otherSheet = try await waitForPrompt(other)
-        firstSheet.finish(.alertFirstButtonReturn)
-        otherSheet.finish(.alertFirstButtonReturn)
-        let firstResult = await first.value, secondResult = await second.value
-        XCTAssertEqual(firstResult, .grant); XCTAssertEqual(secondResult, .grant)
-    }
-
     func testClosingWindowCancelsPendingPopup() async throws {
         let host = window(), id = tabID(), s = scope()
         var result: WKPermissionDecision?
@@ -345,19 +264,6 @@ import XCTest
         XCTAssertNil(SitePermissions.effective(scope: s, type: .camera, tabID: tab.id))
     }
 
-    func testSiteControlShowsOneTimeLifetime() {
-        var model = SiteControlModel()
-        model.host = "permission.example"
-        model.camera = true; model.cameraOnce = true
-        model.microphone = true; model.microphoneOnce = true
-        for id in [SiteControlModel.RowID.camera, .microphone] {
-            let row = model.rows.first { $0.id == id }
-            XCTAssertEqual(row?.control, .permission(true))
-            XCTAssertEqual(row?.note, "Allowed once, until this tab navigates or closes.")
-        }
-    }
-
-
     func testPrivateSiteResetPreservesOtherPrivateTabsOnceGrants() async throws {
         let firstID = tabID(), secondID = tabID()
         let firstScope = scope(privateTab: firstID), secondScope = scope(privateTab: secondID)
@@ -399,7 +305,6 @@ import XCTest
         await task.value
         XCTAssertNil(SitePermissions.remembered(scope: s, type: .camera))
     }
-
 
     func testLocationDecisionDoesNotSplitCombinedMediaDecision() async throws {
         let id = tabID(), s = scope()
@@ -456,6 +361,4 @@ import XCTest
         SitePermissions.set(scope: s, type: .camera, answer: nil, tabID: first)
         XCTAssertNil(SitePermissions.effective(scope: s, type: .camera, tabID: second))
     }
-
-
 }

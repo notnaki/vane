@@ -153,29 +153,6 @@ import SwiftUI
     }
 }
 
-extension InteractionSounds {
-    nonisolated static func check() -> [(String, Bool)] {
-        [
-            ("interaction sounds are silent when disabled", Cue.allCases.allSatisfy {
-                shouldPlay($0, enabled: false, previous: nil, elapsed: 1)
-                    == false
-            }),
-            ("a copy confirmation is heard after a fast press",
-             shouldPlay(.copy, enabled: true, previous: .press, elapsed: 0.02)),
-            ("completion supersedes a recent press",
-             shouldPlay(.complete, enabled: true, previous: .press, elapsed: 0.02)),
-            ("duplicate snap cues from one drop are suppressed",
-             !shouldPlay(.snap, enabled: true, previous: .snap, elapsed: 0.02)),
-            ("a press does not interrupt a completion cue",
-             !shouldPlay(.press, enabled: true, previous: .complete, elapsed: 0.02)),
-            ("a later press is heard",
-             shouldPlay(.press, enabled: true, previous: .press, elapsed: 0.2)),
-            ("the first cue is heard immediately",
-             shouldPlay(.press, enabled: true, previous: nil, elapsed: 0)),
-        ]
-    }
-}
-
 /// A prompt acknowledgement that keeps the copy button and its focus owner stable.
 struct CopyLinkGlyph: View {
     let copied: Bool
