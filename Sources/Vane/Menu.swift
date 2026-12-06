@@ -365,7 +365,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         let alert = NSAlert()
         alert.messageText = "Delete the profile “\(active.name)”?"
         alert.informativeText = "Its history, bookmarks, saved passwords, cookies and "
-            + "extensions are deleted with it. This cannot be undone."
+            + "extensions are deleted with it. This cannot be undone." + ProfileManager.recoveryNote
         alert.alertStyle = .critical
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Delete")
@@ -894,7 +894,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         item(.showDownloads) { showLibrary(.downloads) },
         .separator(),
         item(.reopenClosedTab) {
-            if let closed = ClosedTabs.pop() { closed.reopen(in: Windows.main?.shown ?? Windows.open()) }
+            if let shown = Windows.main?.shown {
+                if let closed = ClosedTabs.pop(profileID: shown.isPrivate ? nil : shown.profileID) { closed.reopen(in: shown) }
+            } else if let closed = ClosedTabs.pop() { closed.reopen(in: Windows.open()) }
         },
         // Deliberately without a key equivalent: the shortcuts that would fit — ⌘Z, ⇧⌘T —
         // already mean something the user would rather keep, and a page's own undo is not

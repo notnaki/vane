@@ -156,7 +156,7 @@ struct SiteIcon: View {
                 Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
             } else {
-                Text(String(host.replacingOccurrences(of: "www.", with: "").prefix(1)).uppercased())
+                Text(String(URL.shownHost(host).prefix(1)).uppercased())
                     .font(.system(size: size * 0.55, weight: .semibold, design: .rounded))
                     .frame(width: size, height: size)
                     .background(GroundFill(strength: 1.6), in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
@@ -169,8 +169,19 @@ struct SiteIcon: View {
 
 @MainActor enum SiteIcons {
     // ponytail: in-memory only, refetched each launch; persist (outside Incognito) if it shows.
-    /// Ephemeral, so an Incognito page's icon never reaches the disk cache.
-    private static let session = URLSession(configuration: .ephemeral)
+    /// Ephemeral, so an Incognito page's icon never reaches the disk cache, and with no
+    /// cookies: one jar for every tab let a site tie an Incognito visit to the normal ones.
+    /// Safari's agent, not CFNetwork's default naming the app and the exact iOS build.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = nil
+        c.httpShouldSetCookies = false
+        c.httpCookieAcceptPolicy = .never
+        c.urlCache = nil
+        c.urlCredentialStorage = nil
+        c.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"]
+        return URLSession(configuration: c)
+    }()
     private static var cache: [String: UIImage] = [:]
     private static var missing: Set<String> = []
     static func icon(for host: String) async -> UIImage? {
@@ -255,5 +266,28 @@ struct PressFill: ButtonStyle {
 extension View {
     func frostsBehind() -> some View {
         onAppear { Frost.shared.sheets += 1 }.onDisappear { Frost.shared.sheets = max(0, Frost.shared.sheets - 1) }
+    }
+}
+
+extension URL {
+    /// The host as the address pill shows it: only a *leading* "www." goes. Dropping it
+    /// anywhere let `pwww.aypal.com` read as "paypal.com".
+    nonisolated static func shownHost(_ host: String) -> String {
+        host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+    /// The whole address without a leading "https://" and "www.", and nothing else touched.
+    nonisolated static func shownAddress(_ address: String) -> String {
+        shownHost(address.hasPrefix("https://") ? String(address.dropFirst(8)) : address)
+    }
+    /// The shown address split into its site (scheme kept when not https) and the rest.
+    nonisolated static func shownParts(_ address: String) -> (site: String, rest: String) {
+        let shown = shownAddress(address)
+        // Past a scheme only when one leads; a "://" inside a query is not one.
+        let scheme = shown.range(of: "://").flatMap { r in
+            shown[..<r.lowerBound].allSatisfy { $0.isLetter || "+-.".contains($0) } ? r.upperBound : nil
+        }
+        let start = scheme ?? shown.startIndex
+        let slash = shown[start...].firstIndex(where: { "/?#".contains($0) }) ?? shown.endIndex
+        return (String(shown[..<slash]), String(shown[slash...]))
     }
 }

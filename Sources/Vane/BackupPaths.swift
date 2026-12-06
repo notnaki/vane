@@ -125,6 +125,8 @@ enum BackupIO {
         let existed = FileManager.default.fileExists(atPath: url.path)
         let fd = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw posixError() }
+        // The create mode only applies to a new file; an overwritten one keeps its own.
+        guard fchmod(fd, 0o600) == 0 else { let error = posixError(); close(fd); throw error }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
             try handle.write(contentsOf: data)

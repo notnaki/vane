@@ -893,7 +893,9 @@ extension NSApplication {
             let zoom = page.web.pageZoom
             configuration.rect = CGRect(x: (x - page.scroll.x) * zoom, y: (y - page.scroll.y) * zoom,
                                         width: width * zoom, height: height * zoom)
-            configuration.snapshotWidth = NSNumber(value: width * (clip["scale"] as? Double ?? 1))
+            // Bounded, so a huge scale cannot ask for an image the size of memory.
+            let scale = min(max(clip["scale"] as? Double ?? 1, 0.01), 4)
+            configuration.snapshotWidth = NSNumber(value: min(width * scale, 16_384))
         }
         guard ExtensionDebuggerAPI.isShowing(page.web) else { throw ExtensionHost.Failure(Self.offScreen) }
         let image: NSImage = try await bounded { finish in
@@ -955,9 +957,16 @@ extension NSApplication {
         if type == "mouseWheel" {
             // AppKit builds no scroll event by hand. One from Core Graphics has no window,
             // and reports its screen position where WebKit reads a window position.
+            // Checked, not converted: Int32(_:) traps past its range, and that took the app down.
+            func delta(_ key: String) throws -> Int32 {
+                let d = parameters[key] as? Double ?? 0
+                guard d.isFinite, let v = Int32(exactly: (-d).rounded()) else {
+                    throw ExtensionDebuggerAPI.failure(-32602, "Invalid parameters: \(key)")
+                }
+                return v
+            }
             guard let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
-                                      wheel1: Int32(-(parameters["deltaY"] as? Double ?? 0)),
-                                      wheel2: Int32(-(parameters["deltaX"] as? Double ?? 0)), wheel3: 0) else {
+                                      wheel1: try delta("deltaY"), wheel2: try delta("deltaX"), wheel3: 0) else {
                 throw ExtensionDebuggerAPI.failure(-32000, "Unable to create the scroll event")
             }
             wheel.location = CGPoint(x: location.x, y: (NSScreen.screens.first?.frame.height ?? 0) - location.y)

@@ -260,6 +260,15 @@ import Combine
     private static var profileLists: [String: [WKContentRuleList]] = [:]
     private static var privateCache: BlockerPrivateCache?
     static func closePrivateRules() { privateCache?.close(); privateCache = nil }
+    /// Private per-site and on/off choices end with the session, and so does the compiled
+    /// list that names those sites on disk.
+    static func endPrivateSession() {
+        guard !privateSiteExceptions.isEmpty || !incognitoEnabled || privateCache != nil else { return }
+        privateSiteExceptions = []
+        incognitoEnabled = true
+        // A new private window may have made choices of its own by the time this lands.
+        refresh { if privateSiteExceptions.isEmpty { closePrivateRules() } }
+    }
     static func hasCurrentExceptionVariant(for profile: UUID) -> Bool {
         profileLists[exceptionKey(profile, hosts: siteExceptions(for: profile))] != nil
     }

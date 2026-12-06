@@ -62,17 +62,21 @@ import WebKit
             stack += (node.c ?? []).map { ($0, depth + 1) }
         }
         if imageURLs.isEmpty, let lead = Reader.resolve(extraction.lead, base: url), let image = ReadingArticleCodec.webURL(lead) { imageURLs.append(image) }
-        let urls = imageURLs
+        // Fetched under a possibly upgraded address; the page's nodes keep naming the original.
+        let pairs = imageURLs.compactMap { image in ReadingQueueImages.fetchable(image, article: url).map { (image.absoluteString, $0) } }
+        let urls = pairs.map(\.1)
         let worker = Task.detached(priority: .userInitiated) { await images.collect(urls: urls) }
         let collected = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         try Task.checkCancellation(); try current()
+        let mapping = Dictionary(pairs.compactMap { original, fetched in collected.mapping[fetched.absoluteString].map { (original, $0) } },
+                                 uniquingKeysWith: { first, _ in first })
         func normalize(_ nodes: [Reader.Node]) -> [ReadingArticle.Node] {
             nodes.flatMap { node -> [ReadingArticle.Node] in
                 if let text = node.x { return [.init(x: text)] }
                 let children = normalize(node.c ?? [])
                 guard let tag = node.e, ReadingArticleCodec.tags.contains(tag) else { return children }
                 if tag == "img" {
-                    guard let source = Reader.resolve(node.a?["src"] ?? "", base: url), let local = collected.mapping[source] else { return [] }
+                    guard let source = Reader.resolve(node.a?["src"] ?? "", base: url), let local = mapping[source] else { return [] }
                     return [.init(e: "img", a: ["src": local, "alt": String((node.a?["alt"] ?? "").prefix(4_096))])]
                 }
                 if tag == "a" {
@@ -84,7 +88,7 @@ import WebKit
         }
         var body = normalize(extraction.nodes)
         if !body.contains(where: { $0.e == "img" }), imageURLs.count == 1, extraction.nodes.allSatisfy({ $0.e != "img" }),
-           let lead = Reader.resolve(extraction.lead, base: url), let mapped = collected.mapping[lead], !bodyImage(body) {
+           let lead = Reader.resolve(extraction.lead, base: url), let mapped = mapping[lead], !bodyImage(body) {
             body.insert(.init(e: "img", a: ["src": mapped, "alt": ""]), at: 0)
         }
         var article = ReadingArticle(profileID: repository.profileID,

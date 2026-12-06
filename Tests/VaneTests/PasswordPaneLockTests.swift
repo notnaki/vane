@@ -38,6 +38,7 @@ final class SpyContext: LAContext {
         UserDefaults.vane.removeObject(forKey: FolderUnlockMethod.key)
     }
     override func tearDown() {
+        SecurityOptOut.set(PasswordPaneLock.requiredKey, required: true)
         UserDefaults.vane.removeObject(forKey: PasswordPaneLock.requiredKey)
         UserDefaults.vane.removeObject(forKey: FolderUnlockMethod.key)
     }
@@ -185,8 +186,22 @@ final class SpyContext: LAContext {
         XCTAssertFalse(lock.authenticating)
     }
 
-    func testTurningTheRequirementOffNeedsNoAuthentication() {
+    /// Another program running as this user can edit the defaults plist, not this app's keychain.
+    func testDefaultsAloneCannotTurnTheRequirementsOff() {
+        defer { SecurityOptOut.set(PasswordFillGate.requiredKey, required: true) }
         UserDefaults.vane.set(false, forKey: PasswordPaneLock.requiredKey)
+        UserDefaults.vane.set(false, forKey: PasswordFillGate.requiredKey)
+        XCTAssertTrue(PasswordPaneLock.required)
+        XCTAssertTrue(PasswordFillGate.isRequired)
+        XCTAssertFalse(lock(StubAuthenticator()).isUnlocked(UUID()))
+        SecurityOptOut.set(PasswordFillGate.requiredKey, required: false)
+        XCTAssertFalse(PasswordFillGate.isRequired, "The app's own switch still turns it off")
+        UserDefaults.vane.set(true, forKey: PasswordFillGate.requiredKey)
+        XCTAssertTrue(PasswordFillGate.isRequired, "And defaults can always turn it back on")
+    }
+
+    func testTurningTheRequirementOffNeedsNoAuthentication() {
+        SecurityOptOut.set(PasswordPaneLock.requiredKey, required: false)
         let stub = StubAuthenticator()
         let lock = lock(stub)
         XCTAssertTrue(lock.isUnlocked(UUID()))

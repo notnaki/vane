@@ -66,6 +66,7 @@ final class BackupArchiveTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("picked.vanebackup"), link = root.appendingPathComponent("link.vanebackup")
         try BackupCodec.write(archive(), to: file, password: "pw", writer: BackupIO.writeSelected)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
         try BackupCodec.write(archive(), to: file, writer: BackupIO.writeSelected) // overwrite, shorter
         XCTAssertNoThrow(try BackupCodec.decode(Data(contentsOf: file), password: nil))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["picked.vanebackup"])

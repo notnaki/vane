@@ -100,28 +100,37 @@ import WebKit
     }
 
     /// One registered script's source, run only where Chrome would run it. `allowed`: the
-    /// extension's granted sites, as regular expressions. A script that does not parse never
-    /// runs: in Chrome it would only throw its syntax error.
+    /// extension's granted sites, as regular expressions; `denied`: the sites the user turned
+    /// it off for, which win over a broader grant. A script that does not parse never runs:
+    /// in Chrome it would only throw its syntax error.
     // ponytail: parsed again on every `apply`; cache by source if large scripts make that slow.
-    nonisolated static func source(_ script: [String: Any], allowed: [String]) -> String? {
+    nonisolated static func source(_ script: [String: Any], allowed: [String], denied: [String] = []) -> String? {
         let code = (script["js"] as? [[String: Any]] ?? []).compactMap { $0["code"] as? String }
         guard !code.isEmpty, !allowed.isEmpty, code.allSatisfy(parses) else { return nil }
-        func list(_ key: String, _ regex: (String) -> String?) -> String {
-            let items = (script[key] as? [String] ?? []).compactMap(regex)
-            return String(decoding: (try? JSONSerialization.data(withJSONObject: items)) ?? Data("[]".utf8), as: UTF8.self)
+        func json(_ items: [String]) -> String {
+            String(decoding: (try? JSONSerialization.data(withJSONObject: items)) ?? Data("[]".utf8), as: UTF8.self)
         }
+        func list(_ key: String, _ regex: (String) -> String?) -> String { json((script[key] as? [String] ?? []).compactMap(regex)) }
         let rules = [list("matches", patternRegex), list("excludeMatches", patternRegex), list("includeGlobs", globRegex),
-                     list("excludeGlobs", globRegex),
-                     String(decoding: (try? JSONSerialization.data(withJSONObject: allowed)) ?? Data("[]".utf8), as: UTF8.self)]
+                     list("excludeGlobs", globRegex), json(allowed), json(denied)]
         // A block, not a function: the script's own `var`s and functions stay global to its world.
         return """
-            if ((([matches, excluded, included, excludedGlobs, allowed]) => {
+            if ((([matches, excluded, included, excludedGlobs, allowed, denied]) => {
               const url = location.href.split('#')[0], any = list => list.some(pattern => new RegExp(pattern).test(url));
-              return any(matches) && !any(excluded) && (!included.length || any(included)) && !any(excludedGlobs) && any(allowed);
+              return any(matches) && !any(excluded) && (!included.length || any(included)) && !any(excludedGlobs) && any(allowed) && !any(denied);
             })([\(rules.joined(separator: ", "))])) {
             \(code.joined(separator: "\n;\n"))
             }
             """
+    }
+
+    /// The extension's live granted and denied sites, as regular expressions for `source`.
+    /// A site the user turned the extension off for stays denied under a broader grant.
+    static func sites(of context: WKWebExtensionContext) -> (allowed: [String], denied: [String]) {
+        func live(_ patterns: [WKWebExtension.MatchPattern: Date]) -> [String] {
+            patterns.filter { $0.value > .now }.keys.compactMap { patternRegex($0.string) }
+        }
+        return (live(context.grantedPermissionMatchPatterns), live(context.deniedPermissionMatchPatterns))
     }
 
     /// Run inside `ExtensionChromiumGaps.script`, with its `api`, `ask`, `answer`, `declared` and `define`.
@@ -215,10 +224,10 @@ import WebKit
         var scripts: [WKUserScript] = [], keys: [String] = []
         for (path, context) in host.loaded where ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID)
             && ExtensionUserScriptsAPI.declared(context.webExtension.manifest) && !host.isSafari(context) {
-            let allowed = context.grantedPermissionMatchPatterns.filter { $0.value > .now }.keys
-                .compactMap { ExtensionUserScriptsAPI.patternRegex($0.string) }
+            let sites = ExtensionUserScriptsAPI.sites(of: context)
             for script in saved(path).scripts {
-                guard let source = ExtensionUserScriptsAPI.source(script, allowed: allowed) else { continue }
+                guard let source = ExtensionUserScriptsAPI.source(script, allowed: sites.allowed, denied: sites.denied)
+                else { continue }
                 let start = script["runAt"] as? String == "document_start", all = script["allFrames"] as? Bool == true
                 let world = Self.world(runtimeID: context.uniqueIdentifier, script: script)
                 scripts.append(WKUserScript(source: source, injectionTime: start ? .atDocumentStart : .atDocumentEnd,

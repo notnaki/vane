@@ -143,6 +143,109 @@ import XCTest
         XCTAssertNil(SitePermissions.activePrompt(in: window))
     }
 
+    /// As in Chrome, speech recognition asks for the site's microphone and follows its answer.
+    private func listen() async throws {
+        try await load("""
+        <script>window.listen = () => {
+          window.result = 'pending';
+          const r = new webkitSpeechRecognition(); r.continuous = true;
+          r.onerror = e => { window.result = 'error:' + e.error; };
+          r.onstart = () => { window.result = 'started'; };
+          r.onend = () => { window.result += ':ended'; };
+          r.start();
+        };</script><p>Speech</p>
+        """)
+    }
+
+    func testSpeechRecognitionAsksForTheMicrophone() async throws {
+        try await listen()
+        try await evaluate("listen()")
+        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
+        try answer(.alertThirdButtonReturn)
+        try await compatibilityWait {
+            try await self.tab.web.evaluateJavaScript("window.result") as? String == "error:not-allowed"
+        }
+    }
+
+    func testSpeechRecognitionOnABlockedMicrophoneFailsWithoutAsking() async throws {
+        try await listen()
+        SitePermissions.remember(scope: try XCTUnwrap(SitePermissions.scope(for: tab)), type: .microphone, allow: false)
+        try await evaluate("listen()")
+        try await compatibilityWait {
+            try await self.tab.web.evaluateJavaScript("window.result") as? String == "error:not-allowed"
+        }
+        XCTAssertNil(SitePermissions.activePrompt(in: window))
+    }
+
+    /// Stopping capture alone leaves a continuous recognition listening.
+    func testRevokingTheMicrophoneEndsSpeechRecognition() async throws {
+        try await listen()
+        let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
+        SitePermissions.remember(scope: scope, type: .microphone, allow: true)
+        try await evaluate("listen()")
+        try await compatibilityWait {
+            let r = try await self.tab.web.evaluateJavaScript("window.result") as? String ?? ""
+            return r != "pending"
+        }
+        let started = try await tab.web.evaluateJavaScript("window.result") as? String
+        try XCTSkipUnless(started == "started", "WebKit started no recognition here: \(started ?? "nil")")
+        try await Task.sleep(for: .milliseconds(1500))
+        let running = try await tab.web.evaluateJavaScript("window.result") as? String
+        XCTAssertEqual(running, "started", "continuous recognition keeps going until something stops it")
+        try await evaluate("""
+        window.held = 'pending';
+        navigator.mediaDevices.getUserMedia({audio: true}).then(s => { window.heldTrack = s.getAudioTracks()[0]; window.held = 'live'; }); void 0
+        """)
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.held") as? String == "live" }
+        SitePermissions.remember(scope: scope, type: .microphone, allow: false)
+        try await compatibilityWait {
+            (try await self.tab.web.evaluateJavaScript("window.result") as? String ?? "").hasSuffix(":ended")
+        }
+        try await compatibilityWait {
+            try await self.tab.web.evaluateJavaScript("window.heldTrack.readyState") as? String == "ended"
+        }
+        SitePermissions.remember(scope: scope, type: .microphone, allow: true)
+        try await evaluate("""
+        window.track = 'pending';
+        navigator.mediaDevices.getUserMedia({audio: true}).then(s => {
+          const t = s.getAudioTracks()[0]; window.track = t.readyState + ':' + t.muted; })
+          .catch(e => { window.track = 'error:' + e.name; }); void 0
+        """)
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.track") as? String != "pending" }
+        let track = try await tab.web.evaluateJavaScript("window.track") as? String
+        XCTAssertEqual(track, "live:false", "A later grant isn't left muted")
+    }
+
+    /// A navigation that starts and is then cancelled leaves the old page alive; its speech ends anyway.
+    func testEndingTheDocumentEndsSpeechRecognition() async throws {
+        try await listen()
+        SitePermissions.remember(scope: try XCTUnwrap(SitePermissions.scope(for: tab)), type: .microphone, allow: true)
+        try await evaluate("listen()")
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.result") as? String != "pending" }
+        let started = try await tab.web.evaluateJavaScript("window.result") as? String
+        try XCTSkipUnless(started == "started", "WebKit started no recognition here: \(started ?? "nil")")
+        tab.endPermissionDocument(navigationStarted: true)
+        try await compatibilityWait {
+            (try await self.tab.web.evaluateJavaScript("window.result") as? String ?? "").hasSuffix(":ended")
+        }
+    }
+
+    /// The previous page's microphone stop must not land on the next page's own request.
+    func testAnAllowedPageAskingAsItLoadsKeepsItsMicrophone() async throws {
+        try await load("<p>First</p>")
+        SitePermissions.remember(scope: try XCTUnwrap(SitePermissions.scope(for: tab)), type: .microphone, allow: true)
+        try await load("""
+        <script>window.track = 'pending';
+        navigator.mediaDevices.getUserMedia({audio: true}).then(s => { window.held = s.getAudioTracks()[0]; window.track = 'granted'; })
+          .catch(e => { window.track = 'error:' + e.name; });</script><p>Second</p>
+        """, path: "/second")
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.track") as? String != "pending" }
+        try await Task.sleep(for: .milliseconds(300))
+        let track = try await tab.web.evaluateJavaScript("window.track === 'granted' ? window.held.readyState + ':' + window.held.muted : window.track") as? String
+        XCTAssertEqual(track, "live:false")
+        XCTAssertEqual(tab.web.microphoneCaptureState, .active)
+    }
+
     func testJavaScriptLocationBlockReturnsPermissionDeniedAndPersists() async throws {
         try await load("<p>Location request</p>")
         try await visibleLocationDocument()

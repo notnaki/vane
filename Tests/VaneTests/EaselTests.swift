@@ -83,6 +83,13 @@ import SwiftUI
         HTTPSOnly.allow(host: "allowed.example", profileID: delegate.profileID)
         XCTAssertEqual(delegate.policy(url: URL(string: "http://allowed.example")!, mainFrame: true), .allow)
     }
+    func testLiveViewKeepsToTheSiteItSettledOn() {
+        let page = URL(string: "https://www.example.com/board")!
+        XCTAssertFalse(EaselLiveView.Delegate.leaves(URL(string: "https://login.other.test")!, committed: nil),
+                       "redirects before the first page are the source's own")
+        XCTAssertFalse(EaselLiveView.Delegate.leaves(URL(string: "https://docs.example.com/next")!, committed: page))
+        XCTAssertTrue(EaselLiveView.Delegate.leaves(URL(string: "https://bank.test/")!, committed: page))
+    }
     func testPNGExportIncludesItemsAtTheFarCanvasEdge() throws {
         let board = EaselBoard(items: [EaselItem(kind: .note, text: "Edge", x: 5400, y: 3400)])
         let png = try EaselWindow.png(for: board, profileID: UUID())

@@ -38,7 +38,24 @@ import WebKit
     /// v1 keys contained only a hostname and fingerprint. They are deliberately never read:
     /// treating one as a v2 decision would silently spread it to every profile and port.
     private static let legacyPrefix = "certException."
-    private static let prefix = "certException.v2."
+    /// v3 values are sealed (see `seal`); v2's plain `true` is never read either.
+    private static let prefix = "certException.v3."
+    /// As in Chrome: "visit anyway" lasts a week, then the warning comes back.
+    static let lifetime: TimeInterval = 7 * 24 * 3600
+    static var now: () -> Date = Date.init
+
+    /// "expiry|HMAC" with a key only this app's keychain holds: an entry written into
+    /// Vane's preferences by anything else is not an exception Vane made, and is ignored.
+    private static func seal(_ key: String, until expiry: Int) -> String {
+        "\(expiry)|" + Data(HMAC<SHA256>.authenticationCode(for: Data("\(key)|\(expiry)".utf8),
+                                                           using: LocalSecret.key("cert-exceptions"))).base64EncodedString()
+    }
+
+    private static func unsealed(_ key: String) -> Bool {
+        guard let value = defaults.string(forKey: key), let bar = value.firstIndex(of: "|"),
+              let expiry = Int(value[..<bar]), Double(expiry) > now().timeIntervalSince1970 else { return false }
+        return seal(key, until: expiry) == value
+    }
 
     struct Scope: Hashable, Codable, Sendable {
         let profileID: UUID
@@ -65,6 +82,10 @@ import WebKit
         var excepted: Set<Scope> = []
         var prompt: StyledAlert?
         weak var window: NSWindow?
+        /// Sheets you turned down (sign-in, certificate warning, client certificate), by kind
+        /// and server, with the input they were answered with. A page that requests or
+        /// navigates there again on its own gets no sheet; your next click or key press does.
+        var refused: [String: TimeInterval] = [:]
     }
     private static let memories = NSMapTable<Tab, Memory>.weakToStrongObjects()
     private static let clientSession = ClientCertificates.Session()
@@ -127,14 +148,14 @@ import WebKit
                         privateMemory: Set<String>? = nil) -> Bool {
         let key = key(scope: scope, fingerprint: fingerprint, fault: fault)
         if let privateMemory { return privateMemory.contains(key) }
-        return defaults.bool(forKey: key)
+        return unsealed(key)
     }
 
     /// Only ever called from the branch where the user clicked through both alerts.
     private static func remember(scope: Scope, fingerprint: String, fault: Fault, memory: Memory?) {
         let key = key(scope: scope, fingerprint: fingerprint, fault: fault)
         if let memory { memory.exceptions.insert(key) }
-        else { defaults.set(true, forKey: key) }
+        else { defaults.set(seal(key, until: Int(now().timeIntervalSince1970 + lifetime)), forKey: key) }
     }
 
     static func forget(host: String, profileID: UUID) {
@@ -357,7 +378,10 @@ import WebKit
                 alert.addButton(withTitle: "Continue").keyEquivalent = ""
                 let cancel = alert.addButton(withTitle: "Cancel")
                 cancel.keyEquivalent = "\r"
-                guard current(), await present(alert, tab: tab, web: web, memory: memory) == .alertFirstButtonReturn,
+                guard current(), !refused("client " + scope.display, memory: memory) else { return nil }
+                let answer = await present(alert, tab: tab, web: web, memory: memory)
+                if answer == .alertSecondButtonReturn { refuse("client " + scope.display, memory: memory) }
+                guard answer == .alertFirstButtonReturn,
                       candidates.indices.contains(picker.indexOfSelectedItem) else { return nil }
                 return candidates[picker.indexOfSelectedItem].id
             }, isCurrent: current) else { return (.cancelAuthenticationChallenge, nil) }
@@ -400,7 +424,8 @@ import WebKit
             return (.useCredential, URLCredential(trust: trust))
         }
 
-        guard shouldPrompt(host: host, port: port, navigationURL: tab.certificateNavigationURL) else {
+        guard shouldPrompt(host: host, port: port, navigationURL: tab.certificateNavigationURL),
+              !refused("cert " + scope.display, memory: memory) else {
             return (.cancelAuthenticationChallenge, nil)
         }
 
@@ -411,6 +436,15 @@ import WebKit
         remember(scope: scope, fingerprint: fp, fault: fault, memory: tab.isPrivate ? memory : nil)
         memory.excepted.insert(scope)
         return (.useCredential, URLCredential(trust: trust))
+    }
+
+    private static func refuse(_ key: String, memory: Memory) { memory.refused[key] = AutoDownloads.lastInput }
+
+    /// Whether `key` was turned down with no click or key press since.
+    private static func refused(_ key: String, memory: Memory) -> Bool {
+        guard let at = memory.refused[key] else { return false }
+        if at != AutoDownloads.lastInput { memory.refused[key] = nil; return false }
+        return true
     }
 
     /// Two alerts, deliberately. The first defaults to Go Back and its only other button
@@ -430,8 +464,9 @@ import WebKit
         first.addButton(withTitle: "Go Back")
         let details = first.addButton(withTitle: "Details…")
         details.keyEquivalent = ""
-        guard await present(first, tab: tab, web: web, memory: memory) == .alertSecondButtonReturn
-        else { return false }
+        let answer = await present(first, tab: tab, web: web, memory: memory)
+        if answer == .alertFirstButtonReturn { refuse("cert " + host, memory: memory) }
+        guard answer == .alertSecondButtonReturn else { return false }
 
         let second = StyledAlert()
         second.alertStyle = .critical
@@ -451,7 +486,9 @@ import WebKit
         let proceed = second.addButton(withTitle: "Visit This Site")
         proceed.keyEquivalent = ""
         proceed.hasDestructiveAction = true
-        return await present(second, tab: tab, web: web, memory: memory) == .alertSecondButtonReturn
+        let proceeding = await present(second, tab: tab, web: web, memory: memory)
+        if proceeding == .alertFirstButtonReturn { refuse("cert " + host, memory: memory) }
+        return proceeding == .alertSecondButtonReturn
     }
 
     /// A 64-character hex run is unreadable and unverifiable; grouped bytes can actually be
@@ -474,13 +511,16 @@ import WebKit
         guard shouldOfferLogin(space, navigationURL: tab.certificateNavigationURL ?? web.url) else {
             return (.cancelAuthenticationChallenge, nil)
         }
-        let alert = StyledAlert()
-        alert.symbol = "person.badge.key"
         let defaultPort = space.protocol?.lowercased() == "http" ? 80 : 443
         let site = space.port > 0 && space.port != defaultPort
             ? "\(space.host):\(space.port)" : space.host
+        let memory = memory(for: tab)
+        let key = "\(space.protocol ?? "")://\(site)\(space.isProxy() ? " proxy" : "")"
+        guard !refused("login " + key, memory: memory) else { return (.cancelAuthenticationChallenge, nil) }
+        let alert = StyledAlert()
+        alert.symbol = "person.badge.key"
         alert.messageText = "“\(site)” requires a username and password"
-        var info = space.realm.map { $0.isEmpty ? "" : "Realm: \($0)\n" } ?? ""
+        var info = space.realm.map { $0.isEmpty ? "" : "The site says: “\(realmText($0))”\n" } ?? ""
         if space.protocol == "http" {
             alert.accessory = AnyView(
                 Label("This connection is not encrypted, so the password is sent in the clear.",
@@ -506,13 +546,20 @@ import WebKit
 
         alert.addButton(withTitle: "Sign In")
         alert.addButton(withTitle: "Cancel")
-        guard await present(alert, tab: tab, web: web, memory: memory(for: tab))
-                == .alertFirstButtonReturn,
-              !user.stringValue.isEmpty else {
+        let response = await present(alert, tab: tab, web: web, memory: memory)
+        if response == .alertSecondButtonReturn { refuse("login " + key, memory: memory) }
+        guard response == .alertFirstButtonReturn, !user.stringValue.isEmpty else {
             return (.cancelAuthenticationChallenge, nil)
         }
         return (.useCredential, loginCredential(user: user.stringValue,
                                                 password: password.stringValue))
+    }
+
+    /// The server's realm is its own words: quoted, on one line and short, so it can't pass
+    /// for Vane's (or macOS's) instructions under the real host name.
+    static func realmText(_ realm: String) -> String {
+        let line = realm.components(separatedBy: .newlines).joined(separator: " ")
+        return line.count > 40 ? String(line.prefix(40)) + "…" : line
     }
 
     private static func loginCredential(user: String, password: String) -> URLCredential {
@@ -531,6 +578,11 @@ import WebKit
         let generation = memory.generation
         memory.prompt = alert
         memory.window = window
+        // A page can raise this without a click, so the way through isn't clickable until
+        // the sheet has been up a moment; Go Back always is.
+        let onward = alert.buttons.filter { ["Details…", "Visit This Site"].contains($0.title) && $0.isEnabled }
+        onward.forEach { $0.isEnabled = false }
+        Task { try? await Task.sleep(for: SitePermissionPrompt.armDelay); onward.forEach { $0.isEnabled = true } }
         let response = await withTaskCancellationHandler {
             if Task.isCancelled { return NSApplication.ModalResponse.abort }
             return await alert.beginSheetModal(for: window)
@@ -601,6 +653,16 @@ import WebKit
         out.append(("an exception does not cross profiles", !trusted(scope: otherProfileScope, fingerprint: a, fault: .selfSigned)))
         scratch.set(true, forKey: legacyPrefix + "example.com|" + a)
         out.append(("a legacy global exception fails closed", !trusted(scope: otherProfileScope, fingerprint: a, fault: .selfSigned)))
+        let otherKey = key(scope: other, fingerprint: a, fault: .selfSigned)
+        scratch.set(true, forKey: otherKey)
+        out.append(("an unsealed exception written into preferences is ignored", !trusted(scope: other, fingerprint: a, fault: .selfSigned)))
+        scratch.set(scratch.string(forKey: key(scope: example, fingerprint: a, fault: .selfSigned)), forKey: otherKey)
+        out.append(("a seal copied to another site's key is ignored", !trusted(scope: other, fingerprint: a, fault: .selfSigned)))
+        scratch.removeObject(forKey: otherKey)
+        let realNow = now
+        now = { realNow().addingTimeInterval(lifetime + 1) }
+        out.append(("an exception lapses after a week", !trusted(scope: example, fingerprint: a, fault: .selfSigned)))
+        now = realNow
 
         let privateMemory = Memory()
         remember(scope: example, fingerprint: b, fault: .selfSigned, memory: privateMemory)

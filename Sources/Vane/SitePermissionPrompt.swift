@@ -15,6 +15,16 @@ import SwiftUI
     private var continuation: CheckedContinuation<NSApplication.ModalResponse, Never>?
     /// Cancelled before the bubble was up (during the wait for an auto-hidden bar).
     private var aborted = false
+    private var shownAt: ContinuousClock.Instant?
+
+    /// A page can open the bubble under a double-click it asked for, so a grant that lands
+    /// sooner than this after it appears is ignored. Chrome waits about as long.
+    nonisolated static let armDelay: Duration = .milliseconds(500)
+    nonisolated static func accepts(_ response: NSApplication.ModalResponse, shownAt: ContinuousClock.Instant?,
+                                    now: ContinuousClock.Instant = .now) -> Bool {
+        let grants = response == .alertFirstButtonReturn || response == .alertSecondButtonReturn || response == .OK
+        return !grants || shownAt.map { now - $0 >= armDelay } == true
+    }
 
     init(message: String, information: String, persistentAllowTitle: String, symbol: String) {
         self.messageText = message
@@ -50,7 +60,10 @@ import SwiftUI
             x: bounds.minX + min(150, bounds.width / 2),
             y: positioningView.isFlipped ? bounds.minY : bounds.maxY - 1,
             width: 1, height: 1)
-        let respond: (NSApplication.ModalResponse) -> Void = { [weak self] in self?.finish($0) }
+        let respond: (NSApplication.ModalResponse) -> Void = { [weak self] in
+            guard let self, Self.accepts($0, shownAt: shownAt) else { return }
+            finish($0)
+        }
         let view = (self.content?(respond) ?? AnyView(PermissionPromptContent(
             message: messageText, information: informativeText,
             persistentAllowTitle: persistentAllowTitle, icon: symbol, respond: respond)))
@@ -61,6 +74,7 @@ import SwiftUI
         popover.animates = !Motion.reduced
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
+            shownAt = .now
             popover.show(relativeTo: rect, of: positioningView, preferredEdge: .minY)
             // Keyboard users must be able to answer. Return and Escape both mean Not Now, so
             // keystrokes meant for the page can only deny, never grant.

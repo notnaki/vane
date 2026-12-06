@@ -28,7 +28,7 @@ import Foundation
 
     /// The endpoint tailors its markup to the agent and has served nothing at all to some.
     /// Same string WebKit sends, so what we parse is what the user would have seen.
-    static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    nonisolated static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 
     /// Hosts that are never an answer: a redirector we failed to unwrap, a settings link,

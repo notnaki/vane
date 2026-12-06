@@ -100,6 +100,8 @@ import XCTest
     }
 
     func clickFirstControl() async throws {
+        // Each click is new input: a page gets one pop-up per click (Popup.firstForInput).
+        AutoDownloads.lastInput += 1
         _ = try await opener.web.evaluateJavaScript("document.querySelector('button,a').click(); void 0")
         try await compatibilityWait { self.child != nil }
     }
@@ -129,7 +131,8 @@ import XCTest
         XCTAssertTrue(first.web.configuration.websiteDataStore === opener.web.configuration.websiteDataStore)
         XCTAssertFalse(first.web.configuration.websiteDataStore.isPersistent)
         XCTAssertEqual(try XCTUnwrap(firstWindow.contentView).frame.width, 451, accuracy: 1)
-        try await compatibilityWait { firstWindow.title.contains("localhost") }
+        // A private pop-up keeps its address out of the title (Window menu, Dock, Mission Control).
+        XCTAssertEqual(firstWindow.title, "Website Popup — Incognito")
         firstWindow.performClose(nil)
         XCTAssertNil(first.existingWeb)
         XCTAssertEqual(store.tabs.map(\.id), [opener.id])

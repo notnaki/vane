@@ -16,7 +16,13 @@ if args.first == "drmcheck"  { DRMCheck.run(url: args.dropFirst().first) }
 if args.first == "browsercheck" { BrowserChecks.run() }
 if args.first == "browsercheck-cleanup" { BrowserChecks.cleanupStore() }
 if args.first == "extensioncheck" { ExtensionAppChecks.run() }
+// Only from a terminal: another app launching Vane with `--args import` must not be able
+// to add saved passwords without the user seeing it.
 if args.first == "import" {
+    guard isatty(STDIN_FILENO) == 1 else {
+        FileHandle.standardError.write(Data("vane import only runs from a terminal; use Import Passwords… in Vane instead\n".utf8))
+        exit(2)
+    }
     guard let file = args.dropFirst().first else {
         FileHandle.standardError.write(Data("Usage: vane import <password-export.csv>\n".utf8))
         exit(2)
@@ -126,6 +132,8 @@ if args.first == "import" {
         }
     }
     Updater.shared.begin() // a first look five seconds in, then a conditional one on a tick
+    // Keychain saves an interruption left part way are finished, or removed, once per launch.
+    Task.detached(priority: .utility) { _ = try? await Passwords.perform { Passwords.settleInterruptedSaves() } }
     if backupLaunchResult == .restored { ICloudController.shared.pauseAfterRestore() }
     ICloudController.shared.start()
     Screenshots.watch()

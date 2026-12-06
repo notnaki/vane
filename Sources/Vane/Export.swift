@@ -452,11 +452,10 @@ enum Export {
     /// `String.write(to:atomically:encoding:)` is free to. Chrome's bookmark importer chokes
     /// on a BOM before the doctype, so this is not academic.
     static func write(_ text: String, to url: URL, secret: Bool = false) throws {
+        // A plaintext credential file has no business being group- or world-readable, not
+        // even for the moment between writing it and changing its mode.
+        if secret { return try BackupIO.writeSelected(Data(text.utf8), url) }
         try Data(text.utf8).write(to: url, options: .atomic)
-        // A plaintext credential file has no business being group- or world-readable.
-        if secret {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        }
     }
 
     // MARK: UI

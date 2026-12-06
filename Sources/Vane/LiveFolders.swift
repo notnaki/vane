@@ -291,7 +291,8 @@ enum GitHub {
         let d = JSONDecoder()
         d.keyDecodingStrategy = .convertFromSnakeCase
         guard let reply = try? d.decode(Reply.self, from: data) else { return nil }
-        return reply.items.map {
+        // Only real pull-request pages become rows: a row is a tab, so never javascript:, file: or vane:.
+        return reply.items.filter { detailURL($0.htmlUrl) != nil }.map {
             PR(url: $0.htmlUrl, title: $0.title, draft: $0.draft ?? false,
                // "https://api.github.com/repos/owner/name" → "owner/name". Falls back to
                // nothing rather than to a wrong name: it is only ever shown, never queried.
@@ -1935,7 +1936,7 @@ extension GitHub {
         assert("…and the repository they are in", prs.first?.repo == "apple/swift")
         assert("a pull request with no draft flag is not one",
                decode(Data("""
-               {"items": [{"html_url": "u", "title": "t", "number": 3}]}
+               {"items": [{"html_url": "https://github.com/o/r/pull/3", "title": "t", "number": 3}]}
                """.utf8))?.first?.draft == false)
         assert("no pull requests is an answer", decode(Data(#"{"items": []}"#.utf8))?.isEmpty == true)
         assert("…and is not the same as no reply", decode(Data("not json".utf8)) == nil)

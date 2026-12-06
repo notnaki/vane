@@ -461,11 +461,22 @@ extension SiteControlModel {
     /// The host the popover is about, as the model keys everything on.
     static func host(of tab: Tab) -> String { tab.currentURL?.host() ?? "" }
 
+    /// The site each open popover was opened on. A menu held open across a navigation to
+    /// another site must not write that site's settings: the user chose for the one drawn.
+    static var shown: [Tab.ID: SitePermissions.Scope] = [:]
+    static func stillShows(_ tab: Tab, url: URL? = nil) -> Bool {
+        let now = SitePermissions.scope(for: tab)
+        if let url, SitePermissions.Scope(url: url, profileID: tab.profileID,
+                                          privateTabID: tab.isPrivate ? tab.id : nil) != now { return false }
+        return shown[tab.id].map { $0 == now } ?? true
+    }
+
     /// Every case reads the setting it is about to flip *now*, rather than inverting what
     /// the model said when the row was drawn. A popover can sit open across a navigation,
     /// a second window, or the modal permission prompt, and a stale `!on` writes the value
     /// the user is already looking at back over the one that changed underneath them.
     static func act(_ id: SiteControlModel.RowID, on tab: Tab) {
+        guard stillShows(tab) else { return }
         let host = host(of: tab)
         switch id {
         case .camera:     cycle(.camera, on: tab)
@@ -523,7 +534,7 @@ extension SiteControlModel {
     }
 
     static func set(_ type: SitePermissions.Kind, to answer: Bool?, on tab: Tab) {
-        guard let scope = SitePermissions.scope(for: tab) else { return }
+        guard stillShows(tab), let scope = SitePermissions.scope(for: tab) else { return }
         SitePermissions.set(scope: scope, type: type, answer: answer, tabID: tab.id)
         SiteChanges.shared.bump()
     }
@@ -540,8 +551,8 @@ extension SiteControlModel {
     /// Takes the context, not a row index: the row was drawn from a snapshot of
     /// `contexts(on:)` and an extension can finish loading between the draw and the click,
     /// which would slide every index along by one and flip the wrong extension.
-    static func toggleAccess(_ context: WKWebExtensionContext, on tab: Tab) {
-        guard let url = tab.currentURL else { return }
+    static func toggleAccess(_ context: WKWebExtensionContext, on tab: Tab, shown: URL? = nil) {
+        guard stillShows(tab, url: shown), let url = tab.currentURL else { return }
         let allowed = !context.hasAccess(to: url)
         context.setPermissionStatus(allowed ? .grantedExplicitly : .deniedExplicitly, for: url)
     }
@@ -550,6 +561,7 @@ extension SiteControlModel {
     /// list `ExternalApps.schemes` returns — and re-read here rather than carried, so a row
     /// whose answer has gone in the meantime removes nothing instead of its neighbour.
     static func forgetApp(_ index: Int, on tab: Tab) {
+        guard stillShows(tab) else { return }
         let scope = SitePermissions.scope(for: tab)
         let all = ExternalApps.schemes(scope: scope)
         guard all.indices.contains(index) else { return }
@@ -620,6 +632,10 @@ struct SiteControlPopover: View {
         .accessibilityValue(model.siteless ? "No page loaded" : "\(model.title), \(model.connection)")
         // An extension turned on or removed from here redraws the tiles.
         .onReceive(tab.extensions.objectWillChange) { _ in Task { @MainActor in SiteChanges.shared.bump() } }
+        // Pinned to the site it opened on; the page leaving for another one closes it.
+        .onAppear { SiteControl.shown[tab.id] = SitePermissions.scope(for: tab) }
+        .onDisappear { SiteControl.shown[tab.id] = nil }
+        .onChange(of: SitePermissions.scope(for: tab)) { dismiss() }
         .vaneMotionPolicy()
     }
 
@@ -1036,7 +1052,8 @@ struct ExtensionMenu: View {
         Text(name)
         Divider()
         if let access {
-            Toggle("Can Read and Change This Site", isOn: Binding(get: { access }, set: { _ in toggleAccess() }))
+            let drawn = tab?.currentURL
+            Toggle("Can Read and Change This Site", isOn: Binding(get: { access }, set: { _ in toggleAccess(drawn) }))
             Divider()
         }
         actions
@@ -1046,7 +1063,8 @@ struct ExtensionMenu: View {
     /// `accessibilityActions` is dropped rather than published.
     @ViewBuilder var accessibility: some View {
         if let access {
-            Button(access ? "Deny Access to This Site" : "Allow Access to This Site", action: toggleAccess)
+            let drawn = tab?.currentURL
+            Button(access ? "Deny Access to This Site" : "Allow Access to This Site") { toggleAccess(drawn) }
         }
         actions
     }
@@ -1105,9 +1123,9 @@ struct ExtensionMenu: View {
         return context.hasAccess(to: url)
     }
 
-    private func toggleAccess() {
+    private func toggleAccess(_ drawn: URL?) {
         guard let tab else { return }
-        SiteControl.toggleAccess(context, on: tab)
+        SiteControl.toggleAccess(context, on: tab, shown: drawn)
         SiteChanges.shared.bump()
     }
 

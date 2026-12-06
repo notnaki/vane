@@ -128,11 +128,20 @@ import WebKit
             // A switch every profile shares stays with another profile's running extension.
             if sharedSettings.contains(name), active.keys.contains(where: { $0 != profileID && winner(name, $0) != nil }) { continue }
             let current = setting.read(profileID) as AnyObject
-            if (entries[name] ?? []).contains(where: { $0.count == 2 && current.isEqual($0[1]) }) { setting.write(profileID, saved) }
+            if (entries[name] ?? []).contains(where: { $0.count == 2 && current.isEqual($0[1]) }),
+               restorable(setting, saved) { setting.write(profileID, saved) }
             user[name] = nil
         }
         entries = entries.filter { !$0.value.isEmpty }
         save(profileID, entries, user)
+    }
+
+    /// Only a value Vane could hold is put back. A proxy lasts one launch, so before any
+    /// extension runs the user's own is macOS's; any other was an extension's, and that
+    /// extension sets it again when it loads.
+    private static func restorable(_ setting: Setting, _ saved: Any) -> Bool {
+        guard (try? setting.validate(saved)) != nil else { return false }
+        return setting.permission != "proxy" || (saved as? [String: Any])?["mode"] as? String == "system"
     }
 
     /// An uninstalled extension's settings go for good.

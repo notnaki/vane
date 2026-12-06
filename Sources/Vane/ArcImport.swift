@@ -238,8 +238,14 @@ struct ArcSidebar: Equatable, Sendable {
     /// `seen` is a guard rail, not a fix for anything observed: `childrenIds` is a plain list
     /// of ids with nothing in the format stopping a parent appearing inside its own subtree,
     /// and a walk that met one would never return. No file read so far has one.
+    /// `depth` stops at 32 like the other importers: a file nesting thousands of containers
+    /// would otherwise overflow the scan thread's stack and end the app.
     private static func rows(of containerID: String, items: [String: [String: Any]],
-                             seen: inout Set<String>, warnings: inout Warnings) -> [ArcRow] {
+                             seen: inout Set<String>, warnings: inout Warnings, depth: Int = 0) -> [ArcRow] {
+        guard depth < 32 else {
+            warnings.skippedRowTypes["nested too deep", default: 0] += 1
+            return []
+        }
         guard let container = items[containerID], seen.insert(containerID).inserted else { return [] }
         var out: [ArcRow] = []
         let children = container["childrenIds"] as? [Any] ?? []
@@ -265,12 +271,12 @@ struct ArcSidebar: Equatable, Sendable {
                 let renamed = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                 out.append(.tab(url: url, title: tab["savedTitle"] as? String ?? "", customName: renamed))
             } else if let list = data["list"] {
-                let kids = rows(of: id, items: items, seen: &seen, warnings: &warnings)
+                let kids = rows(of: id, items: items, seen: &seen, warnings: &warnings, depth: depth + 1)
                 let live = liveSource(list)
                 guard !kids.isEmpty || live != nil else { continue }
                 out.append(.folder(name: item["title"] as? String ?? "Folder", rows: kids, live: live))
             } else if data["splitView"] != nil {
-                let kids = rows(of: id, items: items, seen: &seen, warnings: &warnings)
+                let kids = rows(of: id, items: items, seen: &seen, warnings: &warnings, depth: depth + 1)
                 let childIDs = item["childrenIds"] as? [String] ?? []
                 let panes = kids.compactMap { row -> ArcRow.Pane? in
                     if case .tab(let url, let title, let customName) = row {
@@ -299,7 +305,7 @@ struct ArcSidebar: Equatable, Sendable {
                     warnings.skippedRowTypes[data.keys.sorted().joined(separator: ",").isEmpty
                         ? "unknown" : data.keys.sorted().joined(separator: ","), default: 0] += 1
                 }
-                out += rows(of: id, items: items, seen: &seen, warnings: &warnings)
+                out += rows(of: id, items: items, seen: &seen, warnings: &warnings, depth: depth + 1)
             }
         }
         return out

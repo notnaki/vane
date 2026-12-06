@@ -5535,7 +5535,7 @@ private struct TabRowContent: View {
             // A Private Window's row must not float out into a window that keeps cookies
             // and writes history — the Little Arc inherits the window's privacy.
             if let url = tab.currentURL {
-                LittleArc.open(url, isPrivate: store.isPrivate)
+                LittleArc.open(url, isPrivate: store.isPrivate, profileID: store.profileID)
             } else {
                 store.current = tab.id
             }

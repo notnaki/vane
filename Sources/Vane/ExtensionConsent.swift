@@ -57,6 +57,7 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
         let capabilityRows = permissions.sorted().map(Self.row)
         let siteRows = sites.sorted().map {
             $0 == "<all_urls>" || $0 == "*://*/*" ? ExtensionReviewRow(symbol: "globe", title: "All websites", detail: $0)
+                : $0.lowercased().hasPrefix("file:") ? ExtensionReviewRow(symbol: "folder", title: "Files you open on this Mac", detail: $0)
                 : ExtensionReviewRow(symbol: "link", title: $0)
         }
         return [ExtensionReviewSection(title: capabilities, rows: capabilityRows.isEmpty ? none : capabilityRows),

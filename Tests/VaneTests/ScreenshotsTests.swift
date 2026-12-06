@@ -31,5 +31,6 @@ import Darwin
         XCTAssertEqual(downloads.items.map(\.name), ["second.png", "first.png"])
         XCTAssertEqual(downloads.items.first?.status, .done)
         XCTAssertEqual(downloads.items.first?.total, 3)
+        XCTAssertTrue(ExtensionDownloads.visible(downloads.items).isEmpty, "extensions see downloads, not screenshots")
     }
 }

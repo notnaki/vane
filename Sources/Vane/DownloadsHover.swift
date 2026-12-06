@@ -213,7 +213,8 @@ private struct RecentDownloadRow: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(item.name).font(Look.rowTitle)
                         .foregroundStyle(Look.inkPrimary).lineLimit(1)
-                        .truncationMode(.tail)
+                        // Middle, so a long name can't hide its real extension.
+                        .truncationMode(.middle)
                     TimelineView(.periodic(from: .now, by: 60)) { _ in
                         Text(item.status == .done
                             ? item.completed?.formatted(.relative(presentation: .numeric)) ?? item.subtitle

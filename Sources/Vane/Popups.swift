@@ -88,12 +88,31 @@ enum Popup {
     /// Typed `NSObject` rather than `WKNavigationAction` for one reason: the only thing this
     /// asks of its argument is a selector, and `check()` needs a plain object that does *not*
     /// answer to it to drive the branch that comes back "yes" with no SPI at all.
+    /// WebKit can report a gesture for every `window.open` in one click handler, so a page
+    /// could open a stack of windows off a single click. The first one per input counts as
+    /// the user's; the rest fall to the site's Pop-ups answer, as Chrome does. An input stamp
+    /// of zero (no input seen yet) is unknown and never consumed.
+    nonisolated static func firstForInput(_ gesture: Bool, input: TimeInterval, last: inout TimeInterval?) -> Bool {
+        guard gesture, input != 0 else { return gesture }
+        if last == input { return false }
+        last = input
+        return true
+    }
+
     nonisolated static func userInitiated(_ action: NSObject) -> Bool {
         typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
         let sel = NSSelectorFromString("_isUserInitiated")
         guard action.responds(to: sel), let imp = action.method(for: sel) else { return true }
         return unsafeBitCast(imp, to: Getter.self)(action, sel)
     }
+
+    /// Set for the one synchronous `onPopup` call of a pop-up no click opened (a site's
+    /// Allow): a window opens in front but does not take the keyboard. A tab is still
+    /// selected — that moves no keyboard focus out of the address bar or a sheet.
+    @MainActor static var quiet = false
+    /// Set for the one synchronous `onPopup` call of a `target=_blank` link the user
+    /// clicked: that is an ordinary tab, not a sign-in or compose page tied to its opener.
+    @MainActor static var linkClick = false
 
     /// Keep the placement's focus intent when a floating opener has no tab strip.
     nonisolated static func takesFocus(_ placement: Placement) -> Bool {
@@ -201,12 +220,15 @@ extension TabStore {
                opener: Tab.ID?, features: WKWindowFeatures? = nil) -> WKWebView {
         let tab = Tab(popup: cfg, isPrivate: isPrivate, profileID: profileID)
         tab.extensionParent = tabs.first { $0.id == opener }
+        // Only a script's pop-up goes when its opener's folder locks; a clicked link's tab is the user's.
+        tab.popupRoot = Popup.linkClick ? nil : everyTab.first { $0.id == opener }?.popupRoot ?? opener
         switch placement {
         case .tab(let focus) where !isLittle:
             adoptBeside(tab, opener: opener, focus: focus)
         default:
-            WebsitePopupWindow.open(tab, origin: self, opener: opener,
-                                    features: features, focus: Popup.takesFocus(placement))
+            let controller = WebsitePopupWindow.open(tab, origin: self, opener: opener, features: features,
+                                                     focus: Popup.takesFocus(placement) && !Popup.quiet)
+            if Popup.quiet, Popup.takesFocus(placement) { controller.window?.orderFront(nil) }
         }
         return tab.web
     }
@@ -253,7 +275,7 @@ extension TabStore {
         } else if isLittle, tabs.count <= 1, tabs.first?.id == id {
             window?.performClose(nil)
         } else {
-            close(id, byScript: true)
+            close(id, byScript: tabs.first { $0.id == id }?.openedByScript ?? true)
         }
     }
 }

@@ -298,7 +298,8 @@ import WebKit
                     Task { @MainActor in
                         var file: URL?
                         // One icon load per tab at a time: a page showing many at once gets the rest without.
-                        if let icon = (body["icon"] as? String).flatMap(URL.init(string:)), loadingIcon.insert(tabID).inserted {
+                        if let icon = (body["icon"] as? String).flatMap(URL.init(string:)),
+                           !HTTPSOnly.reachesLocal(icon, from: scope.host), loadingIcon.insert(tabID).inserted {
                             file = await Self.iconFile(icon)
                             loadingIcon.remove(tabID)
                         }
@@ -340,7 +341,8 @@ import WebKit
             configuration.urlCredentialStorage = nil
             configuration.timeoutIntervalForRequest = 3
             configuration.timeoutIntervalForResource = 5
-            return URLSession(configuration: configuration)
+            configuration.httpAdditionalHeaders = ["User-Agent": InstantLinks.userAgent]
+            return URLSession(configuration: configuration, delegate: FaviconRequestPolicy(), delegateQueue: nil)
         }()
 
         /// Best effort: an http(s) or data image of up to 1 MB, fetched without cookies, into

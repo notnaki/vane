@@ -83,7 +83,8 @@ import SwiftUI
     private var profileID: UUID {
         manager.profiles.first { $0.id == settingsProfileID }?.id ?? manager.active.id
     }
-    private var unlocked: Bool { !requiresUnlock || lock.unlockedProfile == profileID }
+    // `requiresUnlock` is only observed: the setting's real value also needs the keychain marker.
+    private var unlocked: Bool { _ = requiresUnlock; return !PasswordPaneLock.required || lock.unlockedProfile == profileID }
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     private var groups: [(host: String, logins: [Passwords.Login])] {
         presentation.groups(logins, query: query, sort: sort, used: used)
@@ -120,12 +121,12 @@ import SwiftUI
                     VStack(alignment: .leading, spacing: Look.captionGap) {
                         SettingsRow("Require Touch ID to view passwords") {
                             Toggle("Require Touch ID to view passwords", isOn: Binding(
-                                get: { requiresUnlock },
+                                get: { _ = requiresUnlock; return PasswordPaneLock.required },
                                 set: { on in
                                     // Already looking at the list: turning the lock on must
                                     // not snap it shut on the person who just turned it on.
                                     if on { lock.keepOpen(profileID) }
-                                    requiresUnlock = on
+                                    SecurityOptOut.set(PasswordPaneLock.requiredKey, required: on)
                                 })).labelsHidden()
                         }
                         Footnote("Applies to every profile.")
@@ -1076,7 +1077,10 @@ struct PasswordChooser: View {
                     PasswordChooserCard(choice: choice, profileID: tab.profileID,
                         width: PasswordChooser.width(of: choice.anchor, in: geo.size),
                         height: PasswordChooser.height(rows: choice.accounts.count, in: geo.size),
-                        fill: { tab.fillChosen(host: choice.host, account: $0, port: choice.port, target: choice.target) },
+                        fill: {
+                            guard choice.armed() else { return }
+                            tab.fillChosen(host: choice.host, account: $0, port: choice.port, target: choice.target)
+                        },
                         manage: {
                             tab.closeChooser(.escape)
                             VanePages.open(.settings(.passwords), profileID: tab.profileID,
@@ -1261,7 +1265,9 @@ extension PasswordChooser {
         switch event.keyCode {
         case 126: tab.moveChoice(-1)
         case 125: tab.moveChoice(1)
-        case 36, 76: tab.fillSelected()
+        case 36, 76:
+            // Swallowed, not passed on: the page focused its login for this very key.
+            if tab.passwordChoice?.armed() == true { tab.fillSelected() }
         default:
             tab.closeChooser(.input)
             return false // let the original key reach the field
@@ -1407,6 +1413,9 @@ struct PasswordOfferCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     @State private var reviewing = false
+    /// A script-submitted login raises this card unasked, and Review… turns into Save/Update
+    /// under the pointer: neither press counts until the button has been there a moment.
+    @State private var armedAt = ContinuousClock.now
     @State private var draftAccount = ""
     @State private var draftPassword = ""
     @State private var revealRequest = UUID()
@@ -1534,6 +1543,8 @@ struct PasswordOfferCard: View {
                 .help("Never save passwords for \(offer.host)")
                 .accessibilityLabel("Never save passwords for \(offer.host)")
             Button(reviewing ? (offer.update ? "Update" : "Save") : "Review…") {
+                guard ContinuousClock.now - armedAt >= SitePermissionPrompt.armDelay else { return }
+                armedAt = .now
                 if !reviewing {
                     draftAccount = offer.account
                     draftPassword = offer.password
@@ -1712,7 +1723,7 @@ struct PasswordFillAuthenticationRow: View {
     var body: some View {
         SettingsRow("Require Touch ID to fill passwords") {
             Toggle("Require Touch ID to fill passwords", isOn: Binding(
-                get: { required },
+                get: { _ = required; return PasswordFillGate.isRequired },
                 set: { PasswordFillGate.shared.setRequired($0) }))
                 .labelsHidden()
         }

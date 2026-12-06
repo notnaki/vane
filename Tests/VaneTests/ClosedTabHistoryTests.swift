@@ -86,6 +86,19 @@ import XCTest
         }
     }
 
+    func testAPageClosingAnOrdinaryTabLeavesItReopenableButAPopupLeavesNoTrace() throws {
+        let store = store(isPrivate: false)
+        let tab = store.newBlankTab(focus: false, as: .today)
+        tab.park(url: try server.url("/kept"), Parked(title: "Kept"))
+        store.closedByScript(tab.id)
+        XCTAssertNotNil(ClosedTabs.pop(), "window.close() on a tab the user opened")
+        let popup = store.newBlankTab(focus: false, as: .today)
+        popup.openedByScript = true
+        popup.park(url: try server.url("/oauth"), Parked(title: "Sign in"))
+        store.closedByScript(popup.id)
+        XCTAssertNil(ClosedTabs.pop())
+    }
+
     func testDifferentProfileReopensOnlyURLWithoutImportingHistory() async throws {
         let source = store(), destination = store()
         let tab = source.newBlankTab()

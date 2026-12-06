@@ -80,6 +80,16 @@ extension Tab {
         permissionGeneration &+= 1
         SitePermissions.endDocument(tabID: id, preservingLocation: navigationStarted)
         existingWeb?.setCameraCaptureState(.none, completionHandler: nil)
-        existingWeb?.setMicrophoneCaptureState(.none, completionHandler: nil)
+        existingWeb?.stopMicrophone()
+    }
+}
+
+extension WKWebView {
+    /// Stopping capture leaves speech recognition listening; a mute is what ends it.
+    func stopMicrophone() {
+        // Back to back: waiting for the mute's reply would let a new page's mic grant land
+        // in between and be stopped.
+        setMicrophoneCaptureState(.muted, completionHandler: nil)
+        setMicrophoneCaptureState(.none, completionHandler: nil)
     }
 }

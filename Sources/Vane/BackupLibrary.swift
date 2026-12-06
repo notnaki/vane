@@ -39,13 +39,28 @@ struct BackupLibrary: @unchecked Sendable {
     }
     private static func isRememberedSecurityDecision(_ key: String) -> Bool {
         if ["certException.", "sitePermission.", "externalApp.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }
-        for base in [HTTPSOnly.exceptionsKey, ExtensionConsent.baseKey] {
-            if key == base { return true }
-            guard key.hasPrefix(base + "-"),
-                  let profileID = UUID(uuidString: String(key.dropFirst(base.count + 1))) else { continue }
-            if key == ProfileManager.defaultsKey(base, profileID) { return true }
-        }
-        return false
+        // Turning password authentication off asks for it first; a restored file must not
+        // do it without asking. Dropped, so the restore leaves it on (the default).
+        if key == PasswordFillGate.requiredKey || key == PasswordPaneLock.requiredKey { return true }
+        return [HTTPSOnly.exceptionsKey, ExtensionConsent.baseKey].contains { isProfileKey(key, base: $0) }
+    }
+    /// Per-profile key for `base`: the base itself, or the base with a profile's suffix.
+    private static func isProfileKey(_ key: String, base: String) -> Bool {
+        if key == base { return true }
+        guard key.hasPrefix(base + "-"),
+              let profileID = UUID(uuidString: String(key.dropFirst(base.count + 1))) else { return false }
+        return key == ProfileManager.defaultsKey(base, profileID)
+    }
+    /// What this Mac's extensions have set or been allowed: settings they hold, their
+    /// per-site content rules, user scripts and whether they may run, and which are turned
+    /// off. A restore keeps this Mac's values rather than taking the file's, even though
+    /// the backup carries the extension list itself. The turned-off list is the exception:
+    /// it becomes both lists together, so a restore never turns an extension back on and
+    /// keeps off every extension either side had off.
+    static let localExtensionStateKeys = ["extensionSettings", "extensionContentSettings", "extensionUserScriptsAllowed",
+                                          ExtensionUserScriptsAPI.storeKey, ExtensionHost.disabledKey]
+    private static func isLocalExtensionState(_ key: String) -> Bool {
+        localExtensionStateKeys.contains { isProfileKey(key, base: $0) }
     }
     func currentPreferences(includeLocal: Bool = false) throws -> Data {
         let all = defaults.persistentDomain(forName: domain) ?? [:]
@@ -57,7 +72,7 @@ struct BackupLibrary: @unchecked Sendable {
             throw BackupError.invalid("Invalid preferences.")
         }
         var incoming = includeLocal ? values : values.filter {
-            !Self.isLocalPreference($0.key) && !Self.isRememberedSecurityDecision($0.key)
+            !Self.isLocalPreference($0.key) && !Self.isRememberedSecurityDecision($0.key) && !Self.isLocalExtensionState($0.key)
         }
         if !includeLocal {
             var connections = try aiConnections(incoming)
@@ -101,8 +116,14 @@ struct BackupLibrary: @unchecked Sendable {
                     return boost
                 })
             }
-            for (key, value) in defaults.persistentDomain(forName: domain) ?? [:] where Self.isLocalPreference(key) {
+            for (key, value) in defaults.persistentDomain(forName: domain) ?? [:]
+            where Self.isLocalPreference(key) || Self.isLocalExtensionState(key) {
                 incoming[key] = value
+            }
+            for (key, value) in values where Self.isProfileKey(key, base: ExtensionHost.disabledKey) {
+                guard let fromFile = value as? [String] else { continue }
+                let local = incoming[key] as? [String] ?? []
+                incoming[key] = Set(local + fromFile).sorted()
             }
         }
         defaults.setPersistentDomain(incoming, forName: domain)

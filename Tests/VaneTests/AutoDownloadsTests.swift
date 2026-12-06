@@ -1,0 +1,85 @@
+import WebKit
+import XCTest
+@testable import vane
+
+@MainActor final class AutoDownloadsTests: XCTestCase {
+    func testOnePerInputThenAskOnceAndTheAnswerHolds() {
+        var s: AutoDownloads.State?
+        let page = UUID()
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 1, document: page), .allow)
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 1, document: page), .ask)
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 1, document: page), .refuse, "no second sheet while asking")
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 2, document: page), .allow, "a new click allows one")
+        s?.asking = false; s?.verdict = false
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 2, document: page), .refuse)
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 3, document: page), .allow, "a new click allows one")
+        s?.verdict = false
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 3, document: UUID()), .refuse,
+                       "Don't Allow holds when the page re-loads itself, so the sheet can't loop")
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 4, document: s!.document), .allow, "a click lifts it: one download")
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 4, document: s!.document), .ask, "and asks again for more")
+        s?.asking = false
+        s?.verdict = true
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 3, document: s!.document), .allow)
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 3, document: s!.document), .allow, "allowed pages download freely")
+    }
+
+    func testOnlyInputToThePagesOwnWindowWhileItIsShowingCounts() {
+        let here = ObjectIdentifier(NSObject.self), there = ObjectIdentifier(NSString.self)
+        XCTAssertEqual(AutoDownloads.input(5, to: here, page: here, hidden: false, previous: 2), 5)
+        XCTAssertEqual(AutoDownloads.input(5, to: there, page: here, hidden: false, previous: 2), 2,
+                       "a click in another window gives this page nothing")
+        XCTAssertEqual(AutoDownloads.input(5, to: here, page: here, hidden: true, previous: 2), 2,
+                       "nor does one in its window while another tab is showing")
+        XCTAssertEqual(AutoDownloads.input(5, to: nil, page: nil, hidden: false, previous: 2), 2)
+        XCTAssertEqual(AutoDownloads.input(5, to: there, page: here, hidden: false, previous: nil), 5)
+
+        // So a refused page stays refused while the user works elsewhere.
+        var s: AutoDownloads.State?
+        let page = UUID()
+        XCTAssertEqual(AutoDownloads.decide(&s, input: AutoDownloads.input(1, to: here, page: here, hidden: false, previous: nil), document: page), .allow)
+        s?.verdict = false
+        XCTAssertEqual(AutoDownloads.decide(&s, input: AutoDownloads.input(2, to: there, page: here, hidden: false, previous: s?.input), document: page), .refuse)
+    }
+
+    /// The wiring, headless: two windows that are never ordered in, a page in one of them.
+    func testTheGateCreditsOnlyInputToThePagesWindowWhileItsTabIsShowing() throws {
+        func window() -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        let pageWindow = window(), otherWindow = window()
+        defer { pageWindow.close(); otherWindow.close() }
+        XCTAssertFalse(pageWindow.isVisible)
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        pageWindow.contentView?.addSubview(web)
+        let tab = Tab(isPrivate: true, profileID: UUID())
+        var stamp: TimeInterval = 1_000
+        func press(in window: NSWindow) throws {
+            stamp += 1
+            AutoDownloads.note(try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 10, y: 10),
+                modifierFlags: [], timestamp: stamp, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        func download() -> Bool {
+            var allowed: Bool?
+            AutoDownloads.gate(tab, web: web) { allowed = $0 }
+            return allowed ?? false
+        }
+
+        try press(in: pageWindow)
+        XCTAssertTrue(download(), "a click in the page's window allows one download")
+        // A second download would ask; the window is not on screen, so it is refused instead.
+        XCTAssertFalse(download())
+        try press(in: otherWindow)
+        XCTAssertFalse(download(), "a click in another window gives this page nothing")
+        try press(in: pageWindow)
+        web.isHidden = true
+        XCTAssertFalse(download(), "nor does one in its window while another tab is showing")
+        web.isHidden = false
+        try press(in: pageWindow)
+        XCTAssertTrue(download(), "a click on the page itself allows the next one")
+    }
+}

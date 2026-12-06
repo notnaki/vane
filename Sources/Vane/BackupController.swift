@@ -59,6 +59,10 @@ struct BackupCandidate: Identifiable, Sendable {
     private var timer: Timer?
     private var lastAttempt: Date?
     private var restorePending = false
+    /// Locked folders ride along in an export, so it needs the same unlock as opening them,
+    /// unless each one is already open this session.
+    var lockedFolders: @MainActor () -> Bool = { Spaces.hasProtectedFolders }
+    var authenticate: FolderAuthentication.Authenticator = FolderAuthentication.systemAuthentication
 
     init(library: BackupLibrary, flush: @escaping @MainActor () async -> Bool, restart: @escaping @MainActor () throws -> Void,
          worker: BackupWorker = .shared, finalDrain: (@MainActor (Bool) async -> Bool)? = nil) {
@@ -101,6 +105,13 @@ struct BackupCandidate: Identifiable, Sendable {
         guard start("Saving backup…") else { return }
         defer { finish() }
         do {
+            if lockedFolders() {
+                let reply = authenticate
+                let unlocked = await withCheckedContinuation { done in
+                    _ = reply("export a backup that includes your locked folders") { done.resume(returning: $0) }
+                }
+                guard unlocked else { throw BackupError.storage("Unlock to export a backup that includes locked folders.") }
+            }
             guard await flush() else { throw BackupError.saveFailed }
             let library = library
             try await worker.run {
@@ -222,6 +233,15 @@ struct BackupCandidate: Identifiable, Sendable {
         let recovery = BackupRecovery(library: library)
         try await worker.run { try recovery.removeAllPoints() }
         Motion.list { points = []; preview = nil; recoveryError = nil }
+    }
+
+    /// A deleted profile lives on in every recovery point, so they go with it. The purge runs
+    /// on the capture worker, after any capture already in flight has published.
+    func forgetRecoveryPoints() async {
+        let recovery = BackupRecovery(library: library)
+        do { try await worker.run { try recovery.removeAllPoints() } }
+        catch { recoveryError = error.localizedDescription }
+        Motion.list { points = []; preview = nil }
     }
 
     func retryRecovery() async { await automaticRecovery(force: true) }

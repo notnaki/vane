@@ -64,11 +64,15 @@ enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     }
 
     override func load(_ request: URLRequest) -> WKNavigation? {
+        // Vane asked for this load, so a download it brings counts as the user's.
+        navigationOwner?.autoDownloads = nil
         navigationOwner?.prepareNavigation(to: request.url)
         return requested(super.load(request))
     }
 
     override func loadFileURL(_ URL: URL, allowingReadAccessTo readAccessURL: URL) -> WKNavigation? {
+        // Vane asked for this load, so a download it brings counts as the user's.
+        navigationOwner?.autoDownloads = nil
         navigationOwner?.prepareNavigation(to: URL)
         return requested(super.loadFileURL(URL, allowingReadAccessTo: readAccessURL))
     }
@@ -299,7 +303,7 @@ enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
 
     @objc private func saveLinkAs(_ sender: NSMenuItem) {
         guard let request = sender.representedObject as? [String: Any],
-              let url = request["url"] as? URL else { return }
+              let url = request["url"] as? URL, !url.isFileURL else { return }
         saveLink?(url, request["filename"] as? String)
     }
 
@@ -415,6 +419,7 @@ struct TitleReveal: Equatable, Sendable {
     let draftProtection = DraftProtection()
     var dialogPolicy = PageDialogPolicy()
     var readingDocumentGeneration = UUID()
+    var autoDownloads: AutoDownloads.State?
     /// Runs when a new main-frame document commits. Fragment links and pushState don't
     /// commit, so a page that rewrites its own address keeps its Ask on Page conversation.
     /// Keyed by owner, since two windows can show the same shared tab.
@@ -802,9 +807,17 @@ struct TitleReveal: Equatable, Sendable {
     /// When this tab last said so. A page opening popups on a timer gets one toast for as
     /// long as a toast stays up (`Prefs.toastSeconds`), not the window's toast slot to itself.
     private var popupNoticeAt: ContinuousClock.Instant?
+    /// The input the last gesture pop-up used; one click opens one pop-up.
+    private var popupInput: TimeInterval?
     /// `window.close()`. Only ever called for a page a script opened, which is why every tab
     /// can carry it: WebKit refuses the call on a page the user navigated to themselves.
     var onClose: (() -> Void)?
+    /// Opened by a page (`init(popup:)`): when it closes itself it leaves no trace. Any other
+    /// tab a page closes stays reopenable, as in Chrome.
+    var openedByScript = false
+    /// The tab whose page started this chain of pop-ups, so locking that tab's folder can
+    /// take its pop-up tabs with it, as it does its pop-up windows.
+    var popupRoot: Tab.ID?
 
     // Website popups own tabs without a TabStore and can outlive their opener's window.
     private static let privateContexts = NSHashTable<Tab>.weakObjects()
@@ -863,6 +876,7 @@ struct TitleReveal: Equatable, Sendable {
         self.id = UUID()
         self.isPrivate = isPrivate
         self.profileID = isPrivate ? Profile.incognito.id : profileID
+        self.openedByScript = true
         let cfg = configuration.copy() as! WKWebViewConfiguration
         // Popup preferences can be shared with the opener. Apply the current motion
         // policy to a copy, preserving WebKit's related-page configuration.
@@ -1102,12 +1116,13 @@ struct TitleReveal: Equatable, Sendable {
                     // — see `CertificateTrust.evaluate`. `serverTrust` still being this one
                     // on the way back is the ordering guard: if it has moved on, a later
                     // evaluation is in flight for the page the pill is actually showing.
-                    let document = self.readingDocumentGeneration
+                    // Not keyed to the document: a navigation that never commits (a 204, a
+                    // download, Stop) would drop the answer and leave the last page's lock.
                     let host = w.url?.host ?? "", port = w.url?.port ?? 443
                     Task { [weak self, weak w] in
                         let ok = await CertificateTrust.evaluate(trust, host: host, port: port).ok
                         guard let self, let w, self.existingWeb === w, !self.suspended,
-                              self.readingDocumentGeneration == document, w.serverTrust === trust else { return }
+                              w.serverTrust === trust else { return }
                         self.certificateTrusted = ok
                     }
                 }
@@ -1403,6 +1418,8 @@ struct TitleReveal: Equatable, Sendable {
         windowSnapshot = nil
         release()
         MediaState.shared.forget(id)
+        // A message preview the page already posted would stay readable in Notification Center.
+        WebNotifications.drop(tabID: id)
     }
 
     /// The half of suspension that lets go: the observers, the script message handlers, the
@@ -1885,7 +1902,7 @@ struct TitleReveal: Equatable, Sendable {
                       self.readingDocumentGeneration == document, self.secureOrigin == origin,
                       self.passwordReadRequest == request else { return }
                 self.openChooser(host: host, accounts: hits.map(\.account), at: rect.compactMapValues { $0 as? Double },
-                                 target: target, accountHint: accountHint)
+                                 target: target, accountHint: accountHint, byUser: announcing && !automatic)
             }
         }
     }
@@ -2122,7 +2139,7 @@ struct TitleReveal: Equatable, Sendable {
     /// after that, which is why every scroll, blur and click closes the list instead.
     private func openChooser(host: String, accounts: [String], at r: [String: Double],
                              target: String? = nil, accountHint: String? = nil, focused: Bool = false,
-                             frame: PasswordFrame? = nil) {
+                             frame: PasswordFrame? = nil, byUser: Bool = false) {
         guard !isPrivate, !focused || pageHoldsKeyboard else { return }
         guard PasswordChooser.opens(.focus, sinceFill: Date.now.timeIntervalSince(lastFilledAt)),
               let x = r["x"], let y = r["y"], let w = r["w"] else { return }
@@ -2141,7 +2158,8 @@ struct TitleReveal: Equatable, Sendable {
         passwordGeneration = nil
         passwordFocusTarget = focused ? target : nil
         passwordChoice = PasswordChoice(target: target, port: origin.port, host: host, accounts: accounts, anchor: anchor,
-                                        selected: accountHint.flatMap { accounts.firstIndex(of: $0) } ?? 0)
+                                        selected: accountHint.flatMap { accounts.firstIndex(of: $0) } ?? 0,
+                                        walked: byUser) // Fill Password from the menu: no page opened it
     }
 
     func expectNavigation(_ navigation: WKNavigation?) {
@@ -2487,7 +2505,9 @@ struct TitleReveal: Equatable, Sendable {
                 identity: .action(self.navigationActionStageSerial), detail: "policy=cancel"))
             #endif
             let n = self.actAsChromeRetries + 1
+            let downloads = self.autoDownloads   // the page's own navigation, re-issued
             self.expectNavigation(w.load(retry))   // requested() marks it ours and resets the count
+            self.autoDownloads = downloads
             self.actAsChromeRetries = n
         }
     }
@@ -2534,7 +2554,8 @@ struct TitleReveal: Equatable, Sendable {
             let requestGeneration = navigationState.policyGeneration
             Task { @MainActor [weak self, weak w] in
                 guard let self, let w,
-                      await self.navigationState.confirmResubmission(tab: self, web: w, requestGeneration: requestGeneration) else {
+                      await self.navigationState.confirmResubmission(tab: self, web: w, requestGeneration: requestGeneration,
+                                                                    to: navigationAction.request.url) else {
                     decisionHandler(.cancel); return
                 }
                 self.decideNavigationPolicy(w, action: navigationAction, decisionHandler: decisionHandler)
@@ -2594,7 +2615,8 @@ struct TitleReveal: Equatable, Sendable {
             decisionHandler(.cancel)
             ExternalApps.offer(url, from: navigationAction.sourceFrame, tab: self,
                                userInitiated: navigationAction.navigationType == .linkActivated
-                                   || (Popup.readsGesture && Popup.userInitiated(navigationAction)))
+                                   || (Popup.readsGesture && Popup.userInitiated(navigationAction)),
+                               activated: Popup.readsGesture ? Popup.userInitiated(navigationAction) : nil)
             return
         }
         if navigationAction.navigationType == .linkActivated,
@@ -2607,11 +2629,14 @@ struct TitleReveal: Equatable, Sendable {
             } ?? .newWindow
             // WebKit can retain about:blank in sourceFrame.request after a real page
             // loads. Compare with the tab's live URL so in-page controls stay in place.
-            let action = LinkInteraction.route(to: url,
+            var action = LinkInteraction.route(to: url,
                 context: linkContext(target: target),
                 modifiers: navigationAction.modifierFlags,
                 button: navigationAction.buttonNumber,
                 preferences: .current)
+            if Popup.readsGesture, !Popup.userInitiated(navigationAction) {
+                action = LinkInteraction.scripted(action, canPeek: onPeek != nil, target: target)
+            }
             switch action {
             case .little:
                 decisionHandler(.cancel)
@@ -2640,6 +2665,16 @@ struct TitleReveal: Equatable, Sendable {
         }
         switch HTTPSOnly.decide(navigationAction, profileID: profileID) {
         case .allow:
+            // A link with the download attribute becomes a download here, so it meets the
+            // per-page download limit; WebKit sends it to navigationAction:didBecome:,
+            // and the response policy never sees it.
+            // A local file is never copied into Downloads; a new window's link goes the pop-up path first.
+            if navigationAction.shouldPerformDownload, navigationAction.targetFrame != nil {
+                guard let url = navigationAction.request.url, !url.isFileURL,
+                      !HTTPSOnly.blocksDownload(url, profileID: profileID) else { decisionHandler(.cancel); return }
+                AutoDownloads.gate(self, web: w) { decisionHandler($0 ? .download : .cancel) }
+                return
+            }
             if navigationAction.targetFrame?.isMainFrame == true {
                 if navigationAction.request.url != httpsOnlyContinuation?.target { httpsOnlyContinuation = nil }
                 #if compiler(>=6.4)
@@ -2651,7 +2686,9 @@ struct TitleReveal: Equatable, Sendable {
             decisionHandler(.allow)
         case .upgrade(let to):
             decisionHandler(.cancel)
+            let downloads = autoDownloads   // the page's own navigation, re-issued
             expectNavigation(w.load(HTTPSOnly.request(to)))          // a shorter leash than the 60s default
+            autoDownloads = downloads
         case .block(let at):
             decisionHandler(.cancel)
             let sentinel = HTTPSOnly.sentinel(for: at)!
@@ -2684,13 +2721,17 @@ struct TitleReveal: Equatable, Sendable {
         // A response that becomes a download skips navigation policy (subframes, and
         // redirects before the download delegate attaches). Refuse cleartext HTTPS-Only
         // would upgrade.
+        // A local file WebKit can't show is never copied into Downloads: a local page could
+        // otherwise hand Vane any file it can read (a database, an archive) by name.
+        if save, navigationResponse.response.url?.isFileURL == true { decisionHandler(.cancel); return }
         if save, let url = navigationResponse.response.url, HTTPSOnly.blocksDownload(url, profileID: profileID) {
             decisionHandler(.cancel); return
         }
         if navigationResponse.isForMainFrame, !save {
             navigationState.receiveDocumentResponse(navigationResponse.response, navigation: responseNavigation)
         }
-        decisionHandler(save ? .download : .allow)
+        guard save else { decisionHandler(.allow); return }
+        AutoDownloads.gate(self, web: w) { decisionHandler($0 ? .download : .cancel) }
     }
 
     func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -2712,7 +2753,7 @@ struct TitleReveal: Equatable, Sendable {
     @objc(_webView:contextMenuDidCreateDownload:)
     func contextMenuDidCreateDownload(_ w: WKWebView, download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended,
-              let url = download.originalRequest?.url,
+              let url = download.originalRequest?.url, !url.isFileURL,   // never copy a local file out
               !HTTPSOnly.blocksDownload(url, profileID: profileID) else {
             download.cancel { _ in }
             return
@@ -2741,6 +2782,7 @@ struct TitleReveal: Equatable, Sendable {
                   w.backForwardList.currentItem === item else { return }
             // The owner's close callback defers teardown until WebKit's delegate returns
             // and omits the empty tab from Reopen Closed Tab, just like script close.
+            self.openedByScript = true
             self.onClose?()
         }
     }
@@ -2806,7 +2848,12 @@ struct TitleReveal: Equatable, Sendable {
                 return
             }
             // Nor this: the PiP window's ⤢, which wants the tab as well as the video back.
-            if m.body as? String == "return" { PictureInPicture.returnToTab(self); return }
+            if m.body as? String == "return" {
+                if PictureInPicture.returnFollowsAClick() {
+                    PictureInPicture.returnToTab(self)
+                }
+                return
+            }
             if let active = PictureInPicture.state(from: m.body) {
                 pictureInPicture = active
                 if active {
@@ -3126,6 +3173,7 @@ struct TitleReveal: Equatable, Sendable {
         guard let choice = passwordChoice else { return }
         passwordChoice?.selected = PasswordChooser.step(choice.selected, by: delta,
                                                         of: choice.accounts.count)
+        passwordChoice?.walked = true
     }
 
     /// Return in the account list.
@@ -3216,45 +3264,58 @@ struct TitleReveal: Equatable, Sendable {
         if let url = action.request.url, ExternalApps.isExternal(url.scheme) {
             ExternalApps.offer(url, from: action.sourceFrame, tab: self,
                                userInitiated: action.navigationType == .linkActivated
-                                   || (Popup.readsGesture && Popup.userInitiated(action)))
+                                   || (Popup.readsGesture && Popup.userInitiated(action)),
+                               activated: Popup.readsGesture ? Popup.userInitiated(action) : nil)
             return nil
         }
         // The popup blocker. A click (or a key) behind it always opens; otherwise the site's
         // Pop-ups answer decides, and Ask blocks it with a toast that can open it after all.
         // The toast's tab has no `window.opener`: WebKit's request ends with this return.
-        var gesture = Popup.userInitiated(action)
+        var gesture = Popup.firstForInput(Popup.userInitiated(action), input: AutoDownloads.lastInput, last: &popupInput)
+        let realGesture = gesture
         if !gesture {
-            // The answer of the document that is running, not the one loading: `w.url` names
-            // a provisional load's destination while the old page's script still runs, and
-            // that page must not borrow the next site's Allow. A subframe has no top origin
-            // of its own to offer, so it gets the committed history item, and either has
-            // to agree with the tab's site or the popup is only ever offered back.
-            let source = action.sourceFrame
-            let scope = source.isMainFrame
-                ? SitePermissions.Scope(scheme: source.securityOrigin.protocol, host: source.securityOrigin.host,
-                                        port: source.securityOrigin.port, profileID: profileID,
-                                        privateTabID: isPrivate ? id : nil)
-                : SitePermissions.Scope(url: w.backForwardList.currentItem?.url, profileID: profileID,
-                                        privateTabID: isPrivate ? id : nil)
-            let remembered = scope.flatMap { SitePermissions.effective(scope: $0, type: .popups) }
-            // An outgoing document keeps its silent Block. Only Allow needs the live-site
-            // match: refusing a popup cannot lend the provisional destination authority.
-            let answer = remembered == false || scope == SitePermissions.scope(for: self)
-                ? remembered : nil
-            switch answer {
-            case true?: gesture = true
-            case false?: return nil
-            case nil:
-                let now = ContinuousClock.now
-                if popupNoticeAt.map({ now - $0 >= .seconds(Prefs.toastSeconds) }) ?? true {
-                    popupNoticeAt = now
-                    onPopupBlocked?(action.request.url, scope)
-                }
-                return nil
-            }
+            guard scriptPopupAllowed(action.request.url, from: action.sourceFrame, in: w) else { return nil }
+            gesture = true
         }
+        // A site's Allow lets it open without a click, not take the keyboard: one that opens
+        // while you type in the address bar or a sheet must not catch the rest of it.
+        Popup.quiet = !realGesture
+        Popup.linkClick = action.navigationType == .linkActivated
+        defer { Popup.quiet = false; Popup.linkClick = false }
         return onPopup?(cfg, Popup.placement(features: windowFeatures, userInitiated: gesture,
                                              background: action.modifierFlags.contains(.command)), windowFeatures)
+    }
+
+    /// The site's Pop-ups answer for a pop-up with no click behind it: true for Allow,
+    /// false for Block, and false with the blocked toast for Ask.
+    private func scriptPopupAllowed(_ url: URL?, from source: WKFrameInfo, in w: WKWebView) -> Bool {
+        // The answer of the document that is running, not the one loading: `w.url` names
+        // a provisional load's destination while the old page's script still runs, and
+        // that page must not borrow the next site's Allow. A subframe has no top origin
+        // of its own to offer, so it gets the committed history item, and either has
+        // to agree with the tab's site or the popup is only ever offered back.
+        let scope = source.isMainFrame
+            ? SitePermissions.Scope(scheme: source.securityOrigin.protocol, host: source.securityOrigin.host,
+                                    port: source.securityOrigin.port, profileID: profileID,
+                                    privateTabID: isPrivate ? id : nil)
+            : SitePermissions.Scope(url: w.backForwardList.currentItem?.url, profileID: profileID,
+                                    privateTabID: isPrivate ? id : nil)
+        let remembered = scope.flatMap { SitePermissions.effective(scope: $0, type: .popups) }
+        // An outgoing document keeps its silent Block. Only Allow needs the live-site
+        // match: refusing a popup cannot lend the provisional destination authority.
+        let answer = remembered == false || scope == SitePermissions.scope(for: self)
+            ? remembered : nil
+        switch answer {
+        case true?: return true
+        case false?: return false
+        case nil:
+            let now = ContinuousClock.now
+            if popupNoticeAt.map({ now - $0 >= .seconds(Prefs.toastSeconds) }) ?? true {
+                popupNoticeAt = now
+                onPopupBlocked?(url, scope)
+            }
+            return false
+        }
     }
 
     /// `window.close()`, which a page may only call on a window a script opened — so this
@@ -4081,8 +4142,11 @@ struct Stash {
             let parked = Parked(title: entry.title ?? "",
                                 state: entry.state.flatMap { Data(base64Encoded: $0) },
                                 needsRecovery: entry.needsRecovery == true)
-            tab.workspaceName = entry.customName
-            tab.restore(url: url, home: entry.home.flatMap(URL.init(string:)), parked: parked)
+            let home = entry.home.flatMap(URL.init(string:))
+            tab.workspaceName = entry.customName.flatMap {
+                TidyTitles.restoredName($0, at: kind == .today ? url : home ?? url, in: profileID, besides: tab)
+            }
+            tab.restore(url: url, home: home, parked: parked)
             if kind == .today { today.append((url, tab)) }
             if kind == .pinned { pinned.append((entry.home.flatMap(URL.init(string:)) ?? url, tab)) }
         }
@@ -4182,7 +4246,8 @@ struct Stash {
         // for the site that asked, whatever the tab has moved on to since. A page with no
         // site to remember an answer for gets the news and no button.
         t.onPopupBlocked = { [weak self, weak t] url, scope in
-            guard let self, let t else { return }
+            // A hidden tab (playing media stays in the window) doesn't raise one over the tab on screen.
+            guard let self, let t, t.existingWeb?.isHiddenOrHasHiddenAncestor != true else { return }
             let site = scope.flatMap { Files.pillLabel(URL(string: $0.origin)) } ?? "this page"
             var action: (title: String, run: @MainActor () -> Void)?
             if let url, ["http", "https"].contains(url.scheme?.lowercased()) {
@@ -4194,7 +4259,7 @@ struct Stash {
                     SiteChanges.shared.bump()
                 })
             }
-            Toasts.show("Blocked a pop-up from \(site)", action: action, in: self, replacingCurrent: false)
+            Toasts.show("Blocked a pop-up from \(site)", action: action, in: self, replacingCurrent: false, raisedByPage: true)
         }
         // `window.close()`. Deferred a turn: WebKit is inside this web view's own delegate
         // call, and closing the tab drops the view — freeing it under the frame that is

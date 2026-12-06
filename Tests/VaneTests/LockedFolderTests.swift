@@ -89,6 +89,31 @@ import LocalAuthentication
         XCTAssertTrue(FolderAuthentication().grants(for: profile).isEmpty)
     }
 
+    func testLockingAFolderClosesThePopupTabsItsTabsOpened() {
+        TestEnvironment.prepare()
+        let store = TabStore(profileID: UUID(), session: [])
+        defer { cleanUp(store) }
+        store.folderAuthentication = FolderAuthentication { _, reply in reply(true); return nil }
+        let tab = store.newBlankTab(focus: false, as: .pinned)
+        let folder = store.pins.newFolder(named: "Private")!
+        store.pins.move(tab.id.uuidString, into: folder.id)
+        let signIn = store.popup(WKWebViewConfiguration(), placement: .tab(focus: false), opener: tab.id)
+        let popup = store.tabs.first { $0.existingWeb === signIn }!
+        let nested = store.popup(WKWebViewConfiguration(), placement: .tab(focus: false), opener: popup.id)
+        let unrelated = store.popup(WKWebViewConfiguration(), placement: .tab(focus: false), opener: nil)
+        Popup.linkClick = true      // a target=_blank link the user clicked in the folder's tab
+        let clicked = store.popup(WKWebViewConfiguration(), placement: .tab(focus: false), opener: tab.id)
+        Popup.linkClick = false
+
+        store.lockFolder(folder.id)
+
+        XCTAssertTrue(store.tabs.contains { $0.existingWeb === clicked }, "A clicked link's tab is the user's to keep")
+        XCTAssertFalse(store.tabs.contains { $0.existingWeb === signIn }, "The locked tab's pop-up goes with it")
+        XCTAssertFalse(store.tabs.contains { $0.existingWeb === nested }, "And the pop-ups that one opened")
+        XCTAssertTrue(store.tabs.contains { $0.existingWeb === unrelated })
+        XCTAssertTrue(store.tabs.contains { $0.id == tab.id })
+    }
+
     func testLockingOpenTabKeepsLockedPageAndUnlockReturnsToIt() {
         TestEnvironment.prepare()
         let store = TabStore(profileID: UUID(), session: [])
@@ -134,6 +159,84 @@ import LocalAuthentication
         store.lockFolder(outer.id)
         XCTAssertTrue(store.unlockedFolders.isEmpty)
         XCTAssertTrue(store.isTabLocked(tab.id))
+    }
+
+    /// Names are stored per profile and URL. A locked row's name must not appear on a
+    /// public row (sidebar or Library card) that happens to be at the same page.
+    func testLockedRowsNameDoesNotLabelPublicRowAtSameURL() {
+        TestEnvironment.prepare()
+        let store = TabStore(profileID: UUID(), session: [])
+        defer { cleanUp(store); TidyTitles.forget(store.profileID) }
+        store.folderAuthentication = FolderAuthentication { _, reply in reply(false); return nil }
+        let url = URL(string: "https://example.com/shared")!
+        let secret = store.newBlankTab(focus: false, as: .pinned)
+        secret.restore(url: url, home: url, parked: Parked(title: "Example"))
+        let open = store.newBlankTab(focus: false, as: .today)
+        open.restore(url: url, home: nil, parked: Parked(title: "Example"))
+        let folder = store.pins.newFolder(named: "Private")!
+        store.pins.move(secret.id.uuidString, into: folder.id)
+        TidyTitles.rename(secret, to: "Secret name")
+        XCTAssertEqual(TidyTitles.title(for: open), "Secret name", "unlocked rows share the page's name")
+
+        store.lockFolder(folder.id)
+
+        XCTAssertTrue(store.isTabLocked(secret.id))
+        XCTAssertFalse(store.isTabLocked(open.id))
+        XCTAssertTrue(Spaces.hasProtectedFolders, "backup export asks first")
+        XCTAssertEqual(TidyTitles.title(for: open), "Example")
+        XCTAssertEqual(Library.cardTitle(url, kind: .today, occurrence: nil, in: store), "Example")
+        XCTAssertEqual(TidyTitles.previewName(for: url, in: store.profileID, saved: "Example", stays: false), "Example")
+        TidyTitles.rename(open, to: "Overwrite")
+        XCTAssertEqual(TidyTitles.override(for: url, in: store.profileID), "Secret name",
+                       "renaming a public row cannot rewrite the locked row's name")
+    }
+
+    func testLockedRowsNameIsNotSavedOntoPublicRowAtSameURL() throws {
+        TestEnvironment.prepare()
+        let store = TabStore(profileID: UUID(), session: [])
+        defer { cleanUp(store); TidyTitles.forget(store.profileID) }
+        store.folderAuthentication = FolderAuthentication { _, reply in reply(false); return nil }
+        let url = URL(string: "https://example.com/shared")!
+        let secret = store.newBlankTab(focus: false, as: .pinned)
+        secret.restore(url: url, home: url, parked: Parked(title: "Example"))
+        let open = store.newBlankTab(focus: false, as: .pinned)
+        open.restore(url: url, home: url, parked: Parked(title: "Example"))
+        let folder = store.pins.newFolder(named: "Private")!
+        store.pins.move(secret.id.uuidString, into: folder.id)
+        TidyTitles.rename(secret, to: "Secret name")
+        store.lockFolder(folder.id)
+        XCTAssertTrue(store.isTabLocked(secret.id))
+
+        let pages = store.workspaceLayout().tabs
+        XCTAssertNil(try XCTUnwrap(pages.first { $0.id == open.id }).customName, "the public row saves no name of the locked row's")
+        XCTAssertEqual(try XCTUnwrap(pages.first { $0.id == secret.id }).customName, "Secret name", "the locked row keeps its own")
+
+        // A layout saved before carries the name; restored, it is the url's again, not the row's.
+        open.workspaceName = TidyTitles.restoredName("Secret name", at: url, in: store.profileID)
+        XCTAssertNil(open.workspaceName)
+        XCTAssertEqual(TidyTitles.title(for: open), "Example")
+        XCTAssertEqual(TidyTitles.restoredName("Own name", at: url, in: store.profileID), "Own name")
+        XCTAssertEqual(TidyTitles.restoredName("", at: url, in: store.profileID), "")
+    }
+
+    func testRestoredRowWithNoLockedRowAtItsURLKeepsItsOwnName() throws {
+        TestEnvironment.prepare()
+        let store = TabStore(profileID: UUID(), session: [])
+        defer { cleanUp(store); TidyTitles.forget(store.profileID) }
+        let url = URL(string: "https://example.com/shared")!
+        let first = store.newBlankTab(focus: false, as: .pinned)
+        first.restore(url: url, home: url, parked: Parked(title: "Example"))
+        let second = store.newBlankTab(focus: false, as: .pinned)
+        second.restore(url: url, home: url, parked: Parked(title: "Example"))
+        TidyTitles.rename(url, in: store.profileID, to: "Code")
+
+        // Restored with the url's name: still the row's own, as before.
+        first.workspaceName = TidyTitles.restoredName("Code", at: url, in: store.profileID, besides: first)
+        XCTAssertEqual(first.workspaceName, "Code")
+        TidyTitles.rename(first, to: "Work code")
+        XCTAssertEqual(TidyTitles.title(for: first), "Work code")
+        XCTAssertEqual(TidyTitles.override(for: url, in: store.profileID), "Code", "renaming the row renames only that row")
+        XCTAssertEqual(TidyTitles.title(for: second), "Code")
     }
 
     func testLibraryCardCannotExposeLockedFolderContentsAsLooseURLs() throws {

@@ -182,6 +182,8 @@ struct RootView: View {
         .preferredColorScheme(space?.appearance == "dark" ? .dark : space?.appearance == "light" ? .light : nil)
         .tint(.primary)
         // Arc Search opens on a new search: at launch, and when you come back after a while.
+        // The app switcher's snapshot of an Incognito page would outlive the tab, as Safari knows.
+        .overlay { if phase != .active, browser.selected?.isPrivate == true { Rectangle().fill(.background).ignoresSafeArea() } }
         .onChange(of: phase) { _, phase in
             if phase == .background { away = .now }
             if phase == .active, let away, Date.now.timeIntervalSince(away) > 5 * 60, onboarded { search() }
@@ -320,7 +322,7 @@ struct BottomBar: View {
         Button { withAnimation(.smooth(duration: 0.3)) { tab.collapsed = false } } label: {
             HStack(spacing: 6) {
                 SiteIcon(url: tab.url, size: 12)
-                Text(tab.url.host()?.replacingOccurrences(of: "www.", with: "") ?? "").font(.caption.weight(.semibold)).lineLimit(1)
+                Text(URL.shownHost(tab.url.host() ?? "")).font(.caption.weight(.semibold)).lineLimit(1).truncationMode(.head)
             }
             .padding(.horizontal, 12).frame(height: 28)
             .glassEffect(.regular.interactive(), in: Capsule())
@@ -448,9 +450,15 @@ struct PageMenu: View {
                 Button { close(); browser.editing = .current } label: {
                     HStack(spacing: 8) {
                         SiteIcon(url: tab.url, size: 16)
-                        Text(tab.url.absoluteString.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "www.", with: ""))
-                            .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        // The site first and never cut from its end (that is where the real
+                        // domain is); the path gives way before it.
+                        let parts = URL.shownParts(tab.url.absoluteString)
+                        HStack(spacing: 0) {
+                            Text(parts.site).lineLimit(1).truncationMode(.head).layoutPriority(1)
+                            Text(parts.rest).lineLimit(1).truncationMode(.tail)
+                        }
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .contentShape(Rectangle())
                 }
@@ -793,7 +801,7 @@ struct TabCard: View {
                     // Not seen since launch: the site's icon and name on a soft ground, not a blank page.
                     VStack(spacing: 10) {
                         SiteIcon(url: tab.url, size: 52).shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-                        Text(tab.url.host()?.replacingOccurrences(of: "www.", with: "") ?? "").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                        Text(URL.shownHost(tab.url.host() ?? "")).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                     }
                     .frame(width: width, height: height)
                     .background(GroundFill(strength: 0.6))
@@ -1015,7 +1023,7 @@ struct SearchSheet: View {
         .padding(.top, 4)
     }
 
-    private func host(_ url: URL) -> String { url.host()?.replacingOccurrences(of: "www.", with: "") ?? "" }
+    private func host(_ url: URL) -> String { URL.shownHost(url.host() ?? "") }
 }
 
 /// Your Mac: its open tabs (and other devices'), and the bookmarks synced from it.
@@ -1270,13 +1278,34 @@ struct BookmarksView: View {
 /// alerts on the topmost screen, so they show over Settings, any other sheet or onboarding,
 /// and nothing is left waiting when one is cancelled.
 @MainActor enum MacBackupImport {
-    static func start(_ url: URL, library: Library, sync: Sync) {
+    /// `confirm`: the file arrived from outside (AirDrop, Files, another app), so say what it
+    /// will do before anything is added, and through sync, to every device.
+    static func start(_ url: URL, library: Library, sync: Sync, confirm: Bool = false) {
+        if confirm {
+            let ask = UIAlertController(title: "Import “\(url.deletingPathExtension().lastPathComponent)”?",
+                message: "Its Spaces, pinned tabs and bookmarks are added to Vane\(sync.enabled ? " and your other devices" : "").",
+                preferredStyle: .alert)
+            ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { discardInboxCopy(url) } })
+            ask.addAction(UIAlertAction(title: "Import", style: .default) { _ in
+                MainActor.assumeIsolated { start(url, library: library, sync: sync) }
+            })
+            return present(ask)
+        }
         // Off the main thread: a coordinated read waits for an iCloud Drive file to download.
         Task {
-            do { run(try await Task.detached { try MacBackup.read(url) }.value, password: nil, library: library, sync: sync) } catch { show(error.localizedDescription) }
+            do { run(try await Task.detached { try MacBackup.read(url) }.value, password: nil, library: library, sync: sync, file: url) }
+            catch { discardInboxCopy(url); show(error.localizedDescription) }
         }
     }
-    private static func run(_ data: Data, password: String?, library: Library, sync: Sync) {
+    /// AirDrop hands the app a copy in Documents/Inbox, which Files shows; once imported or
+    /// declined it goes, and so does one that can't be read at all. One that read but didn't
+    /// import (sync not ready, an error) stays, so "try again" has a file to try. A file opened in place elsewhere is never touched.
+    private static func discardInboxCopy(_ url: URL) {
+        let inbox = URL.documentsDirectory.appending(path: "Inbox").resolvingSymlinksInPath().path + "/"
+        guard url.resolvingSymlinksInPath().path.hasPrefix(inbox) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+    private static func run(_ data: Data, password: String?, library: Library, sync: Sync, file: URL? = nil) {
         Task {
             do {
                 // Unlocking runs 600,000 PBKDF2 rounds; keep it off the main thread.
@@ -1287,10 +1316,11 @@ struct BookmarksView: View {
                     guard await sync.runFresh() else { return show("Nothing was imported: iCloud needs to sync first (\(sync.status)). Try again once it's up to date.") }
                 }
                 show(summary(library.importBackup(records, known: try await sync.knownKeys())))
+                if let file { discardInboxCopy(file) }
             } catch BackupError.passwordRequired {
-                ask(data, wrong: false, library: library, sync: sync)
+                ask(data, wrong: false, library: library, sync: sync, file: file)
             } catch BackupError.unlockFailed {
-                ask(data, wrong: true, library: library, sync: sync)
+                ask(data, wrong: true, library: library, sync: sync, file: file)
             } catch {
                 show(error.localizedDescription)
             }
@@ -1306,13 +1336,13 @@ struct BookmarksView: View {
         guard !parts.isEmpty else { return "Nothing new: this iPhone already has everything in this backup." }
         return "Added " + ListFormatter.localizedString(byJoining: parts) + ". What was already here is unchanged."
     }
-    private static func ask(_ data: Data, wrong: Bool, library: Library, sync: Sync) {
+    private static func ask(_ data: Data, wrong: Bool, library: Library, sync: Sync, file: URL?) {
         let alert = UIAlertController(title: "Backup Password", message: wrong ? BackupError.unlockFailed.localizedDescription
                                       : "Enter the password this backup was exported with.", preferredStyle: .alert)
         alert.addTextField { $0.isSecureTextEntry = true; $0.placeholder = "Password" }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { if let file { discardInboxCopy(file) } } })
         alert.addAction(UIAlertAction(title: "Import", style: .default) { [weak alert] _ in
-            run(data, password: alert?.textFields?.first?.text ?? "", library: library, sync: sync)
+            run(data, password: alert?.textFields?.first?.text ?? "", library: library, sync: sync, file: file)
         })
         present(alert)
     }

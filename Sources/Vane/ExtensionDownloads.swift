@@ -17,12 +17,12 @@ import WebKit
     }
 
     /// `filename` as folders and a name under the download folder, or nil for anything
-    /// Chrome refuses: empty, absolute, `.` or `..`, or a part no file system takes as is.
+    /// Chrome refuses: empty, absolute, hidden (`.`, `..`, `.zshrc`), or a part no file system takes as is.
     nonisolated static func relativePath(_ filename: String) -> [String]? {
         let parts = filename.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         let refused = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "\\:*?\"<>|"))
         guard !filename.isEmpty, !filename.hasPrefix("~"), parts.allSatisfy({ part in
-            !part.isEmpty && part != "." && part != ".." && part.utf8.count <= 255
+            !part.isEmpty && !part.hasPrefix(".") && part.utf8.count <= 255
                 && part.rangeOfCharacter(from: refused) == nil
                 && Downloads.filenameWithoutBidiControls(part) == part
                 && !part.hasPrefix(" ") && !part.hasSuffix(" ") && !part.hasSuffix(".")
@@ -201,6 +201,10 @@ import WebKit
 
     init(profileID: UUID) { self.profileID = profileID }
 
+    /// Rows `chrome.downloads` may see: Media's screenshots were never downloads.
+    static func visible(_ items: [Downloads.Item]) -> [Downloads.Item] { items.filter { !$0.screenshot } }
+    private var rows: [Downloads.Item] { Self.visible(manager.items) }
+
     private func id(_ item: Downloads.Item) -> Int {
         if let id = ids[item.id] { return id }
         defer { nextID += 1 }
@@ -210,7 +214,7 @@ import WebKit
 
     /// Each row in Chrome's shape, oldest first, as Chrome numbers them.
     private func list() -> [[String: Any]] {
-        manager.items.reversed().map { item in
+        rows.reversed().map { item in
             let id = id(item)
             var reason = ""
             if case .failed(let why) = item.state { reason = why }
@@ -234,7 +238,7 @@ import WebKit
 
     private func item(_ arguments: [String: Any]) throws -> Downloads.Item {
         guard let id = (arguments["id"] as? NSNumber)?.intValue,
-              let item = manager.items.first(where: { ids[$0.id] == id }) else { throw ExtensionHost.Failure("Invalid downloadId.") }
+              let item = rows.first(where: { ids[$0.id] == id }) else { throw ExtensionHost.Failure("Invalid downloadId.") }
         return item
     }
 
@@ -279,7 +283,7 @@ import WebKit
             manager.cancel(try item(arguments))
         case "erase":
             let wanted = Set((arguments["ids"] as? [NSNumber] ?? []).map(\.intValue))
-            let erased = manager.items.filter { ids[$0.id].map(wanted.contains) == true }
+            let erased = rows.filter { ids[$0.id].map(wanted.contains) == true }
             for item in erased { manager.forget(item) }
             return erased.compactMap { ids.removeValue(forKey: $0.id) }
         case "open":

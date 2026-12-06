@@ -12,6 +12,11 @@ final class LiveFolderPresentationTests: XCTestCase {
         XCTAssertEqual(row.state, .open)
     }
 
+    func testOnlyPullRequestPagesBecomeRows() throws {
+        let data = Data(#"{"items":[{"html_url":"javascript:alert(1)","title":"x","number":1},{"html_url":"https://evil.example/a/b/pull/2","title":"y","number":2},{"html_url":"https://github.com/notnaki/vane/pull/195","title":"z","number":195}]}"#.utf8)
+        XCTAssertEqual(try XCTUnwrap(GitHub.decode(data)).map(\.url), [url])
+    }
+
     func testMergedAndUnmergedClosedPRsAreDistinct() throws {
         let merged = try XCTUnwrap(GitHub.detail(Data(#"{"state":"closed","merged":true,"merged_at":"2026-10-02T08:00:00Z","user":{"login":"notnaki"}}"#.utf8)))
         let closed = try XCTUnwrap(GitHub.detail(Data(#"{"state":"closed","merged":false,"merged_at":null,"user":{"login":"notnaki"}}"#.utf8)))

@@ -36,8 +36,10 @@ import XCTest
         XCTAssertTrue(SitePermissions.all(profileID: profile).contains { $0.what == "Notifications" && $0.allowed })
 
         let privateTab = UUID(), privateSite = scope("https://notify.example", privateTab: privateTab)
-        XCTAssertNil(SitePermissions.effective(scope: privateSite, type: .notifications), "no regular answer in a private tab")
+        XCTAssertEqual(SitePermissions.effective(scope: privateSite, type: .notifications), false,
+                       "private tabs never post to Notification Center, which keeps its own history")
         SitePermissions.set(scope: privateSite, type: .notifications, answer: true)
+        XCTAssertEqual(SitePermissions.effective(scope: privateSite, type: .notifications), false)
         XCTAssertEqual(SitePermissions.notificationAnswers(profileID: profile, privateTabID: privateTab), ["https://notify.example": true])
         XCTAssertEqual(SitePermissions.all(profileID: profile).filter { $0.what == "Notifications" }.count, 2, "private answers are not saved")
         SitePermissions.forgetPrivate(tabID: privateTab)

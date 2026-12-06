@@ -176,6 +176,25 @@ import XCTest
         XCTAssertEqual(size as? Int, 14, "the user changed it since: theirs stays")
     }
 
+    func testOnlyMacOSProxyComesBackBeforeAnExtensionRuns() throws {
+        var proxy: Any = ["mode": "fixed_servers", "rules": ["singleProxy": ["host": "a.example"]]]
+        var writes: [Any] = []
+        ExtensionChromeSettings.settings = ["test.proxy": .init(permission: "proxy", read: { _ in proxy },
+                                                                 write: { proxy = $1; writes.append($1) }, validate: { $0 })]
+        let profile = UUID(), key = ProfileManager.defaultsKey("extensionSettings", profile)
+        func leave(user: Any) throws {
+            ExtensionChromeSettings.defaults.set(try JSONSerialization.data(withJSONObject: [
+                "entries": ["test.proxy": [["a", proxy]]], "user": ["test.proxy": user]]), forKey: key)
+        }
+        try leave(user: ["mode": "fixed_servers", "rules": ["singleProxy": ["host": "b.example"]]])
+        ExtensionChromeSettings.restore(profileID: profile)
+        XCTAssertTrue(writes.isEmpty, "a proxy no running extension holds is not applied")
+
+        try leave(user: ["mode": "system"])
+        ExtensionChromeSettings.restore(profileID: profile)
+        XCTAssertEqual((proxy as? [String: Any])?["mode"] as? String, "system")
+    }
+
     func testProxyConfigurationsVaneCanApply() throws {
         func check(_ value: [String: Any]) throws -> [String: Any] { try ExtensionChromeSettings.proxy(value) as? [String: Any] ?? [:] }
         XCTAssertEqual(try check(["mode": "system"])["mode"] as? String, "system")

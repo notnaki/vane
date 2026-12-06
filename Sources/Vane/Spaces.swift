@@ -317,6 +317,21 @@ enum Spaces {
         }
     }
 
+    /// Any profile has a Touch ID folder, saved or live, not unlocked this session. A backup
+    /// export carries them all.
+    @MainActor static var hasProtectedFolders: Bool {
+        let manager = ProfileManager.shared, auth = FolderAuthentication.shared
+        func locked(_ folders: [Folder], _ profile: UUID) -> Bool {
+            let grants = auth.grants(for: profile)
+            return folders.contains { $0.requiresAuthentication == true && !grants.contains($0.id) }
+        }
+        return manager.profiles.contains { profile in
+            manager.spaces(for: profile.id).contains { locked(protectedFolders(in: $0.id, profile: profile.id), profile.id) }
+        } || TabStore.all.contains { store in
+            locked((store.pins.entries + store.todayShape.entries).compactMap(\.folder), store.profileID)
+        }
+    }
+
     @MainActor private static func canDelete(_ id: UUID, profile: UUID,
                                              authentication: FolderAuthentication) -> Bool {
         let grants = authentication.grants(for: profile)

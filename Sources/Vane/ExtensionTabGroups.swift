@@ -226,9 +226,15 @@ import WebKit
         !store.isPrivate || context.hasAccessToPrivateData
     }
 
-    /// The folders that are groups: Today's, unlocked, and not filled by a live source.
+    /// The folders that are groups: Today's, not Touch ID ones, and not filled by a live source.
     private func groups(in store: TabStore) -> [Folder] {
-        store.todayShape.entries.compactMap(\.folder).filter { $0.live == nil && !store.isFolderLocked($0.id) && !Self.isHome($0) }
+        store.todayShape.entries.compactMap(\.folder).filter { $0.live == nil && !Self.protected($0.id, in: store.todayShape) && !Self.isHome($0) }
+    }
+
+    /// A Touch ID folder, or inside one, even while unlocked: dissolving, moving or
+    /// ungrouping would carry its rows out of the lock, which only "Remove Lock…" may do.
+    static func protected(_ row: UUID, in shape: Pins) -> Bool {
+        !shape.lockedFolders(for: row.uuidString, unlocked: []).isEmpty
     }
 
     func number(for folder: UUID) -> Int {
@@ -277,8 +283,9 @@ import WebKit
         return (tab, store)
     }
 
-    private func groupable(_ tab: Tab, in store: TabStore) throws {
+    func groupable(_ tab: Tab, in store: TabStore) throws {
         guard !store.isTabLocked(tab.id) else { throw Failure("No tab with that id.") }
+        guard !Self.protected(tab.id, in: store.todayShape) else { throw Failure("This tab is in a locked folder.") }
         guard !store.isLittle else { throw Failure("A Little Vane window has no sidebar to hold a group.") }
         guard tab.kind == .today else {
             throw Failure("Vane groups only Today tabs. Pinned tabs and Favourites stay where the user put them.")
@@ -417,7 +424,7 @@ import WebKit
             store.syncShapes()
             var shape = store.todayShape
             // Not one the extension says it is working on or waiting on the user in.
-            for folder in shape.entries.compactMap(\.folder) where !Self.isHome(folder) && !store.isFolderLocked(folder.id)
+            for folder in shape.entries.compactMap(\.folder) where !Self.isHome(folder) && !Self.protected(folder.id, in: shape)
                 && folder.extensionStatus != .working && folder.extensionStatus != .attention {
                 guard let owner = folder.extensionOwner, Self.dissolves(owner),
                       let last = shape.tabs(in: folder.id).compactMap({ UUID(uuidString: $0).flatMap { used[$0] } })

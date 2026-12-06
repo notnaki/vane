@@ -927,7 +927,7 @@ private struct ProfilesPane: View {
         let victim = profile
         guard confirm("Delete the profile “\(victim.name)”?", "Delete",
                       "Its history, bookmarks, saved passwords, cookies and extensions are "
-                      + "deleted with it. This cannot be undone.") else { return }
+                      + "deleted with it. This cannot be undone." + ProfileManager.recoveryNote) else { return }
         Task { @MainActor in
             if await manager.deleteAsync(victim.id) {
                 selected = manager.active.id

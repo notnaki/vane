@@ -500,6 +500,8 @@ final class VaneWindow: NSWindow {
     /// deliberately does not use `isMovableByWindowBackground`, which cannot tell the
     /// difference and moved the window from a drag on a tab row.
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseUp { MainActor.assumeIsolated { PictureInPicture.browserMouseUp = event.timestamp } }
+        MainActor.assumeIsolated { AutoDownloads.note(event) }
         // Setup and the quit scrim own their input. In particular,
         // stale sidebar hover must never turn its buttons into window drags.
         if MainActor.assumeIsolated({ FirstLaunch.isPresenting || QuitDialog.isUp }) {
@@ -2636,7 +2638,7 @@ extension TabStore {
             guard !AppLifecycle.shared.persistenceExitInProgress else { return nil }
             // Private windows and Little Vane can't hold one; VanePages.open picks a window that can.
             if let page = VanePage(url) { return VanePages.open(page, profileID: profileID, from: store) }
-            let destination = store.isLittle ? LittleArc.open(nil, isPrivate: store.isPrivate) : store
+            let destination = store.isLittle ? LittleArc.open(nil, isPrivate: store.isPrivate, profileID: store.profileID) : store
             let tab = destination.newBlankTab(focus: false)
             let parked = !destination.isPrivate && destination.profileID == profileID ? snapshot : Parked()
             tab.park(url: url, parked)
@@ -2661,6 +2663,12 @@ extension TabStore {
         lastID += 1
         stack = (stack + [Entry(url: url, profileID: tab.profileID, snapshot: snapshot, id: lastID)]).suffix(32)
     }
-    static func pop() -> Entry? { stack.popLast() }
+    /// The last page closed in `profileID`'s windows, or in any when nil: a page closed in
+    /// Work does not come back in Personal.
+    static func pop(profileID: UUID? = nil) -> Entry? {
+        guard let profileID else { return stack.popLast() }
+        return stack.lastIndex { $0.profileID == profileID }.map { stack.remove(at: $0) }
+    }
     static func take(_ id: Int) -> Entry? { stack.firstIndex { $0.id == id }.map { stack.remove(at: $0) } }
+    static func forget(profileID: UUID) { stack.removeAll { $0.profileID == profileID } }
 }

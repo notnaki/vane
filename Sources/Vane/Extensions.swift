@@ -1696,7 +1696,7 @@ import WebKit
     static let baseKey = "extensionFolders"
     static let identifiersKey = "extensionIdentifiers"
     static let namesKey = "extensionNames"
-    static let disabledKey = "extensionDisabled"
+    nonisolated static let disabledKey = "extensionDisabled"
     static let bookmarksKey = "extensionBookmarks"
 
     /// Per profile, so an extension installed in one profile is not loaded into another.
@@ -2348,6 +2348,10 @@ import WebKit
         if let url = configuration.url, ExternalApps.isOwn(url.scheme) {
             throw Failure("Extensions cannot navigate to Vane’s internal URLs.")
         }
+        // Local files are the user's to open: a tab an extension opened on Vane's own data
+        // folder is one a file:/// grant could then read. Stricter than Chrome, which allows
+        // it behind a per-extension "file URLs" switch Vane does not have.
+        if configuration.url?.isFileURL == true { throw Failure("Extensions cannot open local files.") }
         if let requested = configuration.window {
             guard let store = (requested as? ExtWindow)?.store,
                   myStores.contains(where: { $0 === store }) else {
@@ -2372,6 +2376,9 @@ import WebKit
         }
         guard !configuration.tabURLs.contains(where: { ExternalApps.isOwn($0.scheme) }) else {
             throw Failure("Extensions cannot navigate to Vane’s internal URLs.")
+        }
+        guard !configuration.tabURLs.contains(where: \.isFileURL) else {
+            throw Failure("Extensions cannot open local files.")
         }
         if configuration.windowType == .popup {
             guard !configuration.shouldBePrivate, configuration.windowState == .normal,
@@ -2413,7 +2420,9 @@ import WebKit
                                  urls: configuration.tabURLs,
                                  profile: ProfileManager.shared.profiles.first { $0.id == profileID })
         if !configuration.frame.isNull, let window = store.window {
-            window.setFrame(flip(configuration.frame, into: window), display: true)
+            window.setFrame(ExtensionWindowPresentation.normalizedFrame(configuration.frame, fallback: window.frame,
+                                                                        screen: window.screen ?? NSScreen.main),
+                            display: true)
         }
         sync()
         return adapter(for: store)
@@ -2671,7 +2680,9 @@ import WebKit
             let (data, response) = try await fetchSession.data(for: request, delegate: NoRedirects.shared)
             guard let http = response as? HTTPURLResponse else { throw Failure("The site sent no HTTP response.") }
             let fields = http.allHeaderFields.reduce(into: [String: String]()) { $0["\($1.key)"] = "\($1.value)" }
-            for cookie in HTTPCookie.cookies(withResponseHeaderFields: fields, for: url) { await store.httpCookieStore.setCookie(cookie) }
+            for cookie in Self.storable(fields, from: url) {
+                await store.httpCookieStore.setCookie(cookie)
+            }
             if [301, 302, 303, 307, 308].contains(http.statusCode),
                let next = http.value(forHTTPHeaderField: "Location").flatMap({ URL(string: $0, relativeTo: url)?.absoluteURL }) {
                 guard allowed(next) else { throw Failure("Redirected to a site the extension may not access.") }
@@ -2697,13 +2708,62 @@ import WebKit
     nonisolated static func cookies(_ all: [HTTPCookie], for url: URL) -> [HTTPCookie] {
         guard let host = url.host?.lowercased() else { return [] }
         let raw = url.path(percentEncoded: true)
-        let secure = url.scheme?.lowercased() == "https", path = raw.isEmpty ? "/" : raw
+        let secure = securelyReached(url), path = raw.isEmpty ? "/" : raw
         return all.filter { cookie in
             let domain = cookie.domain.lowercased()
             let hostMatches = domain.hasPrefix(".") ? host == domain.dropFirst() || host.hasSuffix(domain) : host == domain
             let pathMatches = path == cookie.path || (path.hasPrefix(cookie.path)
                 && (cookie.path.hasSuffix("/") || path.dropFirst(cookie.path.count).first == "/"))
             return hostMatches && pathMatches && (!cookie.isSecure || secure) && (cookie.expiresDate ?? .distantFuture) > Date()
+        }
+    }
+
+    /// https, or the local machine, which Chrome also counts as secure for cookies.
+    nonisolated static func securelyReached(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        return url.scheme?.lowercased() == "https" || ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
+            || host.hasSuffix(".localhost")
+    }
+
+    /// The cookies a response's headers set that the site may set (see below). Foundation
+    /// gives a cookie with no Path attribute the request's directory, so the headers are
+    /// read a second time against a deeper path: a cookie that is still at `/` there
+    /// named `Path=/` itself.
+    nonisolated static func storable(_ fields: [String: String], from url: URL) -> [HTTPCookie] {
+        // Read as https where the local machine counts as secure: some Foundation versions
+        // drop a Secure cookie that arrives over plain http even from localhost.
+        var read = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        if securelyReached(url) { read?.scheme = "https" }
+        let parsed = read?.url ?? url
+        var deeper = read
+        deeper?.path = "/path/probe"
+        let rooted = deeper?.url.map { HTTPCookie.cookies(withResponseHeaderFields: fields, for: $0) } ?? []
+        return storable(HTTPCookie.cookies(withResponseHeaderFields: fields, for: parsed), from: url,
+                        explicitRootPath: Set(rooted.filter { $0.path == "/" }.map(\.name)))
+    }
+
+    /// The response cookies a site may set, as a browser keeps them (RFC 6265 and the
+    /// cookie prefixes draft): the cookie's domain must domain-match the responding host and
+    /// be no wider than its registrable domain; a Secure cookie needs https (or the local
+    /// machine); `__Secure-` needs Secure; `__Host-` needs Secure, no Domain attribute and
+    /// an explicit `Path=/` (its name in `explicitRootPath`).
+    nonisolated static func storable(_ cookies: [HTTPCookie], from url: URL, explicitRootPath: Set<String>) -> [HTTPCookie] {
+        guard let host = url.host?.lowercased(), !host.isEmpty else { return [] }
+        let secure = securelyReached(url)
+        let address = host.contains(":") || host.split(separator: ".").allSatisfy { $0.allSatisfy(\.isNumber) }
+        let site = TidyTabs.registrableDomain(host)
+        return cookies.filter { cookie in
+            let raw = cookie.domain.lowercased(), hostOnly = !raw.hasPrefix(".")
+            let domain = hostOnly ? raw : String(raw.dropFirst())
+            let matches = domain == host
+                || (!address && host.hasSuffix("." + domain) && domain.contains(".")
+                    && (domain == site || domain.hasSuffix("." + site)))
+            guard matches, !cookie.isSecure || secure else { return false }
+            if cookie.name.lowercased().hasPrefix("__secure-") { return cookie.isSecure }
+            if cookie.name.lowercased().hasPrefix("__host-") {
+                return cookie.isSecure && hostOnly && cookie.path == "/" && explicitRootPath.contains(cookie.name)
+            }
+            return true
         }
     }
 
@@ -3250,12 +3310,6 @@ import WebKit
 
     /// Extensions speak web coordinates (origin top-left of the main screen); AppKit puts
     /// the origin at the bottom-left.
-    private func flip(_ rect: CGRect, into window: NSWindow) -> CGRect {
-        guard let screen = window.screen ?? NSScreen.screens.first else { return rect }
-        return CGRect(x: rect.minX, y: screen.frame.maxY - rect.maxY,
-                      width: rect.width, height: rect.height)
-    }
-
     // MARK: Offline check
 
     /// `check()` — everything here is pure: temp folders on disk and a throwaway defaults
@@ -3545,6 +3599,10 @@ extension View {
             completionHandler(ExtensionHost.Failure("Extensions cannot navigate to Vane’s internal URLs."))
             return
         }
+        guard !url.isFileURL else {
+            completionHandler(ExtensionHost.Failure("Extensions cannot open local files."))
+            return
+        }
         guard accessible, let tab else {
             completionHandler(ExtensionHost.Failure("This tab is locked or closed."))
             return
@@ -3669,7 +3727,10 @@ extension View {
     }
 
     func setFrame(_ frame: CGRect, for context: WKWebExtensionContext) async throws {
-        store?.window?.setFrame(frame, display: true)
+        guard let window = store?.window else { return }
+        window.setFrame(ExtensionWindowPresentation.updatedFrame(frame, current: window.frame,
+                                                                 visible: (window.screen ?? NSScreen.main)?.visibleFrame),
+                        display: true)
     }
 
     func focus(for context: WKWebExtensionContext) async throws {

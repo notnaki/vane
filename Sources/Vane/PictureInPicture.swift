@@ -325,6 +325,20 @@ extension WKContentWorld {
         }
     }
 
+    /// The page can leave PiP still playing on its own, which looks just like ⤢; only a real
+    /// click a moment ago on the PiP panel means the user asked. Pages cannot make system
+    /// mouse events, and a click that last landed in a browser window (say on the tab that
+    /// set auto PiP off) was not on the panel, which belongs to another process.
+    nonisolated static func followsAClick(secondsSinceMouseUp: Double, secondsSinceBrowserMouseUp: Double = .infinity) -> Bool {
+        secondsSinceMouseUp < 1.5 && secondsSinceBrowserMouseUp > secondsSinceMouseUp + 0.05
+    }
+    /// `NSEvent.timestamp` of the last left mouse-up a browser window handled.
+    static var browserMouseUp: TimeInterval = 0
+    static func returnFollowsAClick() -> Bool {
+        followsAClick(secondsSinceMouseUp: CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseUp),
+                      secondsSinceBrowserMouseUp: ProcessInfo.processInfo.systemUptime - browserMouseUp)
+    }
+
     /// The user hit the PiP window's ⤢: the video is already back in its tab, and the tab is
     /// what they asked for. The window too — a PiP video is very often watched over a
     /// minimised window, which is how it got detached in the first place.

@@ -90,9 +90,10 @@ import WebKit
         defaults.removeObject(forKey: key(profileID))
     }
 
-    private static func canonical(_ host: String) -> String {
+    nonisolated private static func canonical(_ host: String) -> String {
         var h = host.lowercased()
         if h.hasPrefix("["), h.hasSuffix("]") { h = String(h.dropFirst().dropLast()) }
+        if h.hasSuffix(".") { h.removeLast() }                          // "localhost." is localhost
         return h
     }
 
@@ -126,13 +127,19 @@ import WebKit
     /// ponytail: the logic is copied, not shared, because `Search`'s version is private and
     /// this file owns nothing over there. Ceiling: two copies of "is this a LAN address" that
     /// have to be changed together.
-    static func isLocal(_ host: String) -> Bool {
+    /// A public page can't point Vane's own fetches (icons, offline images) at a LAN or
+    /// loopback host; a page that is itself local can.
+    nonisolated static func reachesLocal(_ target: URL?, from pageHost: String?) -> Bool {
+        isLocal(target?.host() ?? "") && !isLocal(pageHost ?? "")
+    }
+
+    nonisolated static func isLocal(_ host: String) -> Bool {
         let h = canonical(host)
         if h == "localhost" || h.hasSuffix(".localhost") { return true }
         if h == "local" || h.hasSuffix(".local") { return true }         // mDNS / Bonjour
         if let v4 = ipv4(h) {
             switch (v4[0], v4[1]) {
-            case (127, _): return true                                   // 127.0.0.0/8
+            case (127, _), (0, _): return true                           // 127.0.0.0/8, and 0.0.0.0 reaches this Mac
             case (10, _): return true                                    // 10.0.0.0/8
             case (172, 16...31): return true                             // 172.16.0.0/12
             case (192, 168): return true                                 // 192.168.0.0/16
@@ -140,24 +147,28 @@ import WebKit
             default: return false
             }
         }
-        if h.contains(":") {                                             // ipv6 literal
-            if h == "::1" || h == "0:0:0:0:0:0:0:1" { return true }      // loopback
-            if h.hasPrefix("fe80:") { return true }                      // link-local
-            // fc00::/7 unique-local — the ipv6 answer to 10/8 and 192.168/16.
-            if let first = h.split(separator: ":").first, first.count >= 2 {
-                let p = first.prefix(2).lowercased()
-                if p == "fc" || p == "fd" { return true }
+        if h.hasPrefix("::ffff:"), ipv4(String(h.dropFirst(7))) != nil { return isLocal(String(h.dropFirst(7))) }
+        var v6 = in6_addr()
+        if h.contains(":"), inet_pton(AF_INET6, String(h.prefix { $0 != "%" }), &v6) == 1 {    // ipv6 literal, any spelling; zone id (%en0) dropped
+            let b = withUnsafeBytes(of: &v6) { Array($0) }
+            if b[0..<10].allSatisfy({ $0 == 0 }), b[10] == 0xff, b[11] == 0xff {   // IPv4-mapped
+                return isLocal(b[12...].map(String.init).joined(separator: "."))
             }
+            if b[0..<15].allSatisfy({ $0 == 0 }), b[15] <= 1 { return true }       // :: and ::1
+            if b[0] == 0xfe, b[1] & 0xc0 == 0x80 { return true }                    // fe80::/10 link-local
+            if b[0] & 0xfe == 0xfc { return true }                                  // fc00::/7 unique-local
         }
         return false
     }
 
-    private static func ipv4(_ host: String) -> [Int]? {
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return nil }
-        let octets = parts.compactMap { Int($0) }
-        guard octets.count == 4, octets.allSatisfy({ 0...255 ~= $0 }) else { return nil }
-        return octets
+    /// Any form the resolver accepts ("127.1", "0x7f.0.0.1", "2130706433"), as it is what
+    /// URLSession and WebKit connect to.
+    nonisolated private static func ipv4(_ host: String) -> [Int]? {
+        var addr = in_addr()
+        guard !host.isEmpty, host.allSatisfy({ $0.isASCII && ($0.isHexDigit || $0 == "." || $0 == "x") }),
+              inet_aton(host, &addr) == 1 else { return nil }
+        let n = UInt32(bigEndian: addr.s_addr)
+        return [Int(n >> 24), Int(n >> 16 & 0xff), Int(n >> 8 & 0xff), Int(n & 0xff)]
     }
 
     // MARK: - The redirect loop

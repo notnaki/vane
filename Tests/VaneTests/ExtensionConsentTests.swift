@@ -175,6 +175,21 @@ import XCTest
         XCTAssertEqual(ExtensionConsent.saved(for: folder, profileID: host.profileID)?.sites, ["<all_urls>"])
     }
 
+    func testPermissionsVaneProvidesAreReviewedLikeWebKitOnes() async throws {
+        let host = host(), folder = try folder(permissions: ["tabs", "downloads", "downloads.open", "tabGroups"],
+                                               sites: ["https://example.com/*"])
+        let old = ExtensionAccess(permissions: ["tabs"], sites: ["https://example.com/*"])
+        try ExtensionConsent.save(old, for: folder, profileID: host.profileID)
+        var added: Set<String> = []
+        let accepted = try await host.load(folder, installing: false) { review in
+            added = review.requested.additions(over: old).permissions
+            return false
+        }
+        XCTAssertFalse(accepted, "an update that adds them waits for review")
+        XCTAssertEqual(added, ["downloads", "downloads.open", "tabGroups"])
+        XCTAssertEqual(ExtensionAccess.phrase("downloads"), "Manage your downloads")
+    }
+
     func testPermissionOnlyAndSiteOnlyExpansionsEachRequireReview() async throws {
         for (permissions, sites) in [(["tabs", "cookies"], ["https://example.com/*"]),
                                      (["tabs"], ["https://*.example.com/*"])] {

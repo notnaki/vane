@@ -83,7 +83,7 @@ import XCTest
         XCTAssertEqual(Downloads.saveAsFilename(anchor: "statement.csv", server: "server.csv", disposition: "attachment; filename*=UTF-8''server.csv"), "server.csv")
         XCTAssertEqual(Downloads.saveAsFilename(anchor: "statement.csv", server: "export", disposition: "attachment"), "statement.csv")
         XCTAssertEqual(Downloads.saveAsFilename(anchor: "", server: "report.txt", disposition: nil), "report.txt")
-        XCTAssertEqual(Downloads.saveAsFilename(anchor: "../statement.csv", server: "export", disposition: nil), ".._statement.csv")
+        XCTAssertEqual(Downloads.saveAsFilename(anchor: "../statement.csv", server: "export", disposition: nil), "_statement.csv")
     }
 
 }

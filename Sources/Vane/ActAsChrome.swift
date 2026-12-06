@@ -12,6 +12,7 @@ import WebKit
 
     /// Private windows remember nothing on disk, the same way the blocker's exceptions do.
     private static var privateHosts: Set<String> = []
+    static func endPrivateSession() { privateHosts = [] }
 
     private static func key(_ profileID: UUID) -> String { ProfileManager.defaultsKey("actAsChromeHosts", profileID) }
 

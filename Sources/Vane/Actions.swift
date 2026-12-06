@@ -87,7 +87,7 @@ extension PaletteCommand {
         // window has to stay private, and a menu item has no window to ask. In an ordinary
         // window `store.isPrivate` is false and this is the menu item's own closure.
         out.insert(PaletteCommand(.newLittleArc, icon: "rectangle.on.rectangle") {
-            LittleArc.open(nil, isPrivate: store.isPrivate)
+            LittleArc.open(nil, isPrivate: store.isPrivate, profileID: store.profileID)
         }, at: 1)
 
         // The page in front of you. Everything here needs somewhere to act, and a window
@@ -295,11 +295,23 @@ extension PaletteCommand {
 
 /// ⇧⌘C copies the url; this copies the link the way it would be pasted into a document.
 /// The tab's *shown* title, so a renamed tab pastes under the name you gave it.
+/// The page picks its title, so it can't close the link text early or add lines of its own.
+nonisolated func markdownLink(title: String, url: URL) -> String {
+    var text = ""
+    for c in title.unicodeScalars {
+        if c.properties.generalCategory == .control || CharacterSet.newlines.contains(c) { text += " "; continue }
+        if "\\[]<`".unicodeScalars.contains(c) { text += "\\" }
+        text.unicodeScalars.append(c)
+    }
+    let link = url.absoluteString
+    return "[\(text)](\(link.contains { "() ".contains($0) } ? "<\(link)>" : link))"
+}
+
 @MainActor private func copyAsMarkdown(_ tab: Tab) {
     guard let url = tab.currentURL else { return }
     let title = TidyTitles.title(for: tab)
     NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString("[\(title)](\(url.absoluteString))", forType: .string)
+    NSPasteboard.general.setString(markdownLink(title: title, url: url), forType: .string)
     axAnnounce("Markdown link copied.")
     Toasts.show("Copied Markdown link")
 }

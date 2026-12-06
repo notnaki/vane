@@ -8,12 +8,22 @@ import XCTest
     func testFilenamesStayInsideTheDownloadFolder() {
         XCTAssertEqual(ExtensionDownloadsAPI.relativePath("report.pdf"), ["report.pdf"])
         XCTAssertEqual(ExtensionDownloadsAPI.relativePath("Reports/2026/q3.csv"), ["Reports", "2026", "q3.csv"])
-        XCTAssertEqual(ExtensionDownloadsAPI.relativePath(".hidden"), [".hidden"])
-        for refused in ["", "/etc/hosts", "../escape.txt", "a/../../escape.txt", "./a.txt", "a/./b.txt", "a//b.txt", "a/",
+        for refused in ["", ".hidden", ".git/hooks/post-checkout", "Library/.config/x", "/etc/hosts", "../escape.txt", "a/../../escape.txt", "./a.txt", "a/./b.txt", "a//b.txt", "a/",
                         "~/escape.txt", "back\\slash.txt", "colon:name.txt", "star*.txt", "line\nbreak.txt", "nul\0.txt",
                         "trailing.", "trailing ", " leading", "invoice\u{202E}fdp.exe", String(repeating: "a", count: 256)] {
             XCTAssertNil(ExtensionDownloadsAPI.relativePath(refused), refused.debugDescription)
         }
+    }
+
+    func testClearingDownloadsLeavesRowsTheExtensionCannotSee() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let downloads = Downloads(profileID: UUID(), directory: directory, sandboxed: true)
+        downloads.add(Downloads.Record(name: "file.zip", state: "done"))
+        downloads.add(Downloads.Record(name: "shot.png", state: "done", screenshot: true))
+        ExtensionBrowsingDataAPI.forgetDownloads(in: downloads, since: .distantPast)
+        XCTAssertEqual(downloads.items.map(\.name), ["shot.png"])
     }
 
     func testRowsReadAsChromesStates() {
@@ -39,6 +49,31 @@ import XCTest
         XCTAssertTrue(ExtensionDownloadsAPI.declared(["permissions": ["downloads"]]))
         XCTAssertFalse(ExtensionDownloadsAPI.declared(["optional_permissions": ["downloads"]]))
         XCTAssertFalse(ExtensionDownloadsAPI.declared(["permissions": ["downloads"]], ExtensionDownloadsAPI.openPermission))
+    }
+
+    func testDestinationRefusesClosedFoldersUnderAHomeDownloadFolder() throws {
+        let fm = FileManager.default
+        let made = fm.temporaryDirectory.appendingPathComponent("extension-home-\(UUID())")
+        try fm.createDirectory(at: made.appendingPathComponent("Library"), withIntermediateDirectories: true)
+        // Real, as the rules' home is: /private/var/folders, not /var/folders.
+        let home = URL(fileURLWithPath: try XCTUnwrap(FileAccessDisk.real(made.path)))
+        defer { try? fm.removeItem(at: home) }
+        let rules = FileAccessDisk.rules(home: home.path)
+        XCTAssertNil(Downloads.extensionDestination(["Library", "LaunchAgents", "x.plist"], in: home, overwrite: false, rules: rules))
+        XCTAssertNil(Downloads.extensionDestination(["LIBRARY", "x.plist"], in: home, overwrite: false, rules: rules))
+        XCTAssertNotNil(Downloads.extensionDestination(["Reports", "q3.csv"], in: home, overwrite: false, rules: rules))
+        // A link inside the folder that leads into a closed one.
+        try fm.createDirectory(at: home.appendingPathComponent("Library/LaunchAgents"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: home.appendingPathComponent("Agents"), withDestinationURL: home.appendingPathComponent("Library/LaunchAgents"))
+        XCTAssertNil(Downloads.extensionDestination(["Agents", "x.plist"], in: home, overwrite: false, rules: rules))
+        XCTAssertNil(Downloads.extensionDestination(["Agents", "sub", "x.plist"], in: home, overwrite: false, rules: rules))
+        XCTAssertFalse(fm.fileExists(atPath: home.appendingPathComponent("Library/LaunchAgents/sub").path))
+        try fm.removeItem(at: home.appendingPathComponent("Agents"))
+        try fm.removeItem(at: home.appendingPathComponent("Library/LaunchAgents"))
+        // Chosen by the user inside a closed folder: still theirs to fill.
+        let chosen = home.appendingPathComponent("Library")
+        XCTAssertNotNil(Downloads.extensionDestination(["x.txt"], in: chosen, overwrite: false, rules: rules))
+        XCTAssertFalse(fm.fileExists(atPath: home.appendingPathComponent("Library/LaunchAgents").path))
     }
 
     func testDestinationMakesFoldersButNeverLeavesTheDownloadFolder() throws {

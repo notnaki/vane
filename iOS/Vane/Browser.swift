@@ -93,16 +93,12 @@ import WebKit
         observations = [
             web.observe(\.title) { [weak self] web, _ in MainActor.assumeIsolated { if let t = web.title, !t.isEmpty { self?.title = t; self?.onChange() } } },
             web.observe(\.url) { [weak self] web, _ in MainActor.assumeIsolated {
-                // Going to another page leaves Reader and Translate Page; a same-document one gets its own text back.
-                guard let self, let u = web.url else { return }
-                if u != self.url {
-                    self.reading = nil
-                    if self.translation != nil {
-                        self.translation = nil
-                        web.evaluateJavaScript(PageTranslator.restoreJS, in: nil, in: PageTranslator.world) { _ in }
-                    }
-                }
-                self.url = u; self.onChange()
+                // WebKit's url names a pending load's destination while the old page is still
+                // on screen and running, so another site only shows once it commits (see
+                // PageDelegate didCommit) — otherwise a page could wear any address it stalls on.
+                guard let self, let u = web.url,
+                      !Tab.pending(u, shown: self.url, loading: web.isLoading) else { return }
+                self.show(u)
             } },
             web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated {
                 self?.progress = web.estimatedProgress
@@ -112,7 +108,7 @@ import WebKit
             web.observe(\.canGoBack) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoBack = web.canGoBack } },
             web.observe(\.canGoForward) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoForward = web.canGoForward } },
             web.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in MainActor.assumeIsolated { self?.scrolled(scroll) } },
-            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { self?.progress = 0; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
+            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { if let u = web.url, u != self?.url { self?.show(u) }; self?.progress = 0; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
         ]
         web.load(URLRequest(url: url))
         view = web
@@ -222,6 +218,26 @@ import WebKit
     /// in its own content world, so the page's scripts can't tamper with it, and only text
     /// comes back: the reader view renders it natively, never as the page's markup.
     /// Reads the colour of the page's top row of pixels.
+    /// A load still pending to another origin (scheme, host or port): not on screen yet, so
+    /// not shown yet. Host alone let an http page take its https twin's address.
+    nonisolated static func pending(_ url: URL, shown: URL, loading: Bool) -> Bool {
+        func origin(_ u: URL) -> [String?] { [u.scheme?.lowercased(), u.host()?.lowercased(), u.port.map(String.init)] }
+        return loading && origin(url) != origin(shown)
+    }
+
+    /// The page on screen changed address: committed, or moved within its own site.
+    func show(_ u: URL) {
+        // Going to another page leaves Reader and Translate Page; a same-document one gets its own text back.
+        if u != url {
+            reading = nil
+            if translation != nil {
+                translation = nil
+                view?.evaluateJavaScript(PageTranslator.restoreJS, in: nil, in: PageTranslator.world) { _ in }
+            }
+        }
+        url = u; onChange()
+    }
+
     func sampleEdges() {
         guard let view, view.bounds.height > 4 else { return }
         let config = WKSnapshotConfiguration()
@@ -349,7 +365,16 @@ final class PopupOpener: NSObject, WKUIDelegate {
     }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
+        // A pop-up from the page itself replaces it, as before; one from an embedded frame
+        // (an ad, say) may not navigate the page it sits in, so it gets a tab of its own.
+        guard navigationAction.targetFrame == nil else { return nil }
+        // Web pages only: loading the page's own data: pop-up from here would get past
+        // WebKit's block on pages sending themselves to a top-level data: URL.
+        guard let url = navigationAction.request.url else { return nil }
+        let scheme = url.scheme?.lowercased() ?? ""
+        // blob: too from the page itself — a PDF it just made — which WebKit lets it open anyway.
+        if navigationAction.sourceFrame.isMainFrame, ["http", "https", "blob"].contains(scheme) { webView.load(navigationAction.request) }
+        else if ["http", "https"].contains(scheme) { PopupOpener.shared.openInNewTab(url) }
         return nil
     }
 }

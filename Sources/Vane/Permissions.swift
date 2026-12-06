@@ -49,7 +49,7 @@ import WebKit
                   let tab = owner.tab, let web = owner.web, tab.existingWeb === web else { continue }
             let devices = type.map { held.intersection($0.devices) } ?? held
             if devices.contains(.camera) { web.setCameraCaptureState(.none, completionHandler: nil) }
-            if devices.contains(.microphone) { web.setMicrophoneCaptureState(.none, completionHandler: nil) }
+            if devices.contains(.microphone) { web.stopMicrophone() }
             if devices.contains(.location) {
                 // Reload can be cancelled without destroying the old watches. Keep
                 // ownership until commit/destruction so a later revocation can retry.
@@ -173,6 +173,8 @@ import WebKit
         let camera = remembered(scope: scope, type: .camera)
         let microphone = remembered(scope: scope, type: .microphone)
         let once = tabID.flatMap { onceAnswers[$0]?[scope] } ?? []
+        // Notification Center keeps delivered ones outside Vane; private tabs say no, as Chrome's do.
+        if type == .notifications, scope.privateTabID != nil { return false }
         if type == .location || type == .popups || type == .notifications {
             return remembered(scope: scope, type: type) ?? (once.contains(type) ? true : nil)
         }

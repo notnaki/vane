@@ -57,6 +57,63 @@ import XCTest
         records.forEach { library.remove($0.key) }
     }
 
+    func testFavouriteTakesNoNameFromARowInALockedFolder() throws {
+        let profile = MacBackup.defaultProfile, space = UUID(), tab = UUID(), locked = UUID(), inner = UUID()
+        func json(_ object: Any) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
+        let profiles = try json(["profiles": [["id": profile.uuidString, "name": "Personal"]], "activeID": profile.uuidString])
+        let spaces = try json([[
+            "id": space.uuidString, "name": "Work", "profileID": profile.uuidString, "tabURLs": [], "pinnedURLs": [],
+            "pinnedTabURLs": ["https://a.example/"],
+            "layout": ["tabs": [["id": tab.uuidString, "url": "https://a.example/", "kind": 1, "title": "A"]],
+                       "pins": ["entries": [
+                           ["row": ["folder": ["_0": ["id": locked.uuidString, "name": "Private", "icon": "folder", "collapsed": false, "requiresAuthentication": true]]]],
+                           ["row": ["folder": ["_0": ["id": inner.uuidString, "name": "Inner", "icon": "folder", "collapsed": false]]], "parent": locked.uuidString],
+                           ["row": ["tab": ["_0": tab.uuidString]], "parent": inner.uuidString]]],
+                       "today": ["entries": []], "splits": [], "omitted": 0]]])
+        let prefs = try PropertyListSerialization.data(fromPropertyList: [
+            "pinnedTabs": ["https://a.example/", "https://b.example/"],
+            "tidyTitleOverrides": ["https://a.example/": "Locked name", "https://b.example/": "Public name"]], format: .binary, options: 0)
+        let archive = BackupArchive(preferences: prefs, files: [.init(name: "profiles.json", data: profiles), .init(name: "spaces.json", data: spaces)])
+        let encoder = PropertyListEncoder(); encoder.outputFormat = .binary
+        let records = try MacBackup.records(try encoder.encode(archive))
+        func name(_ url: String) throws -> Data? {
+            try XCTUnwrap(records.first { $0.category == .favourites && $0.id == ICloudIdentity.digest("\(profile)|\(url)") }).fields["customName"]
+        }
+        XCTAssertEqual(try name("https://a.example/"), try JSONEncoder().encode(String?.none))
+        XCTAssertEqual(try name("https://b.example/"), try JSONEncoder().encode("Public name"))
+    }
+
+    func testPinnedRowTakesNoNameFromALockedRowAtTheSameURL() throws {
+        let profile = MacBackup.defaultProfile, locking = UUID(), open = UUID(), secret = UUID(), shared = UUID(), own = UUID(), folder = UUID()
+        func json(_ object: Any) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
+        let profiles = try json(["profiles": [["id": profile.uuidString, "name": "Personal"]], "activeID": profile.uuidString])
+        // The public rows come first, in a Space before the one holding the locked row.
+        let spaces = try json([
+            ["id": open.uuidString, "name": "Open", "profileID": profile.uuidString, "tabURLs": [], "pinnedURLs": [],
+             "pinnedTabURLs": ["https://a.example/", "https://b.example/"],
+             "layout": ["tabs": [["id": shared.uuidString, "url": "https://a.example/", "kind": 1, "title": "A", "customName": "Locked name"],
+                                 ["id": own.uuidString, "url": "https://b.example/", "kind": 1, "title": "B", "customName": "Own name"]],
+                        "pins": ["entries": []], "today": ["entries": []], "splits": [], "omitted": 0]],
+            ["id": locking.uuidString, "name": "Work", "profileID": profile.uuidString, "tabURLs": [], "pinnedURLs": [],
+             "pinnedTabURLs": ["https://a.example/"],
+             "layout": ["tabs": [["id": secret.uuidString, "url": "https://a.example/", "kind": 1, "title": "A", "customName": "Locked name"]],
+                        "pins": ["entries": [
+                            ["row": ["folder": ["_0": ["id": folder.uuidString, "name": "Private", "icon": "folder", "collapsed": false, "requiresAuthentication": true]]]],
+                            ["row": ["tab": ["_0": secret.uuidString]], "parent": folder.uuidString]]],
+                        "today": ["entries": []], "splits": [], "omitted": 0]]])
+        let prefs = try PropertyListSerialization.data(fromPropertyList: [
+            "tidyTitleOverrides": ["https://a.example/": "Locked name"]], format: .binary, options: 0)
+        let archive = BackupArchive(preferences: prefs, files: [.init(name: "profiles.json", data: profiles), .init(name: "spaces.json", data: spaces)])
+        let encoder = PropertyListEncoder(); encoder.outputFormat = .binary
+        let records = try MacBackup.records(try encoder.encode(archive))
+        func name(_ id: UUID) throws -> Data? {
+            try XCTUnwrap(records.first { $0.category == .pinnedTabs && $0.id == id.uuidString }).fields["customName"]
+        }
+        XCTAssertEqual(try name(shared), try JSONEncoder().encode(String?.none))
+        XCTAssertEqual(try name(own), try JSONEncoder().encode("Own name"))
+        XCTAssertEqual(try name(secret), try JSONEncoder().encode("Locked name"), "the locked row keeps its own")
+    }
+
     func testLiveFolderFilterReadsMacEncoding() {
         let live = Data(#"{"github":{"_0":{"filter":"reviewRequested","repository":"a/b"}}}"#.utf8)
         XCTAssertEqual(Library.liveFilter(live), "Review Requested")

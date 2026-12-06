@@ -314,6 +314,87 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
                                 world: Autofill.world) as? Bool == true)
     }
 
+    /// A document that set document.domain shares its DOM with sibling hosts that did the
+    /// same, so it is not filled.
+    func testFillRefusesADocumentThatSetDocumentDomain() async throws {
+        let (web, _) = try await fixture("<form><input autocomplete=username><input id=password type=password></form>")
+        let own = PasswordOrigin(host: "login.example.test")
+        expectTrue(try await js(web, Autofill.fillJS(account: "ada", password: "fixture-secret", origin: own),
+                                world: Autofill.world) as? Bool == true)
+        _ = try await js(web, "password.value = ''; document.domain = 'example.test'; document.domain")
+        expectEqual(try await js(web, "document.domain") as? String, "example.test")
+        expectFalse(try await js(web, Autofill.fillJS(account: "ada", password: "fixture-secret", origin: own),
+                                 world: Autofill.world) as? Bool == true)
+        expectEqual(try await js(web, "password.value") as? String, "")
+    }
+
+    /// Nor does such a document open the list, so nothing asks to unlock for a fill
+    /// that would be refused.
+    func testADocumentThatSetDocumentDomainOpensNoList() async throws {
+        let (web, capture) = try await fixture("""
+            <form><input id=user autocomplete=username><input id=password type=password></form>
+            <button id=elsewhere>Elsewhere</button>
+            """)
+        let opened = { capture.messages.filter { $0["focus"] as? Bool == true }.count }
+        _ = try await js(web, "password.focus()")
+        try await wait(for: "focus to open the list") { opened() == 1 }
+        _ = try await js(web, "elsewhere.focus(); password.focus()")
+        try await wait(for: "a second focus to open it again") { opened() == 2 }
+        _ = try await js(web, "elsewhere.focus(); document.domain = 'example.test'; password.focus()")
+        try await Task.sleep(for: .milliseconds(300))
+        expectEqual(opened(), 2)
+    }
+
+    /// Placement answers only a message the browser delivered from another frame, not a
+    /// MessageEvent the page constructed and dispatched itself.
+    func testPlacementIgnoresAPageDispatchedMessage() async throws {
+        let (web, capture) = try await fixture("<iframe id=embedded style='width:200px;height:100px' srcdoc='<p>frame</p>'></iframe>")
+        try await wait { try await self.js(web, "!!embedded.contentWindow && embedded.contentDocument.readyState === 'complete'") as? Bool == true }
+        let nonce = Tab.passwordFrameNonce()
+        _ = try await js(web, Autofill.armPlacementJS(nonce: nonce), world: Autofill.world)
+        _ = try await js(web, "window.dispatchEvent(new MessageEvent('message', { data: { vanePasswordFrame: '\(nonce)' }, source: embedded.contentWindow })); true")
+        try await Task.sleep(for: .milliseconds(200))
+        expectFalse(capture.messages.contains { $0["frameRect"] != nil })
+        _ = try await js(web, "embedded.contentWindow.eval(\"top.postMessage({ vanePasswordFrame: '\(nonce)' }, '*')\"); true")
+        try await wait { capture.messages.contains { $0["frameRect"] as? String == nonce } }
+    }
+
+    /// Uploaded HTML served with `Content-Security-Policy: sandbox` keeps its site's URL but
+    /// not its origin: Fill Password from the menu must not hand it that site's secret.
+    func testFillRefusesAMainFrameSandboxedByItsServer() async throws {
+        // The same page without the header fills, so the refusal is the sandbox's doing.
+        expectTrue(try await fillServed(csp: nil))
+        expectFalse(try await fillServed(csp: "sandbox allow-scripts allow-forms"))
+    }
+
+    private func fillServed(csp: String?) async throws -> Bool {
+        TestEnvironment.prepare()
+        WebKitStartup.prepare()
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.addUserScript(WKUserScript(source: Autofill.script,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Autofill.world))
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
+        let window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: -4000))     // attached for geometry, never shown
+        window.contentView = web
+        defer { window.contentView = nil; window.close() }
+        let url = URL(string: "https://login.example.test/upload.html")!
+        var headers = ["Content-Type": "text/html"]
+        headers["Content-Security-Policy"] = csp
+        let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers))
+        web.loadSimulatedRequest(URLRequest(url: url), response: response,
+            responseData: Data("<form><input autocomplete=username><input id=password type=password></form>".utf8))
+        try await wait { !web.isLoading }
+        let own = PasswordOrigin(host: "login.example.test")
+        let filled = try await js(web, Autofill.fillJS(account: "ada", password: "fixture-secret", origin: own),
+                                  world: Autofill.world) as? Bool == true
+        let value = try await js(web, "password.value") as? String
+        XCTAssertEqual(filled, value == "fixture-secret")
+        return filled
+    }
+
     func testSelectedAccountContinuesAcrossUsernameNavigation() async throws {
         try await withNativeContinuationFixture(origin: PasswordOrigin(host: "login.example.test")) { tab, origin in
             tab.web.loadSimulatedRequest(URLRequest(url: origin.url.appendingPathComponent("username")),
@@ -1528,6 +1609,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             expectEqual(try await gatedValues(tab), "|", "Return must not fill a login nobody is in")
             _ = try await js(tab.web, "password.focus()")
             try await wait(for: "the list again") { tab.passwordChoice != nil }
+            try await Task.sleep(for: SitePermissionPrompt.armDelay + .milliseconds(100))
             expectTrue(try press(36, in: tab))
             try await wait(for: "Return in the focused field") { try await gatedValues(tab) == "ada|ada-secret" }
         }
@@ -1550,6 +1632,19 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
                 try await Task.sleep(for: .milliseconds(250))
                 expectEqual(try await gatedValues(tab), "|", "Key \(key) must fill nothing")
             }
+            expectEqual(prompt.reasons.count, 0)
+            expectEqual(reads.count, 0)
+        }
+    }
+
+    func testReturnTheInstantAScriptFocusesTheLoginFillsNothing() async throws {
+        try await withGatedTab(accounts: ["ada", "bob"]) { tab, _, prompt, reads in
+            _ = try await js(tab.web, "password.focus()")
+            try await wait(for: "the list from a focus in the page") { tab.passwordChoice != nil }
+            expectTrue(try press(36, in: tab), "Swallowed, not passed to the page")
+            try await Task.sleep(for: .milliseconds(250))
+            XCTAssertNotNil(tab.passwordChoice, "The list stays up for a deliberate press")
+            expectEqual(try await gatedValues(tab), "|", "A Return the instant the list opens must fill nothing")
             expectEqual(prompt.reasons.count, 0)
             expectEqual(reads.count, 0)
         }

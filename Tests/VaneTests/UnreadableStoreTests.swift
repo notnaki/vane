@@ -47,6 +47,27 @@ import XCTest
         XCTAssertTrue(try keptCopies(of: file).isEmpty)
     }
 
+    func testClearingDownloadHistoryLeavesNoUnreadableCopy() throws {
+        let directory = try directory(), profile = UUID()
+        let file = Downloads.listURL(for: profile, in: directory)
+        try unreadable.write(to: file)
+        let downloads = Downloads(profileID: profile, directory: directory, sandboxed: true)
+        downloads.add(.init(name: "new.zip", state: "done"))
+        XCTAssertEqual(try keptCopies(of: file), [unreadable])
+
+        downloads.clear()
+        XCTAssertTrue(try keptCopies(of: file).isEmpty)
+        XCTAssertTrue(Downloads(profileID: profile, directory: directory, sandboxed: true).items.isEmpty)
+    }
+
+    func testClearingUnreadDownloadHistoryMakesNoCopy() throws {
+        let directory = try directory(), profile = UUID()
+        let file = Downloads.listURL(for: profile, in: directory)
+        try unreadable.write(to: file)
+        Downloads(profileID: profile, directory: directory, sandboxed: true).clear()
+        XCTAssertTrue(try keptCopies(of: file).isEmpty)
+    }
+
     func testUnreadableBoostsAreKeptBeforeTheFirstEdit() async throws {
         let suite = "vane-unreadable-boosts-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

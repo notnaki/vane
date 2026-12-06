@@ -10,7 +10,13 @@ private final class TokenKeychain {
     var addStatus: OSStatus?
     var deleteStatus: OSStatus?
     var updateStatus: OSStatus?
+    /// Fails this many updates, then lets them through.
+    var updateFailures = 0
+    /// Returned for an add of an item under its real creator, after the pending one went in.
+    var directAddStatus: OSStatus?
+    var nextDeleteStatus: OSStatus?
     var beforeAdd: (() -> Void)?
+    var beforeDelete: (() -> Void)?
     var secretReadStatus: OSStatus?
     private var serial = 0
 
@@ -24,12 +30,15 @@ private final class TokenKeychain {
             if q[kSecReturnAttributes as String] as? Bool == true { result?.pointee = matches as CFArray }
             else { result?.pointee = (matches[0][kSecValueData as String] as? Data).map { $0 as CFData } }
             return errSecSuccess
-        }, add: { [self] query, _ in
+        }, add: { [self] query, result in
             if let addStatus { return addStatus }
             let before = beforeAdd
             beforeAdd = nil
             before?()
             var item = query as NSDictionary as! [String: Any]
+            if let directAddStatus, item[kSecAttrCreator as String] as? NSNumber != KeychainReplace.pendingCreator {
+                return directAddStatus
+            }
             if items.contains(where: {
                 ($0[kSecClass as String] as? String) == (item[kSecClass as String] as? String)
                 && ($0[kSecAttrService as String] as? String) == (item[kSecAttrService as String] as? String)
@@ -37,20 +46,38 @@ private final class TokenKeychain {
             }) { return errSecDuplicateItem }
             serial += 1
             item[kSecValuePersistentRef as String] = Data("native-\(serial)".utf8)
+            if item.removeValue(forKey: kSecReturnPersistentRef as String) as? Bool == true {
+                result?.pointee = (item[kSecValuePersistentRef as String] as? Data).map { $0 as CFData }
+            }
             items.append(item)
-            return errSecSuccess
-        }, update: { [self] query, changes in
-            if let updateStatus { return updateStatus }
-            let q = query as NSDictionary as! [String: Any]
-            guard let index = items.firstIndex(where: { matches($0, q) }) else { return errSecItemNotFound }
-            for (key, value) in changes as NSDictionary as! [String: Any] { items[index][key] = value }
             return errSecSuccess
         }, delete: { [self] query in
             if let deleteStatus { return deleteStatus }
+            let before = beforeDelete
+            beforeDelete = nil
+            before?()
+            if let status = nextDeleteStatus { nextDeleteStatus = nil; return status }
             let q = query as NSDictionary as! [String: Any]
-            let before = items.count
+            let count = items.count
             items.removeAll { matches($0, q) }
-            return before == items.count ? errSecItemNotFound : errSecSuccess
+            return count == items.count ? errSecItemNotFound : errSecSuccess
+        }, update: { [self] query, attributes in
+            if let updateStatus { return updateStatus }
+            if updateFailures > 0 { updateFailures -= 1; return errSecInteractionNotAllowed }
+            let q = query as NSDictionary as! [String: Any]
+            let changes = attributes as NSDictionary as! [String: Any]
+            let targets = items.indices.filter { matches(items[$0], q) }
+            guard !targets.isEmpty else { return errSecItemNotFound }
+            for index in targets {
+                let changed = items[index].merging(changes) { $1 }
+                if items.indices.contains(where: { $0 != index
+                    && (items[$0][kSecClass as String] as? String) == (changed[kSecClass as String] as? String)
+                    && (items[$0][kSecAttrService as String] as? String) == (changed[kSecAttrService as String] as? String)
+                    && (items[$0][kSecAttrAccount as String] as? String) == (changed[kSecAttrAccount as String] as? String)
+                }) { return errSecDuplicateItem }
+                items[index] = changed
+            }
+            return errSecSuccess
         })
     }
 
@@ -145,17 +172,226 @@ final class IntegrationTokenTests: XCTestCase {
         guard case .missing = own.read() else { return XCTFail("Sign out removed both native and legacy token") }
     }
 
-    func testReplacementAndFailedUpdateNeverReviveLegacyToken() {
+    func testReplacementNeverWritesIntoTheMatchedItemAndFailureCannotReviveLegacyToken() {
         let keychain = TokenKeychain(), own = store(keychain)
         XCTAssertTrue(own.save(account: "fixture", password: "old-fixture"))
-        keychain.updateStatus = errSecAuthFailed
-        XCTAssertFalse(own.save(account: "replacement", password: "new-fixture"))
-        found(own.read())
-        keychain.updateStatus = nil
+        // An item matching every public attribute, marked so the test can tell it apart.
+        keychain.items[0][kSecAttrComment as String] = "matched-item"
+        let matchedRef = keychain.items[0][kSecValuePersistentRef as String] as? Data
         XCTAssertTrue(own.save(account: "replacement", password: "new-fixture"))
         found(own.read(), account: "replacement", token: "new-fixture")
+        XCTAssertEqual(keychain.items.count, 1)
+        XCTAssertNil(keychain.items[0][kSecAttrComment as String], "The value must land in a newly added item")
+        XCTAssertNotEqual(keychain.items[0][kSecValuePersistentRef as String] as? Data, matchedRef)
+        keychain.legacy(profile: profile, directory: directory)
+        keychain.addStatus = errSecAuthFailed
+        XCTAssertFalse(own.save(account: "later", password: "later-fixture"))
+        keychain.addStatus = nil
+        // A failed replacement keeps the current token, never an older legacy one.
+        found(own.read(), account: "replacement", token: "new-fixture")
+        XCTAssertTrue(own.save(account: "replacement", password: "new-fixture"))
         XCTAssertFalse(own.delete(account: "fixture"), "A stale sign out must not delete a replacement account")
         found(own.read(), account: "replacement", token: "new-fixture")
+    }
+
+    func testCancellationDuringReplacementKeepsAGrant() async {
+        let profile = profile, directory = directory
+        // Everything runs inside the task so the fake keychain never crosses isolation.
+        let reads = await Task { () -> [String] in
+            let keychain = TokenKeychain()
+            let own = IntegrationTokens(profileID: profile, dataDir: directory, keychain: keychain.operations, lastUsed: [:])
+            // Reads by the store would honour the cancellation, so look at the stored items.
+            func token() -> String {
+                keychain.items.compactMap { $0[kSecValueData as String] as? Data }
+                    .map { String(decoding: $0, as: UTF8.self) }.joined(separator: "|")
+            }
+            guard own.save(account: "fixture", password: "old-fixture") else { return ["first save failed"] }
+            // Cancelled once the previous grant is being removed: the save still completes.
+            keychain.beforeDelete = { withUnsafeCurrentTask { $0?.cancel() } }
+            let replaced = own.save(account: "replacement", password: "new-fixture")
+            let afterReplace = token()
+            // Already cancelled: nothing changes.
+            let later = own.save(account: "later", password: "later-fixture")
+            return ["\(replaced)", afterReplace, "\(later)", token()]
+        }.value
+        XCTAssertEqual(reads.count, 4)
+        XCTAssertEqual(reads.first, "true", "Once the previous grant is being removed, the save completes")
+        XCTAssertTrue(reads[1].contains("new-fixture") && !reads[1].contains("|"), reads[1])
+        XCTAssertEqual(reads[2], "false")
+        XCTAssertEqual(reads[3], reads[1], "A save cancelled before it starts changes nothing")
+    }
+
+    func testReplacementAddsTheNewTokenBeforeRemovingThePreviousOne() {
+        let keychain = TokenKeychain(), own = store(keychain)
+        XCTAssertTrue(own.save(account: "fixture", password: "old-fixture"))
+        var storedDuringRemoval: [String] = []
+        keychain.beforeDelete = {
+            storedDuringRemoval = keychain.items.compactMap { $0[kSecValueData as String] as? Data }
+                .map { String(decoding: $0, as: UTF8.self) }
+        }
+        XCTAssertTrue(own.save(account: "replacement", password: "new-fixture"))
+        XCTAssertEqual(storedDuringRemoval.count, 2)
+        XCTAssertTrue(storedDuringRemoval.contains { $0.contains("new-fixture") })
+        found(own.read(), account: "replacement", token: "new-fixture")
+        XCTAssertEqual(keychain.items.count, 1)
+
+        // If the new item cannot take the real account, it is added directly instead.
+        keychain.updateStatus = errSecInteractionNotAllowed
+        XCTAssertTrue(own.save(account: "later", password: "later-fixture"))
+        keychain.updateStatus = nil
+        found(own.read(), account: "later", token: "later-fixture")
+        XCTAssertEqual(keychain.items.count, 1)
+
+        // A failed removal keeps the previous token and withdraws the new item.
+        keychain.nextDeleteStatus = errSecInteractionNotAllowed
+        XCTAssertFalse(own.save(account: "refused", password: "refused-fixture"))
+        found(own.read(), account: "later", token: "later-fixture")
+        XCTAssertEqual(keychain.items.count, 1)
+    }
+
+    private func pending(_ keychain: TokenKeychain) -> [[String: Any]] {
+        keychain.items.filter { $0[kSecAttrCreator as String] as? NSNumber == KeychainReplace.pendingCreator }
+    }
+
+    func testANewItemThatCannotTakeItsAccountAtOnceIsRetriedBeforeAnyFallback() {
+        let keychain = TokenKeychain(), own = store(keychain)
+        XCTAssertTrue(own.save(account: "fixture", password: "old-fixture"))
+        keychain.updateFailures = 1
+        keychain.directAddStatus = errSecAuthFailed
+        XCTAssertTrue(own.save(account: "retried", password: "retried-fixture"))
+        keychain.directAddStatus = nil
+        found(own.read(), account: "retried", token: "retried-fixture")
+        XCTAssertEqual(keychain.items.count, 1)
+        XCTAssertTrue(pending(keychain).isEmpty)
+    }
+
+    /// When the previous token is gone and the new one can neither take its account nor be
+    /// added directly, the new item is the only copy: it is kept out of sight, and finished
+    /// at the next launch.
+    func testAnUnfinishedSaveKeepsTheOnlyCopyAndFinishesItLater() {
+        let keychain = TokenKeychain(), own = store(keychain)
+        XCTAssertTrue(own.save(account: "fixture", password: "old-fixture"))
+        keychain.updateStatus = errSecInteractionNotAllowed
+        keychain.directAddStatus = errSecInteractionNotAllowed
+        XCTAssertFalse(own.save(account: "kept", password: "kept-fixture"))
+        keychain.updateStatus = nil
+        keychain.directAddStatus = nil
+        XCTAssertEqual(keychain.items.count, 1)
+        XCTAssertEqual(pending(keychain).count, 1)
+        guard case .missing = own.read() else { return XCTFail("An unfinished save must not be read") }
+        let settled = IntegrationTokens.settlePending(dataDir: directory, keychain: keychain.operations)
+        XCTAssertTrue(settled.complete)
+        XCTAssertEqual(settled.finished, 1)
+        XCTAssertTrue(pending(keychain).isEmpty)
+        found(own.read(), account: "kept", token: "kept-fixture")
+    }
+
+    /// Signing out removes an unfinished save for that profile and leaves a neighbour's alone;
+    /// at launch one whose account is still held is removed, not finished.
+    func testSignOutAndLaunchRemoveUnfinishedSaves() {
+        let keychain = TokenKeychain(), own = store(keychain), neighbour = UUID()
+        func leftover(_ profile: UUID) {
+            keychain.items.append([kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "com.vane.github-integration.v1." + UserDefaults.suiteName(forDataDir: directory),
+                kSecAttrAccount as String: KeychainReplace.placeholder(for: profile.uuidString.lowercased()),
+                kSecAttrCreator as String: KeychainReplace.pendingCreator,
+                kSecValueData as String: Data("unfinished".utf8),
+                kSecValuePersistentRef as String: Data(UUID().uuidString.utf8)])
+        }
+        XCTAssertTrue(own.save(account: "fixture", password: "old-fixture"))
+        leftover(profile)
+        leftover(neighbour)
+        found(own.read(), token: "old-fixture")
+        XCTAssertTrue(own.delete(account: "fixture"))
+        XCTAssertEqual(pending(keychain).count, 1)
+        XCTAssertTrue(store(keychain, profile: neighbour).save(account: "held", password: "held-fixture"))
+        let settled = IntegrationTokens.settlePending(dataDir: directory, keychain: keychain.operations)
+        XCTAssertEqual(settled.finished, 0)
+        XCTAssertTrue(pending(keychain).isEmpty)
+        found(store(keychain, profile: neighbour).read(), account: "held", token: "held-fixture")
+    }
+
+    /// At launch an unfinished save that can't take its account stays, since it may be the only
+    /// copy: when the keychain refuses, or when an item that isn't Vane's holds the account.
+    func testLaunchKeepsAnUnfinishedSaveItCannotFinish() {
+        let keychain = TokenKeychain()
+        let service = "com.vane.github-integration.v1." + UserDefaults.suiteName(forDataDir: directory)
+        let account = profile.uuidString.lowercased()
+        keychain.items.append([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+            kSecAttrAccount as String: KeychainReplace.placeholder(for: account),
+            kSecAttrCreator as String: KeychainReplace.pendingCreator,
+            kSecValueData as String: Data("only-copy".utf8),
+            kSecValuePersistentRef as String: Data(UUID().uuidString.utf8)])
+        keychain.updateStatus = errSecInteractionNotAllowed
+        XCTAssertFalse(IntegrationTokens.settlePending(dataDir: directory, keychain: keychain.operations).complete)
+        XCTAssertEqual(pending(keychain).count, 1)
+        keychain.updateStatus = nil
+        keychain.items.append([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+            kSecAttrAccount as String: account, kSecValueData as String: Data("foreign".utf8),
+            kSecValuePersistentRef as String: Data(UUID().uuidString.utf8)])
+        XCTAssertFalse(IntegrationTokens.settlePending(dataDir: directory, keychain: keychain.operations).complete)
+        XCTAssertEqual(pending(keychain).count, 1, "Another app's item holding the account must not cost the only copy")
+    }
+
+    /// A Vane login with the same name on another site doesn't count as holding an unfinished
+    /// login's account: only the exact key does.
+    func testLaunchKeepsAnUnfinishedLoginWhenOnlyAnotherSiteHoldsItsName() {
+        let keychain = TokenKeychain()
+        func login(_ server: String, account: String, creator: NSNumber) {
+            keychain.items.append([kSecClass as String: kSecClassInternetPassword, kSecAttrServer as String: server,
+                kSecAttrProtocol as String: kSecAttrProtocolHTTPS, kSecAttrAccount as String: account,
+                kSecAttrCreator as String: creator, kSecValueData as String: Data("fixture".utf8),
+                kSecValuePersistentRef as String: Data(UUID().uuidString.utf8)])
+        }
+        login("only-copy.invalid", account: KeychainReplace.placeholder(for: "ada"), creator: KeychainReplace.pendingCreator)
+        login("elsewhere.invalid", account: "ada", creator: KeychainReplace.creator)
+        let operations = keychain.operations
+        let settled = KeychainReplace.settle([kSecClass as String: kSecClassInternetPassword], finish: true,
+            operations: .init(add: operations.add, update: { _, _ in errSecDuplicateItem },
+                              delete: operations.delete, copy: operations.copy))
+        XCTAssertFalse(settled.complete)
+        XCTAssertEqual(pending(keychain).count, 1, "A login on another site must not cost the only copy")
+        login("only-copy.invalid", account: "ada", creator: KeychainReplace.creator)
+        _ = KeychainReplace.settle([kSecClass as String: kSecClassInternetPassword], finish: true,
+            operations: .init(add: operations.add, update: { _, _ in errSecDuplicateItem },
+                              delete: operations.delete, copy: operations.copy))
+        XCTAssertTrue(pending(keychain).isEmpty, "Once Vane's own login holds the exact key, the leftover goes")
+    }
+
+    /// Erasing the instance removes unfinished saves of every kind, and the launch pass
+    /// finishes a login that nothing else holds without touching another instance's.
+    func testEraseAndLaunchSettleUnfinishedLoginsAndKeys() {
+        let keychain = TokenKeychain(), other = "/tmp/other-instance"
+        let host = "unfinished-\(UUID()).invalid"
+        func login(_ directory: String) {
+            var item: [String: Any] = [kSecClass as String: kSecClassInternetPassword,
+                kSecAttrServer as String: host, kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
+                kSecAttrCreator as String: KeychainReplace.pendingCreator,
+                kSecAttrAccount as String: KeychainReplace.placeholder(for: "ada"),
+                kSecValueData as String: Data("unfinished".utf8),
+                kSecValuePersistentRef as String: Data(UUID().uuidString.utf8)]
+            item[kSecAttrSecurityDomain as String] = Passwords.namespace(profileID: profile, dataDir: directory)
+            keychain.items.append(item)
+        }
+        login(directory)
+        login(other)
+        XCTAssertTrue(Passwords.settleInterruptedSaves(dataDir: directory, keychain: keychain.operations))
+        XCTAssertEqual(pending(keychain).count, 1, "Another instance's unfinished save is left alone")
+        XCTAssertTrue(keychain.items.contains {
+            $0[kSecAttrCreator as String] as? NSNumber == KeychainReplace.creator
+                && $0[kSecAttrAccount as String] as? String == "ada"
+                && $0[kSecAttrSecurityDomain as String] as? String == Passwords.namespace(profileID: profile, dataDir: directory)
+        })
+        login(directory)
+        keychain.items.append([kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "io.github.notnaki.vane.ai." + UserDefaults.suiteName(forDataDir: directory),
+            kSecAttrAccount as String: KeychainReplace.placeholder(for: "openai"),
+            kSecAttrCreator as String: KeychainReplace.pendingCreator,
+            kSecValuePersistentRef as String: Data(UUID().uuidString.utf8)])
+        XCTAssertTrue(Passwords.deleteEverything(dataDir: directory, keychain: keychain.operations))
+        XCTAssertEqual(pending(keychain).count, 1)
+        XCTAssertEqual(pending(keychain).first?[kSecAttrSecurityDomain as String] as? String,
+                       Passwords.namespace(profileID: profile, dataDir: other))
     }
 
     func testDefaultProfileMigrationSkipsEveryNamespacedNeighbor() {
