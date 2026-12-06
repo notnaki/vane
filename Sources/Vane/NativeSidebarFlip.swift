@@ -133,6 +133,46 @@ extension View {
             let scale = parent.convert(CGPoint(x: 0, y: 1), from: own).y - parent.convert(CGPoint.zero, from: own).y
             layer.add(motion.animation(keyPath: "position.y", from: from * scale), forKey: "vane.sidebarFlip.follow.\(count)")
         }
+        if let scroll = section.enclosingScrollView { followClamp(scroll, document: document, shrink: from, motion) }
+    }
+
+    /// One structural update's change to the scroll content, gathered across every section
+    /// and divider that reports it, measured against the geometry before any of them.
+    private struct Clamp {
+        let document: ObjectIdentifier
+        let offset: CGFloat
+        let height: CGFloat
+        let viewport: CGFloat
+        var shrink: CGFloat = 0
+        var key: String
+    }
+    private static var clamp: Clamp?
+
+    /// Content that shrinks while scrolled near its end makes AppKit clamp the scroll offset
+    /// at once, and everything in view would jump by it. While SwiftUI animated the list,
+    /// it carried that clamp along the list's own curve: the offset went from where it was
+    /// to where it rests with the rows (so, scrolled to the end, the end stayed put). Draw
+    /// the document there, on its layer, so the clamp is never seen.
+    private static func followClamp(_ scroll: NSScrollView, document: NSView, shrink: CGFloat, _ motion: NativeSidebarFlip) {
+        guard let layer = document.layer, let parent = layer.superlayer else { return }
+        let clip = scroll.contentView
+        if clamp?.document != ObjectIdentifier(document) {
+            clamp = Clamp(document: ObjectIdentifier(document), offset: clip.bounds.minY, height: document.frame.height,
+                          viewport: clip.bounds.height, key: "vane.sidebarFlip.clamp.\(count)")
+            // Every report of one update arrives before the next turn of the run loop.
+            DispatchQueue.main.async { clamp = nil }
+        }
+        guard var current = clamp else { return }
+        current.shrink += shrink
+        clamp = current
+        layer.removeAnimation(forKey: current.key)
+        // The content never falls below the viewport (`SidebarViewportMinimumHeight`).
+        let height = max(current.viewport, current.height - current.shrink)
+        let clamped = current.offset - min(current.offset, max(0, height - current.viewport))
+        guard clamped > 0.5, current.shrink > 0 else { return }
+        // Drawn `clamped` points further down the content than AppKit now scrolls it.
+        let scale = parent.convert(CGPoint(x: 0, y: 1), from: layer).y - parent.convert(CGPoint.zero, from: layer).y
+        layer.add(motion.animation(keyPath: "position.y", from: -clamped * scale), forKey: current.key)
     }
 
     private static func collect(_ layer: CALayer, own: CALayer, ancestors: Set<ObjectIdentifier>,
