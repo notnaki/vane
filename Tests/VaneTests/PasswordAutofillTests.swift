@@ -1730,13 +1730,11 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         try await withGatedTab(accounts: ["ada", "bob"]) { tab, _, prompt, reads in
             try typeInNativeField(of: tab)
             // WebKit calls this focus trusted although the keyboard is in the native field.
-            _ = try await js(tab.web, """
-                window.spins = 0;
-                window.spin = setInterval(() => { elsewhere.focus(); password.focus(); window.spins++ }, 30)
-                """)
-            try await wait(for: "the page to focus its login repeatedly") {
-                try await js(tab.web, "window.spins > 8 && document.activeElement === password") as? Bool == true
+            // ponytail: driven from the test, not a page setInterval — CI throttles page timers past the wait timeout.
+            for _ in 0..<10 {
+                _ = try await js(tab.web, "elsewhere.focus(); password.focus()")
             }
+            expectEqual(try await js(tab.web, "document.activeElement === password") as? Bool, true)
             XCTAssertFalse(tab.pageHoldsKeyboard, "A script's focus() must not take the keyboard from a native field")
             XCTAssertNil(tab.passwordChoice, "A script's focus() must not open the list while the keyboard is elsewhere")
             expectFalse(try press(36, in: tab), "Return typed in native UI must reach it")
@@ -1748,11 +1746,12 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             let window = try XCTUnwrap(tab.web.window as? KeyFixtureWindow)
             XCTAssertTrue(window.makeFirstResponder(tab.web))
             window.reportsKey = false
+            _ = try await js(tab.web, "elsewhere.focus(); password.focus()")
             try await Task.sleep(for: .milliseconds(250))
             XCTAssertNil(tab.passwordChoice, "Nor in a window that is not key")
             // The same script opens the list once the page really has the keyboard.
             window.reportsKey = true
-            _ = try await js(tab.web, "clearInterval(window.spin); elsewhere.focus(); password.focus()")
+            _ = try await js(tab.web, "elsewhere.focus(); password.focus()")
             try await wait(for: "the list for a page that holds the keyboard") { tab.passwordChoice != nil }
         }
     }
