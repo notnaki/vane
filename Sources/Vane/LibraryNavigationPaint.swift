@@ -22,7 +22,6 @@ extension EnvironmentValues {
     @Published private(set) var progress: CGFloat {
         didSet {
             guard progress != oldValue else { return }
-            LibrarySlideAnimator.trace("paint progress=\(progress)")
             (marker?.window as? VaneWindow)?.noteChromeMotion(through: 0.12)
             didPublishPhase()
         }

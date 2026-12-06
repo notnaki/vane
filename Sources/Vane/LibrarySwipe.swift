@@ -78,12 +78,10 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     /// while `LibrarySlideAnimator` is playing a slide toward it.
     @State private var settled: CGFloat
 
-    static var fixedStack: Bool { ProcessInfo.processInfo.environment["VANE_EXP_FIXED_STACK"] == "1" }
-
     /// Animated toggles slide on the render server. Fingers, and the floating
     /// sidebar's padded rim, still interpolate through SwiftUI.
     private var renderServerSlide: Bool {
-        LibrarySlideAnimator.enabled && !floating && gesture.progress == nil
+        !floating && gesture.progress == nil
     }
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
@@ -130,7 +128,6 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
         // the layers. The page keeps its widest edge until the slide lands.
         let progress = serverSlide ? min(1, max(0, targetProgress)) : min(1, max(0, paint.progress))
         let sliding = serverSlide && targetProgress != settled
-        let _ = LibrarySlideAnimator.trace("body target=\(targetProgress) settled=\(settled) paint=\(paint.progress)")
         let leading = pageLeading(at: progress, sidebar: sidebarLeading)
         // A sidebar show/hide slides the page the same way: laid out at its widest
         // (the hidden sidebar's edge) and moved by `offset`, so the web view resizes
@@ -148,7 +145,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                 // Resolve navigation geometry once per surface, rather than per leaf.
                 page.environment(\.libraryNavigationPaintOwner, paint.owner)
                     .environment(\.libraryPageLeadingInset, 0)
-                    .background(LibrarySlideMarker(animator: animator, role: .page))
+                    .background(LayerSlideMarker { animator.register($0, as: .page) })
                     .geometryGroup()
                     // Inside the frame, so the bridge below stays on the laid-out edge.
                     .offset(x: leading - laidOut)
@@ -193,7 +190,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
             // Laid out at its resting width, so its rows never reflow as it moves.
             sidebar
                 .frame(width: sidebarRest, alignment: .leading)
-                .background(LibrarySlideMarker(animator: animator, role: .sidebar))
+                .background(LayerSlideMarker { animator.register($0, as: .sidebar) })
                 .geometryGroup()
                 .offset(x: panelWidth * progress)
                 .frame(width: sidebarRest * (1 - progress) + panelWidth * progress, alignment: .leading)
@@ -204,7 +201,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                     Rectangle().padding(sliding ? -10_000
                         : floating ? -2 * Look.barShadowRadius * (1 - progress) : 0)
                 }
-                .zIndex(sliding || (Self.fixedStack && !floating) ? -1 : 1)
+                .zIndex(sliding ? -1 : 1)
             // Keep the panel laid out offscreen. Mounting its search field and list
             // during the first directional sample otherwise stalls that frame.
             panel
@@ -214,7 +211,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                         .frame(width: 1, height: 1)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
-                .background(LibrarySlideMarker(animator: animator, role: .panel))
+                .background(LayerSlideMarker { animator.register($0, as: .panel) })
                 .geometryGroup()
                 .offset(x: -panelWidth * (1 - progress))
                 // A close waits for the page's paint before the card moves. Fading the
@@ -233,7 +230,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
         .transaction(value: targetProgress) { if serverSlide { $0.animation = nil } }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .background {
-            LibrarySlideDriver(animator: animator, target: targetProgress, enabled: serverSlide,
+            LibrarySlideDriver(animator: animator, target: targetProgress, settled: settled, enabled: serverSlide,
                 geometry: .init(panelWidth: panelWidth) { pageLeading(at: $0, sidebar: sidebarLeading) })
                 .frame(width: 0, height: 0)
         }

@@ -147,6 +147,9 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
             return
         }
         guard let store else { return }
+        // First, before anything else here changes state: the flush that hands the slide
+        // to the render server would otherwise lay that out before it could start.
+        let led = !store.libraryOpen && LibrarySlideAnimator.lead(in: store.window, to: 1)
         store.librarySwipeMonitor.cancelPendingActivation(toward: true)
         // A private window has no Spaces, and ⇧⌘L must still open *something*: falling back
         // beats a keystroke that silently does nothing and a rail with no tile lit.
@@ -170,8 +173,10 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         // Archive menu and toasts can open it under the bar; the swipe clears it the same way).
         if store.palette != nil { store.palette = nil }
         if !store.libraryOpen {
-            LibrarySlideAnimator.lead(in: store.window, to: 1)
             store.libraryOpen = true
+            // The render server is sliding already: cover the sidebar in this same
+            // update rather than with a stall of its own as the slide lands.
+            if led { store.librarySidebarCover.settle() }
         }
         shared.focusSearch()
     }
@@ -187,6 +192,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     /// to the page, so the next keystroke is the page's rather than falling on a rail that is
     /// not there any more.
     static func close(_ store: TabStore) {
+        let led = store.libraryOpen && LibrarySlideAnimator.lead(in: store.window, to: 0)
         shared.forgetPrivateQuery(in: store)
         store.librarySwipeMonitor.cancelPendingActivation(toward: false)
         // The prepared panel stays mounted through its exit. Relinquish its responder
@@ -197,8 +203,8 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         }
         if shared.filterSection != nil { shared.filterSection = nil }
         if store.libraryOpen {
-            LibrarySlideAnimator.lead(in: store.window, to: 0)
             store.libraryOpen = false
+            if led { store.librarySidebarCover.settle() }
         }
         store.focusPage()
     }

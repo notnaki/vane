@@ -138,9 +138,8 @@ import SwiftUI
 struct LibrarySidebarCoverGate: ViewModifier {
     @ObservedObject var cover: LibrarySidebarCover
     let blocked: Bool
-    static let skip = ProcessInfo.processInfo.environment["VANE_EXP_NO_COVER"] == "1"
     func body(content: Content) -> some View {
-        content.disabled(blocked || (!Self.skip && cover.covered))
+        content.disabled(blocked || cover.covered)
             .environment(\.libraryCoversSidebar, cover.covered && !blocked)
     }
 }
