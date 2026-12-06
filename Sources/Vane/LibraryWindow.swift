@@ -841,8 +841,9 @@ extension Look {
     }
     static let libraryControlText = LibraryTextStyle(size: 14, weight: .semibold)
     static let libraryGroupText = LibraryTextStyle(size: 13, weight: .semibold)
-    static let libraryTitleText = LibraryTextStyle(size: 14, weight: .medium)
-    static let librarySubtitleText = LibraryTextStyle(size: 13, weight: .medium)
+    // Measured against Arc: a row's two lines are Regular, the title one step brighter.
+    static let libraryTitleText = LibraryTextStyle(size: 14, weight: .regular)
+    static let librarySubtitleText = LibraryTextStyle(size: 13, weight: .regular)
     /// Above that field, so its centre lands on the traffic lights' own line — the column
     /// runs to the window's top edge, so this is measured from there.
     static let libraryHead: CGFloat = lightsCentre - libraryField / 2
@@ -1175,9 +1176,10 @@ struct LibraryHead<Filter: View, Actions: View>: View {
     }
 
     private var searchRow: some View {
-        HStack(spacing: 4) {
-            HStack(spacing: 14) {
-                Image(systemName: "magnifyingglass").font(.system(size: 15))
+        // Arc: a 3pt gap, a 16pt glass, and a Filter chip 72pt wide.
+        HStack(spacing: 3) {
+            HStack(spacing: 11.5) {
+                Image(systemName: "magnifyingglass").font(.system(size: 16))
                     .foregroundStyle(Look.inkTertiary)
                 CommandField(text: $query, prompt: section.searchPrompt,
                              selectAll: false, label: section.searchPrompt, hint: "",
@@ -1188,7 +1190,7 @@ struct LibraryHead<Filter: View, Actions: View>: View {
                              onKey: { _ in false })
                     .foregroundStyle(Look.inkPrimary)
             }
-            .padding(.horizontal, Look.rowInset + 2)
+            .padding(.horizontal, Look.rowInset + 3)
             .frame(height: Look.libraryField)
             .frame(maxWidth: .infinity)
             .background(chromeTheme.controlFill, in: .rect(cornerRadius: Look.pillRadius))
@@ -1205,7 +1207,7 @@ struct LibraryHead<Filter: View, Actions: View>: View {
                         Text("Filter")
                     }
                 }
-                .buttonStyle(LibraryFilterButtonStyle(selected: hasFilters, horizontalInset: Look.rowInset))
+                .buttonStyle(LibraryFilterButtonStyle(selected: hasFilters, horizontalInset: 8.5))
                 .fixedSize()
                 .accessibilityLabel("Filter")
                 .accessibilityValue(hasFilters ? "On" : "Off")
@@ -1310,7 +1312,7 @@ private struct LibraryRow<Leading: View, Actions: View>: View {
                 // Tail, not middle: the column is narrow enough that most titles are cut,
                 // and a title read from the front is still recognisable where one with its
                 // middle missing is not.
-                Text(title).font(Look.libraryTitleText.font).foregroundStyle(Look.inkSecondary).lineLimit(1)
+                Text(title).font(Look.libraryTitleText.font).foregroundStyle(Look.inkPrimary).lineLimit(1)
                 Text(subtitle).font(Look.librarySubtitleText.font).foregroundStyle(Look.inkSecondary).lineLimit(1)
             }
             // Arc's measures, from the card's trailing edge: a title runs to 34pt, and to
@@ -1329,7 +1331,7 @@ private struct LibraryRow<Leading: View, Actions: View>: View {
                     .menuStyle(.borderlessButton).tint(Look.inkSecondary)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .font(Look.caption).foregroundStyle(Look.inkSecondary)
+                    .font(.system(size: 12)).foregroundStyle(Look.inkSecondary)
                     .frame(width: Self.menuSize.width, height: Self.menuSize.height)
                     .opacity(hovering ? 1 : 0)
                     .padding(.trailing, 18 - Look.inset)
