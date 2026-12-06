@@ -28,9 +28,12 @@ import SwiftUI
         var sticky = false
         /// Status notices may wrap; page titles keep their usual single-line truncation.
         var wraps = false
-        /// The updater's finished install: drawn as Arc's "New Version Available" pill,
-        /// which a resting pointer opens into a card with the relaunch button.
+        /// The updater's offer, download, install and finished install: drawn as Arc's
+        /// "New Version Available" pill, which a resting pointer opens into a card holding
+        /// the verb (Update, Restart and Update) or the progress.
         var updateReady = false
+        /// Download progress in that card: 0…1, or negative for indeterminate (installing).
+        var progress: Double? = nil
         /// The first launch after an update: Arc's "Update Complete" card, whose verb shimmers.
         var updateComplete = false
         /// The window it happened in, so only that window draws it. On the toast
@@ -113,10 +116,10 @@ import SwiftUI
     /// caller's, so the same pill can be rewritten as its news changes.
     static func stick(_ text: String, id: UUID,
                       action: (title: String, run: @MainActor () -> Void)? = nil,
-                      updateReady: Bool = false, updateComplete: Bool = false) {
+                      updateReady: Bool = false, updateComplete: Bool = false, progress: Double? = nil) {
         if let previous = shared.queue.sticky, previous.id != id { shared.dismiss(previous) }
         shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady,
-                                 updateComplete: updateComplete))
+                                 progress: progress, updateComplete: updateComplete))
     }
 
     /// Only the toast that put it there can take it back, by id — a stale caller must not
@@ -410,7 +413,8 @@ struct ToastPill: View {
 
 /// Arc's "New Arc Version Available": a quiet pill that, once the pointer has rested on it,
 /// grows upward into a dark card with the automatic-updates checkbox and the relaunch.
-/// No ×, as in Arc: the update is installed and the relaunch is the only thing left.
+/// The offer, download and install happen in it too, so the update is one surface from
+/// first notice to relaunch. No ×, as in Arc.
 struct UpdateReadyPill: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let toast: Toasts.Toast
@@ -433,11 +437,23 @@ struct UpdateReadyPill: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(Toasts.spoken(toast.text))
+            Text("New Vane Version Available")
                 .font(Look.Typography.secondary.font)
                 .lineLimit(1).truncationMode(.tail)
                 .foregroundStyle(Look.barSelectedText)
                 .frame(maxWidth: .infinity, minHeight: Look.toastHeight)
+                // Closed mid-download, the pill still shows how far it got.
+                .overlay(alignment: .bottom) {
+                    if !expanded, let progress = toast.progress {
+                        Rectangle().fill(Look.barSelectedText.opacity(0.6))
+                            .frame(height: 2)
+                            .scaleEffect(x: progress < 0 ? 1 : max(0.02, progress), anchor: .leading)
+                            .opacity(progress < 0 ? 0.4 : 1)
+                            .padding(.horizontal, Look.toastHeight / 2)
+                            .padding(.bottom, 3)
+                            .accessibilityHidden(true)
+                    }
+                }
             if expanded {
                 Rectangle().fill(Look.barStroke).frame(height: 1)
                 VStack(spacing: Look.inset / 2) {
@@ -446,6 +462,24 @@ struct UpdateReadyPill: View {
                         .font(Look.Typography.secondary.font)
                         .foregroundStyle(Look.barText)
                         .onChange(of: autoUpdate) { Updater.shared.reschedule() }
+                    if toast.action == nil {
+                        // Downloading or installing: nothing to press, so the verb's place
+                        // shows the work instead.
+                        VStack(spacing: Look.inset / 3) {
+                            if let progress = toast.progress, progress >= 0 {
+                                ProgressView(value: progress)
+                            } else {
+                                ProgressView()
+                            }
+                            Text(Toasts.spoken(toast.text))
+                                .font(Look.Typography.secondary.font)
+                                .foregroundStyle(Look.barText)
+                                .monospacedDigit()
+                        }
+                        .progressViewStyle(.linear)
+                        .tint(Look.barSelectedText)
+                        .frame(maxWidth: .infinity, minHeight: Look.control)
+                    } else {
                     Button { toasts.act(toast) } label: {
                         Text(toast.action?.title ?? "Restart and Update")
                             .font(Look.Typography.secondary.font)
@@ -460,6 +494,7 @@ struct UpdateReadyPill: View {
                         RoundedRectangle(cornerRadius: Look.control / 3)
                             .strokeBorder(Look.barStroke, lineWidth: 1)
                             .allowsHitTesting(false)
+                    }
                     }
                 }
                 .padding(Look.inset / 2)
@@ -494,7 +529,7 @@ struct UpdateReadyPill: View {
         .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 4)))
         .vaneMotionPolicy()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Toasts.spoken(toast.text))
+        .accessibilityLabel("New Vane Version Available, \(Toasts.spoken(toast.text))")
         .accessibilityAction(named: toast.action?.title ?? "Restart and Update") { toasts.act(toast) }
     }
 

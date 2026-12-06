@@ -1152,7 +1152,26 @@ extension Release {
 
     private func set(_ p: Phase) {
         phase = p
-        Toasts.stick(Self.text(for: p), id: toastID, action: Self.action(for: p), updateReady: p == .ready)
+        Toasts.stick(Self.text(for: p), id: toastID, action: Self.action(for: p),
+                     updateReady: Self.inCard(p), progress: Self.progress(for: p))
+    }
+
+    /// Offer, download, install and relaunch all live in the one "New Vane Version
+    /// Available" pill; only a failure drops back to an ordinary pill with its ×.
+    nonisolated static func inCard(_ phase: Phase) -> Bool {
+        switch phase {
+        case .available, .downloading, .installing, .ready: return true
+        case .failed, .downloadFailed:                      return false
+        }
+    }
+
+    /// The card's bar: a fraction while downloading, indeterminate (`-1`) while installing.
+    nonisolated static func progress(for phase: Phase) -> Double? {
+        switch phase {
+        case let .downloading(f): return f
+        case .installing:         return -1
+        default:                  return nil
+        }
     }
 
     /// What the pill says, as a function of the phase — so the wording is provable without
@@ -1172,8 +1191,8 @@ extension Release {
 
     static func action(for phase: Phase) -> (title: String, run: @MainActor () -> Void)? {
         switch phase {
-        case .available:
-            return ("Update", { Updater.shared.startDownload() })
+        case let .available(tag):
+            return ("Update to \(tag)", { Updater.shared.startDownload() })
         case .downloading, .installing:
             return nil                                  // nothing to press while it works
         case .ready:

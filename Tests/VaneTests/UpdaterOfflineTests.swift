@@ -69,6 +69,13 @@ import XCTest
         XCTAssertEqual(Updater.action(for: .failed("v99.0.0"))?.title, "Releases")
         XCTAssertTrue(Updater.mayArm(tag: "v99.0.0", over: .failed(nil), working: false))
         XCTAssertFalse(Updater.mayArm(tag: "v99.0.0", over: .failed("v99.0.0"), working: false))
+        // Offer through relaunch share the "New Vane Version Available" card; failures keep their ×.
+        for phase in [Updater.Phase.available("v99.0.0"), .downloading(0.5), .installing, .ready] {
+            XCTAssertTrue(Updater.inCard(phase), "\(phase)")
+        }
+        XCTAssertFalse(Updater.inCard(.failed(nil)))
+        XCTAssertEqual(Updater.progress(for: .downloading(0.5)), 0.5)
+        XCTAssertNil(Updater.progress(for: .available("v99.0.0")))
     }
 
     func testConnectionFailuresStayDistinctAndKeepDownloadsRetryable() throws {
