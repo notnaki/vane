@@ -755,6 +755,8 @@ enum GitHubOAuth {
     private var departures: [UUID: Set<String>] = [:]
     /// Refresh answers waiting out a fold/unfold, by generation. See `receive`.
     private var held: [UUID: Int] = [:]
+    /// Never resets, so a cleared folder can't hand an old generation out again.
+    private var holds = 0
     /// Folders whose last refresh failed. The mark wears `Look.warning` until one succeeds.
     @Published private(set) var failing: Set<UUID> = []
 
@@ -1428,7 +1430,8 @@ enum GitHubOAuth {
             // Only the newest waiting answer per folder lands; an older one re-deferred
             // behind it would otherwise overwrite it.
             if wait > 0 {
-                let generation = (held[folder] ?? 0) &+ 1
+                holds &+= 1
+                let generation = holds
                 held[folder] = generation
                 DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
                     guard let self, held[folder] == generation else { return }
