@@ -1315,6 +1315,13 @@ private final class NativeBatchMouseObservation {
                 place(entry, slots: slots)
             }
         }
+        // An owner created after `play` never joined this motion; once the latest
+        // motion settles, its opening rollouts are stale and must not keep it mounted.
+        if id == motionCount {
+            for (key, slots) in groups where cache[key]?.motion != id && slots.contains(where: { $0.rollout?.native == true && $0.rollout?.closing != true }) {
+                groups[key] = slots.map { var slot = $0; if slot.rollout?.native == true && slot.rollout?.closing != true { slot.rollout = nil }; return slot }
+            }
+        }
         if maskedMotion == id { releaseMask() }
         needsReconcile = true
         reconcileLastGeometry()
