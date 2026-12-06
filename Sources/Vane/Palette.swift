@@ -568,6 +568,9 @@ struct PaletteRow: Identifiable {
     /// A url rather than a closure: forgetting is one call on one store, and the view is
     /// already the thing that has to redraw afterwards.
     var forget: String? = nil
+    /// A page this row opens that the user has been to before: its connection is warmed
+    /// while the row is selected. See `Predictive`. Nil for searches and typed text.
+    var preconnect: URL? = nil
     /// What VoiceOver calls this row, since the icon says it to everyone else.
     let kind: String
     /// `target` makes — or finds — the tab this row should load into, and is only called by
@@ -1519,6 +1522,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 guard rows.indices.contains(index) else { return }
                 proxy.scrollTo(index)
             }
+            .task(id: rows.indices.contains(index) ? rows[index].preconnect : nil) {
+                guard let url = rows.indices.contains(index) ? rows[index].preconnect : nil else { return }
+                try? await Task.sleep(for: Predictive.linger)
+                // Any loaded page of this window shares its profile's network session.
+                if !Task.isCancelled { Predictive.preconnect(url, from: store.active ?? store.tabs.first { $0.existingWeb != nil }) }
+            }
             .onChange(of: height) {
                 guard index > 0, rows.indices.contains(index) else { return }
                 proxy.scrollTo(index)
@@ -1913,7 +1922,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         if let site = completion ?? Palette.carriedCompletion(acceptedCompletion, completion: nil,
                                                               query: typed) {
             return PaletteRow(id: "typed", icon: "globe", title: completion == nil ? typed : site.text,
-                              trailing: "Open", kind: "Open") { target in
+                              trailing: "Open", preconnect: site.url, kind: "Open") { target in
                 target().go(site.url)
             }
         }
@@ -1967,6 +1976,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // A completion belongs to the engine and a bookmark was put there on
                 // purpose; only a page you happened to visit is the bar's to forget.
                 forget: s.completion || s.bookmarked ? nil : s.url,
+                preconnect: s.completion ? nil : URL(string: s.url),
                 kind: s.completion ? "Search suggestion" : (s.bookmarked ? "Bookmark" : "History")
             ) { target in
                 guard let u = URL(string: s.url) else { return }

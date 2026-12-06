@@ -1024,6 +1024,8 @@ final class TrafficLightRest: NSView {
             slide.attach(arriving)
         }
         store.sidebarPeeking = false
+        Habits.switched(store, to: nil)
+        Habits.selected(store, tab: nil)
         store.parkedIn = window
         store.window = nil
         store.profileVisible = false
@@ -1037,6 +1039,8 @@ final class TrafficLightRest: NSView {
         // on disk, and an ordinary window always shows a real Space.
         arriving.resolveStaleSpace()
         arriving.switchTo(space: space)         // a no-op for a store built into it just now
+        if arriving.spaceArrival == nil { Habits.switched(arriving, to: arriving.currentSpaceID) }
+        if arriving.tabArrival == nil { Habits.selected(arriving, tab: arriving.current) }
         arriving.applySpaceAppearance()
         delegate.shown.store = arriving         // expose only the finalized destination
         // A cached host can take another display turn to acknowledge visibility.

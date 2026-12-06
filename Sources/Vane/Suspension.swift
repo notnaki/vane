@@ -223,6 +223,9 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
         /// On the user's "Keep these sites loaded" list. Unlike a pin this is about the
         /// page, not a row, so it holds in a stashed Space and under memory pressure too.
         var kept = false
+        /// A tab the user keeps coming back to, or the page a frequent Space was left on.
+        /// See `Habits`. Holds against the idle clock only: memory pressure still takes it.
+        var warm = false
         var suspended = false
         /// A tab with nothing loaded has nothing to reclaim.
         var loaded = true
@@ -246,6 +249,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
         if f.active || f.isPrivate { return false }
         if f.pinned && !f.stashed { return false }
         if f.kept { return false }
+        if f.warm && limit > 0 { return false }
         if f.playing || f.loading || f.hasInput { return false }
         return f.idle >= limit
     }
@@ -323,6 +327,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
         private var active = Set<ObjectIdentifier>()
         private var visible = Set<ObjectIdentifier>()
         private var stashed = Set<ObjectIdentifier>()
+        private var warm = Set<ObjectIdentifier>()
 
         init<S: Sequence>(stores: S) where S.Element == TabStore {
             for store in stores {
@@ -336,12 +341,13 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
                         active.insert(identity)
                     }
                 }
-                for stash in store.stashes.values {
+                for (space, stash) in store.stashes {
                     for tab in stash.tabs {
                         let identity = ObjectIdentifier(tab)
                         if members.insert(identity).inserted { tabs.append(tab) }
                         stashed.insert(identity)
                     }
+                    for tab in Habits.landing(of: stash, space: space) { warm.insert(ObjectIdentifier(tab)) }
                 }
             }
         }
@@ -353,6 +359,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
             // A shared pin with a row in any window keeps its pinned exemption.
             return stashed.contains(identity) && !visible.contains(identity)
         }
+        func isWarm(_ tab: Tab) -> Bool { warm.contains(ObjectIdentifier(tab)) || Habits.keepsReady(tab.id) }
     }
 
     /// Include the Spaces held behind the visible strip, without materializing each
@@ -371,10 +378,10 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
     /// The cheap facts: everything that can be read without talking to the web content
     /// process. `playing` and `hasInput` are filled in later, only for tabs that got this
     /// far, because both cost a round trip into WebKit.
-    private static func facts(_ tab: Tab, now: Date, active: Bool, stashed: Bool) -> Facts {
+    private static func facts(_ tab: Tab, now: Date, active: Bool, stashed: Bool, warm: Bool) -> Facts {
         Facts(active: active, pinned: tab.stays, stashed: stashed,
               isPrivate: tab.isPrivate, playing: tab.inMeetCall || DeviceAccess.inUse(tabID: tab.id), loading: tab.loading,
-              kept: KeepLoadedRule.matches(tab.currentURL, in: Prefs.keepLoaded), suspended: tab.suspended,
+              kept: KeepLoadedRule.matches(tab.currentURL, in: Prefs.keepLoaded), warm: warm, suspended: tab.suspended,
               loaded: tab.existingWeb?.url != nil, idle: now.timeIntervalSince(tab.lastActive))
     }
 
@@ -382,18 +389,19 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
     /// Search only for this object, combining membership, selection and stash checks in
     /// one traversal instead of rebuilding the whole session's tab array for each probe.
     private static func currentFacts(_ tab: Tab, now: Date) -> Facts? {
-        var visible = false, active = false, stashed = false
+        var visible = false, active = false, stashed = false, warm = false
         for store in TabStore.all {
             if store.tabs.contains(where: { $0 === tab }) {
                 visible = true
                 if store.current == tab.id || store.activeSplit?.contains(tab.id) == true { active = true }
             }
-            if !stashed {
-                stashed = store.stashes.values.contains { $0.tabs.contains { $0 === tab } }
+            for (space, stash) in store.stashes where stash.tabs.contains(where: { $0 === tab }) {
+                stashed = true
+                if Habits.landing(of: stash, space: space).contains(where: { $0 === tab }) { warm = true }
             }
         }
         guard visible || stashed else { return nil }
-        return facts(tab, now: now, active: active, stashed: stashed && !visible)
+        return facts(tab, now: now, active: active, stashed: stashed && !visible, warm: warm || Habits.keepsReady(tab.id))
     }
 
     private final class PlaybackProbe {
@@ -436,7 +444,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
     /// processes of their own are not counted. A setting if anyone asks.
     nonisolated static func isOverBudget(used: UInt64, physical: UInt64) -> Bool { used > physical / 4 }
 
-    private static var overBudget = false
+    private(set) static var overBudget = false
 
     private static var idleLimit: TimeInterval {
         BatterySaver.idleLimit(normal: Prefs.suspendAfter, saving: BatterySaver.shared.isActive || overBudget)
@@ -501,7 +509,8 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
         overBudget = isOverBudget(used: pageMemory(membership.tabs), physical: ProcessInfo.processInfo.physicalMemory)
         let limit = idleLimit
         for tab in membership.tabs {
-            let initial = facts(tab, now: now, active: membership.isActive(tab), stashed: membership.isStashed(tab))
+            let initial = facts(tab, now: now, active: membership.isActive(tab), stashed: membership.isStashed(tab),
+                                warm: membership.isWarm(tab))
             guard shouldSuspend(initial, after: limit) else { continue }
             Task { @MainActor [weak tab] in
                 if let tab { await suspendIfEligible(tab, underPressure: false, initial: initial) }
@@ -517,7 +526,8 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
         let now = Date.now
         let membership = Membership(stores: TabStore.all)
         let eligible = membership.tabs.compactMap { tab -> (tab: Tab, facts: Facts)? in
-            let initial = facts(tab, now: now, active: membership.isActive(tab), stashed: membership.isStashed(tab))
+            let initial = facts(tab, now: now, active: membership.isActive(tab), stashed: membership.isStashed(tab),
+                                warm: membership.isWarm(tab))
             return shouldSuspend(initial, after: 0) ? (tab, initial) : nil
         }
         let ordered = lru(eligible.map { (id: $0.tab.id, lastActive: $0.tab.lastActive) })
@@ -954,6 +964,22 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
         // never be reclaimed. A `_blank` tab is the first row, and a popup floating as a
         // Little Vane is the "active tab of a window" row — the one page of a Little Vane is
         // always that window's current tab. `Tab.suspend` asks nothing extra either.
+        var warm = stashedPin; warm.warm = true
+        assert("a frequent Space's landing tab outlasts the idle timeout",
+               !shouldSuspend(warm, after: 30 * 60))
+        assert("…but memory pressure still reclaims it", shouldSuspend(warm, after: 0))
+        var shownWarm = idle; shownWarm.warm = true
+        assert("a tab the user keeps returning to outlasts it too", !shouldSuspend(shownWarm, after: 30 * 60))
+        let habitStart = Date(timeIntervalSince1970: 0)
+        assert("a swipe through a Space is not a visit",
+               !Habits.counts(arrivedAt: habitStart, leftAt: habitStart.addingTimeInterval(1)))
+        assert("staying a few seconds is", Habits.counts(arrivedAt: habitStart, leftAt: habitStart.addingTimeInterval(5)))
+        let visits = [1.0, 2, 3].map { habitStart.addingTimeInterval($0 * hour) }
+        assert("three visits within eight hours make a Space frequent",
+               Habits.isFrequent(visits, now: habitStart.addingTimeInterval(4 * hour)))
+        assert("two do not", !Habits.isFrequent(Array(visits.prefix(2)), now: habitStart.addingTimeInterval(4 * hour)))
+        assert("the habit fades once the visits are old",
+               !Habits.isFrequent(visits, now: habitStart.addingTimeInterval(10 * hour)))
         // Every "never" reason beats the timer, even at an hour idle.
         assert("no single exclusion is overridden by a long idle time",
                [active, pinned, priv, playing, typing, loading, already, blank]

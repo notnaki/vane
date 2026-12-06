@@ -1576,6 +1576,7 @@ private struct AdvancedPane: View {
     @State private var afterCrash = Prefs.afterCrash
     @State private var toastSeconds = Prefs.toastSeconds
     @State private var stackSplits = Prefs.stackSplits
+    @State private var predictive = Prefs.predictiveLoading
 
     var body: some View {
         Pane(spacing: Look.inset / 2) {
@@ -1612,6 +1613,13 @@ private struct AdvancedPane: View {
                     }
                     Footnote("Automatic turns on below 20% battery while unplugged. Always On keeps it active on any power source; Off disables it.")
                     Footnote("While active, eligible idle tabs sleep after five minutes, hover link previews pause, and sidebar motion is reduced. Active pages, pinned tabs, media, private tabs, and unfinished forms stay protected. Sleeping tabs reload when you return.")
+                }
+                SettingsCard {
+                    SettingsRow("Predictive loading (Experimental)", icon: "bolt.horizontal", tint: .green) {
+                        Toggle("Predictive loading", isOn: $predictive).labelsHidden()
+                            .onChange(of: predictive) { Prefs.predictiveLoading = predictive }
+                    }
+                    Footnote("Learns which tabs and Spaces you keep going back to and keeps them loaded, wakes a sleeping tab when you rest the pointer on it, and opens a secure connection to a link you hover or a site you pick in the command bar before you click. Pages themselves never load early. Uses more memory; pauses with Battery Saver or when memory runs low. Private windows are never learned from, and what it learns stays in memory on this Mac.")
                 }
                 KeepLoadedCard()
                 SettingsSection("Diagnostics") { PerformanceSettingsCard() }

@@ -2783,7 +2783,7 @@ struct TitleReveal: Equatable, Sendable {
         // embedded page speaking for the tab.
         if m.name == StatusBar.messageName || m.name == Previews.messageName,
            !m.frameInfo.isMainFrame { return }
-        if m.name == StatusBar.messageName { hoveredLink = StatusBar.hover(from: m.body); return }
+        if m.name == StatusBar.messageName { hoveredLink = StatusBar.hover(from: m.body); Predictive.linkHovered(in: self); return }
         if m.name == PageFocus.messageName {
             editableFrames = PageFocus.frames(m.body, in: editableFrames)
             return
@@ -3437,6 +3437,7 @@ struct Stash {
         didSet {
             selectionPublications -= 1
             if oldValue != current {
+                Habits.selected(self, tab: current)
                 cancelFolderUnlock()
                 // Ask on Page answers about the tab that asked; the bar follows the new one.
                 if findOpen { findSession.ask.reset() }
@@ -3692,6 +3693,10 @@ struct Stash {
     weak var parkedIn: NSWindow?
     /// True while this store is behind another profile's in the same window.
     var isParked: Bool { parkedIn != nil }
+    /// When this window arrived in the Space it shows. See `SpaceHabits`.
+    var spaceArrival: (space: UUID, at: Date)?
+    /// When this window selected the tab it shows. See `Habits`.
+    var tabArrival: (tab: UUID, at: Date)?
     /// Every live store, oldest first — the parked ones included.
     static let storesChanged = PassthroughSubject<Void, Never>()
     static var all: [TabStore] = [] {
@@ -5354,6 +5359,7 @@ struct Stash {
                 switchSpace(to: requested)
             }
         }
+        if currentSpaceID != leaving { Habits.switched(self, to: currentSpaceID) }
     }
 
     private func switchSpace(to requested: Space) {
