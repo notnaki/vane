@@ -47,7 +47,9 @@ struct LibraryScrollView<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            content.padding(.trailing, LibraryScrollbarMetrics.railWidth)
+            // No strip reserved for the rail: rows run to the search bar's trailing edge,
+            // as Arc's do, and the thumb floats in the list's own inset over them.
+            content
                 .background(LibraryScrollAnchor(bridge: bridge))
         }
         .scrollIndicators(.never)
