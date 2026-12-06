@@ -508,7 +508,7 @@ enum MediaTray {
         if d["hasMedia"] as? Bool != true && !i.playing && i.title.isEmpty && i.artist.isEmpty {
             rows[source] = nil
         } else {
-            if i.playing && rows[source]?.info.playing != true { dismissed.remove(tab.id) }
+            if i.playing && rows[source]?.info.playing != true, dismissed.contains(tab.id) { dismissed.remove(tab.id) }
             rows[source] = Report(info: i, frame: frame, at: now)
         }
         reports[tab.id] = rows.isEmpty ? nil : rows
@@ -571,8 +571,13 @@ enum MediaTray {
     func returned(to tab: Tab) {
         let id = tab.id
         if !tab.pictureInPicture { releaseSelection(id); pipSources[id] = nil }
-        held.remove(id)
-        if minimized.remove(id) != nil { PictureInPicture.exitIfAuto(tab) }
+        // Runs on every tab selection. A published write notifies every tray and
+        // offscreen page even when nothing is removed; most tabs hold no media.
+        if held.contains(id) { held.remove(id) }
+        if minimized.contains(id) {
+            minimized.remove(id)
+            PictureInPicture.exitIfAuto(tab)
+        }
     }
 
     func dismiss(_ tab: Tab, then: (@MainActor (Bool) -> Void)? = nil) {
