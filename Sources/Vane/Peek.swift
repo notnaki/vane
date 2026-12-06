@@ -257,6 +257,15 @@ import WebKit
         window.animationBehavior = .none            // the spring below is the animation
 
         let session = Session(store: store, parent: parent, source: source.id, window: window)
+        // ponytail: the pointer stands in for the link's rect — the click that routed here
+        // just happened, so it is on the link. Set before the first frame is drawn, or the
+        // spring starts from the centre. The Peek window covers `host.frame` exactly, so
+        // host-relative and flipped is the SwiftUI space. A keyboard open with the pointer
+        // elsewhere falls back to the centre scale.
+        let mouse = NSEvent.mouseLocation
+        if parked == nil, host.frame.contains(mouse) {
+            session.shown.origin = CGPoint(x: mouse.x - host.frame.minX, y: host.frame.maxY - mouse.y)
+        }
         window.contentView = NSHostingView(rootView: PeekView(shown: session.shown,
                                                            contentArea: parent.peekContent)
             .font(Look.text)
@@ -277,13 +286,6 @@ import WebKit
         host.addChildWindow(window, ordered: .above)
         window.setFrame(host.frame, display: true)
         window.makeKeyAndOrderFront(nil)
-        // ponytail: the pointer stands in for the link's rect — the click that routed here
-        // just happened, so it is on the link. A link activated from the keyboard falls
-        // back to the centre scale when the pointer is outside the window.
-        let mouse = window.convertPoint(fromScreen: NSEvent.mouseLocation)
-        if parked == nil, window.contentLayoutRect.contains(mouse) {
-            session.shown.origin = CGPoint(x: mouse.x, y: window.frame.height - mouse.y)
-        }
 
         // The window covers the parent exactly, so a resize has to be followed; a *move* is
         // AppKit's job once the window is a child. The parent closing takes the Peek with it.
@@ -413,6 +415,10 @@ import WebKit
             if inSplit { target.addPane(moved.id, beside: session.source) }
         }
         guard !inSplit, !Motion.reduced else { return dismantle(session) }
+        // The tab has the page now: the card on top is only a picture of it. Clicks go
+        // through to the tab, and the Peek's copy stops playing so nothing sounds twice.
+        session.window.ignoresMouseEvents = true
+        session.store.active?.existingWeb?.pauseAllMediaPlayback(completionHandler: nil)
         withAnimation(Look.peekExpand) { session.shown.expanded = true }
         Task {
             try? await Task.sleep(for: .seconds(Look.peekExpandHold))
