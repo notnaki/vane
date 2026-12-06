@@ -87,6 +87,9 @@ enum Look {
     static let pillGlyphOutset: CGFloat = 7.5
     /// The Tidy | Clear divider row, with half of `sectionGap` on either side.
     static let tidyRow: CGFloat = 13
+    /// How far the divider moves what follows it in the sidebar's row stack: the row, its
+    /// padding (`sectionGap / 2 - rowGap` either side; see `SidebarTidySurface`) and one gap.
+    static var tidyPitch: CGFloat { tidyRow + 2 * (sectionGap / 2 - rowGap) + rowGap }
     /// How many Today tabs a Space has to hold before Tidy and Clear are offered at all.
     /// Below it there is no pile: five tabs fit in the strip and the one you want is the one
     /// you can already see, so two housekeeping actions over them are noise on every new

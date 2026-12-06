@@ -355,3 +355,33 @@ struct NativeSidebarDecoration<Content: View>: NSViewRepresentable {
         CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
     }
 }
+
+/// Where a non-native row of the sidebar's stack comes or goes in a list change (the Tidy
+/// divider): placed on the row just below it, it slides that row and everything under it
+/// by `extent` on layers, from where they were drawn, as the list's curve did in SwiftUI.
+struct NativeSidebarFlipInsertion: NSViewRepresentable {
+    let present: Bool
+    let extent: CGFloat
+
+    final class Anchor: NSView {
+        var present = false
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.wantsLayer = true
+        anchor.setAccessibilityElement(false)
+        anchor.present = present
+        return anchor
+    }
+
+    func updateNSView(_ anchor: Anchor, context: Context) {
+        guard anchor.present != present else { return }
+        anchor.present = present
+        // Measured where everything is still drawn: before SwiftUI lays out the change.
+        guard let flip = context.transaction.nativeSidebarFlip, anchor.window != nil else { return }
+        NativeSidebarFlipFollowers.slide(below: anchor, edge: 0, from: present ? -extent : extent, flip)
+    }
+}

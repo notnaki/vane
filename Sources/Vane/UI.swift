@@ -4040,9 +4040,14 @@ private struct SidebarSpacePresentation: View {
 private struct SidebarSpaceSectionContent: View {
     @SidebarObserved var store: TabStore
     @State private var pinnedRowsCache = Feel02SidebarRowsCache()
+    /// Held, not observed: the Tidy divider kept while it fades out. See `SidebarTidyExit`.
+    @State private var tidyExit = SidebarTidyExit()
+    /// Renders again once that fade is over, to let the divider go.
+    @State private var tidyExitPass = 0
     @Environment(\.nativeCachedSidebarBatches) private var groupedNativeRows
 
     var body: some View {
+        let _ = tidyExitPass
         let pinned = pinnedRowsCache.resolve(in: store, shape: store.pins)
         SpaceSectionsLayout(resetIdentity: store.currentSpaceID,
                             retainsRows: Feel02SidebarRowsCache.retainsRows(in: store),
@@ -4050,12 +4055,46 @@ private struct SidebarSpaceSectionContent: View {
                             reportOffset: { store.spaceGesture.sidebarOffset = $0 }) {
             SpaceRow(store: store).id(store.currentSpaceID)
         } rows: {
+            let tidy = TidyTabs.todayCount(store) > 0
+            let leaving = tidyExit.leaving(shown: tidy, in: store.currentSpaceID)
             PinnedTabs(store: store, snapshot: pinned)
-            if TidyTabs.todayCount(store) > 0 {
-                TidyRow().id(store.currentSpaceID)
-                    .transition(.opacity)
+            Group {
+                if tidy || leaving {
+                    TidyRow().id(store.currentSpaceID)
+                        // A list change lands at once (see `nativeSidebarFlipMotion`) and the
+                        // rows below move on layers; the divider itself still fades on the
+                        // list's own curve. Only its opacity: where it lies is the stack's.
+                        .opacity(leaving ? 0 : 1)
+                        // Only as it starts or stops leaving: any wider, and SwiftUI would
+                        // move it too, on top of the layers carrying it.
+                        .transaction(value: leaving) { transaction in
+                            if let flip = transaction.nativeSidebarFlip { transaction.animation = flip.animation }
+                        }
+                        // Leaving, it takes no room and fades where it was, as a removal
+                        // transition did, while the rows below slide up over it.
+                        .frame(height: leaving ? 0 : nil, alignment: .top)
+                        .padding(.bottom, leaving ? -Look.rowGap : 0)
+                        .allowsHitTesting(!leaving)
+                        .accessibilityHidden(leaving)
+                        .transition(.opacity)
+                }
+            }
+            // Arriving, it fades in as an insertion on the same curve. (Back before it has
+            // gone, it is still in place and only its opacity returns.)
+            .transaction(value: tidy) { [arriving = tidyExit.arriving] transaction in
+                if arriving, let flip = transaction.nativeSidebarFlip { transaction.animation = flip.animation }
+            }
+            .onChange(of: leaving) { _, leaving in
+                guard leaving else { return }
+                // Gone once the fade has played; it is invisible from then on either way.
+                let generation = tidyExit.generation
+                DispatchQueue.main.asyncAfter(deadline: .now() + NativeSidebarFlip(approximating: Look.list).duration) {
+                    if tidyExit.finish(generation) { tidyExitPass &+= 1 }
+                }
             }
             NewTabRow(store: store)
+                // Everything from here down slides by the divider's pitch as it comes or goes.
+                .background(NativeSidebarFlipInsertion(present: tidy, extent: Look.tidyPitch))
                 .id(store.currentSpaceID)
                 .background(alignment: .topLeading) {
                     // An empty native owner still acknowledges its section, but
@@ -4071,6 +4110,33 @@ private struct SidebarSpaceSectionContent: View {
             OpenTabs(store: store)
             TodayEndDropArea(store: store).id(store.currentSpaceID)
         }
+    }
+}
+
+/// Keeps the Tidy divider in the stack after Today empties, until its fade has played: a
+/// list change lands at once, so a removal transition would have nothing to animate it with.
+@MainActor final class SidebarTidyExit {
+    private var shown = false
+    private var space: UUID?
+    private var exiting = false
+    private(set) var generation = 0
+    /// Whether the last render inserted the divider, rather than kept one still fading out.
+    private(set) var arriving = false
+
+    /// Whether the divider is on its way out. Read once per render of the section.
+    func leaving(shown now: Bool, in space: UUID?) -> Bool {
+        defer { shown = now; self.space = space }
+        arriving = now && !shown && (!exiting || space != self.space)
+        if now || space != self.space { exiting = false; generation &+= 1; return false }
+        if shown { exiting = true; generation &+= 1 }
+        return exiting
+    }
+
+    /// The fade begun at `generation` is over; true when that lets the divider go.
+    func finish(_ generation: Int) -> Bool {
+        guard generation == self.generation, exiting else { return false }
+        exiting = false
+        return true
     }
 }
 
