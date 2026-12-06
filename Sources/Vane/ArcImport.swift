@@ -52,7 +52,7 @@ struct ArcSpace: Equatable, Sendable {
 
 /// A space's look as the other browser kept it: its colours (up to the three Vane draws),
 /// and Vane's intensity (`Space.tint`), grain and light/dark wherever the browser has the same
-/// control. Each part stands alone — a browser that keeps only light/dark brings only that.
+/// control. Light/dark stands alone — a browser that keeps only that brings only that.
 struct ImportedTheme: Equatable, Sendable {
     var colors: [ThemeColor]
     var appearance: String?
@@ -65,8 +65,10 @@ struct ImportedTheme: Equatable, Sendable {
         func unit(_ v: Double?) -> Double? { v.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil } }
         self.colors = Array(colors.compactMap { $0 }.filter(\.isValid).prefix(Spaces.maxThemeColors))
         self.appearance = appearance.map { $0.lowercased() }.flatMap { ["light", "dark"].contains($0) ? $0 : nil }
-        self.tint = unit(tint)
-        self.grain = unit(grain)
+        // Intensity and grain only mean something over a colour; kept on a colourless space
+        // they would surface later as an odd starting point in the theme editor.
+        self.tint = self.colors.isEmpty ? nil : unit(tint)
+        self.grain = self.colors.isEmpty ? nil : unit(grain)
         self.harmony = self.colors.count > 1 ? harmony.flatMap(ThemeHarmony.init(rawValue:)) : nil
         if self.colors.isEmpty && self.appearance == nil && self.tint == nil && self.grain == nil { return nil }
     }
