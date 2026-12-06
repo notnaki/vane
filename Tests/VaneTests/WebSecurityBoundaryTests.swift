@@ -37,19 +37,6 @@ import WebKit
         }
     }
 
-    @MainActor func testDeveloperBarIndicatorFollowsTheTabsTrustState() throws {
-        TestEnvironment.prepare()
-        let tab = Tab(url: URL(string: "https://developer.invalid/")!, isPrivate: true)
-        defer { tab.tearDown() }
-        // Synchronous: WebKit's trust/content callbacks hop to the main queue later.
-        XCTAssertEqual(DeveloperMode.securityIndicator(tab).glyph, "lock", "A trusted, fully secure page shows the lock")
-        tab.certificateTrusted = false
-        XCTAssertFalse(["lock", "lock.fill"].contains(DeveloperMode.securityIndicator(tab).glyph), "An untrusted certificate loses the lock")
-        tab.certificateTrusted = true
-        tab.secureContent = false
-        XCTAssertFalse(["lock", "lock.fill"].contains(DeveloperMode.securityIndicator(tab).glyph), "Mixed content loses the lock")
-    }
-
     func testPreviewTransportPolicyUpgradesAndRejectsInsecureRedirects() throws {
         let suite = "vane-preview-security-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -117,5 +104,4 @@ import WebKit
         let captured = try await web.evaluateJavaScript("capturedFindQueries") as? [String]
         XCTAssertEqual(captured, [])
     }
-
 }

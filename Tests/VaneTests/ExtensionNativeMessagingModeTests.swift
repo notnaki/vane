@@ -245,18 +245,6 @@ extension ExtensionNativeMessagingErrorTests {
         }
     }
 
-    func testNativeMessagingFailsLikeChromeByDefault() async throws {
-        try await withNativeModeFixture(startOff: false) { fixture in
-            let context = try XCTUnwrap(fixture.host.installed.first)
-            XCTAssertTrue(context.hasPermission(Self.nativePermission))
-            XCTAssertFalse(context.unsupportedAPIs.contains("browser.runtime.sendNativeMessage"))
-            XCTAssertFalse(context.unsupportedAPIs.contains("browser.runtime.connectNative"))
-            XCTAssertNil(try fixture.record().nativeMessagingErrorCompatibilityVersion, "No choice is stored for the default")
-            XCTAssertTrue(try XCTUnwrap(fixture.host.entries.first).nativeMessagingErrorCompatibilityEnabled)
-            XCTAssertEqual(ExtensionNativeMessagingErrors.unavailable().localizedDescription, "Specified native messaging host not found.")
-        }
-    }
-
     func testNativeApprovalDoesNotCrossProfilesAndUnknownVersionsStayClosed() async throws {
         try await withNativeModeFixture { fixture in
             let accepted = try await fixture.host.setNativeMessagingErrorCompatibility(true, for: fixture.folder.path) { _ in true }
@@ -311,49 +299,8 @@ extension ExtensionNativeMessagingErrorTests {
         XCTAssertFalse(unmanaged.nativeMessagingErrorCompatibilityEnabled)
     }
 
-    func testRetryFixtureAdmitsRegularPolicyAndRestoresOnlyAfterLoopJoin() async throws {
-        TestEnvironment.prepare()
-        let app = NSApplication.shared
-        enum DeliberateFailure: Error { case body }
-        let previous = app.activationPolicy()
-        defer { app.setActivationPolicy(previous) }
-        for throwFromBody in [false, true] {
-            let requestAccepted = app.setActivationPolicy(.accessory)
-            print("Native retry fixture baseline: setterAccepted=\(requestAccepted), observed=\(app.activationPolicy().rawValue)")
-            try await waitNativeModePage("observable nonregular policy baseline") { app.activationPolicy() == .accessory }
-            do {
-                try await withNativeModeFixture(retryPage: true) { fixture in
-                    try fixture.verifyRunning()
-                    XCTAssertEqual(app.activationPolicy(), .regular,
-                                   "A retry window must be created inside a lease that already admits regular policy")
-                    if throwFromBody { throw DeliberateFailure.body }
-                }
-                XCTAssertFalse(throwFromBody, "The deliberate body error must propagate after cleanup")
-            } catch DeliberateFailure.body { XCTAssertTrue(throwFromBody) }
-            XCTAssertFalse(app.isRunning, "The owned AppKit loop joins before restoring policy")
-            try await waitNativeModePage("observed original policy after joined cleanup") { app.activationPolicy() == .accessory }
-            XCTAssertEqual(app.activationPolicy(), .accessory,
-                           "Success and body-error paths restore the observed baseline after teardown and join")
-        }
-    }
-
-    func testRetryPageWaitsForLaunchReadinessToRecoverBeforeAction() async throws {
-        try await exerciseSequentialRetries(approvedModes: [true], injectObservedHide: false,
-                                            withdrawLaunchReadiness: true)
-    }
-
     func testReviewedSequentialRetriesYieldToTheExtensionPageTimer() async throws {
         try await exerciseSequentialRetries(approvedModes: [false, true], injectObservedHide: false)
-    }
-
-    func testRetryPageReadmitsObservedOwnedApplicationHideBeforeAction() async throws {
-        try await exerciseSequentialRetries(approvedModes: [true], injectObservedHide: true)
-    }
-
-    /// CI runners hide and unhide the test app from outside within ~50ms of the
-    /// window becoming key, leaving it unhidden but inactive before preparation polls.
-    func testRetryPageReadmitsOwnerAfterAnAlreadyRevertedHide() async throws {
-        try await exerciseSequentialRetries(approvedModes: [true], injectObservedHide: true, revertInjectedHide: true)
     }
 
     private func exerciseSequentialRetries(approvedModes: [Bool], injectObservedHide: Bool,

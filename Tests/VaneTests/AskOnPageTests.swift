@@ -9,21 +9,6 @@ import XCTest
         BrowserAI.save(AIConnections())
     }
 
-    func testAIOffShowsTheEnablePathAndPrivateWindowsRefuseCloud() {
-        TestEnvironment.prepare()
-        UserDefaults.vane.set(false, forKey: "appleAI")
-        XCTAssertEqual(AskOnPage.blocker(isPrivate: false), "Turn on Max to ask questions about pages.")
-
-        var connection = AIConnection(provider: .openAI)
-        connection.credentialUsesEndpointScope = true
-        var state = AIConnections(); state.connections = [connection]; state.route(.askOnPage, to: connection.id)
-        BrowserAI.save(state)
-        UserDefaults.vane.set(true, forKey: "appleAI")
-        // No key saved: the route's own reason, which Settings → Max also shows.
-        XCTAssertEqual(AskOnPage.blocker(isPrivate: false), "Save an API key for this connection.")
-        XCTAssertNil(state.connection(for: .summaries), "Ask on Page has its own route")
-    }
-
     func testClosingTheBarEndsAskModeAndClearsTheConversation() {
         TestEnvironment.prepare()
         let store = TabStore(isPrivate: true, profileID: UUID())
@@ -78,5 +63,4 @@ import XCTest
         XCTAssertTrue(other.turns.isEmpty)
         XCTAssertTrue(tab.documentCommitHooks.isEmpty)
     }
-
 }

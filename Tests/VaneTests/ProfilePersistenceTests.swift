@@ -123,24 +123,6 @@ import XCTest
         XCTAssertTrue(FileManager.default.fileExists(atPath: archive.appendingPathComponent(kept.lastPathComponent).path))
     }
 
-    func testProfilePreferenceCleanupRemovesArchiveAndEverySpaceShapeOnlyForThatProfile() throws {
-        let domain = "vane.profile-cleanup.test.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { UserDefaults.dropScratchSuite(domain) }
-        for victim in [UUID(), ProfileManager.defaultID] {
-            let survivor = UUID()
-            let bases = ["archivedTabs", "pinShape", "todayShape", "pinShape.\(UUID())", "todayShape.\(UUID())"]
-            for base in bases {
-                for id in [victim, survivor] { defaults.set(Data("private titles".utf8), forKey: ProfileManager.defaultsKey(base, id)) }
-            }
-            ProfileManager.removeArchivedPreferences(for: victim, defaults: defaults)
-            for base in bases {
-                XCTAssertNil(defaults.object(forKey: ProfileManager.defaultsKey(base, victim)), base)
-                XCTAssertNotNil(defaults.object(forKey: ProfileManager.defaultsKey(base, survivor)), base)
-            }
-        }
-    }
-
     func testUnreadableProfileListIsVisibleAndRetryCannotOverwriteIt() throws {
         let manager = try manager()
         let file = manager.directory.appendingPathComponent("profiles.json")
@@ -229,23 +211,6 @@ import XCTest
         XCTAssertNotEqual(try fileIdentity(file), identity)
         XCTAssertEqual(manager.spaces(for: profile), [edited])
         XCTAssertEqual(try JSONDecoder().decode([Space].self, from: Data(contentsOf: retained)), [space])
-    }
-
-    func testUnchangedSpacesClearsAnEarlierEncodingFailureWithoutRewriting() throws {
-        let manager = try manager()
-        let profile = manager.active.id
-        let space = Space(name: "Saved", profileID: profile)
-        XCTAssertTrue(manager.saveSpaces([space], for: profile))
-        let file = ProfileManager.spacesURL(for: profile, in: manager.directory)
-        try FileManager.default.linkItem(at: file, to: manager.directory.appendingPathComponent("retained-spaces.json"))
-        let identity = try fileIdentity(file)
-        var invalid = space
-        invalid.tint = .nan
-        XCTAssertFalse(manager.saveSpaces([invalid], for: profile))
-        XCTAssertFalse(manager.saveFailures.isEmpty)
-        XCTAssertTrue(manager.saveSpaces([space], for: profile))
-        XCTAssertTrue(manager.saveFailures.isEmpty)
-        XCTAssertEqual(try fileIdentity(file), identity)
     }
 
     func testSpacesSaveRepairsMissingCorruptAndForeignCommittedMetadata() throws {

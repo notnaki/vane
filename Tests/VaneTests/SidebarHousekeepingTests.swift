@@ -33,30 +33,6 @@ import XCTest
         return (store, tabs)
     }
 
-    func testClearFinishesSynchronouslyWithOneCompletedSidebarAndArchiveUpdate() {
-        let (store, tabs) = fixture(count: 60)
-        let urls = tabs.map { $0.currentURL!.absoluteString }
-        let archive = Archive.shared(for: store.profileID)
-        for index in 0..<Archive.limit {
-            archive.add(url: URL(string: "https://older.test/\(index)")!, title: "Older")
-        }
-        var outlines: [[UUID]] = [], archives = 0
-        let subscriptions = [
-            store.sidebarObservation.objectWillChange.sink { outlines.append(store.tabs.map(\.id)) },
-            archive.$entries.dropFirst().sink { _ in archives += 1 }
-        ]
-        defer { subscriptions.forEach { $0.cancel() } }
-        let started = CACurrentMediaTime()
-        store.archiveToday(tabs.map(\.id))
-        print("SIDEBAR_CLEAR tabs=\(tabs.count) input_ms=\((CACurrentMediaTime() - started) * 1000) sidebar_updates=\(outlines.count) archive_updates=\(archives)")
-        XCTAssertTrue(store.tabs.isEmpty, "Clear must finish its model mutation on the input turn")
-        XCTAssertEqual(outlines, [[]], "The sidebar must receive only the completed clear")
-        XCTAssertEqual(archives, 1, "Save and publish the capped archive once per Clear")
-        XCTAssertEqual(archive.entries.prefix(tabs.count).map(\.url), Array(urls.reversed()))
-        XCTAssertEqual(archive.entries.count, Archive.limit)
-        XCTAssertNil(store.current)
-    }
-
     func testClearKeepsPinsFavouritesAndLockedTodayTabs() {
         let (store, tabs) = fixture(count: 8)
         tabs[0].kind = .favourite

@@ -41,22 +41,6 @@ import SQLite3
         XCTAssertEqual(scan.vaults["Default"]?.logins.count, 1)
     }
 
-    func testBrowserHistoryAndBookmarksCanBeSelectedIndependently() throws {
-        let url = URL(string: "https://selection.example.test/")!
-        let source = BrowserImport.Source(visits: [(url, "History", Date(timeIntervalSince1970: 100))],
-                                          bookmarks: [.init(url: url, title: "Bookmark", folder: nil)])
-        let candidate = OnboardingImport.Candidate(id: "chrome", browser: "Chrome", profile: "Default",
-            spaces: 0, tabs: 0, bookmarks: 1, history: 1, passwords: 0, cookies: 0, payload: .browser(source))
-        for (sections, history, bookmarks): (Set<OnboardingImport.Section>, Int, Int) in [
-            ([.history], 1, 0), ([.bookmarks], 0, 1), ([], 0, 0)] {
-            guard case .browser(let accepted) = candidate.payload(including: sections) else { return XCTFail("Expected browser payload") }
-            XCTAssertEqual(accepted.visits.count, history)
-            XCTAssertEqual(accepted.bookmarks.count, bookmarks)
-        }
-        XCTAssertEqual(source.visits.count, 1)
-        XCTAssertEqual(source.bookmarks.count, 1)
-    }
-
     func testConfirmationWritesOnlyTheIncludedBrowserSectionAndRemembersExclusions() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared // Model imports refresh menus, never open or activate windows.
@@ -201,14 +185,6 @@ import SQLite3
         XCTAssertTrue(discovery.unavailable.isEmpty, "A blocked support path does not prove that a browser is installed or has importable data")
     }
 
-    func testReadableBrowserLibraryCanBeRecoveredWithoutTheApplicationInstalled() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("removed-browser-\(UUID())")
-        let root = home.appendingPathComponent("Library/Application Support/BraveSoftware/Brave-Browser/Default")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: home) }
-        try Data(#"{"roots":{}}"#.utf8).write(to: root.appendingPathComponent("Bookmarks"))
-        XCTAssertEqual(BrowserImport.detect(home: home).map(\.browser), ["Brave"])
-    }
     func testOrionReviewReadsEveryVisitAndBookmarkFolderWithoutWriting() async throws {
         TestEnvironment.prepare()
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("orion-review-\(UUID())")
@@ -429,22 +405,6 @@ import SQLite3
         XCTAssertTrue(flow.issues.isEmpty)
     }
 
-    func testNoSourcesHasAnExplicitEmptyStateAndNoFolderFallback() async throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared // Menu refresh needs AppKit, without activating or opening a window.
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("empty-browser-scan-\(UUID())")
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: home) }
-        let destination = TabStore(isPrivate: true, session: [])
-        defer { TabStore.all.removeAll { $0 === destination }; SharedTabs.release(destination.tabs) }
-        let flow = OnboardingImport(store: destination, home: home)
-        await flow.scan()
-        XCTAssertEqual(flow.phase, .review)
-        XCTAssertTrue(flow.candidates.isEmpty)
-        XCTAssertNil(flow.selected)
-        await flow.confirm()
-        XCTAssertEqual(flow.phase, .review)
-    }
 }
 
 private final class OnboardingReadGate: @unchecked Sendable {

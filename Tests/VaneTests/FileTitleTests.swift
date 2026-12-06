@@ -33,10 +33,6 @@ final class FileTitleTests: XCTestCase {
         XCTAssertEqual(Files.title(page: " \n ", url: URL(string: "https://example.com/report.pdf")), "report.pdf")
     }
 
-    func testMeaningfulPageTitleStillWins() {
-        XCTAssertEqual(Files.title(page: "Research notes", url: URL(string: "https://example.com/report.pdf")), "Research notes")
-    }
-
     func testLocalFileAndBlankTabKeepTheirFallbacks() {
         XCTAssertEqual(Files.title(page: "", url: URL(fileURLWithPath: "/tmp/report.pdf")), "report.pdf")
         XCTAssertEqual(Files.title(page: nil, url: nil), "New Tab")

@@ -271,9 +271,9 @@ import XCTest
         SiteBoosts.set(boost, origin: "https://boost.test", tab: tab)
         SiteBoosts.set(boost, origin: "https://boost.test", tab: other)
         XCTAssertEqual(SiteBoosts.value(origin: "https://boost.test", tab: sibling), boost)
-        try await Task.sleep(for: .milliseconds(100))
-        let styled = try await visual("getComputedStyle(document.getElementById('copy')).color", tab: sibling) as? String
-        XCTAssertEqual(styled, "rgb(18, 52, 86)")
+        try await compatibilityWait {
+            try await self.visual("getComputedStyle(document.getElementById('copy')).color", tab: sibling) as? String == "rgb(18, 52, 86)"
+        }
         SiteBoosts.forget(host: "boost.test", tab: tab)
         try await compatibilityWait {
             try await self.visual("getComputedStyle(document.getElementById('copy')).color !== 'rgb(18, 52, 86)'", tab: sibling) as? Bool == true

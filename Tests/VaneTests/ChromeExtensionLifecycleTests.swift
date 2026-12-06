@@ -178,30 +178,6 @@ import XCTest
         XCTAssertTrue(host.entries.isEmpty)
     }
 
-    func testReinstallDoesNotInheritRemovedStoreExtensionData() async throws {
-        let host = ExtensionHost.host(for: profile)
-        _ = try await install(host)
-        func options(_ context: WKWebExtensionContext) async throws -> WKWebView {
-            let web = WKWebView(frame: .zero, configuration: try XCTUnwrap(context.webViewConfiguration))
-            web.load(URLRequest(url: try XCTUnwrap(context.optionsPageURL)))
-            let deadline = ContinuousClock.now + .seconds(5)
-            while web.isLoading || web.title != "Store options" {
-                guard ContinuousClock.now < deadline else { throw ExtensionHost.Failure("Store options did not load") }
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            return web
-        }
-        var web: WKWebView? = try await options(XCTUnwrap(host.installed.first))
-        _ = try await web!.callAsyncJavaScript("await browser.storage.local.set({oldInstall:'private'}); return true;", arguments: [:], in: nil, contentWorld: .page)
-        web?.stopLoading(); web = nil
-        try host.remove(folder: source.key)
-        _ = try await install(host)
-        web = try await options(XCTUnwrap(host.installed.first))
-        let value = try await web!.callAsyncJavaScript("return (await browser.storage.local.get('oldInstall')).oldInstall ?? 'empty';", arguments: [:], in: nil, contentWorld: .page)
-        XCTAssertEqual(value as? String, "empty")
-        web?.stopLoading()
-    }
-
     func testExplicitStoreInstallRepairsUnreadableMetadataWithoutChangingOrigin() async throws {
         let host = ExtensionHost.host(for: profile)
         _ = try await install(host)

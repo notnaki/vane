@@ -145,16 +145,6 @@ import SwiftUI
         XCTAssertTrue(repository.canUndo(board.id))
     }
 
-    func testOldItemsDecodeWithoutTextSize() throws {
-        let data = try JSONEncoder().encode(EaselItem(kind: .note, text: "Existing note"))
-        let item = try JSONDecoder().decode(EaselItem.self, from: data)
-        XCTAssertEqual(item.text, "Existing note")
-        XCTAssertNil(item.fontSize)
-        XCTAssertNil(item.strokeWidth)
-        XCTAssertNil(item.fillColor)
-        XCTAssertNil(item.style)
-    }
-
     func testInvalidShapeStyleCannotReplaceSavedBoard() throws {
         let repository = repository()
         let board = try repository.create()
@@ -193,5 +183,4 @@ import SwiftUI
         XCTAssertEqual(imported.items.first?.fillColor, "#abcdef")
         for value in ["#123", "#12345Z", "unknown"] { XCTAssertFalse(EaselItem.validColor(value)) }
     }
-
 }

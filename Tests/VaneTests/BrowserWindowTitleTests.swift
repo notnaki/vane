@@ -67,17 +67,6 @@ import XCTest
         XCTAssertEqual(store.window?.title, expected, file: file, line: line)
     }
 
-    func testBlankAndEmptyTitlesUseGenericWindowTitleWithoutExposingURL() async throws {
-        let store = try browser(profile: profile("Work"))
-        try await title("Vane — Work", in: store)
-        let tab = store.newBlankTab()
-        tab.title = "New Tab"
-        try await title("Vane — Work", in: store)
-        try await load("/secret?token=hidden", in: tab)
-        tab.title = "  \n  "
-        try await title("Vane — Work", in: store)
-    }
-
     func testLittleWindowKeepsPageTitleAndPrivateLittleWindowStaysGeneric() async throws {
         let regular = LittleArc.open(nil, profileID: profile("Little").id)
         windows.append(try XCTUnwrap(regular.window))

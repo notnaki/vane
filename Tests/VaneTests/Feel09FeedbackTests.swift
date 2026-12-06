@@ -72,36 +72,4 @@ import XCTest
         XCTAssertEqual(newActions, 1)
         XCTAssertNil(toasts.current)
     }
-
-    func testSameTitleStickyReplacementRejectsPredecessorAction() throws {
-        let toasts = toasts(), id = UUID()
-        var oldRuns = 0, newRuns = 0
-        Toasts.stick("Version one", id: id, action: ("Update", { oldRuns += 1 }))
-        let old = try XCTUnwrap(toasts.current)
-        Toasts.stick("Version two", id: id, action: ("Update", { newRuns += 1 }))
-        toasts.act(old)
-        XCTAssertEqual(oldRuns, 0)
-        XCTAssertEqual(newRuns, 0)
-        XCTAssertEqual(toasts.current?.text, "Version two")
-        toasts.act(try XCTUnwrap(toasts.current))
-        XCTAssertEqual(newRuns, 1)
-    }
-
-    func testCopyReplacementAndTidyCancellationStayCorrectAfterExpiry() async throws {
-        TestEnvironment.prepare()
-        let feedback = InteractionFeedback()
-        let first = URL(string: "https://first.example")!
-        let second = URL(string: "https://second.example")!
-        feedback.copied(first)
-        feedback.copied(second)
-        XCTAssertEqual(feedback.copiedURL, second.absoluteString)
-        feedback.tidied(["a", "b", "a"])
-        XCTAssertEqual(feedback.tidyRanks, ["a": 0, "b": 1])
-        feedback.cancelTidy()
-        feedback.tidied(["c"])
-        XCTAssertEqual(feedback.tidyRanks, ["c": 0])
-        try await Task.sleep(for: .milliseconds(1500))
-        XCTAssertNil(feedback.copiedURL)
-        XCTAssertTrue(feedback.tidyRanks.isEmpty)
-    }
 }

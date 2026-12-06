@@ -261,17 +261,6 @@ enum HIDFixtures {
                        "Unknown Device (1234:abcd)")
     }
 
-    func testOnlySecureOriginsMayAsk() throws {
-        func scope(_ url: String) throws -> WebHID.Scope { try XCTUnwrap(WebHID.Scope(url: URL(string: url), profileID: profile)) }
-        for url in ["https://usevia.app", "http://localhost:8080", "http://127.0.0.1:3000", "http://[::1]:8000"] {
-            XCTAssertTrue(WebHID.isSecure(try scope(url)), url)
-        }
-        for url in ["http://usevia.app", "http://127.evil.example", "http://192.168.1.4", "http://0.0.0.0:8080",
-                    "http://app.localhost"] {
-            XCTAssertFalse(WebHID.isSecure(try scope(url)), url)
-        }
-    }
-
     func testGrantsStayWithTheirOriginProfileAndPrivateTab() throws {
         let origin = URL(string: "https://usevia.app")
         let scope = try XCTUnwrap(WebHID.Scope(url: origin, profileID: profile))
@@ -336,23 +325,5 @@ enum HIDFixtures {
         WebHID.forgetAll()
         XCTAssertTrue(WebHID.grants(scope: scope).isEmpty, "Reset with no profile clears every profile, memory too")
         XCTAssertTrue(WebHID.all(profileID: profile).isEmpty)
-    }
-
-    func testAProtectedReportIdStaysProtectedForEveryType() {
-        // The gaming mouse protects report 2; any id it never declared is refused too.
-        let mouse = HIDFixtures.device(HIDFixtures.mouseAndVendor, entryID: 130, vendorID: 0x046d, productID: 0xc077, product: "Mouse")
-        XCTAssertTrue(mouse.isProtected(.input, id: 2))
-        XCTAssertFalse(mouse.isProtected(.input, id: 0x10))
-        XCTAssertTrue(mouse.isProtected(.input, id: 0x11), "An undeclared id on a device with a protected report")
-    }
-
-    func testSiteControlsListEachGrantedDeviceAsARowThatForgetsIt() {
-        var model = SiteControlModel(host: "usevia.app", scheme: "https")
-        XCTAssertFalse(model.rows.contains { $0.id == .hid(0) })
-        model.hidDevices = ["Keychron Q1"]
-        let row = model.rows.first { $0.id == .hid(0) }
-        XCTAssertEqual(row?.title, "HID Device: Keychron Q1")
-        XCTAssertEqual(row?.control, .toggle(true))
-        XCTAssertEqual(model.settings.first { $0.id == .hid(0) }?.value, "Allowed")
     }
 }

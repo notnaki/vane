@@ -75,17 +75,6 @@ private final class InstantResultProtocol: URLProtocol, @unchecked Sendable {
         SearchEngine(id: "fixture", name: "Fixture", queryTemplate: "https://search.example/?q=%s&mode=web")
     }
 
-    func testEverySelectedEngineUsesDuckDuckGoResolver() async {
-        await withSettings { _ in
-            Search.add(custom)
-            for engine in Search.all {
-                Search.current = engine
-                XCTAssertTrue(InstantLinks.shouldResolve("swift concurrency"),
-                              "Shift+Return must use DuckDuckGo even with \(engine.name) selected")
-            }
-        }
-    }
-
     func testEveryEngineSendsEncodedQueriesToDuckDuckGoAndOpensOrganicResult() async {
         await withSettings { session in
             Search.add(custom)

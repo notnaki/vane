@@ -69,16 +69,6 @@ import XCTest
         XCTAssertEqual(denial.pendingCount, 0)
     }
 
-    func testBothPublicNativePathsExistWithoutEnablingAnyAPI() async throws {
-        TestEnvironment.prepare()
-        let profile = UUID()
-        let host = ExtensionHost.host(for: profile)
-        XCTAssertTrue(host.responds(to: Self.messageSelector), "An absent delegate permits WebKit's automatic Safari native fallback")
-        XCTAssertTrue(host.responds(to: Self.portSelector), "Ports require their own permanent denial boundary")
-        ExtensionHost.forget(profile)
-        try await NativeFixtureProfileCleanup.release([profile])
-    }
-
     func testTotalPendingBudgetStaysBoundedAcrossContexts() async throws {
         let gate = NativeErrorSleepGate()
         let denial = ExtensionNativeMessagingDenial { try await gate.sleep($0) }

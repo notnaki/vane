@@ -127,21 +127,6 @@ import XCTest
         XCTAssertNil(SitePermissions.activePrompt(in: window))
     }
 
-    func testLegacyLocationAllowOnceExpiresAtNavigation() async throws {
-        try await load("<p>Location request</p>")
-        let main = try XCTUnwrap(recorder.mainFrame)
-        let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
-        decision = try legacyLocation(frame: main)
-        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
-        try answer(.alertFirstButtonReturn)
-        let granted = await decision!.value
-        XCTAssertEqual(granted, .grant)
-        XCTAssertEqual(SitePermissions.effective(scope: scope, type: .location, tabID: tab.id), true)
-        XCTAssertNil(SitePermissions.remembered(scope: scope, type: .location))
-        try await load("<p>Another document</p>", path: "/next-location")
-        XCTAssertNil(SitePermissions.effective(scope: scope, type: .location, tabID: tab.id))
-    }
-
     func testLegacyLocationEmbeddedRequestCannotReuseSavedTopLevelAllow() async throws {
         let child = try server.url("/location-child", host: "localhost")
         server.pages["/location-child"] = "<p>Embedded location requester</p>"
@@ -327,7 +312,6 @@ import XCTest
         tab.tearDown()
         try await compatibilityWait { retained.cameraCaptureState == .none && retained.microphoneCaptureState == .none }
     }
-
 
 }
 

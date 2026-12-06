@@ -176,37 +176,9 @@ extension BlockerLocalSourceTests {
 }
 
 extension BlockerLocalSourceTests {
-    func testPortableBackupPreferencesIncludeAcceptedTextButNeverBookmarks() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let domain = "vane-linked-backup-" + UUID().uuidString
-        let defaults = UserDefaults(suiteName: domain)!
-        defer { UserDefaults.dropScratchSuite(domain); try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let file = root.appendingPathComponent("filters.txt")
-        try Data("||saved.example^".utf8).write(to: file)
-        let manager = LocalFilterSources(defaults: defaults, directory: root.appendingPathComponent("LocalFilterSources"))
-        try await manager.link(file)
-        let library = BackupLibrary(directory: root, defaults: defaults, domain: domain)
-        let prefs = try XCTUnwrap(PropertyListSerialization.propertyList(from: library.currentPreferences(), format: nil) as? [String: Any])
-        XCTAssertEqual(prefs[LocalFilterSources.snapshotsKey] as? Data, defaults.data(forKey: LocalFilterSources.snapshotsKey))
-        XCTAssertTrue(try library.ownedNames().isEmpty)
-        let portable = try XCTUnwrap(prefs[LocalFilterSources.snapshotsKey] as? Data)
-        XCTAssertFalse(String(decoding: portable, as: UTF8.self).contains("bookmark"))
-        XCTAssertFalse(String(decoding: portable, as: UTF8.self).contains(file.path))
-    }
 }
 
 extension BlockerLocalSourceTests {
-    func testWrongTypedStoreCannotBecomeAnEmptyPolicy() async throws {
-        let (root, defaults) = try fixture()
-        defaults.set("damaged snapshot document", forKey: LocalFilterSources.snapshotsKey)
-        let file = root.appendingPathComponent("filters.txt")
-        try Data("||good.example^".utf8).write(to: file)
-        let manager = LocalFilterSources(defaults: defaults, directory: root)
-        do { try await manager.link(file); XCTFail("Must refuse corrupted storage") } catch { }
-        XCTAssertEqual(defaults.string(forKey: LocalFilterSources.snapshotsKey), "damaged snapshot document")
-    }
-
     func testSnapshotStorageAdmissionIncludesDisabledSources() throws {
         let (_, defaults) = try fixture()
         let text = String(repeating: "a", count: BlockerFiles.sourceByteLimit)

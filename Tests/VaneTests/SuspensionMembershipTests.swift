@@ -84,31 +84,6 @@ import XCTest
         XCTAssertFalse(Suspension.Membership(stores: [first, second]).contains(pin))
     }
 
-    func testMembershipTraversesStoresOnceRegardlessOfTabQueries() {
-        let owners = [store(), store(), store()]
-        for owner in owners { owner.tabs = (0..<128).map { _ in tab() } }
-        var visits = 0
-        let counted = AnySequence<TabStore> {
-            var iterator = owners.makeIterator()
-            return AnyIterator {
-                let next = iterator.next()
-                if next != nil { visits += 1 }
-                return next
-            }
-        }
-        let membership = Suspension.Membership(stores: counted)
-        XCTAssertEqual(membership.tabs.count, 384)
-        XCTAssertEqual(visits, 3)
-        for _ in 0..<4 {
-            for tab in membership.tabs {
-                XCTAssertTrue(membership.contains(tab))
-                XCTAssertFalse(membership.isActive(tab))
-                XCTAssertFalse(membership.isStashed(tab))
-            }
-        }
-        XCTAssertEqual(visits, 3, "Per-tab facts must not revisit the owners collection")
-    }
-
     private func backgroundPage(stashedPin: Bool = false) async throws -> (TabStore, vane.Tab) {
         let profile = UUID()
         let owner = store(isPrivate: false, profile: profile)

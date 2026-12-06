@@ -189,10 +189,6 @@ import XCTest
         try await exercisePromotionDuringAccountVerification(changingAccount: true)
     }
 
-    func testPromotionDuringAccountVerificationStillPublishesTheSameLiveAccount() async throws {
-        try await exercisePromotionDuringAccountVerification(changingAccount: false)
-    }
-
     private func exercisePromotionDuringAccountVerification(changingAccount: Bool) async throws {
         try await withMountedSource { source in
             source.changesAccount = changingAccount

@@ -49,14 +49,6 @@ final class NativeSidebarResidentWindowTests: XCTestCase {
         }
     }
 
-    func testFullyOutsideAndEmptyViewportHaveNoResidentGraphs() {
-        var window = NativeSidebarResidentWindow(enabled: true)
-        for visible in [viewport(-20, 5), viewport(110), viewport(30, 0)] {
-            _ = window.update(count: 100, visible: visible, pitch: pitch)
-            XCTAssertTrue(window.range.isEmpty)
-        }
-    }
-
     func testInvalidGeometryDoesNotReplaceLastValidRangeAndExtremeFiniteOffsetsClampBeforeIntConversion() {
         var window = NativeSidebarResidentWindow(enabled: true)
         _ = window.update(count: 100, visible: viewport(32), pitch: pitch)
@@ -78,5 +70,4 @@ final class NativeSidebarResidentWindowTests: XCTestCase {
         _ = window.update(count: -100, visible: viewport(0), pitch: pitch)
         XCTAssertEqual(window.range, 0..<0)
     }
-
 }

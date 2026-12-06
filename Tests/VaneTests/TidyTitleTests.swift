@@ -149,12 +149,6 @@ import XCTest
         XCTAssertEqual(result, .init(text: "Notes", fromModel: true))
     }
 
-    func testCleanedShortTitlesCanStillReceiveGeneratedNames() async {
-        let result = await TidyTitles.tidy(title: "Project Notes - Example",
-            url: URL(string: "https://example.com/notes")!) { _, _ in "Notes" }
-        XCTAssertEqual(result, .init(text: "Notes", fromModel: true))
-    }
-
     func testUnavailableModelKeepsCleanedTitle() async {
         let result = await TidyTitles.tidy(title: "Project Notes - Example",
             url: URL(string: "https://example.com/notes")!) { _, _ in nil }

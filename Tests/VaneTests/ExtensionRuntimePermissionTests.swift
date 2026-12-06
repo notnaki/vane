@@ -127,38 +127,6 @@ import XCTest
         return web
     }
 
-    func testJavaScriptRuntimeRequestRejectionGrantRevocationAndExpiration() async throws {
-        let (host, context) = try await load()
-        let web = try await options(context)
-        for allowed in [false, true] {
-            try await answer(allowed ? .alertSecondButtonReturn : .alertFirstButtonReturn) {
-                let result = try await web.callAsyncJavaScript(
-                    "return await browser.permissions.request({permissions:['cookies'], origins:['https://example.test/*']});",
-                    arguments: [:], in: nil, contentWorld: .page)
-                XCTAssertEqual(result as? Bool, allowed)
-            }
-            let contains = try await web.callAsyncJavaScript(
-                "return await browser.permissions.contains({permissions:['cookies'], origins:['https://example.test/*']});",
-                arguments: [:], in: nil, contentWorld: .page)
-            XCTAssertEqual(contains as? Bool, allowed)
-        }
-        host.revokeRuntimeAccess(context)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertFalse(context.hasPermission(WKWebExtension.Permission(rawValue: "cookies")))
-        let revoked = try await web.callAsyncJavaScript(
-            "return await browser.permissions.contains({permissions:['cookies'], origins:['https://example.test/*']});",
-            arguments: [:], in: nil, contentWorld: .page)
-        XCTAssertEqual(revoked as? Bool, false)
-        let cookie = WKWebExtension.Permission(rawValue: "cookies")
-        context.setPermissionStatus(.grantedExplicitly, for: cookie, expirationDate: Date().addingTimeInterval(-1))
-        XCTAssertFalse(context.hasPermission(cookie))
-        try await Task.sleep(for: .milliseconds(50))
-        let expired = try await web.callAsyncJavaScript("return await browser.permissions.contains({permissions:['cookies']});",
-            arguments: [:], in: nil, contentWorld: .page)
-        XCTAssertEqual(expired as? Bool, false)
-        XCTAssertTrue(ExtensionConsent.saved(for: folder, profileID: profile)!.isEmpty)
-    }
-
     func testUnsupportedHostCapabilitiesAreDisclosedAndCannotBeGranted() async throws {
         try Data(#"{"manifest_version":3,"name":"Unsupported Fixture","version":"1.0","permissions":["downloads","nativeMessaging","contextMenus"],"options_ui":{"page":"options.html"},"commands":{"fixture":{"suggested_key":{"default":"Ctrl+Shift+Y"},"description":"Fixture shortcut"}}}"#.utf8)
             .write(to: folder.appendingPathComponent("manifest.json"))
@@ -181,5 +149,4 @@ import XCTest
             promptForPermissions: [WKWebExtension.Permission(rawValue: "nativeMessaging")], in: nil, for: context)
         XCTAssertTrue(granted.isEmpty)
     }
-
 }

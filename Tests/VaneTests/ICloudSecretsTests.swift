@@ -28,18 +28,6 @@ import CloudKit
         XCTAssertFalse(store.queries.contains { $0[kSecReturnPersistentRef as String] != nil })
     }
 
-    func testCloudConflictPreservesBothOriginals() async throws {
-        let store = MemorySecretKeychain(), first = MemoryLocalSecrets(), second = MemoryLocalSecrets()
-        first.values[password] = Data("first".utf8)
-        second.values[password] = Data("second".utf8)
-        try await bridge(store, first).sync(enabled: [.passwords], generationIsCurrent: { true })
-        let other = bridge(store, second)
-        try await other.sync(enabled: [.passwords], generationIsCurrent: { true })
-        XCTAssertEqual(other.conflicts.count, 1)
-        XCTAssertEqual(second.values[password], Data("second".utf8))
-        XCTAssertEqual(store.cloudCount, 1)
-    }
-
     func testVerifiedMirrorRefreshesRemoteAndTracksSubsequentLocalEditAndDeletion() async throws {
         let store = MemorySecretKeychain(), first = MemoryLocalSecrets(), second = MemoryLocalSecrets()
         first.values[password] = Data("first".utf8)

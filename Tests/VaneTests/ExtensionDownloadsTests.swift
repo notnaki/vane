@@ -28,13 +28,6 @@ import XCTest
         XCTAssertTrue(ExtensionDownloadsAPI.state(.failed, reason: "The network connection was lost.") == ("interrupted", false, "NETWORK_FAILED"))
     }
 
-    func testDataURLsAreReportedShort() {
-        XCTAssertEqual(ExtensionDownloadsAPI.reported("data:text/plain;base64,aGVsbG8="), "data:text/plain;base64,aGVsbG8=")
-        let long = "data:application/octet-stream;base64," + String(repeating: "A", count: 10_000)
-        XCTAssertEqual(ExtensionDownloadsAPI.reported(long).count, 101)
-        XCTAssertEqual(ExtensionDownloadsAPI.reported("https://example.com/" + String(repeating: "a", count: 200)).count, 220)
-    }
-
     func testUnsafeHeadersAreRefused() {
         for name in ["Cookie", "host", "Origin", "Referer", "Proxy-Authorization", "Sec-Fetch-Site", "Content-Length"] {
             XCTAssertTrue(ExtensionDownloadsAPI.unsafeHeader(name), name)

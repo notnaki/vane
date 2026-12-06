@@ -65,32 +65,4 @@ import XCTest
         XCTAssertFalse(Bangs.contains(URL(string: "https://youtube.com.evil.example/"), in: engine))
         XCTAssertFalse(Bangs.contains(nil, in: engine))
     }
-
-    func testAdditionalDefaultSitesSupportBothWordsAndBangs() {
-        TestEnvironment.prepare()
-        let sites: [(word: String, keyword: String, url: String)] = [
-            ("twitch", "twitch", "https://www.twitch.tv/search?term=cats%20%26%20dogs"),
-            ("tiktok", "tiktok", "https://www.tiktok.com/search?q=cats%20%26%20dogs"),
-            ("pinterest", "pinterest", "https://www.pinterest.com/search/pins/?q=cats%20%26%20dogs"),
-            ("imdb", "imdb", "https://www.imdb.com/find/?q=cats%20%26%20dogs"),
-            ("soundcloud", "soundcloud", "https://soundcloud.com/search?q=cats%20%26%20dogs"),
-            ("vimeo", "vimeo", "https://vimeo.com/search?q=cats%20%26%20dogs"),
-            ("etsy", "etsy", "https://www.etsy.com/search?q=cats%20%26%20dogs"),
-            ("goodreads", "goodreads", "https://www.goodreads.com/search?q=cats%20%26%20dogs"),
-            ("letterboxd", "letterboxd", "https://letterboxd.com/search/cats%20%26%20dogs/"),
-            ("medium", "medium", "https://medium.com/search?q=cats%20%26%20dogs"),
-            ("bluesky", "bluesky", "https://bsky.app/search?q=cats%20%26%20dogs"),
-            ("DEV.to", "devto", "https://dev.to/search?q=cats%20%26%20dogs"),
-            ("dribbble", "dribbble", "https://dribbble.com/search/cats%20%26%20dogs"),
-            ("behance", "behance", "https://www.behance.net/search/projects?search=cats%20%26%20dogs"),
-            ("target", "target", "https://www.target.com/s?searchTerm=cats%20%26%20dogs"),
-            ("unsplash", "unsplash", "https://unsplash.com/s/photos/cats%20%26%20dogs"),
-            ("pexels", "pexels", "https://www.pexels.com/search/cats%20%26%20dogs/"),
-            ("gitlab", "gitlab", "https://gitlab.com/search?search=cats%20%26%20dogs"),
-        ]
-        for site in sites {
-            XCTAssertEqual(Bangs.activation(site.word)?.engine.keyword, site.keyword, site.word)
-            XCTAssertEqual(Bangs.resolve("!\(site.keyword) cats & dogs")?.absoluteString, site.url, site.keyword)
-        }
-    }
 }

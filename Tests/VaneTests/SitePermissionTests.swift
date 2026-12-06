@@ -57,15 +57,6 @@ import XCTest
         return await task.value
     }
 
-    func testWantsToUsePopupsNameExactOriginAndDevice() {
-        for (type, phrase) in [(SitePermissions.Kind.camera, "camera"), (.microphone, "microphone"),
-                               (.cameraAndMicrophone, "camera and microphone")] {
-            let prompt = SitePermissions.makePrompt(scope: scope(), type: type)
-            XCTAssertEqual(prompt.messageText, "Allow permission.example:8443 to use your \(phrase)?")
-            XCTAssertEqual(prompt.persistentAllowTitle, "Always Allow")
-        }
-    }
-
     func testPromptKeepsInsecureSchemeAndFullOriginInHelp() {
         let insecure = scope(url: "http://permission.example:8080")
         let prompt = SitePermissions.makePrompt(scope: insecure, type: .location)

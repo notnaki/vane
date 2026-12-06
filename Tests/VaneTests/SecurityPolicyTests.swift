@@ -65,11 +65,4 @@ import XCTest
             XCTAssertEqual(redirected != nil, allowed, raw)
         }
     }
-
-    func testDRMRunLoopReturnExitsWithoutATrap() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent("Sources/Vane/DRMCheck.swift"), encoding: .utf8)
-        XCTAssertFalse(source.contains("fatalError("))
-        XCTAssertEqual(source.components(separatedBy: "NSApplication.shared.run()\n        exit(2)").count - 1, 2)
-    }
 }

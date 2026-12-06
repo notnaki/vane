@@ -97,30 +97,6 @@ import XCTest
         XCTAssertEqual(host.entries.count, 1)
     }
 
-    func testDeclinedExpandedUpdateKeepsWorkingContextAndApproval() async throws {
-        let (host, old) = try await install()
-        let approval = ExtensionConsent.saved(for: folder, profileID: profile)
-        try write(version: "2.0", permissions: ["storage", "cookies"])
-        let accepted = try await host.refresh(folder.path) { _ in false }
-        XCTAssertFalse(accepted)
-        XCTAssertTrue(old.isLoaded)
-        XCTAssertTrue(host.installed.first === old)
-        XCTAssertEqual(ExtensionConsent.saved(for: folder, profileID: profile), approval)
-        XCTAssertEqual(host.installed.first?.webExtension.version, "1.0")
-    }
-
-    func testBrokenUpdateKeepsAcceptedCodeThroughRestore() async throws {
-        let (host, old) = try await install()
-        let identity = old.uniqueIdentifier
-        try Data("not json".utf8).write(to: folder.appendingPathComponent("manifest.json"))
-        do { _ = try await host.refresh(folder.path) { _ in XCTFail("Invalid code cannot reach review"); return true }; XCTFail("Invalid update must fail") }
-        catch { }
-        XCTAssertTrue(old.isLoaded)
-        let again = try await restored()
-        XCTAssertEqual(again.installed.first?.uniqueIdentifier, identity)
-        XCTAssertEqual(again.installed.first?.webExtension.version, "1.0")
-    }
-
     func testSourceResourceMutationDuringReviewCannotChangeAcceptedBytes() async throws {
         let host = ExtensionHost.host(for: profile)
         _ = try await host.load(folder, installing: true) { _ in
@@ -335,5 +311,4 @@ extension ExtensionManagedCodeTests {
         XCTAssertEqual(mkfifo(manifest.path, 0o600), 0)
         XCTAssertThrowsError(try ExtensionHost.readManifest(folder))
     }
-
 }

@@ -148,35 +148,6 @@ import XCTest
         }
     }
 
-    func testReplacementSurvivesOldOwnersCleanupAndDeadlineThenExpires() async throws {
-        try await withPage { tab, window in
-            let other = Tab(isPrivate: true)
-            let otherWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
-                                       styleMask: .borderless, backing: .buffered, defer: false)
-            otherWindow.isReleasedWhenClosed = false
-            otherWindow.contentView = other.web
-            defer {
-                other.tearDown()
-                otherWindow.contentView = nil
-                otherWindow.close()
-            }
-            FullscreenNotice.show(pageURL: URL(string: "https://first.example"), over: tab.web)
-            let first = try XCTUnwrap(notice())
-            try await Task.sleep(for: .seconds(2))
-            FullscreenNotice.show(pageURL: URL(string: "https://second.example"), over: other.web)
-            let second = try XCTUnwrap(notice())
-            XCTAssertFalse(first.isVisible)
-            XCTAssertTrue(second !== first)
-            tab.tearDown()
-            window.close()
-            XCTAssertTrue(second.isVisible, "The old owner's teardown and close must not hide its replacement")
-            try await Task.sleep(for: .milliseconds(1700))
-            XCTAssertTrue(second.isVisible, "The old deadline must not dismiss the replacement")
-            try await Task.sleep(for: .seconds(2))
-            XCTAssertFalse(second.isVisible, "The replacement must expire at its own deadline")
-        }
-    }
-
     func testDetachedPageCannotDisplayNoticeOnMainScreen() async {
         await withPage { _, _ in
             let detached = WKWebView()

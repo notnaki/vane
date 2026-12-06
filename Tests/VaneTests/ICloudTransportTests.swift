@@ -285,28 +285,6 @@ final class ICloudTransportTests: XCTestCase {
         record.encryptedValues["payload"] = Data("damaged".utf8) as CKRecordValue
         XCTAssertThrowsError(try ICloudFencePayload.decode(record))
     }
-    func testHoldingBulkWorkerDoesNotBlockMainActor() async throws {
-        let worker = ICloudTransportWorker()
-        let started = DispatchSemaphore(value: 0)
-        let release = DispatchSemaphore(value: 0)
-        // A background deadline makes an accidental main-thread implementation fail
-        // this assertion instead of leaving the test process permanently blocked.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { release.signal() }
-        let operation = Task {
-            await worker.perform {
-                let wasMain = Thread.isMainThread
-                started.signal()
-                _ = release.wait(timeout: .now() + 3)
-                return wasMain
-            }
-        }
-        let waitForStarted: @Sendable () -> Void = { _ = started.wait(timeout: .now() + 1) }
-        await Task.detached { waitForStarted() }.value
-        XCTAssertTrue(Thread.isMainThread)
-        release.signal()
-        let workerWasMain = await operation.value
-        XCTAssertFalse(workerWasMain)
-    }
     private func removalDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

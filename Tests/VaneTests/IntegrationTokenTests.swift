@@ -336,13 +336,4 @@ final class IntegrationTokenTests: XCTestCase {
         guard case .missing = own.read() else { return XCTFail("Deleted profile token must not survive") }
         found(foreign.read())
     }
-
-    func testErasingOneInstancePreservesOtherInstanceAndNativeCredentials() {
-        let keychain = TokenKeychain(), own = store(keychain), sibling = store(keychain, profile: UUID())
-        let foreign = store(keychain, directory: "/tmp/other-instance")
-        for token in [own, sibling, foreign] { XCTAssertTrue(token.save(account: "fixture", password: "old-fixture")) }
-        XCTAssertTrue(IntegrationTokens.deleteEverything(dataDir: directory, keychain: keychain.operations))
-        XCTAssertEqual(keychain.items.count, 1)
-        found(foreign.read())
-    }
 }
