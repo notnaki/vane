@@ -1008,9 +1008,10 @@ private struct LibraryRail: View {
                     .accessibilityLabel("Close the Library")
                 Spacer(minLength: 0)
                 ShareLink(item: Self.shareURL, message: Text("Try Vane, a calm browser for the Mac.")) {
-                    Image(systemName: "gift")
+                    // The gift glyph runs taller than the arrow at one size; 13pt sits level with it.
+                    Image(systemName: "gift").font(.system(size: 13, weight: .medium))
                 }
-                .buttonStyle(TactileButtonStyle()).font(Look.icon).foregroundStyle(Look.inkSecondary)
+                .buttonStyle(TactileButtonStyle()).foregroundStyle(Look.inkSecondary)
                 .vaneTooltip("Share Vane")
                 .accessibilityLabel("Share Vane")
             }
