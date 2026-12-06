@@ -424,9 +424,12 @@ enum IndieImport {
                        bookmarks: parsed.bookmarks)
     }
 
+    /// The default profile's visits only: library history goes in with `cef/Default`, and a
+    /// visit of another profile names it in `profile`.
+    // ponytail: other profiles' history skipped; route by `profile` to `cef/profile-<id>` if asked.
     static func magnetiteHistory(_ any: Any?) -> [Visit] {
         dicts(any).compactMap { v in
-            guard let url = web(v["url"]), let s = number(v["visited_at"]), let at = date(s) else { return nil }
+            guard (text(v["profile"]) ?? "").isEmpty, let url = web(v["url"]), let s = number(v["visited_at"]), let at = date(s) else { return nil }
             return (url, text(v["title"]) ?? "", at)
         }
     }
@@ -948,8 +951,8 @@ enum IndieImport {
         let mo = magnetite(j(#"{"sidebar":{"favorite_list":[{"id":"c","url":"https://c.com/","title":"C"}],"spaces":[]}}"#))
         assert("magnetite: favorite_list orders favourites, and stands alone without favorites",
                fav(ml.sidebar) == [u("https://b.com/"), u("https://a.com/")] && fav(mo.sidebar) == [u("https://c.com/")])
-        let mh = magnetiteHistory(j(#"[{"id":"1","url":"https://h.com/","title":"H","visited_at":1794306000},{"id":"2","url":"about:blank","title":"","visited_at":1}]"#))
-        assert("magnetite: history.json visits in seconds, web pages only",
+        let mh = magnetiteHistory(j(#"[{"id":"1","url":"https://h.com/","title":"H","visited_at":1794306000},{"id":"2","url":"about:blank","title":"","visited_at":1},{"id":"3","url":"https://work.com/","title":"W","visited_at":5,"profile":"work"}]"#))
+        assert("magnetite: history.json visits in seconds, web pages of the default profile only",
                mh.count == 1 && mh.first?.url == u("https://h.com/") && mh.first?.at.timeIntervalSince1970 == 1794306000)
 
         // Compass
