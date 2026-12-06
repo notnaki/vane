@@ -298,6 +298,10 @@ import XCTest
             XCTAssertTrue(host.sidePanels.isEmpty)
             XCTAssertEqual(store.tabs.count, 1)
 
+            // `load` does not wait for the worker: a click before it listens finds no `onClicked`.
+            let page = try await page(context)
+            defer { page.stopLoading() }
+            _ = try await run("return String(await chrome.runtime.sendMessage({handled: true}))", in: page)
             host.run(context, for: tab, from: nil)
             try await wait("tab panel") { host.sidePanel(in: store)?.web.title == "Fixture panel" }
             let panel = try XCTUnwrap(host.sidePanel(in: store))
@@ -338,8 +342,6 @@ import XCTest
             XCTAssertTrue(host.sidePanels.isEmpty)
 
             // Closing a window closes the panel it shared among its tabs.
-            let page = try await page(context)
-            defer { page.stopLoading() }
             _ = try await run("await chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true})", in: page)
             let last = try XCTUnwrap(second.tabs.first)
             host.run(context, for: last, from: nil)
