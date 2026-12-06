@@ -3,7 +3,9 @@ import SwiftUI
 
 /// Scroll geometry and drag mapping share the same inset, clamping, and minimum thumb.
 struct LibraryScrollbarMetrics: Equatable {
-    static let railWidth: CGFloat = 18
+    /// The list's own inset beside its rows (`Look.inset`): the rail takes hover and clicks
+    /// only there, never over a row. The thumb is drawn over the edge without hit testing.
+    static let railWidth: CGFloat = 8
     var viewport: CGFloat = 0
     var content: CGFloat = 0
     var offset: CGFloat = 0
