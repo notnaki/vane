@@ -169,7 +169,10 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         // The command bar would stay drawn over the Library and keep every click (⇧⌘L, the
         // Archive menu and toasts can open it under the bar; the swipe clears it the same way).
         if store.palette != nil { store.palette = nil }
-        if !store.libraryOpen { store.libraryOpen = true }
+        if !store.libraryOpen {
+            LibrarySlideAnimator.lead(in: store.window, to: 1)
+            store.libraryOpen = true
+        }
         shared.focusSearch()
     }
 
@@ -193,7 +196,10 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
             window.makeFirstResponder(nil)
         }
         if shared.filterSection != nil { shared.filterSection = nil }
-        if store.libraryOpen { store.libraryOpen = false }
+        if store.libraryOpen {
+            LibrarySlideAnimator.lead(in: store.window, to: 0)
+            store.libraryOpen = false
+        }
         store.focusPage()
     }
 }

@@ -73,10 +73,25 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     var sidebarLeading: CGFloat
     @Environment(\.displayScale) private var displayScale
     @StateObject private var paint: LibraryNavigationPaint
+    @State private var animator = LibrarySlideAnimator()
+    /// The destination the last slide landed on. Differs from `targetProgress` only
+    /// while `LibrarySlideAnimator` is playing a slide toward it.
+    @State private var settled: CGFloat
+
+    static var fixedStack: Bool { ProcessInfo.processInfo.environment["VANE_EXP_FIXED_STACK"] == "1" }
+
+    /// Animated toggles slide on the render server. Fingers, and the floating
+    /// sidebar's padded rim, still interpolate through SwiftUI.
+    private var renderServerSlide: Bool {
+        LibrarySlideAnimator.enabled && !floating && gesture.progress == nil
+    }
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(targetProgress, sidebarLeading) }
-        set { targetProgress = newValue.first; sidebarLeading = newValue.second }
+        get { AnimatablePair(renderServerSlide ? 0 : targetProgress, sidebarLeading) }
+        set {
+            if !renderServerSlide { targetProgress = newValue.first }
+            sidebarLeading = newValue.second
+        }
     }
 
     init(gesture: LibraryGesture, targetProgress: CGFloat, libraryOpen: Bool, sidebarShown: Bool,
@@ -88,6 +103,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
         self.monitor = monitor; self.page = page; self.sidebar = sidebar; self.panel = panel
         sidebarLeading = sidebarShown ? sidebarWidth : Look.cardGap
         _paint = StateObject(wrappedValue: LibraryNavigationPaint(progress: targetProgress))
+        _settled = State(initialValue: targetProgress)
     }
 
     private func pageLeading(at progress: CGFloat, sidebar: CGFloat? = nil) -> CGFloat {
@@ -109,22 +125,30 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     }
 
     var body: some View {
-        let progress = min(1, max(0, paint.progress))
+        let serverSlide = renderServerSlide
+        // On the render-server path SwiftUI holds the destination; the animator moves
+        // the layers. The page keeps its widest edge until the slide lands.
+        let progress = serverSlide ? min(1, max(0, targetProgress)) : min(1, max(0, paint.progress))
+        let sliding = serverSlide && targetProgress != settled
+        let _ = LibrarySlideAnimator.trace("body target=\(targetProgress) settled=\(settled) paint=\(paint.progress)")
         let leading = pageLeading(at: progress, sidebar: sidebarLeading)
         // A sidebar show/hide slides the page the same way: laid out at its widest
         // (the hidden sidebar's edge) and moved by `offset`, so the web view resizes
         // once as an open lands, not every frame. A close's wide paint is prepared first.
         // Only with the Library fully closed: a Library phase in flight (⌘S or F6 closing
         // it with the sidebar) keeps its own layout and waits for its paint.
-        let sidebarSliding = progress == 0 && targetProgress == 0
+        let sidebarSliding = !sliding && progress == 0 && targetProgress == 0
             && abs(sidebarLeading - (sidebarShown ? sidebarWidth : Look.cardGap)) > 0.01
-        let laidOut = sidebarSliding ? Look.cardGap : layoutLeading(at: progress)
+        let laidOut = sidebarSliding ? Look.cardGap
+            : sliding ? min(pageLeading(at: 0), pageLeading(at: 1)) : layoutLeading(at: progress)
+        let sidebarRest = sidebarWidth + (floating ? 2 * Look.floatingSidebarGap : 0)
         ZStack(alignment: .leading) {
             HStack(spacing: 0) {
                 Color.clear.frame(width: laidOut)
                 // Resolve navigation geometry once per surface, rather than per leaf.
                 page.environment(\.libraryNavigationPaintOwner, paint.owner)
                     .environment(\.libraryPageLeadingInset, 0)
+                    .background(LibrarySlideMarker(animator: animator, role: .page))
                     .geometryGroup()
                     // Inside the frame, so the bridge below stays on the laid-out edge.
                     .offset(x: leading - laidOut)
@@ -139,7 +163,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                         LibraryPaintBridge(paint: paint, target: targetProgress,
                             startLeading: pageLeading(at: 0, sidebar: sidebarLeading),
                             endLeading: pageLeading(at: 1, sidebar: sidebarLeading),
-                            targetLeading: sidebarSliding ? laidOut : layoutLeading(at: targetProgress),
+                            targetLeading: sidebarSliding || serverSlide ? laidOut : layoutLeading(at: targetProgress),
                             currentLeading: laidOut, sidebarSliding: sidebarSliding,
                             animating: targetProgress != (gesture.progress ?? (libraryOpen ? 1 : 0)))
                             .frame(width: 0, height: 0)
@@ -166,15 +190,21 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
             .disabled(palettePresented)
             .accessibilityHidden(palettePresented)
             // Adjacent surfaces follow the same translation, clipped at the page seam.
+            // Laid out at its resting width, so its rows never reflow as it moves.
             sidebar
+                .frame(width: sidebarRest, alignment: .leading)
+                .background(LibrarySlideMarker(animator: animator, role: .sidebar))
                 .geometryGroup()
                 .offset(x: panelWidth * progress)
-                .frame(width: (sidebarWidth + (floating ? 2 * Look.floatingSidebarGap : 0))
-                    * (1 - progress) + panelWidth * progress, alignment: .leading)
+                .frame(width: sidebarRest * (1 - progress) + panelWidth * progress, alignment: .leading)
                 .mask {
-                    Rectangle().padding(floating ? -2 * Look.barShadowRadius * (1 - progress) : 0)
+                    // Mid slide the sidebar's model position is already the destination and
+                    // the render server moves it back; a clip here would hide it. The page
+                    // and the panel, stacked above it, cover it instead.
+                    Rectangle().padding(sliding ? -10_000
+                        : floating ? -2 * Look.barShadowRadius * (1 - progress) : 0)
                 }
-                .zIndex(1)
+                .zIndex(sliding || (Self.fixedStack && !floating) ? -1 : 1)
             // Keep the panel laid out offscreen. Mounting its search field and list
             // during the first directional sample otherwise stalls that frame.
             panel
@@ -184,11 +214,14 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                         .frame(width: 1, height: 1)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
+                .background(LibrarySlideMarker(animator: animator, role: .panel))
                 .geometryGroup()
                 .offset(x: -panelWidth * (1 - progress))
                 // A close waits for the page's paint before the card moves. Fading the
                 // panel at the close itself left an empty strip beside the unmoved page.
-                .opacity(libraryOpen || gesture.progress != nil || progress > 0 ? 1 : 0)
+                // On the render-server path it sits offscreen instead, ready for a slide
+                // that starts before SwiftUI's update (`LibrarySlideAnimator.lead`).
+                .opacity(libraryOpen || gesture.progress != nil || progress > 0 || serverSlide ? 1 : 0)
                 // Disabled at the close itself, even while still visible: that is what takes
                 // keyboard focus out of a Library closed by a path that cleared libraryOpen first.
                 .disabled(palettePresented || (!libraryOpen && gesture.progress == nil))
@@ -196,8 +229,18 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                 .accessibilityHidden(!libraryOpen || palettePresented)
                 .zIndex(1)
         }
+        // The destination is laid out at once; SwiftUI must not interpolate it as well.
+        .transaction(value: targetProgress) { if serverSlide { $0.animation = nil } }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-        .onAppear { gesture.paint = paint }
+        .background {
+            LibrarySlideDriver(animator: animator, target: targetProgress, enabled: serverSlide,
+                geometry: .init(panelWidth: panelWidth) { pageLeading(at: $0, sidebar: sidebarLeading) })
+                .frame(width: 0, height: 0)
+        }
+        .onAppear {
+            gesture.paint = paint
+            animator.settle = { settled = $0 }
+        }
         .onDisappear { if gesture.paint === paint { gesture.paint = nil } }
     }
 }

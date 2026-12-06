@@ -4846,7 +4846,7 @@ private struct NativeSidebarPublicEnvironment: ViewModifier {
             .environment(\.dynamicTypeSize, inherited.dynamicTypeSize)
             .environment(\.legibilityWeight, inherited.legibilityWeight)
             .environment(\.controlSize, inherited.controlSize)
-            .environment(\.isEnabled, inherited.isEnabled)
+            .environment(\.isEnabled, inherited.isEnabled || inherited.libraryCoversSidebar)
             .environment(\.multilineTextAlignment, inherited.multilineTextAlignment)
             .environment(\.lineSpacing, inherited.lineSpacing)
             .environment(\.lineLimit, inherited.lineLimit)
