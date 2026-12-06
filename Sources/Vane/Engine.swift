@@ -4480,7 +4480,7 @@ struct Stash {
         // again. Its remaining pane is a better answer than "the neighbouring row": the user
         // is looking at the rest of the split, not at the list.
         let pane = dropPane(id)
-        if current == id { current = pane ?? outcome.next.map { tabs[$0].id } }
+        if current == id { current = pane ?? outcome.next.map { tabs[$0].id } ?? (outcome.keep ? nil : openPinHandover) }
     }
 
     /// What closing the tab at `i` does, as pure index math over the strip's kinds. A
@@ -4489,7 +4489,7 @@ struct Stash {
     /// close: a kept tab hands over to the most recently used Today tab, a Today tab to its
     /// neighbour — unless that neighbour is one of the kept ones, because waking a favourite
     /// over something else closing is exactly the "ones on top go away" the user complained
-    /// of. nil means the content column goes bare.
+    /// of. nil means the column has no Today tab to go to; see `openPinHandover`.
     static func closing(_ i: Int, kinds: [TabKind], lastActive: [Date]) -> (keep: Bool, next: Int?) {
         let keep = kinds[i] != .today
         var rest = kinds, recent = lastActive
@@ -4501,6 +4501,21 @@ struct Stash {
         guard !rest.isEmpty else { return (false, nil) }
         let neighbour = min(i, rest.count - 1)
         return (false, rest[neighbour] == .today ? neighbour : nil)
+    }
+
+    /// What a window shows once its last Today tab has gone, by ⌘W, a bulk archive or
+    /// another window on the Space: the most recently used pinned tab that is still open,
+    /// as Arc does. Only an open one — a parked or never-loaded pin is never woken for this,
+    /// and nil leaves the column bare.
+    var openPinHandover: Tab.ID? {
+        TabStore.recentOpenPin(kinds: tabs.map(\.kind), lastActive: tabs.map(\.lastActive),
+                               open: tabs.map { !$0.suspended
+                                   && ($0.existingWeb != nil || $0.easelSession != nil || $0.vanePage != nil) })
+            .map { tabs[$0].id }
+    }
+
+    nonisolated static func recentOpenPin(kinds: [TabKind], lastActive: [Date], open: [Bool]) -> Int? {
+        kinds.indices.filter { kinds[$0] == .pinned && open[$0] }.max { lastActive[$0] < lastActive[$1] }
     }
 
     func cycle(_ delta: Int) {

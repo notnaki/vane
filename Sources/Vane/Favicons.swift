@@ -1033,6 +1033,13 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
              TabStore.closing(1, kinds: [.favourite, .today, .today], lastActive: [d(0), d(0), d(0)]).next == 1),
             ("closing the last today tab never wakes a favourite or a pin",
              TabStore.closing(2, kinds: [.favourite, .pinned, .today], lastActive: [d(0), d(0), d(0)]).next == nil),
+            ("the last today tab hands over to the most recently used open pin",
+             TabStore.recentOpenPin(kinds: [.favourite, .pinned, .pinned, .pinned],
+                                    lastActive: [d(9), d(1), d(5), d(7)],
+                                    open: [true, true, true, false]) == 2),
+            ("with every pin parked the column goes bare",
+             TabStore.recentOpenPin(kinds: [.favourite, .pinned], lastActive: [d(0), d(0)],
+                                    open: [true, false]) == nil),
             ("closing the only tab leaves nothing to show",
              TabStore.closing(0, kinds: [.today], lastActive: [d(0)]) == (false, nil)),
 
