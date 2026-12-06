@@ -1339,7 +1339,8 @@ private struct LibraryRow<Leading: View, Actions: View>: View {
         .padding(.horizontal, Look.inset)
         .frame(height: Look.libraryRow)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(hovering ? chromeTheme.hovered : .clear, in: .rect(cornerRadius: Look.cardRadius))
+        // Arc rounds a row's card like the search field over it, not like a sidebar row.
+        .background(hovering ? chromeTheme.hovered : .clear, in: .rect(cornerRadius: Look.pillRadius))
         .animation(reduceMotion ? nil : Look.quick, value: hovering)
         .contentShape(.rect)
         .onHover { hovering = $0; if $0 && !armed { armed = true } }
