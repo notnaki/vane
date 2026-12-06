@@ -148,9 +148,10 @@ import XCTest
         try await load("""
         <script>window.listen = () => {
           window.result = 'pending';
-          const r = new webkitSpeechRecognition();
+          const r = new webkitSpeechRecognition(); r.continuous = true;
           r.onerror = e => { window.result = 'error:' + e.error; };
           r.onstart = () => { window.result = 'started'; };
+          r.onend = () => { window.result += ':ended'; };
           r.start();
         };</script><p>Speech</p>
         """)
@@ -174,6 +175,38 @@ import XCTest
             try await self.tab.web.evaluateJavaScript("window.result") as? String == "error:not-allowed"
         }
         XCTAssertNil(SitePermissions.activePrompt(in: window))
+    }
+
+    /// Stopping capture alone leaves a continuous recognition listening.
+    func testRevokingTheMicrophoneEndsSpeechRecognition() async throws {
+        try await listen()
+        let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
+        SitePermissions.remember(scope: scope, type: .microphone, allow: true)
+        try await evaluate("listen()")
+        try await compatibilityWait {
+            let r = try await self.tab.web.evaluateJavaScript("window.result") as? String ?? ""
+            return r != "pending"
+        }
+        let started = try await tab.web.evaluateJavaScript("window.result") as? String
+        try XCTSkipUnless(started == "started", "WebKit started no recognition here: \(started ?? "nil")")
+        try await Task.sleep(for: .milliseconds(1500))
+        let running = try await tab.web.evaluateJavaScript("window.result") as? String
+        XCTAssertEqual(running, "started", "continuous recognition keeps going until something stops it")
+        SitePermissions.remember(scope: scope, type: .microphone, allow: false)
+        try await compatibilityWait {
+            (try await self.tab.web.evaluateJavaScript("window.result") as? String ?? "").hasSuffix(":ended")
+        }
+        try await compatibilityWait { self.tab.web.microphoneCaptureState == .none }
+        SitePermissions.remember(scope: scope, type: .microphone, allow: true)
+        try await evaluate("""
+        window.track = 'pending';
+        navigator.mediaDevices.getUserMedia({audio: true}).then(s => {
+          const t = s.getAudioTracks()[0]; window.track = t.readyState + ':' + t.muted; })
+          .catch(e => { window.track = 'error:' + e.name; }); void 0
+        """)
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.track") as? String != "pending" }
+        let track = try await tab.web.evaluateJavaScript("window.track") as? String
+        XCTAssertEqual(track, "live:false", "A later grant isn't left muted")
     }
 
     func testJavaScriptLocationBlockReturnsPermissionDeniedAndPersists() async throws {

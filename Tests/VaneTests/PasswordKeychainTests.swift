@@ -128,7 +128,7 @@ import XCTest
         XCTAssertEqual(leftovers(profile: profile), 1)
         XCTAssertTrue(try Passwords.allChecked(profileID: profile).isEmpty)
         XCTAssertTrue(Passwords.matches(origin: origin, profileID: profile).isEmpty)
-        XCTAssertNil(Passwords.lookup(host: origin.host, profileID: profile))
+        XCTAssertNil(Passwords.password(host: origin.host, account: "ada", profileID: profile))
         XCTAssertNil(try Passwords.passwordChecked(origin: origin, account: "ada", profileID: profile))
         XCTAssertEqual(try Passwords.exportEntries(profileID: profile).count, 0)
         let snapshot = try Passwords.iCloudSnapshot()
