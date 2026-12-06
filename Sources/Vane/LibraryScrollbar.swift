@@ -126,7 +126,9 @@ struct LibraryScrollView<Content: View>: View {
                 .animation(animation, value: interaction.width)
                 .opacity(interaction.visible ? 0.65 : 0)
                 .animation(animation, value: interaction.visible)
-                .padding(.trailing, 3)
+                // Centred in the rail at every width, so the thumb never draws past the
+                // part of the rail that takes the pointer.
+                .padding(.trailing, (LibraryScrollbarMetrics.railWidth - interaction.width) / 2)
                 .offset(y: metrics.top)
                 .allowsHitTesting(false)
         }
