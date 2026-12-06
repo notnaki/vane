@@ -447,6 +447,14 @@ struct FavouriteSessionFingerprint: Equatable {
     private var reads = 0
     private var finished = false
     private var polling = false
+    /// The hidden page only reads DOM text, so skip images, fonts and media to cut its bandwidth.
+    /// ponytail: compiled once on first use; that first preview loads unblocked rather than waiting.
+    private static var lean: WKContentRuleList?
+    private static let leanRules: Void = {
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "vane.favouritePreview.lean",
+            encodedContentRuleList: #"[{"trigger":{"url-filter":".*","resource-type":["image","media","font"]},"action":{"type":"block"}}]"#
+        ) { list, _ in Task { @MainActor in FavouriteWebLoader.lean = list } }
+    }()
 
     func load(_ context: FavouritePreviewContext) async -> FavouritePreviewResult {
         cancel()
@@ -455,6 +463,8 @@ struct FavouriteSessionFingerprint: Equatable {
         cfg.webExtensionController = nil
         cfg.mediaTypesRequiringUserActionForPlayback = .all
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
+        _ = Self.leanRules
+        if let lean = Self.lean { cfg.userContentController.add(lean) }
         let web = WKWebView(frame: NSRect(origin: .zero, size: Previews.viewport), configuration: cfg)
         web.customUserAgent = ActAsChrome.userAgent(for: context.entryURL, profileID: context.profileID, isPrivate: false)
         web.navigationDelegate = self; web.uiDelegate = self
@@ -499,7 +509,7 @@ struct FavouriteSessionFingerprint: Equatable {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { if webView === web { finish(.unavailable) } }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { if webView === web { finish(.unavailable) } }
     private func extract() {
-        guard let web, let context, continuation != nil, !finished || reads < 24 else { finish(.unavailable); return }
+        guard let web, let context, continuation != nil, !finished || reads < 48 else { finish(.unavailable); return }
         reads += 1; polling = true
         let ticket = generation, adapter = DOMFavouritePreviewAdapter(service: context.service)
         web.evaluateJavaScript(adapter.script, in: nil, in: .defaultClient) { [weak self] result in
@@ -512,7 +522,7 @@ struct FavouriteSessionFingerprint: Equatable {
             }
             if parsed != .unavailable { self.finish(parsed); return }
             self.retry = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
                 guard let self, self.generation == ticket else { return }
                 self.extract()
             }
