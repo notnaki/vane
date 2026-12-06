@@ -149,6 +149,10 @@ final class WebHost: NSView {
     init(_ web: WKWebView?, offscreen: Bool = false) {
         super.init(frame: .zero)
         wantsLayer = true
+        // A sidebar close or toolbar hide sizes the page to its end state before the
+        // slide (`SidebarPageResizePreparation`), wider or taller than this box. SwiftUI's
+        // card clip does not reach a native subview's overflow, so the box clips its own.
+        clipsToBounds = true
         self.offscreen = offscreen
         isHidden = offscreen
         if let web { show(web) }
