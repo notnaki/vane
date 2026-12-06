@@ -1734,9 +1734,13 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
                 window.spins = 0;
                 window.spin = setInterval(() => { elsewhere.focus(); password.focus(); window.spins++ }, 30)
                 """)
+            // The fixture window is never ordered in, so WebKit throttles this hidden page's
+            // timer to one tick a second from its fifth nested run. Count only the unthrottled
+            // ticks, then give the native side as long to answer them as the checks below wait.
             try await wait(for: "the page to focus its login repeatedly") {
-                try await js(tab.web, "window.spins > 8 && document.activeElement === password") as? Bool == true
+                try await js(tab.web, "window.spins > 3 && document.activeElement === password") as? Bool == true
             }
+            try await Task.sleep(for: .milliseconds(250))
             XCTAssertFalse(tab.pageHoldsKeyboard, "A script's focus() must not take the keyboard from a native field")
             XCTAssertNil(tab.passwordChoice, "A script's focus() must not open the list while the keyboard is elsewhere")
             expectFalse(try press(36, in: tab), "Return typed in native UI must reach it")
