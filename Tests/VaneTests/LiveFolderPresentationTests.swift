@@ -91,6 +91,23 @@ final class LiveFolderPresentationTests: XCTestCase {
         }
     }
 
+    func testRefreshWaitsForAFoldOrUnfoldToSettle() throws {
+        try withFixture { store, live, folder in
+            receive([1, 2], live: live, folder: folder)
+            XCTAssertEqual(store.pins.children(of: folder.id).count, 2)
+            // Mid-disclosure: a refresh that drops a row must not land yet.
+            store.folderDisclosureSettles = ProcessInfo.processInfo.systemUptime + 0.2
+            receive([1], live: live, folder: folder)
+            XCTAssertNil(live.rows[folder.id]?.values.first { $0.state != .open },
+                         "Rows and labels hold still while the folder animates")
+            let settled = expectation(description: "applied after settling")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settled.fulfill() }
+            wait(for: [settled], timeout: 2)
+            XCTAssertEqual(live.rows[folder.id]?.values.filter { $0.state == .unavailable }.count, 1,
+                           "The same answer lands once the disclosure has settled")
+        }
+    }
+
     func testArrivalSurvivesSaveMappingButNeverLeaksThroughLocksOrAncestors() throws {
         try withFixture { store, live, folder in
             store.pins.toggle(folder: folder.id)

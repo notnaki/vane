@@ -1467,8 +1467,9 @@ extension TabStore {
     /// Preview hosting trees share the input thread. Keep both their teardown and
     /// replacement outside disclosure, including the list spring's settling tail.
     func postponeFolderPreparation() {
-        spaceGesture.monitor.postponePreparation(in: self,
-            by: Motion.reduced ? 0 : Look.listSeconds * 2)
+        let settle = Motion.reduced ? 0 : Look.listSeconds * 2
+        folderDisclosureSettles = ProcessInfo.processInfo.systemUptime + settle
+        spaceGesture.monitor.postponePreparation(in: self, by: settle)
     }
 
     /// Arc's "Delete Folder": the folder goes, the tabs stay where they were sitting and
