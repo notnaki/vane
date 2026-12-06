@@ -24,7 +24,7 @@ import XCTest
         let rows = [ArcRow.tab(url: URL(string: "https://example.test/\(UUID())")!, title: "Page")]
         let sidebar = ArcSidebar(spaces: titles.map {
             ArcSpace(id: UUID().uuidString, title: $0, profileDirectory: "Default",
-                     themeHex: nil, pinned: [], today: rows)
+                     theme: nil, pinned: [], today: rows)
         })
         return ArcImport.Scan(
             root: FileManager.default.temporaryDirectory.appendingPathComponent("arc-placeholder-\(UUID())"),

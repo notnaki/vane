@@ -41,12 +41,60 @@ struct ArcSpace: Equatable, Sendable {
     let id: String
     let title: String
     let profileDirectory: String
-    /// `#RRGGBB` from the space's theme, or nil for a space that never had one set.
-    let themeHex: String?
+    /// The space's look, or nil for a space that never had one set.
+    let theme: ImportedTheme?
+    var themeHex: String? { theme?.colors.first?.hex }
     let pinned: [ArcRow]
     let today: [ArcRow]
     var hasSplitViews = false
     var icon: String? = nil
+}
+
+/// A space's look as the other browser kept it: its colours (up to the three Vane draws),
+/// and Vane's intensity (`Space.tint`), grain and light/dark wherever the browser has the same
+/// control. Light/dark stands alone — a browser that keeps only that brings only that.
+struct ImportedTheme: Equatable, Sendable {
+    var colors: [ThemeColor]
+    var appearance: String?
+    var tint: Double?
+    var grain: Double?
+    var harmony: ThemeHarmony?
+
+    init?(colors: [ThemeColor?] = [], appearance: String? = nil, tint: Double? = nil, grain: Double? = nil,
+          harmony: String? = nil) {
+        func unit(_ v: Double?) -> Double? { v.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil } }
+        self.colors = Array(colors.compactMap { $0 }.filter(\.isValid).prefix(Spaces.maxThemeColors))
+        self.appearance = appearance.map { $0.lowercased() }.flatMap { ["light", "dark"].contains($0) ? $0 : nil }
+        // Intensity and grain only mean something over a colour; kept on a colourless space
+        // they would surface later as an odd starting point in the theme editor.
+        self.tint = self.colors.isEmpty ? nil : unit(tint)
+        self.grain = self.colors.isEmpty ? nil : unit(grain)
+        self.harmony = self.colors.count > 1 ? harmony.flatMap(ThemeHarmony.init(rawValue:)) : nil
+        if self.colors.isEmpty && self.appearance == nil && self.tint == nil && self.grain == nil { return nil }
+    }
+
+    /// Hex strings, `#RRGGBB` or `RRGGBB` (an `AA` on the end is ignored); the rest dropped.
+    init?(hex: [Any?], appearance: String? = nil, tint: Double? = nil, grain: Double? = nil) {
+        self.init(colors: hex.map { any -> ThemeColor? in
+            guard var s = any as? String else { return nil }
+            if s.hasPrefix("#") { s.removeFirst() }
+            guard s.count == 6 || s.count == 8, s.allSatisfy(\.isHexDigit) else { return nil }
+            return ThemeColor(hex: "#" + s.prefix(6))
+        }, appearance: appearance, tint: tint, grain: grain)
+    }
+
+    /// `0xRRGGBB` packed into an integer, as ilo and Chromium (`SkColor`, alpha on top) keep it.
+    static func packed(_ value: Int) -> ThemeColor? {
+        ThemeColor(sRGB: Double((value >> 16) & 0xFF) / 255, Double((value >> 8) & 0xFF) / 255,
+                   Double(value & 0xFF) / 255)
+    }
+
+    func apply(to space: inout Space) {
+        if !colors.isEmpty { Spaces.setPalette(colors, on: &space, harmony: harmony) }
+        if let appearance { space.appearance = appearance }
+        if let tint { space.tint = tint }
+        if let grain { space.grain = grain }
+    }
 }
 
 /// Everything Vane wants out of `StorableSidebar.json`: the spaces, and each profile's
@@ -118,22 +166,37 @@ struct ArcSidebar: Equatable, Sendable {
         return String(format: "#%02X%02X%02X", byte(red), byte(green), byte(blue))
     }
 
-    /// A space's ground colour. Arc's `windowTheme` is a deep tree of gradients, overlays and
-    /// translucency styles; `primaryColorPalette.midTone` is the one colour in it that stands
-    /// for the whole theme, and it is the one Arc itself tints the space's dot with.
-    /// ponytail: one colour, not the gradient. `Spaces.setThemeColors` takes a list and Vane
-    /// can draw three, but Arc's gradient lives under a different key on every theme style
-    /// (`blendedGradient.baseColors`, `blendedSingleColor.color`, …) and mapping all of them
-    /// is a second parser for a nicety. Ceiling: a two-colour Arc space comes across as its
-    /// midtone; the upgrade path is reading `baseColors` when it is there.
-    static func themeHex(_ customInfo: Any?) -> String? {
-        guard let info = customInfo as? [String: Any],
-              let theme = info["windowTheme"] as? [String: Any],
-              let palette = theme["primaryColorPalette"] as? [String: Any],
-              let mid = palette["midTone"] as? [String: Any],
-              let r = mid["red"] as? Double, let g = mid["green"] as? Double,
-              let b = mid["blue"] as? Double else { return nil }
-        return hex(red: r, green: g, blue: b)
+    /// A space's look. Arc's `windowTheme` keeps the colours the user picked under
+    /// `background.single._0.style.color._0` — `blendedSingleColor.color` for one colour,
+    /// `blendedGradient.baseColors` for two or three — beside its intensity and grain
+    /// (`modifiers.intensityFactor`/`noiseFactor`, the same 0…1 controls as Vane's, with the
+    /// same 0.8 intensity default) and whether the space draws light or dark
+    /// (`contentOverBackgroundAppearance`). `primaryColorPalette.midTone` is only a derived
+    /// middle tone — a near-black space has a mid-green one — so it is the fallback for a
+    /// theme style this does not know.
+    static func theme(_ customInfo: Any?) -> ImportedTheme? {
+        typealias D = [String: Any]
+        guard let info = customInfo as? D, let theme = info["windowTheme"] as? D else { return nil }
+        func color(_ any: Any?) -> ThemeColor? {
+            guard let c = any as? D, let r = (c["red"] as? NSNumber)?.doubleValue,
+                  let g = (c["green"] as? NSNumber)?.doubleValue, let b = (c["blue"] as? NSNumber)?.doubleValue,
+                  (c["alpha"] as? NSNumber)?.doubleValue ?? 1 > 0 else { return nil }
+            return ThemeColor(sRGB: r, g, b)
+        }
+        let single = ((theme["background"] as? D)?["single"] as? D)?["_0"] as? D
+        let style = (((single?["style"] as? D)?["color"] as? D)?["_0"] as? D) ?? [:]
+        let gradient = (style["blendedGradient"] as? D)?["_0"] as? D
+        let solid = (style["blendedSingleColor"] as? D)?["_0"] as? D
+        var colors = (gradient?["baseColors"] as? [Any] ?? []).map(color) + [color(solid?["color"])]
+        if !colors.contains(where: { $0 != nil }) {
+            colors = [color((theme["primaryColorPalette"] as? D)?["midTone"])]
+        }
+        let modifiers = (gradient ?? solid)?["modifiers"] as? D
+        let overlay = modifiers?["overlay"] as? String
+        return ImportedTheme(colors: colors, appearance: single?["contentOverBackgroundAppearance"] as? String,
+                             tint: (modifiers?["intensityFactor"] as? NSNumber)?.doubleValue,
+                             grain: overlay == nil || overlay == "grain" ? (modifiers?["noiseFactor"] as? NSNumber)?.doubleValue : nil,
+                             harmony: ((gradient?["wheel"] as? D)?.keys.first))
     }
 
     /// Preserve Arc emoji before considering its built-in symbol spelling.
@@ -277,7 +340,7 @@ struct ArcSidebar: Equatable, Sendable {
             out.spaces.append(ArcSpace(id: id,
                                        title: (space["title"] as? String) ?? "Space",
                                        profileDirectory: directory,
-                                       themeHex: themeHex(space["customInfo"]),
+                                       theme: theme(space["customInfo"]),
                                        pinned: pinned, today: today,
                                        hasSplitViews: seen.contains { id in
                                            (items[id]?["data"] as? [String: Any])?["splitView"] != nil
@@ -813,7 +876,7 @@ enum ArcImport {
         space.tabURLs = todayURLs
         let workspace = layout(pinned: arc.pinned, today: arc.today)
         if arc.hasSplitViews || !workspace.splits.isEmpty { space.layout = workspace }
-        if let hex = arc.themeHex { Spaces.setThemeColors([hex], on: &space) }
+        arc.theme?.apply(to: &space)
         ProfileManager.shared.updateSpace(space)
 
         // The folders, beside the urls they order — the same keys `TabStore.saveShape` writes
@@ -1370,10 +1433,34 @@ enum ArcImport {
                sidebar.spaces.first?.profileDirectory == "Default")
         assert("arc sidebar: a custom-profile space names its directory basename",
                sidebar.spaces.dropFirst().first?.profileDirectory == "Profile 1")
-        assert("arc sidebar: the theme's midtone comes across as hex",
+        assert("arc sidebar: an unknown theme style falls back to the midtone",
                sidebar.spaces.first?.themeHex == "#FF8000")
         assert("arc sidebar: a space with no theme asks for no colour",
                sidebar.spaces.dropFirst().first?.themeHex == nil)
+        // Shaped as Arc 1.x writes them (Dec 2026): a picked colour, not the derived midtone.
+        func arcTheme(_ style: String) -> Any? {
+            try? JSONSerialization.jsonObject(with: Data(("""
+            {"windowTheme": {"primaryColorPalette": {"midTone": {"red": 0.5, "green": 0.62, "blue": 0.48}},
+              "background": {"single": {"_0": {"isVibrant": true, "contentOverBackgroundAppearance": "dark",
+                "style": {"color": {"_0": {
+            """ + style + "}}}}}}}}").utf8))
+        }
+        let solid = ArcSidebar.theme(arcTheme("""
+            "blendedSingleColor": {"_0": {"translucencyStyle": "light",
+              "color": {"colorSpace": "extendedSRGB", "red": 0, "green": 0, "blue": 0, "alpha": 1},
+              "modifiers": {"overlay": "grain", "intensityFactor": 0.8, "noiseFactor": 0.75}}}
+            """))
+        assert("arc theme: the picked colour, not the midtone, with intensity, grain and dark",
+               solid?.colors.map(\.hex) == ["#000000"] && solid?.tint == 0.8 && solid?.grain == 0.75
+                   && solid?.appearance == "dark")
+        let gradient = ArcSidebar.theme(arcTheme("""
+            "blendedGradient": {"_0": {"wheel": {"analogous": {}}, "translucencyStyle": "light",
+              "baseColors": [{"red": 1, "green": 0, "blue": 0, "alpha": 1}, {"red": 0, "green": 0, "blue": 1, "alpha": 1}],
+              "overlayColors": [], "modifiers": {"overlay": "grain", "intensityFactor": 0.49, "noiseFactor": 0.6}}}
+            """))
+        assert("arc theme: a gradient keeps every base colour and its harmony",
+               gradient?.colors.map(\.hex) == ["#FF0000", "#0000FF"] && gradient?.harmony == .analogous
+                   && gradient?.tint == 0.49)
         assert("arc sidebar: pinned and unpinned are looked up by name, not by position",
                ArcSidebar.flatten(sidebar.spaces[1].pinned).map(\.title) == ["GitHub"]
                    && sidebar.spaces[1].today.isEmpty)

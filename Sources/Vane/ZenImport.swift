@@ -21,7 +21,7 @@ enum ZenImport {
         let id: String
         let name: String
         var icon: String? = nil
-        var themeHex: String? = nil
+        var theme: ImportedTheme? = nil
         var position = 0
     }
 
@@ -55,14 +55,23 @@ enum ZenImport {
 
     // MARK: Parsing
 
-    static func themeHex(_ any: Any?) -> String? {
+    /// `{type:"gradient", gradientColors:[{c:[r,g,b], isPrimary}], opacity, texture}` from the
+    /// session file, or the same colours JSON in `zen_workspaces.theme_colors` with opacity and
+    /// texture in their own columns. The primary colour leads; Zen's opacity is how strongly
+    /// the gradient covers the window (Vane's intensity) and its texture is grain.
+    static func theme(_ any: Any?, opacity: Double? = nil, texture: Double? = nil) -> ImportedTheme? {
         var theme = any
         if let text = any as? String { theme = try? JSONSerialization.jsonObject(with: Data(text.utf8)) }
-        let colors = (theme as? [String: Any])?["gradientColors"] as? [Any] ?? theme as? [Any] ?? []
-        let dicts = colors.compactMap { $0 as? [String: Any] }
-        guard let pick = dicts.first(where: { $0["isPrimary"] as? Bool == true }) ?? dicts.first,
-              let c = (pick["c"] as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), c.count >= 3 else { return nil }
-        return ArcSidebar.hex(red: c[0] / 255, green: c[1] / 255, blue: c[2] / 255)
+        let box = theme as? [String: Any]
+        let list = box?["gradientColors"] as? [Any] ?? theme as? [Any] ?? []
+        let dicts = list.compactMap { $0 as? [String: Any] }
+        let ordered = dicts.filter { $0["isPrimary"] as? Bool == true } + dicts.filter { $0["isPrimary"] as? Bool != true }
+        let colors = ordered.map { d -> ThemeColor? in
+            guard let c = (d["c"] as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), c.count >= 3 else { return nil }
+            return ThemeColor(sRGB: c[0] / 255, c[1] / 255, c[2] / 255)
+        }
+        func number(_ key: String) -> Double? { (box?[key] as? NSNumber)?.doubleValue }
+        return ImportedTheme(colors: colors, tint: opacity ?? number("opacity"), grain: texture ?? number("texture"))
     }
 
     /// Emoji kept as is; Zen's built-in `…/selectable/<name>.svg` icons only when Vane has
@@ -78,7 +87,7 @@ enum ZenImport {
         (any as? [Any] ?? []).compactMap { $0 as? [String: Any] }.compactMap { w in
             guard let id = w["uuid"] as? String, let name = w["name"] as? String else { return nil }
             return Workspace(id: id, name: name, icon: icon(w["icon"] as? String),
-                             themeHex: themeHex(w["theme"]), position: w["position"] as? Int ?? 0)
+                             theme: theme(w["theme"]), position: w["position"] as? Int ?? 0)
         }
     }
 
@@ -210,7 +219,7 @@ enum ZenImport {
             let p = pinned[w.id].map { rows($0.top, in: $0) } ?? []
             let t = today[w.id].map { rows($0.top, in: $0) } ?? []
             out.spaces.append(ArcSpace(id: w.id, title: w.name, profileDirectory: directory,
-                                       themeHex: w.themeHex, pinned: p, today: t, icon: w.icon))
+                                       theme: w.theme, pinned: p, today: t, icon: w.icon))
         }
         if !favourites.isEmpty { out.favourites[directory] = favourites }
         return out
@@ -250,9 +259,9 @@ enum ZenImport {
             try? BrowserImport.snapshot(places) { db in
                 if (try? tableExists("zen_workspaces", db)) == true {
                     try? BrowserImport.query(db: db, file: places, sql:
-                        "SELECT uuid, name, icon, position, theme_colors FROM zen_workspaces ORDER BY position") { st in
+                        "SELECT uuid, name, icon, position, theme_colors, theme_opacity, theme_texture FROM zen_workspaces ORDER BY position") { st in
                         workspaces.append(Workspace(id: text(st, 0), name: text(st, 1), icon: icon(text(st, 2)),
-                                                    themeHex: themeHex(text(st, 4)),
+                                                    theme: theme(text(st, 4), opacity: real(st, 5), texture: real(st, 6)),
                                                     position: Int(sqlite3_column_int64(st, 3))))
                     }
                 }
@@ -285,6 +294,10 @@ enum ZenImport {
         sqlite3_column_text(st, col).map { String(cString: $0) } ?? ""
     }
 
+    private static func real(_ st: OpaquePointer, _ col: Int32) -> Double? {
+        sqlite3_column_type(st, col) == SQLITE_NULL ? nil : sqlite3_column_double(st, col)
+    }
+
     // MARK: Offline checks
 
     static func check() -> [(String, Bool)] {
@@ -311,7 +324,9 @@ enum ZenImport {
         }
         let window: [String: Any] = [
             "spaces": [["uuid": "b", "name": "Work", "icon": "💼", "position": 2,
-                        "theme": ["gradientColors": [["c": [255, 0, 0], "isPrimary": true]]]],
+                        "theme": ["gradientColors": [["c": [0, 0, 255], "isPrimary": false],
+                                                     ["c": [255, 0, 0], "isPrimary": true]],
+                                  "opacity": 0.42, "texture": 0.5]],
                        ["uuid": "a", "name": "Home", "position": 1]],
             "folders": [["id": "f1", "name": "Docs"], ["id": "f2", "name": "Inner", "parentId": "f1"],
                         ["id": "s1", "name": "", "splitViewGroup": true]],
@@ -327,6 +342,11 @@ enum ZenImport {
         assert("zen: Spaces in position order", parsed.spaces.map(\.title) == ["Home", "Work"])
         assert("zen: emoji icon and primary gradient colour",
                parsed.spaces.last?.icon == "💼" && parsed.spaces.last?.themeHex == "#FF0000")
+        assert("zen: the whole gradient, primary first, with opacity as intensity and texture as grain",
+               parsed.spaces.last?.theme?.colors.map(\.hex) == ["#FF0000", "#0000FF"]
+                   && parsed.spaces.last?.theme?.tint == 0.42 && parsed.spaces.last?.theme?.grain == 0.5)
+        assert("zen: older builds' theme_colors column with its own opacity",
+               theme(#"[{"c":[32,7,80],"isPrimary":true},{"c":[7,40,80]}]"#, opacity: 0.42, texture: nil)?.colors.count == 2)
         assert("zen: Essentials become favourites, once across windows",
                parsed.favourites[directory] == [URL(string: "https://yt.com/")!])
         let work = parsed.spaces.last?.pinned ?? []
