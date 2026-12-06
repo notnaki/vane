@@ -122,8 +122,14 @@ struct StatusBarView: View {
                                     modifiers: modifiers, preferences: preferences)
     }
 
+    private var motion: Animation? {
+        reduceMotion || batterySaver.isActive ? nil : Look.statusFade
+    }
+
     var body: some View {
-        Group {
+        // A ZStack, not a Group: Group hands `.animation` to each child, so the pill's
+        // insertion had no animated container and just appeared.
+        ZStack(alignment: .bottomLeading) {
             if let shown {
                 let suffix = hint(for: shown)
                 let fullSplit = suffix == " in Split View" && tab.linkSplitIsFull?() == true
@@ -147,10 +153,12 @@ struct StatusBarView: View {
                 .background(chromeTheme.bubble, in: .capsule)
                 .background(Look.barMaterial, in: .capsule)
                 .overlay { Capsule().strokeBorder(Look.barStroke, lineWidth: 1) }
-                .transition(.opacity)
+                .transition(.opacity.combined(with: .scale(0.94, anchor: .bottomLeading))
+                    .combined(with: .offset(y: 3)))
             }
         }
-        .animation(reduceMotion || batterySaver.isActive ? nil : Look.statusFade, value: shown)
+        // Only the pill's arrival and departure animate; a modifier rewriting the sentence is instant.
+        .animation(motion, value: shown == nil)
         .vaneMotionPolicy()
         .onChange(of: tab.hoveredLink, initial: true) { _, link in schedule(link) }
         .onChange(of: modifiers) { _, _ in schedule(tab.hoveredLink) }
