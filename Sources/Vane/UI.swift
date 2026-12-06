@@ -4316,7 +4316,7 @@ private struct FolderRow: View {
                     // A fading or torn-down list can still report "held"; only a showing panel may hold.
                     if !$0 || hover.isVisible { hover.setHovered($0, over: .preview) }
                 })
-                    .environment(\.colorScheme, colorScheme)),
+                    .environment(\.spaceChromeTheme, chromeTheme)),
                 dismiss: { hover.dismiss() })
         }
         .onChange(of: folder.collapsed) { _, _ in hover.dismiss() }
