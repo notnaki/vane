@@ -44,11 +44,6 @@ import SwiftUI
     /// the sheet can reach `press(_:)` and the text.
     final class Panel: NSPanel {
         weak var alert: StyledAlert?
-        /// Everything the card says, one item per line.
-        var text: String {
-            guard let alert else { return "" }
-            return [alert.messageText, alert.informativeText, alert.accessoryText].joined(separator: "\n")
-        }
     }
 
     init() { window.alert = self }

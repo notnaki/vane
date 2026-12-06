@@ -80,9 +80,6 @@ struct BackupRecovery: Sendable {
         try writePoint(archive)
         return try finishSave(archive)
     }
-    func saveAsync(_ archive: BackupArchive) async throws -> BackupPoint {
-        try await Task.detached(priority: .utility) { try save(archive) }.value
-    }
     private nonisolated func writePoint(_ archive: BackupArchive) throws {
         try BackupIO.directory(root); try BackupIO.directory(pointRoot)
         let url = pointRoot.appendingPathComponent("\(archive.id.uuidString).vanebackup")

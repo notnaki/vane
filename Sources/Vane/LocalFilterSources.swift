@@ -90,12 +90,6 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
             object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.scheduleRefresh() } }
         scheduleRefresh()
     }
-    func stop() {
-        timer?.invalidate(); timer = nil
-        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
-        wakeObserver = nil
-        scheduledRefresh?.cancel(); scheduledRefresh = nil
-    }
     private func scheduleRefresh() {
         guard scheduledRefresh == nil else { return }
         scheduledRefresh = Task { [weak self] in

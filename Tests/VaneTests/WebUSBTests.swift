@@ -58,7 +58,6 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
     }
     private let state = OSAllocatedUnfairLock(initialState: (calls: [Call](), closed: false, claims: 0, releases: 0))
     var calls: [Call] { state.withLock { $0.calls } }
-    var closed: Bool { state.withLock { $0.closed } }
     private func record(_ call: Call) -> Bool { state.withLock { $0.calls.append(call); return !$0.closed } }
 
     func selectConfiguration(_ value: UInt8) async -> Bool { record(.configure(value)) }

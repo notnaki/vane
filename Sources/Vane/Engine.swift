@@ -115,7 +115,6 @@ enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
 
     static let messageName = "vanelinkcontext"
     static let world = WKContentWorld.vane
-    static let itemID = NSUserInterfaceItemIdentifier("VaneOpenLinkInNewTab")
     static let script = """
     (() => {
       document.addEventListener('contextmenu', event => {
@@ -823,8 +822,8 @@ struct TitleReveal: Equatable, Sendable {
     /// Which profile's data this tab reads and writes. Never changes for the life of the tab.
     let profileID: UUID
 
-    /// The profile-scoped singletons this tab must use. `Store.shared` and friends resolve to
-    /// the *active* profile, which is the wrong one for a background window.
+    /// The profile-scoped singletons this tab must use. Anything resolved through the *active*
+    /// profile is the wrong one for a background window.
     var history: Store { Store.store(for: profileID) }
     var favicons: Favicons { Favicons.cache(for: profileID) }
     var extensions: ExtensionHost { ExtensionHost.host(for: profileID) }
@@ -1681,15 +1680,6 @@ struct TitleReveal: Equatable, Sendable {
         return cfg
     }
 
-    /// Address-bar input: a URL if it plausibly is one, otherwise a search.
-    /// Tab in the address bar: ask an assistant instead of searching.
-    func ask(_ input: String) {
-        let (assistant, question) = AIChat.match(input) ?? (AIChat.preferred, input)
-        guard let target = AIChat.url(for: question, using: assistant) else { return }
-        editing = false
-        go(target)
-    }
-
     /// Never routes to an assistant: a row labelled "Search" must search. "claude …" asking
     /// Claude is the palette's job — it leads with an explicit "Ask Claude" row instead.
     func go(_ input: String) {
@@ -1711,7 +1701,6 @@ struct TitleReveal: Equatable, Sendable {
         }
         return PasswordOrigin(url: url)
     }
-    private var secureHost: String? { secureOrigin?.host }
 
     /// The origin a `vanepw` message may read, fill or save credentials for, from WebKit's
     /// own account of the sending frame. The main frame must be the tab's secure origin. A
@@ -3889,11 +3878,6 @@ struct Stash {
         defaults.string(forKey: lastSpaceKey(profileID)).flatMap(UUID.init(uuidString:))
     }
 
-    static func lastSpace(for profileID: UUID) -> Space? {
-        guard let id = lastSpaceID(for: profileID) else { return nil }
-        return ProfileManager.shared.spaces(for: profileID).first { $0.id == id }
-    }
-
     private func rememberSpace() {
         // A Little Arc is in no Space, and must not be read as "the user left this profile
         // outside every Space" — that would clear the Space the next window comes up in.
@@ -5616,13 +5600,6 @@ struct Stash {
     /// Shared by the window and sidebar event monitors so Library gets first refusal
     /// on its gestures regardless of AppKit's local-monitor ordering.
     let librarySwipeMonitor = LibrarySwipeMonitor()
-
-    /// Convenience for a menu that has an id rather than the struct. Off the strip, so a row
-    /// naming another profile's Space works the same way the dot for it does.
-    func switchTo(spaceID: UUID) {
-        guard let space = strip.first(where: { $0.id == spaceID }) else { return }
-        selectSpace(space)
-    }
 
     /// Create a space in this window's profile and move this window into it, leaving the
     /// tabs that are already open behind in the Space they belong to — Arc's new Space is

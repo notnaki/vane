@@ -447,9 +447,6 @@ import WebKit
             merged.manufacturer.merge(ad.manufacturer) { $1 }
             if merged != found[index] { found[index] = merged }
         }
-        #if DEBUG
-        func reset() { found = [] }
-        #endif
     }
 
     // MARK: - Filters

@@ -75,11 +75,6 @@ import WebKit
                      fingerprint: nil)
     }
 
-    static func existing(_ id: UUID, for store: TabStore) -> Tab? {
-        TabStore.all.lazy.filter { $0 !== store && $0.sharesTabs && $0.profileID == store.profileID }
-            .flatMap(\.everyTab).first { $0.id == id }
-    }
-
     /// Older session files can contain genuinely different tabs in windows showing the
     /// same Space. Keep every identity, while a repeated identity reuses its live object.
     static func mergeRestored(_ store: TabStore) {

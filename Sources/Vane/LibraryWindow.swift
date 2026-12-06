@@ -212,17 +212,6 @@ extension Library {
         return fields.contains { $0.range(of: q, options: how) != nil }
     }
 
-    nonisolated static func matches(_ entry: Archive.Entry, _ query: String) -> Bool {
-        matches([entry.title, entry.url], query)
-    }
-
-    /// The list the Archived Tabs section draws, before it is cut into days: the Filter
-    /// menu first (it is a filter on what the list is *about*), then the query.
-    nonisolated static func filtered(_ entries: [Archive.Entry],
-                                     query: String, littleArcOnly: Bool) -> [Archive.Entry] {
-        entries.filter { (!littleArcOnly || $0.isLittleArc) && matches($0, query) }
-    }
-
     /// The Downloads Filter menu's one toggle. A Bool rather than the status enum, which is
     /// nested in a `@MainActor` class and so cannot be compared from a pure function.
     nonisolated static func keeps(done: Bool, completedOnly: Bool) -> Bool {

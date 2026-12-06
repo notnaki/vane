@@ -22,11 +22,6 @@ import XCTest
 }
 
 @MainActor final class Feel04PreparationTests: XCTestCase {
-    private func settle(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(condition(), file: file, line: line)
-    }
     func testPrivateDisabledAndBatterySavingPreparationNeverLoads() async throws {
         TestEnvironment.prepare()
         let loader = Feel04Loader(), previews = FavouritePreviews(loader: loader)

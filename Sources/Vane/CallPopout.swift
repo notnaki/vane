@@ -24,7 +24,6 @@ import WebKit
     }
     private static var minimizing: [UUID: WindowRef] = [:]
 
-    static func window(for tab: Tab) -> NSPanel? { sessions[tab.id]?.panel }
     static func holds(_ web: WKWebView) -> Bool { sessions.values.contains { $0.web === web } }
 
     private static func visibleInBrowser(_ tab: Tab, excluding excluded: NSWindow? = nil) -> Bool {

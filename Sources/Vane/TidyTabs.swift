@@ -70,7 +70,7 @@ import Foundation
     /// `Look.tidyThreshold`.
     ///
     /// Clear is not on this number. It is not an AI feature, it has no setting of its own,
-    /// and it appears at the fixed `Look.tidyThreshold` or on hover — see `offersClear`.
+    /// and it appears at the fixed `Look.tidyThreshold` or on hover — see `offersClear(today:hovering:)`.
     static var threshold: Int {
         get {
             let v = UserDefaults.vane.object(forKey: "tidyTabsThreshold") as? Int ?? Look.tidyThreshold
@@ -148,10 +148,6 @@ import Foundation
     /// Its availability is independent of Tidy's preference and threshold.
     nonisolated static func offersClear(today: Int, hovering: Bool = false) -> Bool {
         today > 0 && (hovering || offersHousekeeping(today: today, threshold: Look.tidyThreshold))
-    }
-
-    static func offersClear(_ store: TabStore, hovering: Bool = false) -> Bool {
-        offersClear(today: todayCount(store), hovering: hovering)
     }
 
     /// Tidy specifically: the pile, plus the preference being on. Clear does not ask the
@@ -311,10 +307,7 @@ import Foundation
     /// other in a group the user can ignore. The cost of shipping and updating a 10,000-line
     /// suffix list for tab grouping is not worth paying.
     ///
-    /// `nonisolated` because it is arithmetic on a string and because the sidebar's favicon
-    /// slot asks it the same question: `Favicons.letter` takes a site's initial off the
-    /// label this returns, so a tab with no icon and a group of tabs with one agree about
-    /// what the site is called. One rule, one ceiling, one place to fix it.
+    /// `nonisolated` because it is arithmetic on a string.
     nonisolated static func registrableDomain(_ host: String) -> String {
         var h = host.lowercased()
         if h.hasPrefix("www.") { h.removeFirst(4) }

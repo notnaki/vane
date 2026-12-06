@@ -18,8 +18,6 @@ import WebKit
 // Incognito has an empty, non-persistent controller of its own, plus a non-persistent
 // website data store and a fresh WKUserContentController per Tab.
 //
-// `configuration(for:)` below is the same thing spelled for a call site that has a store.
-//
 // Menu, Settings, and the command palette present ExtensionManagement for a profile.
 
 /// Host for Apple's WebExtension API. Owns the one controller, the loaded contexts, and
@@ -512,13 +510,6 @@ import WebKit
         let url = folder.appendingPathComponent(icon).standardizedFileURL
         guard url.path.hasPrefix(folder.standardizedFileURL.path + "/") else { return }
         metadataIcons[path] = NSImage(contentsOf: url)
-    }
-
-    /// The controller a new WKWebView's configuration must be pointed at. See the wiring note
-    /// at the top of this file. Resolves through the store's *profile*, so calling it on the
-    /// wrong host still returns the right controller.
-    func configuration(for store: TabStore) -> WKWebExtensionController {
-        Self.host(for: store.profileID).controller
     }
 
     // MARK: Install / remove

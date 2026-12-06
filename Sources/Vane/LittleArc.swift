@@ -219,14 +219,6 @@ import SwiftUI
         isPrivate ? "Open in Window" : openInTitle(space: name)
     }
 
-    /// Whether a floating window's page may be handed to a given browser window. The two
-    /// kinds never mix: a page lifted out of a Private Window must not land somewhere that
-    /// writes it into history and keeps its cookies, and an ordinary page must not land in
-    /// a window that will throw it away when it closes. Pure.
-    nonisolated static func canHand(pageIsPrivate: Bool, windowIsPrivate: Bool) -> Bool {
-        pageIsPrivate == windowIsPrivate
-    }
-
     /// What the hand-off announces. A private window has no Space to name and is not "the
     /// browser window" either — it is the one window whose whole point is which window it
     /// is. Pure.
@@ -305,7 +297,7 @@ import SwiftUI
         // With no browser window the url goes into the one being opened for it, so it comes
         // up on the page instead of behind the new-tab bar; an existing window gets a tab.
         //
-        // The window has to be the same kind as this one — see `canHand`. A private page
+        // The window has to be the same kind as this one. A private page
         // goes to a Private Window of the same profile and, if none is up, to a fresh one;
         // it never falls through to an ordinary window, which would write the page into
         // history and keep its cookies.

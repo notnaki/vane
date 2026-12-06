@@ -112,9 +112,6 @@ enum ReadingQueueFiles {
         try ReadingArticleCodec.validate(candidate)
         return candidate
     }
-    static func bytes(_ files: [URL]) throws -> Int64 {
-        try files.reduce(0) { try $0 + Int64($1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
-    }
     /// Account for damaged/unrecognized files too, without following links outside the queue.
     static func diskBytes(_ url: URL) throws -> Int64 {
         var stack = [url], bytes: Int64 = 0, count = 0

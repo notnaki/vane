@@ -9,10 +9,6 @@ import Darwin
 /// the destination policy, a JSON list on disk per profile, and the pause/resume plumbing.
 @MainActor final class Downloads: NSObject, ObservableObject, WKDownloadDelegate {
 
-    /// Resolves per profile, exactly like `Store.shared`, and by the same suffix rule — the
-    /// default profile's file is plain `downloads.json`.
-    static var shared: Downloads { manager(for: ProfileManager.shared.active.id) }
-
     fileprivate static var cache: [UUID: Downloads] = [:]
 
     static func manager(for id: UUID) -> Downloads {

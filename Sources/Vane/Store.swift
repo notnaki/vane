@@ -84,9 +84,6 @@ struct BookmarkImportResult: Equatable, Sendable {
     static let wrote = Notification.Name("vane.storeWrote")
     /// Pages whose last visit went: `urls`, or `all` when history was cleared outright.
     static let visitsRemoved = Notification.Name("vane.visitsRemoved")
-    /// The active profile's store. Still spelled `Store.shared` everywhere; it just resolves
-    /// per profile now, and the default profile's file is still `vane.db`.
-    static var shared: Store { store(for: ProfileManager.shared.active.id) }
 
     /// One open connection per profile, kept for the life of the process.
     private static var cache: [UUID: Store] = [:]
@@ -1057,17 +1054,6 @@ private final class StoreConnection {
         var found = false
         run("SELECT 1 FROM bookmarks WHERE url = ? LIMIT 1", [url.absoluteString]) { _ in found = true }
         return found
-    }
-
-    /// INSERT OR IGNORE against the UNIQUE url, so re-importing is a no-op instead of the
-    /// hazard toggleBookmark would be — a second import would otherwise *delete* every
-    /// bookmark it added the first time. Returns how many were actually new.
-    @discardableResult
-    func addBookmarks(_ marks: [(url: URL, title: String)]) -> Int {
-        let now = Date.now.timeIntervalSince1970
-        return batch("INSERT OR IGNORE INTO bookmarks (url, title, at) VALUES (?, ?, ?)",
-                     rows: marks.filter { $0.url.scheme == "http" || $0.url.scheme == "https" }
-                        .map { [$0.url.absoluteString, $0.title, now] })
     }
 
     @discardableResult

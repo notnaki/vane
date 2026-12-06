@@ -330,7 +330,6 @@ extension EnvironmentValues {
 final class LibraryPaintView: NSView {
     weak var paint: LibraryNavigationPaint?
     var target: CGFloat = 0
-    var isSettled: Bool { paint?.progress == target && paint?.isPreparing == false }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow !== window { paint?.cancel() }

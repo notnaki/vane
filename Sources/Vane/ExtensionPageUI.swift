@@ -39,12 +39,6 @@ import WebKit
         return super.forwardingTarget(for: selector)
     }
 
-    func observe(_ popup: NSPopover) {
-        guard popover !== popup else { return }
-        popover = popup
-        observeClose(NSPopover.willCloseNotification, object: popup)
-    }
-
     func observe(_ window: NSWindow) {
         guard self.window !== window else { return }
         self.window = window

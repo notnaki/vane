@@ -439,20 +439,7 @@ import FoundationModels
             + (n == 1 ? "" : "s") + "."
     }
 
-    /// A short summary of page text — the output of `Reader.extract`, typically.
-    /// nil for a stub of a page, a switched-off model, or anything at all going wrong.
-    static func summarize(_ text: String, sentences: Int = 3) async -> String? {
-        guard ready, let body = payload(text) else { return nil }
-        let n = min(max(sentences, 1), 8)
-        guard let out = await run(.summary, prompt(body, ask: summaryAsk(n)), as: Summary.self,
-                                  tokens: 60 * n, timeout: .seconds(30)) else { return nil }
-        let s = out.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Not a summary of this page — the page steered it. No summary beats a wrong one.
-        guard plausibleSummary(s, sentences: n, of: body) else { return nil }
-        return s
-    }
-
-    /// The same summary, streamed, for anything that has to show something before the model
+    /// A summary of page text, streamed, for anything that has to show something before the model
     /// has finished — a hover preview being the case this exists for.
     ///
     /// FoundationModels streams natively: `LanguageModelSession.streamResponse(to:options:)`
@@ -471,7 +458,7 @@ import FoundationModels
     /// of the `for await`, or cancel the consuming task, and `onTermination` cancels the
     /// inference task and releases the concurrency slot. Generation stops; it does not run on
     /// in the background. The timeout, the input budget and the fenced ask-last prompt are
-    /// the same ones `summarize` uses.
+    /// the same ones the other asks here use.
     ///
     /// One contract to honour: **a final empty element means "discard everything I showed
     /// you"**. Partial text cannot be length-checked while it is still growing, so the

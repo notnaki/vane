@@ -71,7 +71,7 @@ import WebKit
         ///
         /// `focus` is whether to go there, and it is the reason ⌘ is in this table rather
         /// than merely absent from it: ⌘-click's tab is a background one and ⇧⌘'s is not,
-        /// which is `TabActions.intent`'s rule, and a `.newTab` that always focused would
+        /// which is `LinkInteraction`'s rule, and a `.newTab` that always focused would
         /// have quietly changed it if this ever ran first.
         case newTab(focus: Bool)
     }
@@ -83,7 +83,7 @@ import WebKit
     ///
     /// - **⌘ beats everything.** ⌘-click has meant "a tab, in the background" in every
     ///   browser since tabs existed, and a feature five months old does not get to take it.
-    ///   `TabActions.intent` has already made that tab by the time this is asked in anger,
+    ///   `LinkInteraction` has already made that tab by the time this is asked in anger,
     ///   so the row is unreachable in practice — it is here because a table with a hole in
     ///   it is where the next change goes wrong, and because it has to carry ⌘'s *focus*
     ///   rule (⌘ behind, ⇧⌘ in front) rather than inventing a third one.

@@ -10,9 +10,6 @@ enum FavouritePreviewService: String, CaseIterable, Identifiable, Sendable {
     var host: String {
         switch self { case .github: "github.com"; case .gmail: "mail.google.com"; case .calendar: "calendar.google.com" }
     }
-    var heading: String {
-        switch self { case .github: "Open pull requests"; case .gmail: "Recent inbox messages"; case .calendar: "Upcoming events" }
-    }
     static func resolve(_ url: URL) -> Self? {
         guard url.scheme == "https", url.user == nil, url.password == nil,
               url.port == nil || url.port == 443 else { return nil }

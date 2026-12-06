@@ -73,12 +73,9 @@ import SwiftUI
     }
 }
 
-/// Bundled captures of the real browser, and the exact V from its shipped icon SVG.
+/// Bundled onboarding artwork: the app icon and the search engines' icons.
 @MainActor enum WelcomeArtwork {
     static let icon = load("WelcomeIcon", extension: "png")
-    static let logo = load("VaneLogo", extension: "pdf")
-    static let search = load("Search", extension: "png")
-    static let spaces = load("Spaces", extension: "png")
 
     static func engineIcon(_ engine: SearchEngine) -> NSImage {
         load("Search-" + engine.id, extension: "png")

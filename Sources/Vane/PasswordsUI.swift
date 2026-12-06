@@ -644,24 +644,6 @@ import SwiftUI
 
     // MARK: Keyboard
 
-    private func handle(_ command: RowCommand?) -> KeyPress.Result {
-        let ids = groups.flatMap { $0.logins.map(\.id) }
-        guard let command, !ids.isEmpty else { return .ignored }
-        switch command {
-        case .up, .down:
-            selected = PasswordsPane.move(selected, in: ids, by: command == .up ? -1 : 1)
-            cancelEditing()
-        case .delete:
-            guard let hit = logins.first(where: { $0.id == selected }) else { return .ignored }
-            remove(hit)
-        case .copy:
-            // Only what is already on screen: ⌘C must not be a way around the authentication.
-            guard let id = selected, let shown = secrets.revealed[id] else { return .ignored }
-            copy(shown, secret: true)
-            axAnnounce("Password copied.")
-        }
-        return .handled
-    }
 }
 
 /// Settings has no toast host of its own, so the Undo pill is drawn in the pane with the

@@ -31,9 +31,6 @@ import Combine
     private struct Key: Hashable { var profile: UUID; var article: UUID }
     private static var sessions: [Key: SavedReaderSession] = [:]
     private static var opening = Set<Key>()
-    static func show(articleID: UUID, repository: ReadingQueueStore, origin: TabStore) {
-        open(articleID: articleID, repository: repository, origin: origin, preparation: nil)
-    }
     static func show(articleID: UUID, repository: ReadingQueueStore, origin: TabStore, preparation: Feel07ArticlePreparation) {
         open(articleID: articleID, repository: repository, origin: origin, preparation: preparation)
     }

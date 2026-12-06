@@ -199,10 +199,6 @@ import WebKit
         }
     }
 
-    /// True when the observable SPI is there at all. For a menu that wants to disable itself
-    /// rather than quietly do nothing — same shape as `Inspector.available`.
-    static var available: Bool { WKWebView().responds(to: playingSel) }
-
     // MARK: - Detection
 
     static func playingAudio(_ web: WKWebView?) -> Bool? {

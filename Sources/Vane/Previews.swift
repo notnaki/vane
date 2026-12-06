@@ -682,14 +682,6 @@ import WebKit
         }
     }
 
-    static func fold(_ elements: [String]) -> Fold {
-        var f = Fold()
-        for e in elements {
-            if !f.take(e) { break }
-        }
-        return f
-    }
-
     // MARK: - Cache
 
     /// url → preview, capped and time-limited. ponytail: a dictionary and a counter. No LRU
@@ -706,8 +698,6 @@ import WebKit
         }
         private var entries: [String: Entry] = [:]
         private var seq = 0
-
-        var count: Int { entries.count }
 
         mutating func store(_ p: Preview, key: String, now: Date = .now) {
             seq += 1

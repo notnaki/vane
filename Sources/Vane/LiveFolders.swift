@@ -705,14 +705,6 @@ enum GitHubOAuth {
 /// through `Passwords` — so it is revocable from Settings ▸ Passwords whichever way it
 /// arrived, and nothing below this line knows which way that was.
 @MainActor final class LiveFolders: ObservableObject {
-    /// The keychain "site" the token is filed under.
-    ///
-    /// ponytail: the token is an Internet password for api.github.com, stored through
-    /// `Passwords` — so it is namespaced per profile and per `VANE_DATA_DIR` exactly like a
-    /// saved login, is deleted with the profile, and turns up in Settings ▸ Passwords where
-    /// the user can revoke it. A second keychain code path for one secret would be a second
-    /// place to get `kSecAttrCreator` wrong.
-    nonisolated static let host = "api.github.com"
 
     /// How often a folder refreshes on its own, and the floor under every other trigger.
     /// GitHub's search allowance is 30 requests a minute for a token; five minutes a folder

@@ -15,7 +15,6 @@ struct BluetoothError: Error, Equatable, Sendable {
     static func notFound(_ message: String) -> BluetoothError { BluetoothError(name: "NotFoundError", message: message) }
     static func network(_ message: String) -> BluetoothError { BluetoothError(name: "NetworkError", message: message) }
     static func notSupported(_ message: String) -> BluetoothError { BluetoothError(name: "NotSupportedError", message: message) }
-    static func notAllowed(_ message: String) -> BluetoothError { BluetoothError(name: "NotAllowedError", message: message) }
 }
 
 enum BluetoothUUID {

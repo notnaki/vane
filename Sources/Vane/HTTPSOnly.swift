@@ -23,7 +23,7 @@ import WebKit
 
     // MARK: - The preference
 
-    /// ponytail: one global switch, not per profile like `Blocker.enabled`. "Some profiles
+    /// ponytail: one global switch, not per profile like `Blocker.enabled(for:)`. "Some profiles
     /// browse in the clear" is not a thing anyone wants; the *exceptions* are what needs to
     /// be per profile, and they are. Upgrade path if that is ever wrong: the same
     /// `ProfileManager.defaultsKey` trick used below.

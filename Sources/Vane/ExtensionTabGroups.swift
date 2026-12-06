@@ -277,13 +277,6 @@ import WebKit
         return (tab, store)
     }
 
-    /// A tab the extension may group: a Today tab, in a browser window it may see.
-    func groupable(_ shim: ExtTab?, for context: WKWebExtensionContext) throws -> (tab: Tab, store: TabStore) {
-        let (tab, store) = try resolve(shim, for: context)
-        try groupable(tab, in: store)
-        return (tab, store)
-    }
-
     private func groupable(_ tab: Tab, in store: TabStore) throws {
         guard !store.isTabLocked(tab.id) else { throw Failure("No tab with that id.") }
         guard !store.isLittle else { throw Failure("A Little Vane window has no sidebar to hold a group.") }

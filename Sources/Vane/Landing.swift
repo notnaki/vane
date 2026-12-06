@@ -41,34 +41,6 @@ enum Landing {
         return (x < width / 2) != rtl ? .leading : .trailing
     }
 
-    /// Which physical end of the row the lit half is drawn at — true for the left — once
-    /// SwiftUI has resolved the alignment the row draws it with. `.leading` is the window's
-    /// leading edge, not the screen's, so it is the *right* of the row in a right-to-left
-    /// window; `side` mirrors too, and the two mirrors cancel, which is the point: the half
-    /// that lights is always the half the pointer is in.
-    ///
-    /// Not called by the row — the row hands SwiftUI a `.leading`/`.trailing` alignment and
-    /// SwiftUI does this. It is here so the round trip from a pointer to a lit half can be
-    /// proved offline, and so a sign error in `side` cannot pass unnoticed in a layout
-    /// nobody on the team reads in.
-    nonisolated static func drawsLeft(_ side: Side, rtl: Bool) -> Bool { (side == .leading) != rtl }
-
-    /// Where the dragged row ends up if the pointer is at `band` of the row at `row`, while
-    /// the dragged row itself sits at `source` in the same section — or nil when nothing
-    /// should move. Three things are not a move: the middle of a row (that is a split), the
-    /// dragged row's own slot, and the two edges either side of that slot, which are where
-    /// it already is. `source` nil is a row from the *other* section, which has no slot here
-    /// and so no place that is not a move.
-    ///
-    /// The source stays fixed throughout the drag; adjacent gaps suppress redundant feedback.
-    nonisolated static func move(row: Int, band: Band, source: Int?) -> Int? {
-        guard band != .onto, row >= 0 else { return nil }
-        let landing = band == .before ? row : row + 1
-        guard let source else { return landing }
-        guard landing != source, landing != source + 1 else { return nil }
-        return landing > source ? landing - 1 : landing
-    }
-
     /// How many more tabs a split of `panes` will take. One is a plain tab, which becomes a
     /// split of two; `Split.maxPanes` is the ceiling, and a full one is not an offer at all.
     nonisolated static func roomToSplit(panes: Int) -> Int { max(0, Split.maxPanes - panes) }

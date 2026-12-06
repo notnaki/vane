@@ -266,22 +266,6 @@ nonisolated enum EaselIntentContext {
     private func waitForResume() async {
         while paused { await withCheckedContinuation { pauseWaiters.append($0) } }
     }
-    /// Barrier used by backup after its other UI-state capture. New edits queue behind it.
-    static func pauseAll(directory: URL) async throws -> [EaselStore] {
-        let selected = stores.values.filter { $0.directory.standardizedFileURL == directory.standardizedFileURL }
-        var paused: [EaselStore] = []
-        do {
-            for store in selected { try await store.flush(); store.paused = true; paused.append(store) }
-            return paused
-        } catch { resumeAll(paused); throw error }
-    }
-    static func resumeAll(_ stores: [EaselStore]) {
-        for store in stores {
-            store.paused = false
-            let waiting = store.pauseWaiters; store.pauseWaiters = []
-            waiting.forEach { $0.resume() }
-        }
-    }
     private struct Intent { var task: Task<Void, Never>; var order: Int; var mutation: Bool }
     private var intents: [UUID: Intent] = [:]
     func reserveIntent() -> Int { generation &+= 1; return generation }

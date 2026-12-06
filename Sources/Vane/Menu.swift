@@ -176,21 +176,6 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     }
 }
 
-/// The Find submenu's next/previous. AppKit dispatches `performTextFinderAction:` and asks
-/// the *sender* which action it is, so the tag is the whole difference between them. The
-/// key still comes from the registry, and the monitor sends the same selector at the
-/// responder chain with the same sender.
-@MainActor private func finderItem(_ command: Command, _ action: NSTextFinder.Action) -> NSMenuItem {
-    let selector = #selector(NSResponder.performTextFinderAction(_:))
-    let binding = Keybindings.binding(for: command)
-    let entry = NSMenuItem(title: command.title, action: selector,
-                           keyEquivalent: binding.menuKeyEquivalent)
-    entry.keyEquivalentModifierMask = binding.menuModifierMask
-    entry.tag = action.rawValue
-    Keybindings.actions[command] = { NSApp.sendAction(selector, to: nil, from: entry) }
-    return entry
-}
-
 @MainActor private func developItems() -> [NSMenuItem] {
     let inspector = item(.showWebInspector) {
         Inspector.show(Windows.current?.active?.existingWeb)
@@ -816,7 +801,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         .separator(),
         menu("Find", [
             item(.find) { Windows.current?.openFind() },
-            // Not `finderItem`: Vane's find bar is WebKit's search, not an NSTextFinder,
+            // Not `performTextFinderAction:`: Vane's find bar is WebKit's search, not an NSTextFinder,
             // so these run the bar's own next/previous — which is also what the ⌘G the
             // event monitor sees runs. See Find.advance.
             item(.findNext) { Find.advance(forward: true) },
