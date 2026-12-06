@@ -1153,24 +1153,15 @@ extension Release {
     private func set(_ p: Phase) {
         phase = p
         Toasts.stick(Self.text(for: p), id: toastID, action: Self.action(for: p),
-                     updateReady: Self.inCard(p), progress: Self.progress(for: p))
+                     updateReady: true, status: Self.status(for: p))
     }
 
-    /// Offer, download, install and relaunch all live in the one "New Vane Version
-    /// Available" pill; only a failure drops back to an ordinary pill with its ×.
-    nonisolated static func inCard(_ phase: Phase) -> Bool {
+    /// Every phase lives in the one "New Vane Version Available" card. Its status line is
+    /// where the update got to; the offer and the relaunch need none beyond the title.
+    nonisolated static func status(for phase: Phase) -> String? {
         switch phase {
-        case .available, .downloading, .installing, .ready: return true
-        case .failed, .downloadFailed:                      return false
-        }
-    }
-
-    /// The card's bar: a fraction while downloading, indeterminate (`-1`) while installing.
-    nonisolated static func progress(for phase: Phase) -> Double? {
-        switch phase {
-        case let .downloading(f): return f
-        case .installing:         return -1
-        default:                  return nil
+        case .available, .ready: return nil
+        case .downloading, .installing, .failed, .downloadFailed: return text(for: phase)
         }
     }
 

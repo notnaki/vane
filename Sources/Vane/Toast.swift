@@ -28,12 +28,14 @@ import SwiftUI
         var sticky = false
         /// Status notices may wrap; page titles keep their usual single-line truncation.
         var wraps = false
-        /// The updater's offer, download, install and finished install: drawn as Arc's
+        /// The updater, from offer through failure or finished install: drawn as Arc's
         /// "New Version Available" pill, which a resting pointer opens into a card holding
         /// the verb (Update, Restart and Update) or the progress.
         var updateReady = false
-        /// Download progress in that card: 0…1, or negative for indeterminate (installing).
-        var progress: Double? = nil
+        /// In that card, where the update got to ("Downloading… 42%", "Update failed"):
+        /// the closed pill's title, and a line above the verb when open. `nil` when the
+        /// title alone says it.
+        var status: String? = nil
         /// The first launch after an update: Arc's "Update Complete" card, whose verb shimmers.
         var updateComplete = false
         /// The window it happened in, so only that window draws it. On the toast
@@ -116,10 +118,10 @@ import SwiftUI
     /// caller's, so the same pill can be rewritten as its news changes.
     static func stick(_ text: String, id: UUID,
                       action: (title: String, run: @MainActor () -> Void)? = nil,
-                      updateReady: Bool = false, updateComplete: Bool = false, progress: Double? = nil) {
+                      updateReady: Bool = false, updateComplete: Bool = false, status: String? = nil) {
         if let previous = shared.queue.sticky, previous.id != id { shared.dismiss(previous) }
         shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady,
-                                 progress: progress, updateComplete: updateComplete))
+                                 status: status, updateComplete: updateComplete))
     }
 
     /// Only the toast that put it there can take it back, by id — a stale caller must not
@@ -437,49 +439,32 @@ struct UpdateReadyPill: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("New Vane Version Available")
+            // Closed, the pill says where the update got to: "Downloading… 42%", "Update failed".
+            Text(expanded ? "New Vane Version Available" : Toasts.spoken(toast.status ?? "New Vane Version Available"))
                 .font(Look.Typography.secondary.font)
                 .lineLimit(1).truncationMode(.tail)
+                .monospacedDigit()
                 .foregroundStyle(Look.barSelectedText)
                 .frame(maxWidth: .infinity, minHeight: Look.toastHeight)
-                // Closed mid-download, the pill still shows how far it got.
-                .overlay(alignment: .bottom) {
-                    if !expanded, let progress = toast.progress {
-                        Rectangle().fill(Look.barSelectedText.opacity(0.6))
-                            .frame(height: 2)
-                            .scaleEffect(x: progress < 0 ? 1 : max(0.02, progress), anchor: .leading)
-                            .opacity(progress < 0 ? 0.4 : 1)
-                            .padding(.horizontal, Look.toastHeight / 2)
-                            .padding(.bottom, 3)
-                            .accessibilityHidden(true)
-                    }
-                }
             if expanded {
-                Rectangle().fill(Look.barStroke).frame(height: 1)
+                // Inset by the border's width: run to the edge and the two 1pt strokes
+                // overlap, leaving a brighter pixel at each end.
+                Rectangle().fill(Look.barStroke).frame(height: 1).padding(.horizontal, 1)
                 VStack(spacing: Look.inset / 2) {
                     Toggle("Automatic Updates", isOn: $autoUpdate)
                         .toggleStyle(.checkbox)
                         .font(Look.Typography.secondary.font)
                         .foregroundStyle(Look.barText)
                         .onChange(of: autoUpdate) { Updater.shared.reschedule() }
-                    if toast.action == nil {
-                        // Downloading or installing: nothing to press, so the verb's place
-                        // shows the work instead.
-                        VStack(spacing: Look.inset / 3) {
-                            if let progress = toast.progress, progress >= 0 {
-                                ProgressView(value: progress)
-                            } else {
-                                ProgressView()
-                            }
-                            Text(Toasts.spoken(toast.text))
-                                .font(Look.Typography.secondary.font)
-                                .foregroundStyle(Look.barText)
-                                .monospacedDigit()
-                        }
-                        .progressViewStyle(.linear)
-                        .tint(Look.barSelectedText)
-                        .frame(maxWidth: .infinity, minHeight: Look.control)
-                    } else {
+                    if let status = toast.status {
+                        Text(Toasts.spoken(status))
+                            .font(Look.Typography.secondary.font)
+                            .foregroundStyle(Look.barText)
+                            .monospacedDigit()
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, minHeight: toast.action == nil ? Look.control : nil)
+                    }
+                    if toast.action != nil {
                     Button { toasts.act(toast) } label: {
                         Text(toast.action?.title ?? "Restart and Update")
                             .font(Look.Typography.secondary.font)
@@ -572,7 +557,7 @@ struct UpdateCompleteCard: View {
                     .help("Dismiss")
                     .accessibilityLabel("Dismiss \(Toasts.spoken(toast.text))")
                 }
-            Rectangle().fill(Look.barStroke).frame(height: 1)
+            Rectangle().fill(Look.barStroke).frame(height: 1).padding(.horizontal, 1)
             Button { toasts.act(toast) } label: {
                 Label(toast.action?.title ?? "See What’s New", systemImage: "heart.circle.fill")
                     .font(Look.Typography.secondary.font)
