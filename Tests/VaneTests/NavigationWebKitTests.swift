@@ -72,6 +72,7 @@ import XCTest
     func testALocalPageCannotCopyAnotherLocalFileIntoDownloads() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("vane-local-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        Downloads.manager(for: tab.profileID).destinationDirectory = root
         defer { Downloads.forget(tab.profileID); try? FileManager.default.removeItem(at: root) }
         let page = root.appendingPathComponent("page.html"), secret = root.appendingPathComponent("History.sqlite")
         try Data("SQLite format 3\u{0}".utf8).write(to: secret)

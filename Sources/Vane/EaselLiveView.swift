@@ -51,7 +51,11 @@ struct EaselLiveView: NSViewRepresentable {
         /// `URL.host` is the ASCII (punycode) form, so a look-alike name can't pass as the real one.
         static func elsewhere(source: URL?, now: URL?) -> String? {
             // Whole hosts, not Peek's two-label guess: a.github.io and b.github.io are different sites.
-            func bare(_ url: URL) -> String? { url.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } }
+            func bare(_ url: URL) -> String? {
+                guard var host = url.host?.lowercased() else { return nil }
+                if host.hasSuffix(".") { host.removeLast() }
+                return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            }
             guard let source, let now, bare(source) != bare(now) else { return nil }
             return now.host
         }

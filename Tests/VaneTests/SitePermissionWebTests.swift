@@ -192,11 +192,18 @@ import XCTest
         try await Task.sleep(for: .milliseconds(1500))
         let running = try await tab.web.evaluateJavaScript("window.result") as? String
         XCTAssertEqual(running, "started", "continuous recognition keeps going until something stops it")
+        try await evaluate("""
+        window.held = 'pending';
+        navigator.mediaDevices.getUserMedia({audio: true}).then(s => { window.heldTrack = s.getAudioTracks()[0]; window.held = 'live'; }); void 0
+        """)
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.held") as? String == "live" }
         SitePermissions.remember(scope: scope, type: .microphone, allow: false)
         try await compatibilityWait {
             (try await self.tab.web.evaluateJavaScript("window.result") as? String ?? "").hasSuffix(":ended")
         }
-        try await compatibilityWait { self.tab.web.microphoneCaptureState == .none }
+        try await compatibilityWait {
+            try await self.tab.web.evaluateJavaScript("window.heldTrack.readyState") as? String == "ended"
+        }
         SitePermissions.remember(scope: scope, type: .microphone, allow: true)
         try await evaluate("""
         window.track = 'pending';
@@ -207,6 +214,20 @@ import XCTest
         try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.track") as? String != "pending" }
         let track = try await tab.web.evaluateJavaScript("window.track") as? String
         XCTAssertEqual(track, "live:false", "A later grant isn't left muted")
+    }
+
+    /// A navigation that starts and is then cancelled leaves the old page alive; its speech ends anyway.
+    func testEndingTheDocumentEndsSpeechRecognition() async throws {
+        try await listen()
+        SitePermissions.remember(scope: try XCTUnwrap(SitePermissions.scope(for: tab)), type: .microphone, allow: true)
+        try await evaluate("listen()")
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.result") as? String != "pending" }
+        let started = try await tab.web.evaluateJavaScript("window.result") as? String
+        try XCTSkipUnless(started == "started", "WebKit started no recognition here: \(started ?? "nil")")
+        tab.endPermissionDocument(navigationStarted: true)
+        try await compatibilityWait {
+            (try await self.tab.web.evaluateJavaScript("window.result") as? String ?? "").hasSuffix(":ended")
+        }
     }
 
     func testJavaScriptLocationBlockReturnsPermissionDeniedAndPersists() async throws {

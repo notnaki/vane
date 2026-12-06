@@ -49,10 +49,7 @@ import WebKit
                   let tab = owner.tab, let web = owner.web, tab.existingWeb === web else { continue }
             let devices = type.map { held.intersection($0.devices) } ?? held
             if devices.contains(.camera) { web.setCameraCaptureState(.none, completionHandler: nil) }
-            if devices.contains(.microphone) {
-                // Stopping capture leaves speech recognition running; a mute is what ends it.
-                web.setMicrophoneCaptureState(.muted) { [weak web] in web?.setMicrophoneCaptureState(.none, completionHandler: nil) }
-            }
+            if devices.contains(.microphone) { web.stopMicrophone() }
             if devices.contains(.location) {
                 // Reload can be cancelled without destroying the old watches. Keep
                 // ownership until commit/destruction so a later revocation can retry.

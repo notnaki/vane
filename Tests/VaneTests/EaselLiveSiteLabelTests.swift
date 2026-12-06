@@ -12,6 +12,7 @@ import XCTest
         let source = URL(string: "https://www.example.com/board")!
         XCTAssertNil(EaselLiveView.Delegate.elsewhere(source: source, now: URL(string: "https://example.com/next")!))
         XCTAssertNil(EaselLiveView.Delegate.elsewhere(source: source, now: nil))
+        XCTAssertNil(EaselLiveView.Delegate.elsewhere(source: URL(string: "https://WWW.Example.com./")!, now: URL(string: "https://example.com/")!))
         XCTAssertEqual(EaselLiveView.Delegate.elsewhere(source: source, now: URL(string: "https://login.other.test/x")!),
                        "login.other.test")
         XCTAssertEqual(EaselLiveView.Delegate.elsewhere(source: source, now: URL(string: "https://exämple.com/")!),
