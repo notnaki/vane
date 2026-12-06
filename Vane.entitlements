@@ -83,6 +83,8 @@
     <string>/Library/Application Support/Firefox/Profiles/</string>
     <string>/Library/Application Support/zen/Profiles/</string>
     <string>/Library/Application Support/Orion/</string>
+    <!-- Magnetite: Spaces from state.json, history and bookmarks from cef/. -->
+    <string>/Library/Application Support/Magnetite/</string>
     <string>/Library/Safari/</string>
   </array>
 
