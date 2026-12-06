@@ -104,52 +104,62 @@ import WebKit
         var protectionStores = [store]
         for other in TabStore.all where other !== store && other.sharesTabs
             && other.profileID == store.profileID {
-            let previous = other.tabs
-            let heldBefore = other.everyTab
-            if other.currentSpaceID == store.currentSpaceID {
-                other.tabs = store.tabs
-                other.pins = store.pins
-                other.todayShape = store.todayShape
-                protectionStores.append(other)
-                // Pane focus follows each window's own selection.
-                let remembered = other.splits
-                other.splits = store.splits.map { split in
-                    let focus = other.current.flatMap { split.contains($0) ? $0 : nil }
-                        ?? remembered.first { Set($0.tabs) == Set(split.tabs) }?.activeTab
-                    return focus.map { split.focusing($0) } ?? split
+            // Publish the peer's sidebar once, with its completed outline and selection.
+            other.sidebarObservation.withCompletedChanges {
+                let previous = other.tabs
+                let heldBefore = other.everyTab
+                // Every published write synchronously re-renders the other window's sidebar,
+                // even when it stores what is already there. A Space switch synchronizes every
+                // peer window, most of which only keep their own unchanged rows; write only
+                // what differs, as `syncShapes` does.
+                if other.currentSpaceID == store.currentSpaceID {
+                    if !other.tabs.elementsEqual(store.tabs, by: ===) { other.tabs = store.tabs }
+                    if other.pins != store.pins { other.pins = store.pins }
+                    if other.todayShape != store.todayShape { other.todayShape = store.todayShape }
+                    protectionStores.append(other)
+                    // Pane focus follows each window's own selection.
+                    let remembered = other.splits
+                    let splits = store.splits.map { split in
+                        let focus = other.current.flatMap { split.contains($0) ? $0 : nil }
+                            ?? remembered.first { Set($0.tabs) == Set(split.tabs) }?.activeTab
+                        return focus.map { split.focusing($0) } ?? split
+                    }
+                    if splits != other.splits { other.splits = splits }
+                } else {
+                    let kept = favourites + other.tabs.filter {
+                        $0.kind != .favourite && $0.sharedSpaceID == other.currentSpaceID
+                    }
+                    if !other.tabs.elementsEqual(kept, by: ===) { other.tabs = kept }
+                    other.syncShapes()
+                    let ids = Set(other.tabs.map(\.id))
+                    let splits = other.splits.compactMap { split in
+                        split.tabs.filter { !ids.contains($0) }.reduce(Optional(split)) { $0?.removing($1) }
+                    }
+                    if splits != other.splits { other.splits = splits }
                 }
-            } else {
-                other.tabs = favourites + other.tabs.filter {
-                    $0.kind != .favourite && $0.sharedSpaceID == other.currentSpaceID
+                if let space = store.currentSpaceID, let kept = other.stashes[space] {
+                    var replacement = shared
+                    replacement.current = kept.current.flatMap { id in shared.tabs.contains { $0.id == id } ? id : nil }
+                    replacement.splits = shared.splits.map { split in
+                        let focus = replacement.current.flatMap { split.contains($0) ? $0 : nil }
+                            ?? kept.splits.first { Set($0.tabs) == Set(split.tabs) }?.activeTab
+                        return focus.map { split.focusing($0) } ?? split
+                    }
+                    replacement.fingerprint = kept.fingerprint
+                    other.stashes[space] = replacement
                 }
-                other.syncShapes()
-                let ids = Set(other.tabs.map(\.id))
-                other.splits = other.splits.compactMap { split in
-                    split.tabs.filter { !ids.contains($0) }.reduce(Optional(split)) { $0?.removing($1) }
+                for id in Array(other.stashes.keys) where id != store.currentSpaceID {
+                    guard var kept = other.stashes[id] else { continue }
+                    for tab in kept.tabs where tab.kind == .favourite || tab.sharedSpaceID != id {
+                        _ = kept.remove(tab.id)
+                    }
+                    other.stashes[id] = kept
                 }
+                reconcileSelection(in: other, previously: previous)
+                let heldAfter = Set(other.everyTab.map(ObjectIdentifier.init))
+                displaced += heldBefore.filter { !heldAfter.contains(ObjectIdentifier($0)) }
+                other.extensions.sync()
             }
-            if let space = store.currentSpaceID, let kept = other.stashes[space] {
-                var replacement = shared
-                replacement.current = kept.current.flatMap { id in shared.tabs.contains { $0.id == id } ? id : nil }
-                replacement.splits = shared.splits.map { split in
-                    let focus = replacement.current.flatMap { split.contains($0) ? $0 : nil }
-                        ?? kept.splits.first { Set($0.tabs) == Set(split.tabs) }?.activeTab
-                    return focus.map { split.focusing($0) } ?? split
-                }
-                replacement.fingerprint = kept.fingerprint
-                other.stashes[space] = replacement
-            }
-            for id in Array(other.stashes.keys) where id != store.currentSpaceID {
-                guard var kept = other.stashes[id] else { continue }
-                for tab in kept.tabs where tab.kind == .favourite || tab.sharedSpaceID != id {
-                    _ = kept.remove(tab.id)
-                }
-                other.stashes[id] = kept
-            }
-            reconcileSelection(in: other, previously: previous)
-            let heldAfter = Set(other.everyTab.map(ObjectIdentifier.init))
-            displaced += heldBefore.filter { !heldAfter.contains(ObjectIdentifier($0)) }
-            other.extensions.sync()
         }
         // Copy all folder shapes, then capture every window before releasing shared pages.
         for holder in protectionStores { holder.captureLockedFolderBackdrop() }
@@ -184,7 +194,10 @@ import WebKit
 
     private static func reconcileSelection(in store: TabStore, previously: [Tab]) {
         let ids = Set(store.tabs.map(\.id))
-        store.selection.keep(Array(ids))
+        // An in-place `keep` publishes the selection even when every ticked row survives.
+        var selection = store.selection
+        selection.keep(Array(ids))
+        if selection != store.selection { store.selection = selection }
         if let id = store.renamingTab, !ids.contains(id) { store.renamingTab = nil }
         guard let selected = store.current, !ids.contains(selected) else { return }
         let i = previously.firstIndex { $0.id == selected } ?? 0
