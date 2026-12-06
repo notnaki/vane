@@ -841,11 +841,12 @@ extension Look {
     }
     static let libraryControlText = LibraryTextStyle(size: 14, weight: .semibold)
     static let libraryGroupText = LibraryTextStyle(size: 13, weight: .semibold)
-    static let libraryTitleText = LibraryTextStyle(size: 14, weight: .medium)
-    static let librarySubtitleText = LibraryTextStyle(size: 13, weight: .medium)
-    /// Above that field, so its centre lands on the traffic lights' own line — the column
-    /// runs to the window's top edge, so this is measured from there.
-    static let libraryHead: CGFloat = lightsCentre - libraryField / 2
+    // Measured against Arc: a row's two lines are Regular, the title one step brighter.
+    static let libraryTitleText = LibraryTextStyle(size: 14, weight: .regular)
+    static let librarySubtitleText = LibraryTextStyle(size: 13, weight: .regular)
+    /// Above that field, measured from the window's top edge (the column runs to it).
+    /// Arc's field sits 10pt down, a little below the traffic lights' line.
+    static let libraryHead: CGFloat = 10
     /// A Space's card in the Spaces section, and the air around it. Each card wears its own
     /// Space's ground, so the gap between two of them has to read as a gap.
     static let spaceCard: CGFloat = 180
@@ -966,6 +967,9 @@ private struct LibraryPanelSurface: View {
 private struct LibraryRail: View {
     let store: TabStore
     @Bindable private var library = Library.shared
+    @Environment(\.displayScale) private var displayScale
+    /// What the gift shares: Arc's "Gift Arc", as a link to Vane's own page.
+    private static let shareURL = URL(string: "https://vane.so")!
 
     private var sections: [LibrarySection] {
         LibrarySection.railSections(private: store.isPrivate)
@@ -1003,6 +1007,13 @@ private struct LibraryRail: View {
                     .vaneTooltip("Close the Library", shortcut: Keybindings.binding(for: .showLibrary).display)
                     .accessibilityLabel("Close the Library")
                 Spacer(minLength: 0)
+                ShareLink(item: Self.shareURL, message: Text("Try Vane, a calm browser for the Mac.")) {
+                    // The gift glyph runs taller than the arrow at one size; 13pt sits level with it.
+                    Image(systemName: "gift").font(.system(size: 13, weight: .medium))
+                }
+                .buttonStyle(TactileButtonStyle()).foregroundStyle(Look.inkSecondary)
+                .vaneTooltip("Share Vane")
+                .accessibilityLabel("Share Vane")
             }
             .frame(height: Look.footer)
             .padding(.horizontal, Look.inset)
@@ -1011,6 +1022,16 @@ private struct LibraryRail: View {
         .padding(.top, Look.topInset)
         .padding(.bottom, Look.footerInset)
         .frame(width: Look.libraryRail)
+        // Arc sets the rail apart from the list: a wash that brightens toward the list and
+        // a lighter seam between them (measured +1.5% to +5.5% ink, seam about 9%).
+        .background {
+            LinearGradient(colors: [Look.ink(0.015), Look.ink(0.055)], startPoint: .leading, endPoint: .trailing)
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(Look.ink(0.09)).frame(width: 1 / max(1, displayScale))
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Library sections")
     }
@@ -1175,9 +1196,10 @@ struct LibraryHead<Filter: View, Actions: View>: View {
     }
 
     private var searchRow: some View {
-        HStack(spacing: 4) {
-            HStack(spacing: 14) {
-                Image(systemName: "magnifyingglass").font(.system(size: 15))
+        // Arc: a 3pt gap, a 16pt glass, and a Filter chip 72pt wide.
+        HStack(spacing: 3) {
+            HStack(spacing: 11.5) {
+                Image(systemName: "magnifyingglass").font(.system(size: 16))
                     .foregroundStyle(Look.inkTertiary)
                 CommandField(text: $query, prompt: section.searchPrompt,
                              selectAll: false, label: section.searchPrompt, hint: "",
@@ -1188,7 +1210,7 @@ struct LibraryHead<Filter: View, Actions: View>: View {
                              onKey: { _ in false })
                     .foregroundStyle(Look.inkPrimary)
             }
-            .padding(.horizontal, Look.rowInset + 2)
+            .padding(.horizontal, Look.rowInset + 3)
             .frame(height: Look.libraryField)
             .frame(maxWidth: .infinity)
             .background(chromeTheme.controlFill, in: .rect(cornerRadius: Look.pillRadius))
@@ -1205,7 +1227,7 @@ struct LibraryHead<Filter: View, Actions: View>: View {
                         Text("Filter")
                     }
                 }
-                .buttonStyle(LibraryFilterButtonStyle(selected: hasFilters, horizontalInset: Look.rowInset))
+                .buttonStyle(LibraryFilterButtonStyle(selected: hasFilters, horizontalInset: 8.5))
                 .fixedSize()
                 .accessibilityLabel("Filter")
                 .accessibilityValue(hasFilters ? "On" : "Off")
@@ -1310,33 +1332,37 @@ private struct LibraryRow<Leading: View, Actions: View>: View {
                 // Tail, not middle: the column is narrow enough that most titles are cut,
                 // and a title read from the front is still recognisable where one with its
                 // middle missing is not.
-                Text(title).font(Look.libraryTitleText.font).foregroundStyle(Look.inkSecondary).lineLimit(1)
+                Text(title).font(Look.libraryTitleText.font).foregroundStyle(Look.inkPrimary).lineLimit(1)
                 Text(subtitle).font(Look.librarySubtitleText.font).foregroundStyle(Look.inkSecondary).lineLimit(1)
             }
-            Spacer(minLength: Look.captionGap)
-            // Always in the layout at its own fixed size, drawn only when the pointer is on
-            // the row: opacity costs no space, so a title never shortens as the pointer
-            // arrives and no row ever changes shape under it. The slot is reserved by an
-            // empty frame; the real menu (an AppKit control) is built on the row's first
-            // hover and then kept, so an open menu is never torn down by a hover change.
-            Color.clear
-                .frame(width: Self.menuSize.width, height: Self.menuSize.height)
-                .overlay {
-                    if armed {
-                        Menu { actions() } label: { Image(systemName: "ellipsis") }
-                            .menuStyle(.borderlessButton).tint(Look.inkSecondary)
-                            .menuIndicator(.hidden)
-                            .fixedSize()
-                            .font(Look.caption).foregroundStyle(Look.inkSecondary)
-                            .opacity(hovering ? 1 : 0)
-                    }
-                }
-                .accessibilityHidden(true)
+            // Arc's measures, from the card's trailing edge: a title runs to 34pt, and to
+            // 64pt under the pointer, where the "…" takes the space it gave up. A Spacer
+            // here would split the free width with the title and cut it at half.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, (hovering ? 64 : 34) - Look.inset)
+            .animation(nil, value: hovering)
+        }
+        // The real menu (an AppKit control) is built on the row's first hover and then
+        // kept, so an open menu is never torn down by a hover change. Its glyph's trailing
+        // edge lands 22pt in from the card's, as Arc's does.
+        .overlay(alignment: .trailing) {
+            if armed {
+                Menu { actions() } label: { Image(systemName: "ellipsis") }
+                    .menuStyle(.borderlessButton).tint(Look.inkSecondary)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .font(.system(size: 12)).foregroundStyle(Look.inkSecondary)
+                    .frame(width: Self.menuSize.width, height: Self.menuSize.height)
+                    .opacity(hovering ? 1 : 0)
+                    .padding(.trailing, 18 - Look.inset)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.horizontal, Look.inset)
         .frame(height: Look.libraryRow)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(hovering ? chromeTheme.hovered : .clear, in: .rect(cornerRadius: Look.cardRadius))
+        // Arc rounds a row's card like the search field over it, not like a sidebar row.
+        .background(hovering ? chromeTheme.hovered : .clear, in: .rect(cornerRadius: Look.pillRadius))
         .animation(reduceMotion ? nil : Look.quick, value: hovering)
         .contentShape(.rect)
         .onHover { hovering = $0; if $0 && !armed { armed = true } }
