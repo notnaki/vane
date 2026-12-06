@@ -424,12 +424,18 @@ struct UpdateReadyPill: View {
     @ObservedObject private var toasts = Toasts.shared
     // The same store `Prefs.checkForUpdates` reads; the main window sets no `defaultAppStorage`.
     @AppStorage("checkForUpdates", store: .vane) private var autoUpdate = true
+    @AppStorage(UpdateChannel.preferenceKey, store: .vane) private var channel = UpdateChannel.stable.rawValue
+    private var title: String {
+        UpdateChannel.stored(channel) == .nightly ? "New Vane Nightly Available" : "New Vane Version Available"
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     @State private var expanded: Bool
     @State private var dwell: Task<Void, Never>?
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     private var radius: CGFloat { expanded ? Look.toastHeight / 2.4 : Look.toastHeight / 2 }
+    /// Concentric with the card: its corner less the padding between them.
+    private var buttonRadius: CGFloat { Look.toastHeight / 2.4 - Look.inset / 2 }
 
     init(toast: Toasts.Toast, tint: Color, expanded: Bool = false) {
         self.toast = toast
@@ -440,7 +446,7 @@ struct UpdateReadyPill: View {
     var body: some View {
         VStack(spacing: 0) {
             // Closed, the pill says where the update got to: "Downloading… 42%", "Update failed".
-            Text(expanded ? "New Vane Version Available" : Toasts.spoken(toast.status ?? "New Vane Version Available"))
+            Text(expanded ? title : toast.status.map(Toasts.spoken) ?? title)
                 .font(Look.Typography.secondary.font)
                 .lineLimit(1).truncationMode(.tail)
                 .monospacedDigit()
@@ -474,9 +480,9 @@ struct UpdateReadyPill: View {
                     }
                     .buttonStyle(TactileButtonStyle(scales: false))
                     .foregroundStyle(Look.barSelectedText)
-                    .background(chromeTheme.barSelected, in: .rect(cornerRadius: Look.control / 3))
+                    .background(chromeTheme.barSelected, in: .rect(cornerRadius: buttonRadius))
                     .overlay {
-                        RoundedRectangle(cornerRadius: Look.control / 3)
+                        RoundedRectangle(cornerRadius: buttonRadius)
                             .strokeBorder(Look.barStroke, lineWidth: 1)
                             .allowsHitTesting(false)
                     }
@@ -514,7 +520,7 @@ struct UpdateReadyPill: View {
         .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 4)))
         .vaneMotionPolicy()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("New Vane Version Available, \(Toasts.spoken(toast.text))")
+        .accessibilityLabel("\(title), \(Toasts.spoken(toast.text))")
         .accessibilityAction(named: toast.action?.title ?? "Restart and Update") { toasts.act(toast) }
     }
 

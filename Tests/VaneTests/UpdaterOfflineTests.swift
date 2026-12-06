@@ -74,6 +74,8 @@ import XCTest
         XCTAssertEqual(Updater.status(for: .failed(nil)), "Update failed")
         XCTAssertNil(Updater.status(for: .available("v99.0.0")))
         XCTAssertNil(Updater.status(for: .ready))
+        XCTAssertEqual(Updater.action(for: .available("v1.5.0"))?.title, "Update to v1.5.0")
+        XCTAssertEqual(Updater.action(for: .available("v0.2.6-nightly.20261205.1"))?.title, "Update")
     }
 
     func testConnectionFailuresStayDistinctAndKeepDownloadsRetryable() throws {

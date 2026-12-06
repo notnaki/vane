@@ -1183,7 +1183,9 @@ extension Release {
     static func action(for phase: Phase) -> (title: String, run: @MainActor () -> Void)? {
         switch phase {
         case let .available(tag):
-            return ("Update to \(tag)", { Updater.shared.startDownload() })
+            // A nightly's tag (v0.2.6-nightly.20261205.1) would not fit; the card's title
+            // already says it is a nightly.
+            return (tag.contains("-") ? "Update" : "Update to \(tag)", { Updater.shared.startDownload() })
         case .downloading, .installing:
             return nil                                  // nothing to press while it works
         case .ready:
