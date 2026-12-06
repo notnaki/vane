@@ -753,6 +753,8 @@ enum GitHubOAuth {
     @Published private(set) var rows: [UUID: [String: GitHub.Row]] = [:]
     /// Goodbye-cycle membership is separate from GitHub's actual PR state.
     private var departures: [UUID: Set<String>] = [:]
+    /// Refresh answers waiting out a fold/unfold, by generation. See `receive`.
+    private var held: [UUID: Int] = [:]
     /// Folders whose last refresh failed. The mark wears `Look.warning` until one succeeds.
     @Published private(set) var failing: Set<UUID> = []
 
@@ -1423,12 +1425,19 @@ enum GitHubOAuth {
             // same answer once it has settled; `receive` re-checks the sign-in then.
             let settles = stores().map(\.folderDisclosureSettles).max() ?? 0
             let wait = settles - ProcessInfo.processInfo.systemUptime
+            // Only the newest waiting answer per folder lands; an older one re-deferred
+            // behind it would otherwise overwrite it.
             if wait > 0 {
+                let generation = (held[folder] ?? 0) &+ 1
+                held[folder] = generation
                 DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-                    self?.receive(answer, for: folder, token: token, details: details)
+                    guard let self, held[folder] == generation else { return }
+                    held[folder] = nil
+                    receive(answer, for: folder, token: token, details: details)
                 }
                 return
             }
+            held[folder] = nil
             credential.record(trouble: nil, token: token)
             needsReconnect = credential.needsReconnect
             failing.remove(folder)
