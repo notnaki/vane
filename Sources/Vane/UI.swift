@@ -2063,7 +2063,7 @@ private struct PillBody: View {
         }
         // Arc's order: pinned extensions, Copy Link, Site Controls, all hidden until the
         // pointer is over the sidebar. Hidden, they lend their width to the host, as in Arc.
-        .padding(.trailing, glyphsShown && glyphsWidth > 0 ? glyphsWidth + Look.pillGlyphGap : 0)
+        .padding(.trailing, glyphsShown && glyphsWidth > 0 ? glyphsWidth + Look.pillGlyphGap - Look.pillGlyphOutset : 0)
         .overlay(alignment: .trailing) {
             HStack(spacing: Look.pillGlyphGap) {
                 PinnedExtensions(store: store, tab: tab, revealed: revealed, reduced: reduced)
@@ -2075,6 +2075,7 @@ private struct PillBody: View {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { glyphsWidth = $0 }
+            .padding(.trailing, -Look.pillGlyphOutset)
             .onPreferenceChange(PillGlyphsShown.self) { shown in
                 // Paced with the glyphs' own fade rather than jumping under them as they go.
                 withAnimation(reduced ? nil : Look.feedback) { glyphsShown = shown }
