@@ -4,6 +4,23 @@
 
 This record separates implementation, automated regressions, metadata parsing, and assembled-app observations. A successful manifest parse does not establish that background code, website injection, blocking, autofill, or every declared API works. No Chrome Web Store installation or full Chromium compatibility is claimed.
 
+## Developer-tools panels and offscreen documents — 2026-12-04
+
+WebKit runs an extension's `devtools_page` in Web Inspector and answers `chrome.devtools` itself. Vane opens that inspector through the same `_WKInspector` call as ⌥⌘I and adds no other private API. Vane's shims cover where WebKit differs from Chrome: an empty panel icon, the `inspectedWindow.eval` callback shape and exception keys, `panel.onShown` firing before the panel page has loaded, and the missing `elements`/`sources` selection events and `network.onRequestFinished`.
+
+**Build and packages.** macOS **27.0.1 (26A434)**, debug test host built from this change on `main` at `c363c556`, with an isolated `VANE_DATA_DIR` per test. No account was signed in to. The CRXs came from Google's public update endpoint and were unpacked unchanged. Their SHA-256 hashes are in the evidence folder.
+
+| Package | Observed |
+| --- | --- |
+| React Developer Tools **8.0.0** | Components, Profiler and Suspense tabs appear in the inspector. Components shows react.dev's component tree. |
+| Vue.js devtools **8.2.1** | On a local Vue 3.5.13 development page, the Vue tab appears and stays on its loading screen. Its eval, page injection and ports to the worker all run, but no messages come back over its page bridge. The extension adds no tab on vuejs.org, which runs a production build, as in Chrome. |
+| Claude **1.0.110**, `chrome.offscreen` | The document is created, `getContexts` lists it, `GENERATE_GIF` returns a GIF and `OFFSCREEN_PLAY_SOUND` plays and answers. Before this change the sound never answered: WebKit suspends audio in a page that has no window. A document opened for `AUDIO_PLAYBACK` now gets an invisible host window, which closes with the document. |
+| Bitwarden **2026.11.0**, `chrome.offscreen` | Copy writes the pasteboard. `localStorage` save and read, close and `hasDocument` work. Reading the clipboard returns `""`, because WebKit refuses `execCommand('paste')` without a user's paste. |
+
+The only context errors were from native messaging: “Specified native messaging host not found”, since no desktop app is installed.
+
+Automated coverage: `ExtensionSidePanelTests.testDevToolsPageRunsInWebInspectorWithItsPanel` covers a fixture devtools page, its panel, eval, the panel's port to the worker and `onShown`. `testWorkerGetsPromisedAlarmsContextsAndOffscreenFromTheHost` checks that an audio document's `AudioContext` runs and that its host window goes when the document does. The real-package runs are env-gated (`VANE_DEVTOOLS_SMOKE`, `VANE_OFFSCREEN_SMOKE`) and skipped in CI. Logs and window snapshots are under `~/.cache/vane-task-evidence/devtools-panels-2026-12-04/`.
+
 ## Chrome Web Store Bitwarden and Chrome's API shape — 2026-11-26
 
 The unmodified **Bitwarden** from the Chrome Web Store (`nngceckbapebfimnlniiiahkandclblb`, **2026.11.0**, MV3), the package a store user installs, signs in to a vault, unlocks it again after a restart and fills a login form in Vane. No setting was changed by hand. Before this change its popup stopped after the server sign-in.

@@ -1,3 +1,4 @@
+import JavaScriptCore
 import WebKit
 import XCTest
 @testable import vane
@@ -98,5 +99,36 @@ import XCTest
         for invalid in ["<all_urls>", "ftp://a.example/*", "https://a.*.example/*", "https://", "https://*/*", "*://*/*", "*://*.com/*"] {
             XCTAssertNil(ExtensionChromiumGaps.pageRegex(invalid), invalid)
         }
+    }
+
+    func testDevToolsPageAndOffscreenGetChromesMissingMembers() throws {
+        // The stand-in script, run against WebKit's devtools shape: panels.create, themeName,
+        // inspectedWindow and network.onNavigated are WebKit's; the rest are Vane's.
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            const event = () => ({addListener() {}, removeListener() {}, hasListener: () => false});
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3, permissions: ['offscreen']}), getURL: path => 'webkit-extension://abc' + path, id: 'abc'},
+              tabs: {create: () => Promise.reject(new Error('unused'))},
+              devtools: {panels: {create() {}, themeName: 'dark', onThemeChanged: event()}, network: {onNavigated: event()},
+                         inspectedWindow: {eval: expression => Promise.resolve(expression === 'refused' ? undefined : [expression, expression === 'thrown' ? {isExceptionKey: true, valueKey: 'boom'} : undefined]), reload() {}, tabId: 4}}
+            };
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        let answer = js.evaluateScript("""
+            [typeof chrome.devtools.panels.elements.onSelectionChanged.addListener, typeof chrome.devtools.panels.sources.onSelectionChanged.addListener,
+             typeof chrome.devtools.panels.elements.createSidebarPane, typeof chrome.devtools.network.onRequestFinished.addListener,
+             typeof chrome.devtools.network.getHAR, chrome.devtools.panels.themeName, chrome.offscreen.Reason.CLIPBOARD,
+             typeof chrome.offscreen.createDocument, typeof chrome.offscreen.closeDocument].join(',')
+            """)?.toString()
+        XCTAssertEqual(answer, "function,function,undefined,function,undefined,dark,CLIPBOARD,function,function")
+        // Chrome's eval callback shape, also when WebKit refuses (no access to the site).
+        js.evaluateScript("""
+            globalThis.evals = [];
+            for (const expression of ['ok', 'thrown', 'refused'])
+              chrome.devtools.inspectedWindow.eval(expression, (value, exception) => evals.push([value, exception?.isException, exception?.value, exception?.isError].join('|')));
+            """)
+        XCTAssertEqual(js.evaluateScript("evals.join(',')")?.toString(), "ok|||,thrown|true|boom|,|||true")
     }
 }
