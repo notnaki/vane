@@ -520,8 +520,14 @@ struct UpdateReadyPill: View {
         .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 4)))
         .vaneMotionPolicy()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(title), \(Toasts.spoken(toast.text))")
-        .accessibilityAction(named: toast.action?.title ?? "Restart and Update") { toasts.act(toast) }
+        .accessibilityLabel([title, toast.status.map(Toasts.spoken)].compactMap { $0 }.joined(separator: ", "))
+        // Downloading and installing have nothing to press; offering a verb there would
+        // only dismiss the card.
+        .accessibilityActions {
+            if let action = toast.action {
+                Button(action.title) { toasts.act(toast) }
+            }
+        }
     }
 
     private func setExpanded(_ value: Bool) {
