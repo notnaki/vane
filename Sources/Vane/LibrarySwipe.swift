@@ -146,6 +146,20 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                     }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Offset from its laid-out edge, the card's trailing gap and corners hang past
+            // the window, so the page ran to the window's edge for the whole slide. Cut it
+            // where the card's trailing edge sits at rest, with the card's own corner.
+            .mask {
+                if leading - laidOut > 0.5 {
+                    ZStack {
+                        Rectangle().padding(.trailing, Look.cardGap + Look.pageRadius)
+                        RoundedRectangle(cornerRadius: Look.pageRadius)
+                            .padding([.vertical, .trailing], Look.cardGap)
+                    }
+                } else {
+                    Rectangle()
+                }
+            }
             // The edge and offset above are already interpolated; animating them
             // again would resize the page every frame.
             .transaction(value: sidebarShown) { $0.animation = nil }
