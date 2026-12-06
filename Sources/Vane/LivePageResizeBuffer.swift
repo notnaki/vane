@@ -37,7 +37,8 @@ struct LivePageResizeAnchor {
     /// How long a pending paint holds geometry before the native fallback lets it move
     /// unpainted. A logged-in GitHub page on a real profile measured past 0.25s for a wide
     /// jump, and that fallback is the grey strip beside a stale page. Waiting is the lesser
-    /// evil; the bound remains only for a WebContent process that has actually stalled.
+    /// evil; the bound remains only for a WebContent process that has actually stalled, and a
+    /// window drag applies it only once the pointer is released.
     static let paintBudget: TimeInterval = 1
     /// A release waiting only for SwiftUI's native host layout keeps the original bound.
     static let layoutBudget: TimeInterval = 0.25
@@ -826,9 +827,13 @@ struct LivePageResizeAnchor {
             if covered(sizes(latest)) { publish() }
             else if frameDriver != nil, let preparedRequest,
                     covered(sizes(preparedRequest)),
-                    Self.between(preparedRequest.frame.size, (published?.frame ?? baselineFrame).size, latest.frame.size) {
+                    Self.between(preparedRequest.frame.size, (published?.frame ?? baselineFrame).size, latest.frame.size)
+                        || published.map({ !covered(sizes($0)) }) == true {
                 // The pointer moved on during the paint: show the painted size, then chase it.
-                // Never past the latest input: a reversal waits for its own paint.
+                // Never past the latest input: a reversal waits for its own paint, unless
+                // the window still shows a wider size than this paint. A shrink prepared
+                // while starved display frames never published it lands narrower than the
+                // window, which bares the grey ground beside the page until the next paint.
                 publish(preparedRequest)
             }
             else if stagesExactNavigation, !ending, let preparedRequest,
@@ -915,6 +920,15 @@ struct LivePageResizeAnchor {
     private func timedOut(_ token: UUID) {
         guard active, generation == token, !pendingPaints.isEmpty || (ending && (exactPresented || awaitingFinalLayout)) else { return }
         guard ownsLayout else { cancel(); return }
+        // While the pointer is down, a window drag keeps waiting. On a starved machine a
+        // live page can paint later than the budget; falling back then moved the window to
+        // the pointer over the old paint, a strip of bare ground hundreds of points wide
+        // until WebContent caught up. The window may trail the pointer, never its page.
+        // Release keeps the bound below, so a stalled process still resizes at mouse-up.
+        if frameDriver != nil, !ending {
+            armDeadline(token)
+            return
+        }
         // Preserve the existing bounded policy for an unresponsive WebContent
         // process: restore native sizing and allow the latest pointer geometry.
         let request = latest
