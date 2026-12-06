@@ -3416,6 +3416,10 @@ struct Stash {
     @Published var renamingFolder: UUID? {
         didSet { if renamingFolder != nil { renamingTab = nil } }
     }
+    /// Uptime when the last fold/unfold's list spring has settled. A live-folder refresh
+    /// that lands before then waits: rows removed or reordered mid-disclosure retarget the
+    /// spring and the rows jump. See `LiveFolders.receive`.
+    var folderDisclosureSettles: TimeInterval = 0
     /// The live folder whose "Live Folder Created" callout is up. Per window, like the
     /// command bar: the folder was made by a click in this one, and a second window showing
     /// the same Space is not where anybody is looking. See `LiveFolderCallout`.

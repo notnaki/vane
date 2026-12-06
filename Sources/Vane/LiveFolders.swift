@@ -1418,6 +1418,17 @@ enum GitHubOAuth {
             needsReconnect = credential.needsReconnect
             if failing.insert(folder).inserted { say(trouble.says) }
         case .success(let prs):
+            // A folder mid fold/unfold: removing or reordering its rows (and relabelling
+            // them Merged) now retargets the disclosure spring and the rows jump. Land the
+            // same answer once it has settled; `receive` re-checks the sign-in then.
+            let settles = stores().map(\.folderDisclosureSettles).max() ?? 0
+            let wait = settles - ProcessInfo.processInfo.systemUptime
+            if wait > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                    self?.receive(answer, for: folder, token: token, details: details)
+                }
+                return
+            }
             credential.record(trouble: nil, token: token)
             needsReconnect = credential.needsReconnect
             failing.remove(folder)
