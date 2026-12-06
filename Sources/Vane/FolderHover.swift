@@ -103,4 +103,3 @@ private struct FolderHoverRow: View {
         .animation(Motion.reduced ? nil : Look.quick, value: hovered)
     }
 }
-

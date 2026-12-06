@@ -378,4 +378,3 @@ struct SidebarHandle: View {
         axAnnounce("Sidebar \(Int(sidebar.width)) points wide.")
     }
 }
-

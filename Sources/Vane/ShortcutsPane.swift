@@ -489,4 +489,3 @@ extension ShortcutsPane {
 }
 
 // MARK: - check
-

@@ -128,4 +128,3 @@ private struct RowCollapse: ViewModifier {
 }
 
 // MARK: - check
-

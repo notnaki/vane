@@ -91,4 +91,3 @@ struct SidebarSectionRows<Content: View>: View {
         }
     }
 }
-

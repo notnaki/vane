@@ -222,4 +222,3 @@ private struct SwitcherCard: View {
 }
 
 // MARK: - check
-
