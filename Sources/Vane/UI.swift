@@ -3974,6 +3974,8 @@ struct SpaceSectionsLayout<Header: View, Rows: View>: View {
                     .background(SidebarSectionsViewport(tracesLiveInput: tracesLiveInput))
             }
             .scrollIndicators(.never)
+            // A list change lands at once; the native sections play its motion on layers.
+            .nativeSidebarFlipMotion()
             .modifier(ScrollViewportPosition(initialOffset: initialOffset, resetIdentity: resetIdentity,
                 offersScrollToTop: true, animatesScrollToTop: animatesCutoffs))
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
@@ -4331,8 +4333,10 @@ private struct FolderRow: View {
     private func labelRow(held: Bool = false) -> some View {
         SidebarRow(selected: false, held: held,
                    keyboardEnabled: store.renamingFolder != folder.id, action: { store.toggleFolder(folder.id, in: shape) }) {
-            FolderGlyph(folder: folder, live: LiveFolders.shared(for: store.profileID), dropOpen: receiving,
-                        allowsHoverPreview: !held && !locked, showsArrivals: showsArrivals)
+            let glyph = FolderGlyph(folder: folder, live: LiveFolders.shared(for: store.profileID), dropOpen: receiving,
+                                    allowsHoverPreview: !held && !locked, showsArrivals: showsArrivals)
+            // A drag preview is drawn to an image, which a hosted view can't be.
+            if held { glyph } else { NativeSidebarDecoration(glyph) }
         } label: {
             if !held && store.renamingFolder == folder.id {
                 FolderNameField(store: store, folder: folder, shape: shape)
@@ -4340,7 +4344,8 @@ private struct FolderRow: View {
                 Text(folder.shownName).font(Look.folderTitle)
             }
         } trailing: {
-            FolderDisclosure(folder: folder, locked: locked)
+            if held { FolderDisclosure(folder: folder, locked: locked) }
+            else { NativeSidebarDecoration(FolderDisclosure(folder: folder, locked: locked)) }
         }
     }
 

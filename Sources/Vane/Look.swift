@@ -707,7 +707,8 @@ enum Look {
     static let lifted: Double = 0.3
     // Motion. Short and easing out: a fill should arrive under the pointer, never chase it.
     /// Hover and selection fills.
-    static var quick: Animation { .easeOut(duration: UIAnimation.feedback.duration(0.15)) }
+    static var quickSeconds: Double { UIAnimation.feedback.duration(0.15) }
+    static var quick: Animation { .easeOut(duration: quickSeconds) }
     /// The address pill crossfades its host while the search prompt slides in from the left.
     static var pillChange: Animation { .easeOut(duration: UIAnimation.feedback.duration(0.18)) }
     static let pillPromptTravel: CGFloat = 16
@@ -744,7 +745,8 @@ enum Look {
     static var listSeconds: Double { UIAnimation.tabList.duration(defaultListSeconds) }
     static var list: Animation { .spring(duration: listSeconds, bounce: 0.12) }
     /// Closing should finish near the departing row's fade, without a reorder spring's tail.
-    static var tabClose: Animation { .easeOut(duration: UIAnimation.tabClosing.duration(0.14)) }
+    static var tabCloseSeconds: Double { UIAnimation.tabClosing.duration(0.14) }
+    static var tabClose: Animation { .easeOut(duration: tabCloseSeconds) }
     /// Today rows fade away before their neighbours finish sliding into the gap.
     static var tabRemovalFade: Animation { .easeOut(duration: UIAnimation.tabClosing.duration(0.08)) }
     /// The status bar: how long a link is hovered before its url appears, and how fast the

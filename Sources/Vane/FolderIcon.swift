@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 
 /// A rounded, upright folder whose front panel leans forward when unfolded.
 struct FolderIcon: View {
@@ -144,6 +145,34 @@ struct FolderArtwork: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
+        Self.ink(openness).applying(CGAffineTransform(a: rect.width / 16, b: 0, c: 0, d: rect.height / 16,
+                                                      tx: rect.minX, ty: rect.minY))
+    }
+
+    /// The ink's boolean geometry is costly to resolve on every animation frame, so the
+    /// outline is resolved once per 1/256 of openness (a few thousandths of a point apart),
+    /// all of them off the main thread the first time any folder icon is drawn. Rest is
+    /// exact: 0 and 1 are steps of their own.
+    private static let steps: CGFloat = 256
+    private static let resolved = Mutex<[Path?]>(Array(repeating: nil, count: Int(steps) + 1))
+    private static let prepare: Void = DispatchQueue.global(qos: .utility).async {
+        for step in 0...Int(steps) where resolved.withLock({ $0[step] == nil }) {
+            let path = Path(outline(CGFloat(step) / steps).cgPath)
+            resolved.withLock { $0[step] = path }
+        }
+    }
+
+    private static func ink(_ openness: CGFloat) -> Path {
+        guard openness >= 0, openness <= 1 else { return outline(openness) }
+        _ = prepare
+        let step = Int((openness * steps).rounded())
+        if let path = resolved.withLock({ $0[step] }) { return path }
+        let path = Path(outline(CGFloat(step) / steps).cgPath)
+        resolved.withLock { $0[step] = path }
+        return path
+    }
+
+    private static func outline(_ openness: CGFloat) -> Path {
         let offset = FolderFace.hingeOffset(openness)
         let rotation = FolderFace.rotation(openness)
         func point(_ cx: CGFloat, _ cy: CGFloat, _ ox: CGFloat, _ oy: CGFloat) -> CGPoint {
@@ -172,11 +201,8 @@ struct FolderArtwork: Shape {
                                 lineCap: .round, lineJoin: .round)
         // Treat the front as an opaque stencil without painting a background color.
         // Union the strokes so their intersections keep one consistent thickness.
-        let ink = rear.strokedPath(style).subtracting(front)
+        return rear.strokedPath(style).subtracting(front)
             .union(front.strokedPath(style))
-        return ink.applying(CGAffineTransform(a: rect.width / 16, b: 0,
-                                             c: 0, d: rect.height / 16,
-                                             tx: rect.minX, ty: rect.minY))
     }
 }
 

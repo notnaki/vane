@@ -76,6 +76,7 @@ import SwiftUI
 
 extension Transaction {
     var isSpaceHandoff: Bool { self[Motion.SpaceHandoff.self] }
+    var isSpaceTransition: Bool { self[Motion.SpaceTransition.self] }
 }
 
 extension View {
