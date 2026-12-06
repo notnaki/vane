@@ -447,6 +447,7 @@ struct FavouriteSessionFingerprint: Equatable {
     private var reads = 0
     private var finished = false
     private var polling = false
+    private var previous: FavouritePreviewResult?
     /// The hidden page only reads DOM text, so skip images, fonts and media to cut its bandwidth.
     /// ponytail: compiled once on first use; that first preview loads unblocked rather than waiting.
     private static var lean: WKContentRuleList?
@@ -495,7 +496,7 @@ struct FavouriteSessionFingerprint: Equatable {
         // Retire the page, including timers/media, instead of leaving a hidden service polling.
         web?.load(URLRequest(url: URL(string: "about:blank")!))
         host?.orderOut(nil); host?.contentView = nil; host?.close(); host = nil; web = nil
-        context = nil; reads = 0; finished = false; polling = false
+        context = nil; reads = 0; finished = false; polling = false; previous = nil
         let pending = continuation; continuation = nil; pending?.resume(returning: result)
     }
     // Read as soon as the document is parsed instead of waiting for every subresource.
@@ -519,6 +520,13 @@ struct FavouriteSessionFingerprint: Equatable {
                let data = try? JSONSerialization.data(withJSONObject: value),
                let extraction = try? JSONDecoder().decode(FavouritePreviewExtraction.self, from: data) {
                 parsed = adapter.parse(extraction)
+            }
+            // Google's apps render after parsing and may fill lists in batches or draw the account
+            // header late: before the full load, only a list seen twice in a row and never a sign-out counts.
+            if context.service != .github, !self.finished {
+                if parsed == .signedOut || (parsed != .unavailable && parsed != self.previous) {
+                    self.previous = parsed; parsed = .unavailable
+                }
             }
             if parsed != .unavailable { self.finish(parsed); return }
             self.retry = Task { @MainActor [weak self] in
