@@ -1206,6 +1206,7 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("command palette", Palette.check),
             ("clear browsing data", BrowsingData.check),
             ("tab suspension", Suspension.check),
+            ("predictive loading", Predictive.check),
             ("keybindings", Keybindings.check),
             ("easels", EaselChecks.check),
             ("internal pages", VanePages.check),

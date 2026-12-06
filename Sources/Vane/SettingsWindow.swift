@@ -1576,7 +1576,7 @@ private struct AdvancedPane: View {
     @State private var afterCrash = Prefs.afterCrash
     @State private var toastSeconds = Prefs.toastSeconds
     @State private var stackSplits = Prefs.stackSplits
-    @State private var frequentSpaces = Prefs.keepFrequentSpacesReady
+    @State private var predictive = Prefs.predictiveLoading
 
     var body: some View {
         Pane(spacing: Look.inset / 2) {
@@ -1615,11 +1615,11 @@ private struct AdvancedPane: View {
                     Footnote("While active, eligible idle tabs sleep after five minutes, hover link previews pause, and sidebar motion is reduced. Active pages, pinned tabs, media, private tabs, and unfinished forms stay protected. Sleeping tabs reload when you return.")
                 }
                 SettingsCard {
-                    SettingsRow("Keep frequent Spaces ready (Experimental)", icon: "bolt.horizontal", tint: .green) {
-                        Toggle("Keep frequent Spaces ready", isOn: $frequentSpaces).labelsHidden()
-                            .onChange(of: frequentSpaces) { Prefs.keepFrequentSpacesReady = frequentSpaces }
+                    SettingsRow("Predictive loading (Experimental)", icon: "bolt.horizontal", tint: .green) {
+                        Toggle("Predictive loading", isOn: $predictive).labelsHidden()
+                            .onChange(of: predictive) { Prefs.predictiveLoading = predictive }
                     }
-                    Footnote("Learns which Spaces you keep switching back to and keeps the tab you left each one on loaded, so returning is instant. Uses more memory; when macOS runs low on memory, the tab still unloads. Nothing leaves this Mac.")
+                    Footnote("Learns which tabs and Spaces you keep going back to and keeps them loaded, wakes a sleeping tab when you rest the pointer on it, and opens a secure connection to a link you hover or a site you pick in the command bar before you click. Pages themselves never load early. Uses more memory; pauses with Battery Saver or when memory runs low. Private windows are never learned from, and what it learns stays in memory on this Mac.")
                 }
                 KeepLoadedCard()
                 SettingsSection("Diagnostics") { PerformanceSettingsCard() }

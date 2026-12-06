@@ -4685,6 +4685,7 @@ struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     var hoverLeadingInset: CGFloat = 0
     var hoverHighlight = true
     var trailingInset: CGFloat = Look.rowTrailingInset
+    var hoverChanged: (Bool) -> Void = { _ in }
     let action: () -> Void
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let label: () -> Label
@@ -4698,7 +4699,7 @@ struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
         if interactiveSurface {
             surface
                 .modifier(Feel02PressFeedback(enabled: keyboardEnabled && !held, hoverChanged: { next in
-                    if hovering != next { hovering = next }
+                    if hovering != next { hovering = next; hoverChanged(next) }
                 }))
                 .contentShape(.rect)
                 .onGeometryChange(for: CGRect?.self) { [tracksFrame = hovering] in
@@ -5309,6 +5310,7 @@ struct SidebarTabPresentation: View {
                    hoverLeadingInset: returning ? Look.rowInset + Look.rowIcon + Look.returnMarkerWidth : 0,
                    hoverHighlight: !returning || !returnHovering,
                    trailingInset: Look.tabRowTrailingInset,
+                   hoverChanged: { [store, tab] in Predictive.rowHovered(tab, in: store, $0) },
                    action: action) {
             if tab.inMeetCall {
                 MeetCallIndicator(animate: !previewing && !held)

@@ -189,58 +189,6 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
     }
 }
 
-extension Prefs {
-    /// Settings › Advanced › Performance, experimental: keep the page a frequently visited
-    /// Space was left on loaded past the idle timeout. Off unless turned on.
-    static var keepFrequentSpacesReady: Bool {
-        get { UserDefaults.vane.bool(forKey: "keepFrequentSpacesReady") }
-        set { UserDefaults.vane.set(newValue, forKey: "keepFrequentSpacesReady") }
-    }
-}
-
-/// Which Spaces the user keeps coming back to, learned from their own switching.
-///
-/// A Space counts as frequent after `threshold` visits inside `window`, so a Space visited
-/// every hour or so keeps the tab it was left on (and its split) ready instead of reloading
-/// it after the 30-minute idle timeout. Only a visit that lasted `dwell` counts: a swipe
-/// from Space 1 to 3 passes through 2, and that is not a habit.
-///
-/// ponytail: in memory, per launch. Habits rebuild after a few switches; persist the visit
-/// log if a cold first hour turns out to matter.
-@MainActor enum SpaceHabits {
-    nonisolated static let window: TimeInterval = 8 * 3600
-    nonisolated static let threshold = 3
-    nonisolated static let dwell: TimeInterval = 5
-
-    private static var visits: [UUID: [Date]] = [:]
-
-    nonisolated static func isFrequent(_ visits: [Date], now: Date) -> Bool {
-        visits.lazy.filter { now.timeIntervalSince($0) < window }.count >= threshold
-    }
-
-    nonisolated static func counts(arrivedAt: Date, leftAt: Date) -> Bool { leftAt.timeIntervalSince(arrivedAt) >= dwell }
-
-    /// A window moved from one Space to another, or (nil) its profile was put away. The
-    /// Space it left gets a visit if the window stayed there long enough. A window's first
-    /// Space is only timed from its first switch or hop.
-    static func switched(_ store: TabStore, to space: UUID?, now: Date = .now) {
-        if let last = store.spaceArrival, counts(arrivedAt: last.at, leftAt: now) {
-            var log = visits[last.space, default: []].filter { now.timeIntervalSince($0) < window }
-            log.append(now)
-            visits[last.space] = log
-        }
-        store.spaceArrival = space.map { ($0, now) }
-    }
-
-    /// The tabs to keep ready in a stashed Space: the one it was left on, plus its split.
-    static func landing(of stash: Stash, space: UUID, now: Date = .now) -> [Tab] {
-        guard Prefs.keepFrequentSpacesReady, let current = stash.current,
-              isFrequent(visits[space] ?? [], now: now) else { return [] }
-        let ids = stash.splits.first { $0.contains(current) }.map { Set($0.tabs) } ?? [current]
-        return stash.tabs.filter { ids.contains($0.id) }
-    }
-}
-
 /// Tab suspension: the policy, the timer and the memory-pressure source. The mechanism —
 /// actually dropping and rebuilding the WKWebView — lives on `Tab` in Engine.swift, because
 /// that is where the observers and delegates it has to re-wire are.
@@ -275,8 +223,8 @@ extension Prefs {
         /// On the user's "Keep these sites loaded" list. Unlike a pin this is about the
         /// page, not a row, so it holds in a stashed Space and under memory pressure too.
         var kept = false
-        /// The page a Space was left on, in a Space the user keeps coming back to. See
-        /// `SpaceHabits`. Holds against the idle clock only: memory pressure still takes it.
+        /// A tab the user keeps coming back to, or the page a frequent Space was left on.
+        /// See `Habits`. Holds against the idle clock only: memory pressure still takes it.
         var warm = false
         var suspended = false
         /// A tab with nothing loaded has nothing to reclaim.
@@ -301,7 +249,7 @@ extension Prefs {
         if f.active || f.isPrivate { return false }
         if f.pinned && !f.stashed { return false }
         if f.kept { return false }
-        if f.warm && f.stashed && limit > 0 { return false }
+        if f.warm && limit > 0 { return false }
         if f.playing || f.loading || f.hasInput { return false }
         return f.idle >= limit
     }
@@ -399,7 +347,7 @@ extension Prefs {
                         if members.insert(identity).inserted { tabs.append(tab) }
                         stashed.insert(identity)
                     }
-                    for tab in SpaceHabits.landing(of: stash, space: space) { warm.insert(ObjectIdentifier(tab)) }
+                    for tab in Habits.landing(of: stash, space: space) { warm.insert(ObjectIdentifier(tab)) }
                 }
             }
         }
@@ -411,7 +359,7 @@ extension Prefs {
             // A shared pin with a row in any window keeps its pinned exemption.
             return stashed.contains(identity) && !visible.contains(identity)
         }
-        func isWarm(_ tab: Tab) -> Bool { warm.contains(ObjectIdentifier(tab)) }
+        func isWarm(_ tab: Tab) -> Bool { warm.contains(ObjectIdentifier(tab)) || Habits.keepsReady(tab.id) }
     }
 
     /// Include the Spaces held behind the visible strip, without materializing each
@@ -449,11 +397,11 @@ extension Prefs {
             }
             for (space, stash) in store.stashes where stash.tabs.contains(where: { $0 === tab }) {
                 stashed = true
-                if SpaceHabits.landing(of: stash, space: space).contains(where: { $0 === tab }) { warm = true }
+                if Habits.landing(of: stash, space: space).contains(where: { $0 === tab }) { warm = true }
             }
         }
         guard visible || stashed else { return nil }
-        return facts(tab, now: now, active: active, stashed: stashed && !visible, warm: warm)
+        return facts(tab, now: now, active: active, stashed: stashed && !visible, warm: warm || Habits.keepsReady(tab.id))
     }
 
     private final class PlaybackProbe {
@@ -496,7 +444,7 @@ extension Prefs {
     /// processes of their own are not counted. A setting if anyone asks.
     nonisolated static func isOverBudget(used: UInt64, physical: UInt64) -> Bool { used > physical / 4 }
 
-    private static var overBudget = false
+    private(set) static var overBudget = false
 
     private static var idleLimit: TimeInterval {
         BatterySaver.idleLimit(normal: Prefs.suspendAfter, saving: BatterySaver.shared.isActive || overBudget)
@@ -1021,17 +969,17 @@ extension Prefs {
                !shouldSuspend(warm, after: 30 * 60))
         assert("…but memory pressure still reclaims it", shouldSuspend(warm, after: 0))
         var shownWarm = idle; shownWarm.warm = true
-        assert("…and only while its Space is put away", shouldSuspend(shownWarm, after: 30 * 60))
+        assert("a tab the user keeps returning to outlasts it too", !shouldSuspend(shownWarm, after: 30 * 60))
         let habitStart = Date(timeIntervalSince1970: 0)
         assert("a swipe through a Space is not a visit",
-               !SpaceHabits.counts(arrivedAt: habitStart, leftAt: habitStart.addingTimeInterval(1)))
-        assert("staying a few seconds is", SpaceHabits.counts(arrivedAt: habitStart, leftAt: habitStart.addingTimeInterval(5)))
+               !Habits.counts(arrivedAt: habitStart, leftAt: habitStart.addingTimeInterval(1)))
+        assert("staying a few seconds is", Habits.counts(arrivedAt: habitStart, leftAt: habitStart.addingTimeInterval(5)))
         let visits = [1.0, 2, 3].map { habitStart.addingTimeInterval($0 * hour) }
         assert("three visits within eight hours make a Space frequent",
-               SpaceHabits.isFrequent(visits, now: habitStart.addingTimeInterval(4 * hour)))
-        assert("two do not", !SpaceHabits.isFrequent(Array(visits.prefix(2)), now: habitStart.addingTimeInterval(4 * hour)))
+               Habits.isFrequent(visits, now: habitStart.addingTimeInterval(4 * hour)))
+        assert("two do not", !Habits.isFrequent(Array(visits.prefix(2)), now: habitStart.addingTimeInterval(4 * hour)))
         assert("the habit fades once the visits are old",
-               !SpaceHabits.isFrequent(visits, now: habitStart.addingTimeInterval(10 * hour)))
+               !Habits.isFrequent(visits, now: habitStart.addingTimeInterval(10 * hour)))
         // Every "never" reason beats the timer, even at an hour idle.
         assert("no single exclusion is overridden by a long idle time",
                [active, pinned, priv, playing, typing, loading, already, blank]
