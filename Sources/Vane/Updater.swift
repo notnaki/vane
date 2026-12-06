@@ -1152,7 +1152,17 @@ extension Release {
 
     private func set(_ p: Phase) {
         phase = p
-        Toasts.stick(Self.text(for: p), id: toastID, action: Self.action(for: p), updateReady: p == .ready)
+        Toasts.stick(Self.text(for: p), id: toastID, action: Self.action(for: p),
+                     updateReady: true, status: Self.status(for: p))
+    }
+
+    /// Every phase lives in the one "New Vane Version Available" card. Its status line is
+    /// where the update got to; the offer and the relaunch need none beyond the title.
+    nonisolated static func status(for phase: Phase) -> String? {
+        switch phase {
+        case .available, .ready: return nil
+        case .downloading, .installing, .failed, .downloadFailed: return text(for: phase)
+        }
     }
 
     /// What the pill says, as a function of the phase — so the wording is provable without
@@ -1172,8 +1182,10 @@ extension Release {
 
     static func action(for phase: Phase) -> (title: String, run: @MainActor () -> Void)? {
         switch phase {
-        case .available:
-            return ("Update", { Updater.shared.startDownload() })
+        case let .available(tag):
+            // A nightly's tag (v0.2.6-nightly.20261205.1) would not fit; the card's title
+            // already says it is a nightly.
+            return (tag.contains("-") ? "Update" : "Update to \(tag)", { Updater.shared.startDownload() })
         case .downloading, .installing:
             return nil                                  // nothing to press while it works
         case .ready:
