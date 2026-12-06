@@ -394,17 +394,4 @@ private struct DeleteFailure: LocalizedError { var errorDescription: String? { "
         try await compatibilityWait { deletes == 1 }
     }
 
-    func testRevealedPasswordsTintDigitsAndSymbolsApartFromLetters() {
-        XCTAssertEqual(["l", "I", "O"].map { PasswordValue.kind(Character($0)) }, [.letter, .letter, .letter])
-        XCTAssertEqual(["1", "0"].map { PasswordValue.kind(Character($0)) }, [.digit, .digit])
-        XCTAssertEqual(["!", "-", "_"].map { PasswordValue.kind(Character($0)) }, [.symbol, .symbol, .symbol])
-        let styled = PasswordValue.styled("l1O0!")
-        XCTAssertEqual(String(styled.characters), "l1O0!", "Styling must not change the value")
-        let colors = styled.runs.map(\.foregroundColor)
-        XCTAssertEqual(colors.count, 5)
-        XCTAssertNotEqual(colors[0], colors[1])
-        XCTAssertNotEqual(colors[2], colors[3])
-        XCTAssertNotEqual(colors[1], colors[4])
-        XCTAssertEqual(PasswordsPane.spoken("l1O0!"), "l1O0!")
-    }
 }

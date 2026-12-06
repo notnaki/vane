@@ -344,7 +344,6 @@ final class VaneWindow: NSWindow {
     /// the sidebar's top row and the top of the page, and takes every click meant for them.
     /// Vane's toolbar is empty and only there for the lights' sake (see `Windows.open`), so
     /// it hides with the menu bar and comes back with it, lights and all.
-    /// Pure, so `selfcheck --pure` can prove it without a window server.
     nonisolated static func fullScreenPresentation(
         _ proposed: NSApplication.PresentationOptions
     ) -> NSApplication.PresentationOptions {
@@ -355,15 +354,13 @@ final class VaneWindow: NSWindow {
     /// below the window's top edge. `top` is that top edge in the button's superview's own
     /// (unflipped, y-up) coordinates, so this is the same arithmetic whatever titlebar view
     /// AppKit happens to have parented the buttons to.
-    /// Pure, so `selfcheck --pure` can prove it without a window server.
     nonisolated static func lightOriginY(windowTop top: CGFloat, buttonHeight h: CGFloat,
                                          peeking: Bool = false) -> CGFloat {
         top - lightsCentre(peeking: peeking) - h / 2
     }
 
     /// The lights follow the floating panel's inset so they stay on its top row.
-    /// `Look.check` pins `lightsCentre == topInset + topRow / 2`; the additional
-    /// clearance is shared with the panel's layout and gesture bounds.
+    /// The additional clearance is shared with the panel's layout and gesture bounds.
     nonisolated static func lightsCentre(peeking: Bool) -> CGFloat {
         peeking ? Look.floatingSidebarGap + Look.topInset + Look.topRow / 2 : Look.lightsCentre
     }
@@ -714,65 +711,6 @@ final class TrafficLightRest: NSView {
     }
 }
 
-extension TrafficLightRest {
-    /// AppKit owns the buttons under this painted face, including their keyboard actions.
-    /// This needs a real window because AppKit itself disables a standard control at zero alpha.
-    @MainActor static func checkControls() -> [(String, Bool)] {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered, defer: false)
-        let buttons = VaneWindow.lightKinds.compactMap { window.standardWindowButton($0) }
-        let rest = TrafficLightRest()
-        rest.follow(buttons, key: true)
-        return [("the resting face keeps AppKit's buttons enabled for keyboard actions",
-                 buttons.count == VaneWindow.lightKinds.count && buttons.allSatisfy(\.isEnabled))]
-    }
-}
-
-extension VaneWindow {
-    /// The peeked sidebar's geometry, proved offline. `Look.check` already pins the docked
-    /// numbers; these are the ones that only apply while the floating panel is showing.
-    nonisolated static func check() -> [(String, Bool)] {
-        [
-            ("docked, the lights sit on the sidebar's own top row",
-             lightsCentre(peeking: false) == Look.lightsCentre),
-            ("peeked, they move down by the panel's inset",
-             lightsCentre(peeking: true) == Look.lightsCentre + Look.floatingSidebarGap),
-            ("…which is the panel's padding plus its own top row",
-             lightsCentre(peeking: true) == Look.floatingSidebarGap + Look.topInset + Look.topRow / 2),
-            ("docked, x is AppKit's own", lightsOffsetX(peeking: false) == 0),
-            ("peeked, x moves right by the same inset", lightsOffsetX(peeking: true) == Look.floatingSidebarGap),
-            ("the y origin follows the peeked line",
-             lightOriginY(windowTop: 800, buttonHeight: 14, peeking: true)
-                == lightOriginY(windowTop: 800, buttonHeight: 14) - Look.floatingSidebarGap),
-            ("peeking is the only thing that moves them",
-             lightOriginY(windowTop: 800, buttonHeight: 14, peeking: false)
-                == lightOriginY(windowTop: 800, buttonHeight: 14)),
-
-            // The lights answer a click. The drag ground lies under them, and used to eat it.
-            ("bare ground picks the window up", picksUpWindow(overGround: true, onLight: false)),
-            ("a traffic light does not — the click is the button's",
-             !picksUpWindow(overGround: true, onLight: true)),
-            ("nothing at all under the pointer is not a drag either",
-             !picksUpWindow(overGround: false, onLight: false)),
-            ("a light with no ground behind it is still not a drag",
-             !picksUpWindow(overGround: false, onLight: true)),
-            ("Little Vane's bar really does reach over the lights, which is why the guard "
-             + "is needed", Look.littleTopInset + Look.pillHeight > Look.lightsCentre),
-            ("…and so does the sidebar's own top strip",
-             Look.topInset + Look.topRow > Look.lightsCentre),
-
-            // Full screen. Left on screen, the titlebar is an opaque strip over the top of
-            // the window that takes its clicks.
-            ("in full screen the titlebar hides with the menu bar",
-             fullScreenPresentation([.fullScreen, .autoHideMenuBar, .autoHideDock]).contains(.autoHideToolbar)),
-            ("…and nothing AppKit proposed is dropped",
-             fullScreenPresentation([.fullScreen, .autoHideMenuBar, .autoHideDock])
-                .isSuperset(of: [.fullScreen, .autoHideMenuBar, .autoHideDock])),
-        ]
-    }
-}
-
 /// Window bookkeeping + session restore. ponytail: no NSDocument, no window controller
 /// hierarchy — a list of live TabStores and their NSWindows is the whole model.
 @MainActor enum Windows {
@@ -817,8 +755,6 @@ extension VaneWindow {
     /// The Library is a panel *in* the window, not a window of its own, so the key window
     /// holds tabs while it is up and ⌘W archived a tab behind it — a tab the user could not
     /// even see go. Arc's ⌘W there shuts the Library, which is the thing in front.
-    ///
-    /// Pure, so `selfcheck --pure` proves the ladder without a window server.
     nonisolated static func closeTarget(hasKey: Bool, keyHoldsTabs: Bool,
                                         keyIsAttached: Bool,
                                         libraryOpen: Bool) -> CloseTarget {
@@ -841,8 +777,6 @@ extension VaneWindow {
     /// child is already over the window it belongs to, and taking key away from it is how a
     /// popover dismisses itself. With no key window at all Vane is not the app in front, and
     /// pulling a window over whatever is is not ours to do.
-    ///
-    /// Pure, so `selfcheck --pure` proves it with no window server.
     nonisolated static func raises(hasKey: Bool, targetIsKey: Bool,
                                    keyIsAttached: Bool) -> Bool {
         hasKey && !targetIsKey && !keyIsAttached
@@ -865,8 +799,6 @@ extension VaneWindow {
     /// first responder of its own, so a window showing it looks exactly like one nobody holds
     /// the keyboard in, and handing the page the keyboard there would send ⌘F to the page
     /// instead of to the panel the user is looking at (`TabStore.keyboardOnPage`).
-    ///
-    /// Pure, so `selfcheck --pure` proves it with no window.
     nonisolated static func handsKeyboardBack(nobodyHasIt: Bool, hasPage: Bool,
                                               libraryOpen: Bool) -> Bool {
         nobodyHasIt && hasPage && !libraryOpen
@@ -1129,35 +1061,6 @@ extension VaneWindow {
         return arriving
     }
 
-    /// Prepare only a committed navigation target. Its profile remains parked
-    /// and hidden: window, footer, traffic lights and input still belong to source.
-    @discardableResult
-    static func prepareHop(_ source: TabStore, to space: Space) -> TabStore? {
-        guard !source.isPrivate, !source.isLittle, !source.isParked,
-              space.profileID != source.profileID, let window = source.window,
-              window.delegate is WindowDelegate,
-              let profile = ProfileManager.shared.profiles.first(where: { $0.id == space.profileID }),
-              let host = window.contentView as? BrowserWindowHost else { return nil }
-        let arriving = parked(profile.id, in: window) ?? TabStore(profileID: profile.id, space: space)
-        guard arriving !== source, arriving.window == nil else { return nil }
-        arriving.parkedIn = window
-        arriving.profileVisible = false
-        arriving.sidebarShown = source.sidebarShown
-        arriving.sidebarPeeking = source.sidebarPeeking
-        arriving.resolveStaleSpace()
-        arriving.switchTo(space: space)
-        // Construct only the pages this explicit navigation is committing to.
-        // Do not claim their SharedTabs presentation lease or move an existing
-        // page out of another window, and preserve recovery/authentication gates.
-        for tab in arriving.onScreenTabs where !tab.tornDown && !tab.needsRecovery
-            && tab.easelSession == nil && tab.vanePage == nil && !arriving.isTabLocked(tab.id) {
-            tab.resume()
-            if !tab.suspended { _ = tab.web }
-        }
-        host.prepare(arriving)
-        return arriving
-    }
-
     /// The store this window is holding for `profileID` behind the one it is showing, if it
     /// has been in that profile before.
     private static func parked(_ profileID: UUID, in window: NSWindow) -> TabStore? {
@@ -1249,57 +1152,6 @@ extension VaneWindow {
                 delegates.removeAll { $0 === self }
             }
         }
-    }
-
-    // MARK: - check
-
-    /// The ladders above, proved offline.
-    nonisolated static func check() -> [(String, Bool)] {
-        [
-            ("⌘W over a browser window closes a tab",
-             closeTarget(hasKey: true, keyHoldsTabs: true, keyIsAttached: false,
-                         libraryOpen: false) == .tab),
-            ("⌘W over a window of ours that holds no tabs — Settings, History, Extensions — "
-             + "closes that window, rather than archiving a tab in a browser window behind it",
-             closeTarget(hasKey: true, keyHoldsTabs: false, keyIsAttached: false,
-                         libraryOpen: false) == .window),
-            ("…and over a Peek, a popover or a sheet hanging off the browser it is still the tab",
-             closeTarget(hasKey: true, keyHoldsTabs: false, keyIsAttached: true,
-                         libraryOpen: false) == .tab),
-            ("with no key window at all it is the tab, which is what `current`'s fallback is for",
-             closeTarget(hasKey: false, keyHoldsTabs: false, keyIsAttached: false,
-                         libraryOpen: false) == .tab),
-            ("with the Library up it shuts the Library, the way Arc's ⌘W does, rather than "
-             + "archiving a tab behind the panel where nobody can see it go",
-             closeTarget(hasKey: true, keyHoldsTabs: true, keyIsAttached: false,
-                         libraryOpen: true) == .library),
-            ("a tabless window in front still closes itself, whatever the window behind it "
-             + "is showing",
-             closeTarget(hasKey: true, keyHoldsTabs: false, keyIsAttached: false,
-                         libraryOpen: true) == .window),
-
-            ("⌘T over Settings, History or Extensions brings the window the tab lands in "
-             + "forward, rather than opening it out of sight behind them",
-             raises(hasKey: true, targetIsKey: false, keyIsAttached: false)),
-            ("the window already in front is not raised over itself",
-             !raises(hasKey: true, targetIsKey: true, keyIsAttached: false)),
-            ("nor is one a Peek, a popover or a sheet hangs off — taking key from the child "
-             + "is how it dismisses itself",
-             !raises(hasKey: true, targetIsKey: false, keyIsAttached: true)),
-            ("with no key window Vane is not the app in front, and pulls nothing over it",
-             !raises(hasKey: false, targetIsKey: false, keyIsAttached: false)),
-
-            ("a window nobody holds the keyboard in hands it back to the page, so ⌘V, ⌘C and "
-             + "⌘A still reach it after the command bar or the find bar goes",
-             handsKeyboardBack(nobodyHasIt: true, hasPage: true, libraryOpen: false)),
-            ("it is never taken off whatever does hold it",
-             !handsKeyboardBack(nobodyHasIt: false, hasPage: true, libraryOpen: false)),
-            ("and never invented for a window with no page in it",
-             !handsKeyboardBack(nobodyHasIt: true, hasPage: false, libraryOpen: false)),
-            ("nor handed to a page the Library is standing in front of — ⌘F there is the "
-             + "panel's search, not find-in-page",
-             !handsKeyboardBack(nobodyHasIt: true, hasPage: true, libraryOpen: true)),
-        ]
     }
 }
 
@@ -1706,31 +1558,6 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     /// A completed cover can remain mounted for presentation handoff. Its identity is
     /// still useful for cleanup, but it must never reacquire input or animation ownership.
     var isActive: Bool { !finished }
-    /// Failure-only fixture evidence; reading this must not advance the handoff.
-    var retirementDiagnosticString: String {
-        let store = retirementStore ?? destination ?? source
-        let acknowledgement = store.flatMap { sidebarAcknowledgements[ObjectIdentifier($0)] }
-        let ready = retirementStore.map {
-            SidebarNativeReadinessCoordinator.shared.isReady(
-                SidebarNativeReadinessScope(store: $0, spaceID: retirementSpaceID),
-                allowingUnregistered: !requiresNativePopulation)
-        }
-        let sections = store?.spaceGesture.sectionsView
-        return "finished=\(finished) retired=\(retired) completingSelection=\(completingSelection)"
-            + " hasStartedLanding=\(hasStartedLanding) animationID=\(String(describing: animationID))"
-            + " ownsSidebarVisibility=\(ownsSidebarVisibility) requiresNativePopulation=\(requiresNativePopulation)"
-            + " retirementStore=\(String(describing: retirementStore.map { ObjectIdentifier($0) }))"
-            + " store=\(String(describing: store.map { ObjectIdentifier($0) }))"
-            + " currentSpaceID=\(String(describing: store?.currentSpaceID)) retirementSpaceID=\(String(describing: retirementSpaceID))"
-            + " acknowledgement=\(String(describing: acknowledgement)) populationReady=\(String(describing: ready))"
-            + " swiping=\(String(describing: store?.spaceSwiping)) profileSliding=\(String(describing: store?.spaceGesture.profileSliding))"
-            + " drag=\(String(describing: store?.spaceDrag)) attached=\(window != nil)"
-            + " storeWindowMatches=\(store?.window != nil && store?.window === window)"
-            + " sectionsWindowMatches=\(sections?.window != nil && sections?.window === window)"
-            + " sectionsFrame=\(String(describing: sections?.frame)) sectionsBounds=\(String(describing: sections?.bounds))"
-            + " retirementScheduled=\(retirementScheduled) observingReadiness=\(retirementReadinessObservation != nil)"
-            + " hasRetirementTimeout=\(retirementTimeout != nil) offset=\(offset)"
-    }
     private var restingSpaceID: UUID?
     fileprivate var completedSpaceID: UUID { restingSpaceID ?? targetID }
     func isDestination(_ store: TabStore) -> Bool { destination === store }

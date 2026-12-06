@@ -29,7 +29,6 @@ struct EaselObjectStyle: Codable, Equatable, Sendable {
 }
 
 @MainActor enum EaselTypography {
-    static let fontURL = AppResources.bundle.url(forResource: "Excalifont-Regular", withExtension: "ttf", subdirectory: "EaselFonts")
     private static let loaded: Void = {
         for name in ["Excalifont-Regular", "Nunito-Regular", "ComicShanns-Regular"] {
             if let url = AppResources.bundle.url(forResource: name, withExtension: "ttf", subdirectory: "EaselFonts") {

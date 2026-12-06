@@ -35,10 +35,7 @@ def pack(root, binary, archive, revision, toolchain):
         # --show-bin-path directory instead of a native description.json.
         products = [bundle / "Contents/MacOS" / bundle.stem
                     for bundle in sorted(binary.glob("*.xctest"))]
-    lease_holder = binary / "NativeLeaseHolder"
-    if lease_holder.is_symlink() or not lease_holder.is_file() or not lease_holder.stat().st_mode & 0o111:
-        raise ValueError("debug artifact must contain an executable native lease holder")
-    payload = [binary / "vane", lease_holder, *sorted(binary.glob("*.bundle")), root / "Vane.app"]
+    payload = [binary / "vane", *sorted(binary.glob("*.bundle")), root / "Vane.app"]
     if description.exists():
         payload.append(description)
     if not products:
@@ -86,12 +83,6 @@ def restore(root, archive, revision, toolchain):
                 name.is_relative_to("Vane.app")
             ):
                 raise ValueError("unexpected shared build archive path: " + member.name)
-        try:
-            lease_holder = tar.getmember(str(binary / "NativeLeaseHolder"))
-        except KeyError:
-            raise ValueError("shared runtime is missing its native lease holder") from None
-        if not lease_holder.isfile() or not lease_holder.mode & 0o111:
-            raise ValueError("shared runtime native lease holder must be an executable file")
         tar.extractall(root, filter="data")
     print("Restored matching debug runtime; no compilation required")
 

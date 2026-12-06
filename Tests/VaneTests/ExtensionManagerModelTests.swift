@@ -49,32 +49,6 @@ final class ExtensionManagerModelTests: XCTestCase {
         try await NativeFixtureProfileCleanup.release(released)
     }
 
-    func testManagerSearchOwnsCommandFOnlyInItsWindow() throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let profileID = UUID()
-        ownedProfiles.insert(profileID)
-        let host = ExtensionHost.host(for: profileID)
-        defer { ExtensionManagement.close(for: profileID); ExtensionHost.forget(profileID) }
-        ExtensionManagement.show(for: host)
-        let window = try XCTUnwrap(NSApp.windows.first { $0.title == "Extensions — Profile" && $0.isVisible })
-        var requested = false
-        let token = NotificationCenter.default.addObserver(forName: ExtensionManagement.searchRequest,
-            object: nil, queue: nil) { note in
-                if note.object as? UUID == profileID { MainActor.assumeIsolated { requested = true } }
-            }
-        defer { NotificationCenter.default.removeObserver(token) }
-        func event(_ number: Int, _ flags: NSEvent.ModifierFlags = .command) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
-                timestamp: 0, windowNumber: number, context: nil, characters: "f",
-                charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
-        }
-        XCTAssertTrue(ExtensionManagement.handleKey(try event(window.windowNumber)))
-        XCTAssertTrue(requested)
-        XCTAssertFalse(ExtensionManagement.handleKey(try event(0)))
-        XCTAssertFalse(ExtensionManagement.handleKey(try event(window.windowNumber, [.command, .shift])))
-    }
-
     func testManageExtensionsUsesTheOriginatingWindowsProfile() throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared

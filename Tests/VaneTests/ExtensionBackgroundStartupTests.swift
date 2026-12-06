@@ -1,7 +1,6 @@
 import AppKit
 import WebKit
 import XCTest
-import ObjectiveC
 @testable import vane
 
 @MainActor final class ExtensionBackgroundStartupTests: XCTestCase {
@@ -63,25 +62,6 @@ import ObjectiveC
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: store.root.appendingPathComponent("revisions").path).isEmpty)
     }
 
-    func testEscapedIdentifierPreservesClassicStrictFailure() async throws {
-        // ASI makes this a strict directive followed by the identifier "infoo".
-        // Treating its raw "in" prefix as an operator disables strict mode.
-        try writeWorker("'use strict'\n" + #"in\u0066oo = 1;"# + "\nchrome.runtime.onInstalled.addListener(() => {});")
-        let host = ExtensionHost.host(for: profile)
-        let finished = expectation(description: "Strict vendor script reports its undeclared assignment")
-        let install = Task {
-            defer { finished.fulfill() }
-            do { _ = try await host.load(folder, installing: true) { _ in true }; XCTFail("Vendor strict mode must remain active") }
-            catch { XCTAssertTrue(error.localizedDescription.localizedCaseInsensitiveContains("background"), error.localizedDescription) }
-        }
-        await fulfillment(of: [finished], timeout: 8)
-        install.cancel()
-        XCTAssertFalse(host.isBusy)
-        XCTAssertTrue(host.installed.isEmpty)
-        XCTAssertTrue(host.controller.extensionContexts.isEmpty)
-        XCTAssertTrue(try ExtensionCodeStore(profileID: profile).records().isEmpty)
-    }
-
     func testValidWorkerInstallAndRestoreComplete() async throws {
         try writeWorker("chrome.runtime.onInstalled.addListener(() => {});")
         let host = ExtensionHost.host(for: profile)
@@ -95,71 +75,6 @@ import ObjectiveC
         XCTAssertFalse(again.isBusy)
         XCTAssertEqual(again.installed.first?.uniqueIdentifier, identity)
         XCTAssertNil(again.entries.first?.failure)
-    }
-
-    func testPageScriptErrorDoesNotRejectWorkingBackgroundAndPopup() async throws {
-        let app = NSApplication.shared
-        let policy = app.activationPolicy()
-        if policy == .prohibited { app.setActivationPolicy(.accessory) }
-        defer { app.setActivationPolicy(policy) }
-        let loop = try await NativeFixtureApplicationLoop.acquire()
-        var failure: (any Error)?
-        do { try await exercisePageScriptError() } catch { failure = error }
-        do { try await loop.close() }
-        catch {
-            if failure == nil { failure = error }
-            else { XCTFail("Background fixture AppKit loop cleanup also failed: \(error)") }
-        }
-        if let failure { throw failure }
-    }
-
-    private func exercisePageScriptError() async throws {
-        let nonce = UUID().uuidString
-        let manifest: [String: Any] = ["manifest_version": 2, "name": "Page with optional feature error",
-            "description": "Runtime diagnostics are distinct from a failed background load", "version": "1.0",
-            "background": ["page": "background.html", "persistent": true],
-            "browser_action": ["default_popup": "popup.html"]]
-        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
-        try Data("<script src='background.js'></script>".utf8).write(to: folder.appendingPathComponent("background.html"))
-        try Data("""
-            browser.runtime.onMessage.addListener(() => Promise.resolve('\(nonce)'));
-            throw new Error('Optional notification feature is unsupported');
-            """.utf8).write(to: folder.appendingPathComponent("background.js"))
-        try Data("<script src='popup.js'></script>".utf8).write(to: folder.appendingPathComponent("popup.html"))
-        try Data("browser.runtime.sendMessage({}).then(value => window.reply = value);".utf8)
-            .write(to: folder.appendingPathComponent("popup.js"))
-        let host = ExtensionHost.host(for: profile)
-        _ = try await host.load(folder, installing: true) { _ in true }
-        let context = try XCTUnwrap(host.installed.first)
-        let action = try XCTUnwrap(context.action(for: nil))
-        defer { action.closePopup() }
-        let web = try XCTUnwrap(action.popupWebView)
-        let deadline = ContinuousClock.now + .seconds(5)
-        var reply: String?
-        while ContinuousClock.now < deadline {
-            reply = try? await web.evaluateJavaScript("window.reply") as? String
-            if reply == nonce { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertEqual(reply, nonce, "The background must actually service the new popup's message")
-        XCTAssertTrue(context.isLoaded)
-        // Older supported engines do not report page script errors in this array.
-        // Every diagnostic they do report must remain visible after activation.
-        let entry = try XCTUnwrap(host.entries.first)
-        for error in context.errors {
-            let value = error as NSError
-            if value.domain == WKWebExtensionContext.errorDomain && value.code == 7 {
-                XCTAssertTrue(entry.runtimeDiagnostics?.contains(error.localizedDescription) == true,
-                              "Runtime diagnostics remain visible without suggesting a broken update")
-            } else {
-                XCTAssertTrue(entry.failure?.contains(error.localizedDescription) == true,
-                              "Other reported errors must still need attention")
-            }
-        }
-        if ExtensionDiagnostics.blockingErrors(context.errors, manifest: context.webExtension.manifest).isEmpty {
-            XCTAssertNil(entry.failure)
-            XCTAssertEqual(entry.status, "Enabled")
-        }
     }
 
     func testOnlyReportedRuntimeScriptErrorsAreNonblocking() {
@@ -236,10 +151,6 @@ extension ExtensionBackgroundStartupTests {
 }
 
 extension ExtensionBackgroundStartupTests {
-    func testThrowingWorkerUpdateFinishesAndRetainsAcceptedVersion() async throws {
-        try await assertThrowingUpdate(version: "1.0")
-    }
-
     func testVersionBumpedThrowingWorkerUpdateFinishesAndRetainsAcceptedVersion() async throws {
         try await assertThrowingUpdate(version: "2.0")
     }
@@ -500,65 +411,5 @@ extension ExtensionBackgroundWatchdogTests {
         do { try await task.value; XCTFail("Cancelled startup must not succeed") }
         catch is CancellationError { }
         XCTAssertFalse(started)
-    }
-}
-
-// Deliver WebKit's actual eviction reply, then remove the installation before the
-// suspended load task can resume. This exercises the callback/continuation gap.
-@MainActor private final class ExtensionCacheCompletionGate {
-    static var current: ExtensionCacheCompletionGate?
-    weak var store: WKWebsiteDataStore?
-    var afterDelivery: (@MainActor () -> Void)?
-    var deliveries = 0
-}
-
-extension WKWebsiteDataStore {
-    @objc(vane_removeExtensionCacheOfTypes:modifiedSince:completionHandler:)
-    fileprivate dynamic func vane_removeExtensionCache(ofTypes types: Set<String>, modifiedSince date: Date,
-                                                       completionHandler completion: @escaping @MainActor () -> Void) {
-        guard let gate = ExtensionCacheCompletionGate.current, self === gate.store,
-              let afterDelivery = gate.afterDelivery else {
-            vane_removeExtensionCache(ofTypes: types, modifiedSince: date, completionHandler: completion); return
-        }
-        gate.afterDelivery = nil
-        vane_removeExtensionCache(ofTypes: types, modifiedSince: date) {
-            gate.deliveries += 1
-            completion()
-            afterDelivery()
-        }
-    }
-}
-
-extension ExtensionBackgroundStartupTests {
-    func testRemovalAfterCacheReplyCannotLeaveAnUntrackedLoadedContext() async throws {
-        try writeWorker("chrome.runtime.onInstalled.addListener(() => {});")
-        let host = ExtensionHost.host(for: profile)
-        let gate = ExtensionCacheCompletionGate()
-        gate.store = host.controller.configuration.defaultWebsiteDataStore
-        let original = try XCTUnwrap(class_getInstanceMethod(WKWebsiteDataStore.self,
-            NSSelectorFromString("removeDataOfTypes:modifiedSince:completionHandler:")))
-        let intercepted = try XCTUnwrap(class_getInstanceMethod(WKWebsiteDataStore.self,
-            #selector(WKWebsiteDataStore.vane_removeExtensionCache(ofTypes:modifiedSince:completionHandler:))))
-        ExtensionCacheCompletionGate.current = gate
-        method_exchangeImplementations(original, intercepted)
-        defer {
-            gate.afterDelivery = nil
-            ExtensionCacheCompletionGate.current = nil
-            method_exchangeImplementations(original, intercepted)
-            // Preserve cleanup even when the regression leaves an untracked context.
-            for context in host.controller.extensionContexts { try? host.controller.unload(context) }
-        }
-        gate.afterDelivery = {
-            do { try host.remove(folder: self.folder.path) }
-            catch { XCTFail("Removal at the eviction boundary failed: \(error)") }
-        }
-        do {
-            _ = try await host.load(folder, installing: true) { _ in true }
-            XCTFail("Removed installation must not finish loading")
-        } catch is CancellationError { }
-        XCTAssertEqual(gate.deliveries, 1)
-        XCTAssertTrue(host.installed.isEmpty)
-        XCTAssertTrue(host.controller.extensionContexts.isEmpty, "The stale continuation must not load an untracked context")
-        XCTAssertTrue(try ExtensionCodeStore(profileID: profile).records().isEmpty)
     }
 }

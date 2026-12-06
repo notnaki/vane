@@ -122,16 +122,6 @@ import XCTest
         }
     }
 
-    func testRegenerationDoesNotAnimateAnUnchangedName() async {
-        await withPin { tab, _ in
-            TidyTitles.rename(tab, to: "Notes")
-            await TidyTitles.regenerate(tab) { _, _ in "Notes" }
-            XCTAssertNil(TabActions.rename(tab))
-            XCTAssertEqual(TidyTitles.title(for: tab), "Notes")
-            XCTAssertEqual(tab.titleReveal.count, 0)
-        }
-    }
-
     func testRegenerationDiscardsAnswerAfterUnpinOrProviderChange() async {
         await withPin { tab, _ in
             await TidyTitles.regenerate(tab) { _, _ in

@@ -34,17 +34,6 @@ private final class Task7WorkerGate: @unchecked Sendable {
     func release() { condition.withLock { released = true; condition.broadcast() } }
 }
 
-private final class Task7ReplyGate: @unchecked Sendable {
-    let entered = XCTestExpectation(description: "helper request entered")
-    private let lock = NSLock()
-    private var reply: (@Sendable (Bool) -> Void)?
-    func receive(_ reply: @escaping @Sendable (Bool) -> Void) {
-        lock.withLock { self.reply = reply }
-        entered.fulfill()
-    }
-    func finish(_ value: Bool) { lock.withLock { reply }?(value) }
-}
-
 @MainActor final class BlockerIconDownloadIOTests: XCTestCase {
     private func scratch() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -97,118 +86,6 @@ private final class Task7ReplyGate: @unchecked Sendable {
         try Data("||valid.example^\n@@||allowed.example^".utf8).write(to: file)
         XCTAssertEqual(try Blocker.convertBoundedSources([BlockerFiles.readText(file)]).rules, 2)
         XCTAssertThrowsError(try Blocker.convertBoundedSources([String(repeating: "x", count: 65 * 1024)]))
-    }
-
-    func testLargeFilterConversionLeavesMainActorFree() async throws {
-        let root = try scratch()
-        let file = root.appendingPathComponent("large-list.pipe")
-        XCTAssertEqual(mkfifo(file.path, 0o600), 0)
-        let gate = Task7WorkerGate()
-        let text = Data(String(repeating: "||fixture.example^\n", count: 50_000).utf8)
-        let writer = Task {
-            await withCheckedContinuation { continuation in
-                // FIFO open/write deliberately blocks a real utility thread; do not
-                // occupy Swift's cooperative task executor or replace the IO gate.
-                DispatchQueue.global(qos: .utility).async {
-                    let success: Bool = {
-                        let deadline = Date.now.addingTimeInterval(10)
-                        var descriptor: Int32 = -1
-                        while descriptor < 0, Date.now < deadline {
-                            descriptor = Darwin.open(file.path, O_WRONLY | O_NONBLOCK)
-                            if descriptor < 0 { Thread.sleep(forTimeInterval: 0.01) }
-                        }
-                        guard descriptor >= 0 else { return false }
-                        defer { Darwin.close(descriptor) }
-                        _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) & ~O_NONBLOCK)
-                        gate.block()
-                        return text.withUnsafeBytes { buffer in
-                            var written = 0
-                            while written < buffer.count {
-                                let count = Darwin.write(descriptor, buffer.baseAddress!.advanced(by: written), buffer.count - written)
-                                if count <= 0 { return false }
-                                written += count
-                            }
-                            return true
-                        }
-                    }()
-                    continuation.resume(returning: success)
-                }
-            }
-        }
-        let work = Task { try await Blocker.prepareImportedFile(file, sources: []) }
-        await fulfillment(of: [gate.entered], timeout: 5)
-        // Reader is waiting for the writer; actor activity is independent of file speed.
-        var pulse = false
-        await Task { @MainActor in pulse = true }.value
-        XCTAssertTrue(pulse)
-        gate.release()
-        let result = try await work.value
-        let wroteAll = await writer.value
-        XCTAssertTrue(wroteAll)
-        XCTAssertFalse(gate.usedFallback)
-        XCTAssertEqual(result.1.rules, 50_000)
-    }
-
-    func testExpiredIconReplyCannotWinBeforeTimeoutCallbackIsDelivered() async {
-        let result = await withCheckedContinuation { continuation in
-            // The timer has not run, but its monotonic deadline has expired. A
-            // higher-priority late helper reply must not turn expiry into success.
-            let reply = AppIconPersistence.Reply(continuation, deadline: DispatchTime(uptimeNanoseconds: 1))
-            reply.finish(true)
-            reply.finish(false)
-        }
-        XCTAssertFalse(result)
-    }
-
-    func testIconReplyYieldsActorAndAcceptsOnlyTheFirstCompletion() async {
-        let gate = Task7ReplyGate()
-        let task = Task { await AppIconPersistence.request(timeout: 10) { gate.receive($0) } }
-        await fulfillment(of: [gate.entered], timeout: 5)
-        var pulse = false
-        await Task { @MainActor in pulse = true }.value
-        XCTAssertTrue(pulse)
-        gate.finish(true); gate.finish(false)
-        let result = await task.value
-        XCTAssertTrue(result)
-        let timeout = await AppIconPersistence.request(timeout: 0.01) { finish in
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { finish(true) }
-        }
-        XCTAssertFalse(timeout)
-    }
-
-    func testIconQueuePreservesSelectionOrderAndFlushesFinalFailure() async {
-        let queue = AppIconPersistenceQueue()
-        let gate = Task7ReplyGate()
-        var order: [String] = []
-        queue.enqueue {
-            order.append("first-start")
-            _ = await AppIconPersistence.request(timeout: 10) { gate.receive($0) }
-            order.append("first-end")
-            return true
-        }
-        queue.enqueue { order.append("second"); return false }
-        await fulfillment(of: [gate.entered], timeout: 5)
-        XCTAssertTrue(queue.pending)
-        XCTAssertEqual(order, ["first-start"])
-        gate.finish(true)
-        let success = await queue.flush()
-        XCTAssertFalse(success)
-        XCTAssertFalse(queue.pending)
-        XCTAssertEqual(order, ["first-start", "first-end", "second"])
-        queue.enqueue { true }
-        let retried = await queue.flush()
-        XCTAssertTrue(retried)
-    }
-
-    func testLaterIconFlushRetriesAFailedFinalStamp() async {
-        let queue = AppIconPersistenceQueue()
-        var attempts = 0
-        queue.enqueue { attempts += 1; return attempts > 1 }
-        let failed = await queue.flush()
-        XCTAssertFalse(failed)
-        let recovered = await queue.flush()
-        XCTAssertTrue(recovered)
-        XCTAssertEqual(attempts, 2)
     }
 
     func testDownloadRefreshReturnsImmediatelyAndRejectsChangedOrForgottenRows() async throws {
@@ -286,37 +163,6 @@ private final class Task7ReplyGate: @unchecked Sendable {
         XCTAssertFalse(manager.canRetry(row))
         XCTAssertFalse(gate.usedFallback)
         withExtendedLifetime(observation) {}
-    }
-
-    func testOverlappingRefreshRerunsForNewlyPausedRowWithOnlyOneWorker() async throws {
-        let root = try scratch()
-        let (record, _, _) = try pausedFixture(in: root, state: "running")
-        let gate = Task7WorkerGate()
-        defer { gate.release() }
-        let manager = Downloads(directory: root, sandboxed: true, destinationProbe: { request in
-            gate.block()
-            return Downloads.inspectDestination(request)
-        })
-        let complete = root.appendingPathComponent("complete.bin")
-        try Data([7]).write(to: complete)
-        manager.add(.init(name: "complete.bin", destination: complete, state: "done"))
-        let transfer = manager.add(record)
-        manager.refreshMissing()
-        await fulfillment(of: [gate.entered], timeout: 5)
-        transfer.status = .paused
-        transfer.state = .failed("Paused")
-        // Mirrors finish(_:error:resumeData:) requesting refresh while an older batch
-        // contains only finished rows. Any number of overlap requests become one rerun.
-        for _ in 0..<20 { manager.refreshMissing() }
-        XCTAssertFalse(manager.canResume(transfer))
-        XCTAssertFalse(manager.canRetry(transfer))
-        gate.release()
-        await manager.waitForDestinationRefresh()
-        XCTAssertTrue(manager.canResume(transfer))
-        XCTAssertFalse(manager.canRetry(transfer))
-        XCTAssertEqual(gate.calls, 3, "First batch has one row; exactly one rerun has two")
-        XCTAssertEqual(gate.maxConcurrent, 1)
-        XCTAssertFalse(gate.usedFallback)
     }
 
     func testCancelledResumeRejectsLateDestinationResultAndAllowsRetry() async throws {

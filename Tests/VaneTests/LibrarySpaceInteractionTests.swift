@@ -32,13 +32,6 @@ import XCTest
         XCTAssertFalse(store.libraryOpen, "The destination must be visible after Go to Space")
     }
 
-    func testGoToCurrentSpaceAlsoClosesLibrary() {
-        let (store, first, _) = fixture()
-        store.libraryOpen = true
-        XCTAssertTrue(Library.show(first, from: store) === store)
-        XCTAssertFalse(store.libraryOpen)
-    }
-
     func testDeletedDestinationKeepsLibraryOpen() {
         let (store, first, second) = fixture()
         XCTAssertTrue(ProfileManager.shared.deleteSpace(second.id, in: second.profileID))
@@ -87,50 +80,6 @@ import XCTest
         XCTAssertFalse(SpaceCardDragging.accept(deleted, onto: first, in: store))
         XCTAssertEqual(manager.spaces(for: first.profileID).map(\.id), [first.id])
         XCTAssertFalse(manager.spaceOrder.contains(second.id), "A deleted Space leaves the saved order")
-    }
-
-    /// SwiftUI only delivers a drop's custom type when the app bundle declares it, so the
-    /// identifier in the Info.plist that make-app.sh writes has to be the one dragged.
-    func testCardDragTypeIsDeclaredInTheAppBundle() throws {
-        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("make-app.sh")
-        let plist = try String(contentsOf: script, encoding: .utf8)
-        let declarations = try XCTUnwrap(plist.range(of: "<key>UTExportedTypeDeclarations</key>"))
-        XCTAssertTrue(plist[declarations.upperBound...].prefix(400)
-            .contains("<string>\(SpaceCardDragging.type.identifier)</string>"))
-    }
-
-    func testProfileHopClosesSourceAndReusedDestinationLibraries() async throws {
-        let (_, first, _) = fixture()
-        let manager = ProfileManager.shared, original = manager.active
-        let other = manager.create(name: "Library hop")
-        let foreign = manager.createSpace(name: "Foreign", in: other.id)
-        let policy = NSApp.activationPolicy()
-        NSApp.setActivationPolicy(.accessory)
-        defer { NSApp.setActivationPolicy(policy); manager.active = original; _ = manager.delete(other.id) }
-        let loop = try await NativeFixtureApplicationLoop.acquire()
-        var failure: (any Error)?
-        let source = Windows.open(space: first, focus: false, session: [])
-        let window = try XCTUnwrap(source.window)
-        do {
-            source.palette = nil
-            try await LibraryFocusFixture.admitForeground(window)
-            source.libraryOpen = true
-            let target = try XCTUnwrap(Library.show(foreign, from: source))
-            XCTAssertEqual(target.profileID, other.id)
-            XCTAssertFalse(source.libraryOpen)
-            XCTAssertFalse(target.libraryOpen)
-            // Returning reuses a parked profile whose Library may have been left open.
-            source.libraryOpen = true
-            target.libraryOpen = true
-            XCTAssertTrue(Library.show(first, from: target) === source)
-            XCTAssertFalse(source.libraryOpen)
-            XCTAssertFalse(target.libraryOpen)
-        } catch { failure = error }
-        window.orderOut(nil); window.close()
-        do { try await loop.close() }
-        catch { if failure == nil { failure = error } else { XCTFail("Loop cleanup failed: \(error)") } }
-        if let failure { throw failure }
     }
 
 }

@@ -5,8 +5,8 @@ import Security
 import WebKit
 
 /// Deterministic, real-WebKit smoke checks. Run the packaged app with `browsercheck` and
-/// an empty VANE_DATA_DIR. Unlike selfcheck --pure, this needs a logged-in macOS session.
-/// Existing SelfCheck owns the keychain/autofill and popup-SPI fixtures; these checks cover
+/// an empty VANE_DATA_DIR. Unlike selfcheck, this needs a logged-in macOS session.
+/// Keychain/autofill and popup-SPI coverage lives in the XCTest suite; these checks cover
 /// navigation, redirects, history, find, form submission, popup creation and private data.
 @MainActor enum BrowserChecks {
     private static var runner: Runner?
@@ -288,7 +288,7 @@ import WebKit
                 try require(submitted == "browser smoke", "form submission navigates with the edited value")
 
                 // Exercise Tab.createWebViewWith and its real onPopup route, not a stand-in
-                // navigation delegate. SelfCheck separately checks gesture SPI/placement.
+                // navigation delegate. the XCTest suite checks gesture SPI/placement.
                 tab.web.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
                 var popup: Tab?
                 tab.onPopup = { [weak self] configuration, _, _ in

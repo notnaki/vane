@@ -51,31 +51,6 @@ final class SearchMatchTests: XCTestCase {
         }
     }
 
-    func testArchiveMatchingPerformance() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["VANE_SEARCH_PERFORMANCE"] == "1",
-                          "Opt-in paired release matcher measurements")
-        #if DEBUG
-        try XCTSkipIf(true, "Use a release build")
-        #endif
-        let titles = (0..<2000).map { "Synthetic archive entry \($0)" }
-        let urls = (0..<2000).map { "https://fixture.invalid/\($0)" }
-        for query in ["s", "sy", "syn", "synthetic", "ae", "snt", "entry"] {
-            let original = OriginalSearchMatch(query), match = SearchMatch(query)
-            func time(_ score: (String, String) -> Int?) -> (Double, Int) {
-                let start = ProcessInfo.processInfo.systemUptime
-                var checksum = 0
-                for _ in 0..<20 {
-                    for i in titles.indices { checksum += score(titles[i], urls[i]) ?? 0 }
-                }
-                return ((ProcessInfo.processInfo.systemUptime - start) * 1000 / 20, checksum)
-            }
-            let before = time { original.page(title: $0, url: $1) }
-            let after = time { match.page(title: $0, url: $1) }
-            XCTAssertEqual(before.1, after.1)
-            print("SEARCH_PERF \(query): before=\(before.0)ms after=\(after.0)ms per 2000 rows")
-        }
-    }
-
 }
 
 // Frozen from b34b875, before the optimization. Deliberately independent of production helpers.

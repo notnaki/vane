@@ -122,57 +122,11 @@ import XCTest
         XCTAssertEqual(Reader.lineSpacing, 2.1); XCTAssertEqual(Reader.readingWidth, 44)
         Reader.setLineSpacing(.nan, in: nil); XCTAssertEqual(Reader.lineSpacing, 1.65)
     }
-    func testLivePreferencesUpdateReaderAndRespectMotionPolicy() async throws {
-        TestEnvironment.prepare(); WebKitStartup.prepare()
-        let keys = ["readerFontSize", "readerSerif", "readerLineSpacing", "readerWidth"]
-        let old = keys.map { UserDefaults.vane.object(forKey: $0) }
-        defer { for (key, value) in zip(keys, old) { UserDefaults.vane.set(value, forKey: key) } }
-        let tab = Tab(isPrivate: true)
-        defer { if Reader.isOn(tab) { Reader.exit(tab) }; tab.tearDown() }
-        tab.web.loadSimulatedRequest(URLRequest(url: URL(string: "https://reader.test/article")!), responseHTML: "<!doctype html><article><p>\(prose)</p></article>")
-        let deadline = Date().addingTimeInterval(10)
-        while tab.web.isLoading, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        Reader.enter(tab)
-        while !Reader.isOn(tab), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertTrue(Reader.isOn(tab))
-        Reader.adjustFontSize(2, in: tab); Reader.setLineSpacing(1.9, in: tab); Reader.setReadingWidth(82, in: tab)
-        let values = try await tab.web.evaluateJavaScript("['--r-size','--r-spacing','--r-width'].map(k=>document.documentElement.style.getPropertyValue(k))") as? [String]
-        XCTAssertEqual(values, ["\(Reader.fontSize)px", "1.9", "82ch"])
-        let transition = try await tab.web.evaluateJavaScript("getComputedStyle(document.body).transitionDuration") as? String
-        if Motion.reduced { XCTAssertEqual(transition, "0s") }
-        else { XCTAssertTrue(transition?.contains("0.12s") == true, "Transition: \(transition ?? "nil")") }
-        let oldMode = BatterySaver.shared.mode
-        defer { BatterySaver.shared.setMode(oldMode) }
-        BatterySaver.shared.setMode(.alwaysOn)
-        Reader.setLineSpacing(1.4, in: tab)
-        let reducedDuration = try await tab.web.evaluateJavaScript("getComputedStyle(document.body).transitionDuration") as? String
-        XCTAssertEqual(reducedDuration, "0s")
-    }
     func testDocumentBasePreservesRelativeArticleLinksAndImages() async throws {
         let result = try await extraction("<base href='https://cdn.reader.test/articles/'><article><p>\(prose)<a href='next'>Next article</a></p><img data-src='photo.jpg' width='600'></article>")
         let html = Reader.render(result.nodes, base: URL(string: "https://reader.test/news/story"))
         XCTAssertTrue(html.contains("https://cdn.reader.test/articles/next"))
         XCTAssertTrue(html.contains("https://cdn.reader.test/articles/photo.jpg"))
-    }
-    func testPublicDifficultPagesWhenRequested() async throws {
-        guard ProcessInfo.processInfo.environment["VANE_READER_LIVE_PAGES"] == "1" else {
-            throw XCTSkip("Public network pages are opt-in; deterministic fixtures run by default")
-        }
-        TestEnvironment.prepare(); WebKitStartup.prepare()
-        for address in ["https://paulgraham.com/greatwork.html", "https://en.wikipedia.org/wiki/Claude_Shannon", "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures"] {
-            let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
-            let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 1000, height: 800), configuration: config)
-            defer { web.stopLoading() }
-            web.load(URLRequest(url: URL(string: address)!))
-            let deadline = Date().addingTimeInterval(30)
-            while web.isLoading, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
-            XCTAssertFalse(web.isLoading, address)
-            let extracted = await Reader.extract(from: web)
-            let result = try XCTUnwrap(extracted, address)
-            print("Reader public page: \(address), title=\(result.title), words=\(result.words)")
-            XCTAssertTrue(Reader.isEnough(words: result.words), address)
-            XCTAssertFalse(result.title.isEmpty, address)
-        }
     }
     func testSemanticMainInsideSidebarLayoutIsNotDiscarded() async throws {
         let result = try await extraction("<div class='layout__2-sidebars-inline'><aside><p>SIDEBAR \(prose)</p></aside><main id='content'><section class='content-section'><p>GUIDE \(prose)</p></section><section class='content-section'><p>EXAMPLE \(prose)</p></section></main></div>")

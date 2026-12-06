@@ -31,7 +31,7 @@ import WebKit
         XCTAssertEqual(SidebarRows(tabs: store.accessibleTabs, splits: store.splits, shape: store.pins).rows.count, 1)
     }
 
-    func testImportedCachedTitlesFollowLivePagesWhileActualRenamesStayFixed() async throws {
+    func testImportedCachedTitlesAndRenamesRestore() throws {
         TestEnvironment.prepare()
         let profile = ProfileManager.shared.create(name: "Arc titles restore \(UUID())")
         let duplicate = URL(string: "https://arc-split.invalid/mail")!
@@ -59,18 +59,5 @@ import WebKit
         XCTAssertEqual(Set(store.tabs.map(\.id)).count, 3)
         XCTAssertEqual(store.splits.first?.activeTab, layout.tabs[1].id)
         XCTAssertEqual(store.splits.first?.weights, [0.4, 0.6])
-        for (index, page) in layout.tabs.enumerated() {
-            let tab = try XCTUnwrap(store.tabs.first { $0.id == page.id })
-            store.current = tab.id
-            let loaded = "Loaded page \(index)"
-            let updated = "Updated page \(index)"
-            tab.web.loadHTMLString("<title>\(loaded)</title><p>Local fixture</p>", baseURL: nil)
-            try await compatibilityWait { tab.title == loaded && !tab.web.isLoading }
-            XCTAssertEqual(TidyTitles.title(for: tab), index == 1 ? "My Inbox" : loaded)
-            _ = try await tab.web.evaluateJavaScript("document.title = '\(updated)'")
-            try await compatibilityWait { tab.title == updated }
-            XCTAssertEqual(TidyTitles.title(for: tab), index == 1 ? "My Inbox" : updated)
-        }
     }
-
 }

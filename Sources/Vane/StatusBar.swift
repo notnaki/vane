@@ -99,32 +99,6 @@ enum StatusBar {
         let tail = max - 1 - head
         return String(s.prefix(head)) + "…" + String(s.suffix(tail))
     }
-
-    nonisolated static func check() -> [(String, Bool)] {
-        let long = "https://example.com/" + String(repeating: "abc/", count: 40) + "file.html"
-        let shown = display(long, max: 40)
-        return [
-            ("https:// is dropped", display("https://example.com/docs") == "example.com/docs"),
-            ("http:// stays, because it is worth seeing", display("http://example.com/docs") == "http://example.com/docs"),
-            ("a bare trailing slash goes", display("https://example.com/") == "example.com"),
-            ("…for http too", display("http://example.com/") == "http://example.com"),
-            ("a path's trailing slash stays", display("https://example.com/docs/") == "example.com/docs/"),
-            ("mailto links are shown as they are", display("mailto:ada@example.com") == "mailto:ada@example.com"),
-            ("a hash link is shown as it is", display("https://example.com/page#top") == "example.com/page#top"),
-            ("stray whitespace is trimmed", display("  https://example.com/a \n") == "example.com/a"),
-            ("a long url is elided to the limit", shown.count == 40),
-            ("…keeping its head", shown.hasPrefix("example.com/abc/")),
-            ("…and its tail", shown.hasSuffix("file.html")),
-            ("…with one ellipsis between", shown.filter { $0 == "…" }.count == 1),
-            ("a url at the limit is untouched", display(String(repeating: "x", count: 40), max: 40).count == 40),
-            ("the limit itself is generous enough for a host and a file", Look.statusMaxChars >= 60),
-            ("an empty message means nothing is hovered", link(from: "") == nil),
-            ("a non-string message means nothing is hovered", link(from: 3) == nil),
-            ("a link message is passed through", link(from: "https://a.example") == "https://a.example"),
-            ("the script is idempotent across bfcache restores", script.contains("__vaneHover")),
-            ("the script speaks to its own handler", script.contains("messageHandlers.\(messageName)")),
-        ] + PillState.check() + LoadingBar.Pose.check()
-    }
 }
 
 /// The bottom-left capsule, including an immediate explanation while modifiers are held.

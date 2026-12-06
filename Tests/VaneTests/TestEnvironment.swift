@@ -42,17 +42,6 @@ import XCTest
     private static let approvedPasswordFills: Void = {
         PasswordFillGate.shared.authenticate = { _, done in done(true); return nil }
     }()
-
-    static func supportsPiPMotion(in frames: [NSRect]) -> Bool {
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let screens = NSScreen.screens.map(\.frame)
-        let batterySaver = BatterySaver.shared.isActive
-        let available = !reduceMotion && !batterySaver && frames.allSatisfy { frame in
-            screens.contains { $0.intersects(frame) }
-        }
-        print("PiP motion prerequisites: reduceMotion=\(reduceMotion), batterySaver=\(batterySaver), screens=\(screens), frames=\(frames), available=\(available)")
-        return available
-    }
 }
 
 private final class FixtureCleanup: NSObject, XCTestObservation {

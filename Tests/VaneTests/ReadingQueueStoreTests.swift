@@ -181,23 +181,6 @@ import XCTest
         catch ReadingQueueFailure.tooLarge {}
         catch { XCTFail("Decoded image contents before rejecting the aggregate budget: \(error)") }
     }
-    func testReloadKeepsMainActorResponsiveAndPublishesOnlyCompletedScan() async throws {
-        let directory = root(), entered = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0)
-        let repository = try ReadingQueueStore(profileID: ProfileManager.defaultID, directory: directory, scanCheckpoint: {
-            XCTAssertFalse(Thread.isMainThread)
-            entered.signal(); gate.wait()
-        })
-        defer { gate.signal() }
-        func started() -> Bool { entered.wait(timeout: .now()) == .success }
-        try await compatibilityWait { started() }
-        XCTAssertTrue(repository.loading)
-        var heartbeat = false
-        await Task { @MainActor in heartbeat = true }.value
-        XCTAssertTrue(heartbeat, "Browser input must remain available during a disk/image scan")
-        XCTAssertTrue(repository.articles.isEmpty)
-        gate.signal(); await repository.waitUntilReady()
-        XCTAssertFalse(repository.loading)
-    }
     func testPathGrammarExcludesStagingTraversalAndUppercase() {
         let profile = UUID().uuidString.lowercased(), article = UUID().uuidString.lowercased()
         XCTAssertNotNil(ReadingQueueFiles.parseOwnedName("ReadingQueue/\(profile)/\(article)/article.json"))

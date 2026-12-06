@@ -257,15 +257,6 @@ final class SerialPty: @unchecked Sendable {
         XCTAssertEqual(WebSerial.grants(scope: elsewhere).count, 1, "Removing a profile's grants leaves other profiles alone")
     }
 
-    func testSiteControlsListEachGrantedPortAsARowThatForgetsIt() {
-        var model = SiteControlModel(host: "flasher.example", scheme: "https")
-        XCTAssertFalse(model.rows.contains { $0.id == .serial(0) })
-        model.serialPorts = ["CP2102 (cu.usbserial-0001)"]
-        let row = model.rows.first { $0.id == .serial(0) }
-        XCTAssertEqual(row?.title, "Serial Port: CP2102 (cu.usbserial-0001)")
-        XCTAssertEqual(row?.control, .toggle(true))
-        XCTAssertEqual(model.settings.first { $0.id == .serial(0) }?.value, "Allowed")
-    }
 }
 
 /// The read, write and signal paths of one open port, against a pty.

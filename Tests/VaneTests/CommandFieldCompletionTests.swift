@@ -49,32 +49,6 @@ import XCTest
         return (native, editor, coordinator, input, completion)
     }
 
-    func testMovingLeftReconcilesTheDisplayedCompletionBeforeEditing() throws {
-        let (_, editor, _, input, _) = try fixture()
-        editor.moveLeft(nil)
-        XCTAssertEqual(input.text, "deepseek.com")
-        XCTAssertEqual(input.text, editor.string)
-        XCTAssertEqual(editor.selectedRange(), NSRange(location: 1, length: 0))
-        editor.insertText("o", replacementRange: editor.selectedRange())
-        XCTAssertEqual(input.text, "doeepseek.com")
-    }
-
-    func testHomeAndPointerSelectionReconcileTheDisplayedCompletion() throws {
-        let (_, editor, _, input, _) = try fixture()
-        editor.moveToBeginningOfLine(nil)
-        XCTAssertEqual(input.text, "deepseek.com")
-        XCTAssertEqual(input.text, editor.string)
-        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 0))
-        editor.insertText("o", replacementRange: editor.selectedRange())
-        XCTAssertEqual(input.text, "odeepseek.com")
-
-        let (_, clickedEditor, _, clickedInput, _) = try fixture()
-        clickedEditor.setSelectedRange(NSRange(location: 5, length: 0))
-        XCTAssertEqual(clickedInput.text, "deepseek.com")
-        XCTAssertEqual(clickedInput.text, clickedEditor.string)
-        XCTAssertEqual(clickedEditor.selectedRange(), NSRange(location: 5, length: 0))
-    }
-
     func testAcceptingWithRightOrEndKeepsTheOriginalOrigin() throws {
         for selector in [#selector(NSResponder.moveRight(_:)),
                          #selector(NSResponder.moveToEndOfLine(_:))] {

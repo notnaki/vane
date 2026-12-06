@@ -33,13 +33,7 @@ upload workaround. Requires a logged-in macOS desktop and Xcode/Swift 6.
    when no longer needed. Leave other Vane apps and servers running.
 
 Vane's production picker now cancels directory controls on macOS 27.0 with an
-explanation, so use this standalone client or the opt-in raw selected-URL XCTest
-below to retest the engine. The raw fixture delegate intentionally bypasses Vane's
-picker safeguard; its skipped normal-suite test is never a compatibility pass:
-
-```sh
-VANE_RUN_KNOWN_COMPAT_FAILURES=1 swift test --filter UploadSubmissionTests/testDirectoryFormSubmissionKnownWebKitFailure
-```
+explanation, so use this standalone client to retest the engine.
 
 The receiver binds only to `127.0.0.1`. These tiny fixtures do not cover large or
 interrupted uploads, authenticated services, or every WebKit/OS version.

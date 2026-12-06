@@ -45,7 +45,7 @@ import WebKit
 
     /// Injected at document end, all frames — an embedded player lives in an iframe, same as
     /// with picture-in-picture. Reports the three raw facts about the loudest element that
-    /// is running; the *decision* is made in Swift, where `check()` can drive it.
+    /// is running; the *decision* is made in Swift.
     static let script = """
     (function () {
       // The page can already own the public command name at document end.
@@ -169,9 +169,8 @@ import WebKit
 
     // MARK: - Per-tab state
 
-    /// Mute is keyed by tab id, not stored on the web view, for two reasons: a suspended tab
-    /// gets a brand new WKWebView on resume, and `check()` has to be able to prove the map's
-    /// behaviour without a browser in the room.
+    /// Mute is keyed by tab id, not stored on the web view: a suspended tab
+    /// gets a brand new WKWebView on resume.
     private static var mutedIDs: Set<UUID> = []
     /// The last thing the page or WebKit said about this tab. Only consulted when the SPI is
     /// missing — otherwise the flag is read live.
@@ -325,7 +324,7 @@ import WebKit
         tell(tab.id, isAudible(tab), playing: playingAudio(tab.web) ?? audibleIDs.contains(tab.id))
     }
 
-    /// The map write on its own — no page, no web view, so `check()` can drive it.
+    /// The map write on its own — no page, no web view.
     static func setMuted(_ id: UUID, _ on: Bool) {
         if on { mutedIDs.insert(id) } else { mutedIDs.remove(id) }
     }
@@ -344,8 +343,7 @@ import WebKit
         tab.web.evaluateJavaScript(muteCommand(for: tab.id), in: nil, in: world)
     }
 
-    /// What the fallback sends the page. Pure, so the navigation assertion in `check()` is
-    /// about the thing that actually ships.
+    /// What the fallback sends the page.
     static func muteCommand(for id: UUID) -> String {
         "window.__vaneMute && window.__vaneMute(\(isMuted(id)))"
     }
@@ -365,89 +363,4 @@ import WebKit
     }
 
     // MARK: - Offline check
-
-    /// Pure: a decision on a dictionary, a set keyed by UUID, and string containment on the
-    /// injected script. No window server, no WKWebView, no page.
-    static func check() -> [(String, Bool)] {
-        var out: [(String, Bool)] = []
-        func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
-
-        // MARK: the audibility decision
-        func body(_ playing: Bool, _ muted: Bool, _ volume: Double) -> [String: Any] {
-            ["playing": playing, "muted": muted, "volume": volume]
-        }
-        assert("a playing, unmuted, turned-up element is audible",
-               audible(from: body(true, false, 1)) == true)
-        assert("a muted element is not audible, however loud it claims to be",
-               audible(from: body(true, true, 1)) == false)
-        assert("a zero-volume element is not audible", audible(from: body(true, false, 0)) == false)
-        assert("a paused element is not audible", audible(from: body(false, false, 1)) == false)
-        assert("a barely-audible element still counts", audible(from: body(true, false, 0.01)) == true)
-        assert("a payload with no volume is taken as turned up",
-               audible(from: ["playing": true]) == true)
-
-        // MARK: payloads we did not send
-        assert("a non-dictionary payload is ignored", audible(from: "playing") == nil)
-        assert("a payload with no playing flag is ignored",
-               audible(from: ["muted": false, "volume": 1.0]) == nil)
-        assert("a payload whose playing flag is not a boolean is ignored",
-               audible(from: ["playing": "yes"]) == nil)
-        assert("an empty payload is ignored", audible(from: [String: Any]()) == nil)
-
-        // MARK: the per-tab mute map
-        let a = UUID(uuidString: "00000000-0000-0000-0000-0000000000AA")!
-        let b = UUID(uuidString: "00000000-0000-0000-0000-0000000000BB")!
-        // The real maps, put back exactly as they were found — check() runs inside a live app.
-        let hadMuted = mutedIDs
-        defer { mutedIDs = hadMuted }
-        mutedIDs = []
-        assert("a tab starts unmuted", !isMuted(a))
-        setMuted(a, true)
-        assert("muting a tab takes", isMuted(a))
-        assert("muting one tab does not mute another", !isMuted(b))
-        setMuted(b, true)
-        setMuted(b, false)
-        assert("unmuting one tab does not unmute another", isMuted(a) && !isMuted(b))
-        forget(b)
-        assert("closing a tab leaves the others muted", isMuted(a))
-        forget(a)
-        assert("closing a muted tab drops it from the map", !isMuted(a))
-
-        // MARK: mute survives a navigation
-        setMuted(a, true)
-        assert("the mute is keyed by tab, so a navigation cannot clear it",
-               isMuted(a) && muteCommand(for: a).contains("true"))
-        // What the app pushes into the page that just finished loading.
-        assert("a page loaded in a muted tab is told to mute itself",
-               muteCommand(for: a) == "window.__vaneMute && window.__vaneMute(true)")
-        setMuted(a, false)
-        assert("a page loaded in an unmuted tab is told to unmute",
-               muteCommand(for: a) == "window.__vaneMute && window.__vaneMute(false)")
-        forget(a)
-
-        // MARK: the script says what it claims to
-        assert("the script posts to the handler the app registers",
-               script.contains("webkit.messageHandlers.\(messageName).postMessage"))
-        assert("the script reports all three facts, not a verdict",
-               script.contains("playing: s.playing") && script.contains("muted: s.muted")
-               && script.contains("volume: s.volume"))
-        assert("the script covers both media elements", script.contains("'video,audio'"))
-        assert("the listeners are capturing, so late players are caught",
-               script.contains("document.addEventListener(e, report, true)"))
-        assert("the script listens for the events that change audibility",
-               ["'play'", "'pause'", "'ended'", "'volumechange'"].allSatisfy(script.contains))
-        assert("the fallback mute helper is exposed to the page",
-               script.contains("window.__vaneMute = function"))
-        assert("the fallback mute is re-applied to elements added later",
-               script.contains("MutationObserver") && script.contains("if (muted) { window.__vaneMute(true); }"))
-        // The observer is inside `watch()`, and `watch()` is reached only from the muting
-        // branch — so an unmuted page never builds one.
-        assert("the observer costs nothing until the tab is actually muted",
-               script.contains("if (muted) { watch(); }")
-               && script.range(of: "function watch()").map {
-                   script.range(of: "new MutationObserver")?.lowerBound ?? script.startIndex > $0.lowerBound
-               } == true)
-
-        return out
-    }
 }

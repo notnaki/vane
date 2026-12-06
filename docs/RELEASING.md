@@ -139,8 +139,7 @@ New installations default to Stable even when the app was downloaded from a nigh
 release; select Nightly explicitly to continue receiving early builds. Stable and
 Nightly store conditional-request headers and cached offers separately.
 
-Focused fixtures: `python3 scripts/test-update-channel.py`,
-`python3 scripts/test-prepare-nightly.py`, `python3 scripts/test-release-workflow.py`,
+Focused fixtures: `python3 scripts/test-update-channel.py`
 and `swift test --filter UpdaterChannelTests`.
 
 ### When a published release reaches the app

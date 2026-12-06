@@ -19,7 +19,7 @@ WebKit runs an extension's `devtools_page` in Web Inspector and answers `chrome.
 
 The only context errors were from native messaging: “Specified native messaging host not found”, since no desktop app is installed.
 
-Automated coverage: `ExtensionSidePanelTests.testDevToolsPageRunsInWebInspectorWithItsPanel` covers a fixture devtools page, its panel, eval, the panel's port to the worker and `onShown`. `testWorkerGetsPromisedAlarmsContextsAndOffscreenFromTheHost` checks that an audio document's `AudioContext` runs and that its host window goes when the document does. The real-package runs are env-gated (`VANE_DEVTOOLS_SMOKE`, `VANE_OFFSCREEN_SMOKE`) and skipped in CI. Logs and window snapshots are under `~/.cache/vane-task-evidence/devtools-panels-2026-12-04/`.
+Logs and window snapshots are under `~/.cache/vane-task-evidence/devtools-panels-2026-12-04/`.
 
 ## Chrome Web Store Bitwarden and Chrome's API shape — 2026-11-26
 
@@ -75,7 +75,7 @@ The gain is Chrome's enums, scalar constants and events, filled into every names
 | uBlock 25.5.1 | No context errors; `/88/tag.min.js` not requested on `/ad-check` (120-second settle). |
 | AdBlock 6.55.0 | Popup works; `/88/tag.min.js` not requested (120-second settle); only the known “No remote configuration” message. |
 
-Automated coverage: `ExtensionSidePanelTests.testWorkerAndPageHaveDisposeSymbolsAndWorkerSocketsCarryBinaryFrames` (symbols in worker and page, TypeScript's downlevel `using`, Chrome's enums and constants read at a worker's top level, no invented `offscreen` or `userScripts` for an extension that does not declare them; `testWorkerGetsPromisedAlarmsContextsAndOffscreenFromTheHost` covers a declared `offscreen`, text, `ArrayBuffer` and `Blob` echoes through a loopback WebSocket server); `ExtensionNativeMessagingErrorTests.testNativeMessagingFailsLikeChromeByDefault` and the updated mode tests; `SafariAppExtensionTests.testSafariAppExtensionGetsNoChromiumStandInsOrChromeNativeMessagingDefault`. Logs and the probe's results are kept locally under `~/.cache/vane-bw-check-2026-11-26/`.
+Automated coverage: `ExtensionNativeMessagingErrorTests.testNativeMessagingFailsLikeChromeByDefault` and the updated mode tests; `SafariAppExtensionTests.testSafariAppExtensionGetsNoChromiumStandInsOrChromeNativeMessagingDefault`. Logs and the probe's results are kept locally under `~/.cache/vane-bw-check-2026-11-26/`.
 
 ## Tab groups as Today folders (`chrome.tabGroups`) — 2026-11-23
 
@@ -179,7 +179,7 @@ Three unmodified Chrome Web Store packages, checked with `extensioncheck --store
 
 **WebKit behaviour noted on the way.** Disabling a ruleset that is already disabled fails with “The number of enabled static rulesets exceeds the limit. Only 50 rulesets can be enabled at once.” (a synthetic probe). AdBlock already avoids this. WebKit limits enabled rulesets to 50 and does not limit static rules.
 
-Automated coverage: `ExtensionSidePanelTests.testWorkerReadsChromiumOnlyMembersAdBlockUsesAtItsTopLevel` loads a synthetic MV3 worker that uses each new member at its top level (including a `ws://` listener filter), then checks the answers, the derived navigation-target event for a tab opened with a parent, and that the context has no errors. Logs, result files, diagnostic copies and the bisection script are kept locally under `~/.cache/vane-task-evidence/adblock-gaps-2026-11-23/`.
+Logs, result files, diagnostic copies and the bisection script are kept locally under `~/.cache/vane-task-evidence/adblock-gaps-2026-11-23/`.
 
 ## Arc extensions from the Chrome Web Store — 2026-11-23
 

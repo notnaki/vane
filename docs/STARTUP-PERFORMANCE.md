@@ -8,14 +8,11 @@ interactive tab insertion to rebuild folder shapes for each restored row.
 
 ## Reproducing the measurements
 
-Build before reserving a profiling window. The XCTest measurements are opt-in;
-routine CI skips them and has no wall-clock thresholds:
+Build before reserving a profiling window. These measurements have no
+wall-clock thresholds:
 
 ```sh
 swift test -c release -Xswiftc -enable-testing --filter SessionSnapshotTests
-VANE_STARTUP_PERFORMANCE=1 xcrun xctest \
-  -XCTest VaneTests.StartupRestorationPerformanceTests \
-  .build/out/Products/Release/VaneTests.xctest
 python3 scripts/profile-startup.py \
   --binary .build/out/Products/Release/vane \
   --evidence /tmp/vane-startup-measurements
@@ -107,17 +104,3 @@ access. Regression fixtures cover foreign hosts, same-origin URLs redirected to 
 foreign host, CSP sandboxing, and shadow frames becoming opaque and returning to
 an allowed same-origin document. Getter instrumentation verifies that forbidden
 `contentDocument` accesses are avoided rather than caught or hidden.
-
-To measure the actual injected password script on a synthetic article with 16,000
-decorative elements and a login form, build first, then run:
-
-```sh
-swift test --jobs 4 --filter PageScriptPerformanceTests
-VANE_PAGE_SCRIPT_PROFILE=1 python3 scripts/run-native-tests.py --skip-build \
-  --filter PageScriptPerformanceTests/testPasswordInitializationDiagnostics
-```
-
-The diagnostic prints nine initialization samples. These cover script execution
-and its initial discovery passes, excluding WebKit process creation, network
-latency, and page rendering. Compare runs on the same macOS/WebKit version in a
-quiet profiling window; they are diagnostics, not CI latency thresholds.

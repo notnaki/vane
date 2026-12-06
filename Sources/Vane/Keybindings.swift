@@ -970,9 +970,6 @@ extension Keybindings {
     /// cache dropped on the way in and put back on the way out: nothing inside can read — or
     /// write — the user's real preferences. Nil only when the suite cannot be made at all,
     /// which is the one failure a caller has to report rather than swallow.
-    ///
-    /// Not private: `Standard.check` plants a customised binding through it, which is the
-    /// only honest way to assert that a customised install still passes.
     static func withScratchDefaults<T>(_ name: String, _ body: () -> T) -> T? {
         let suite = "vane.check.\(name).\(ProcessInfo.processInfo.processIdentifier)"
         guard let scratch = UserDefaults(suiteName: suite) else { return nil }
@@ -995,103 +992,16 @@ extension Keybindings {
 
     private static func checks() -> [(String, Bool)] {
         let t = Keybinding("t", [.command, .shift])
-        let all = Keybinding("x", [.control, .option, .shift, .command])
         var out: [(String, Bool)] = [
-            ("modifiers print in ⌃⌥⇧⌘ order", all.display == "⌃⌥⇧⌘X"),
-            ("a letter prints uppercase after its modifiers", t.display == "⇧⌘T"),
-            ("⌥⌘I formats the way the Develop menu shows it",
-             Keybinding("i", [.command, .option]).display == "⌥⌘I"),
-            ("an unassigned binding displays as ---", Keybinding.unassigned.display == "---"),
-            ("tab, delete and escape print as glyphs",
-             Keybinding("\t").display == "⇥" && Keybinding("\u{7f}").display == "⌫"
-                && Keybinding("\u{1b}").display == "⎋"),
-            ("return and the arrows print as glyphs",
-             Keybinding("\r").display == "⏎" && Keybinding("\u{F700}").display == "↑"
-                && Keybinding("\u{F701}").display == "↓" && Keybinding("\u{F702}").display == "←"
-                && Keybinding("\u{F703}").display == "→"),
-            ("function keys print as F1…F12",
-             Keybinding("\u{F704}").display == "F1" && Keybinding("\u{F70E}").display == "F11"),
             ("case does not make two different bindings",
              Keybinding("T", .command) == Keybinding("t", .command)),
             ("backtab is stored as shift-tab", Keybinding("\u{19}", .control).display == "⌃⇧⇥"),
-            ("…and turns back into backtab for the menu",
-             Keybinding("\u{19}", .control).menuKeyEquivalent == "\u{19}"),
-            ("a shifted punctuation glyph does not also carry ⇧",
-             Keybinding("+", [.command, .shift]).display == "⌘+"),
-            ("the menu mask matches the modifiers",
-             t.menuModifierMask == [.command, .shift] && t.menuKeyEquivalent == "t"),
-            ("an unassigned binding has no SwiftUI shortcut",
-             Keybinding.unassigned.keyboardShortcut == nil && t.keyboardShortcut != nil),
         ]
 
         // Codable, then the same trip through UserDefaults.
         let encoded = try? JSONEncoder().encode(t)
         let decoded = encoded.flatMap { try? JSONDecoder().decode(Keybinding.self, from: $0) }
         out.append(("a binding round-trips through Codable", decoded == t))
-
-        // Defaults, spot-checked against the key equivalents Menu.swift/UI.swift hardcode.
-        out += [
-            ("New Tab defaults to ⌘T", binding(for: .newTab).display == "⌘T"),
-            ("Reopen Closed Tab defaults to ⇧⌘T", binding(for: .reopenClosedTab).display == "⇧⌘T"),
-            ("Reload Ignoring Cache defaults to ⇧⌘R", binding(for: .hardReload).display == "⇧⌘R"),
-            ("Show Web Inspector defaults to ⌥⌘I", binding(for: .showWebInspector).display == "⌥⌘I"),
-            ("Enter Full Screen defaults to ⌃⌘F", binding(for: .fullScreen).display == "⌃⌘F"),
-            ("Back defaults to ⌘[", binding(for: .back).display == "⌘["),
-            ("Fill Password defaults to ⌥⌘L", binding(for: .fillPassword).display == "⌥⌘L"),
-            ("Show Library defaults to ⇧⌘L, the way Arc binds it",
-             binding(for: .showLibrary).display == "⇧⌘L"),
-            ("Pin Tab defaults to ⌘D, the way Arc binds it",
-             binding(for: .pinTab).display == "⌘D"),
-            ("Favourite Tab ships unbound, as Arc does",
-             binding(for: .favouriteTab).display == "---"),
-            ("Show Toolbar defaults to ⇧⌘D, the way Arc binds it",
-             binding(for: .toggleToolbar).display == "⇧⌘D"
-                && conflicts(Keybinding("d", [.command, .shift])) == [.toggleToolbar]),
-            ("Bookmark This Page keeps ⌥⌘D",
-             binding(for: .bookmarkPage).display == "⌥⌘D"),
-            ("Clear Tabs defaults to ⇧⌘K", binding(for: .clearTabs).display == "⇧⌘K"),
-            ("Copy Page URL defaults to ⇧⌘C", binding(for: .copyPageURL).display == "⇧⌘C"),
-            ("⌘W archives rather than closes, the way Arc names it",
-             Command.closeTab.title == "Archive Tab" && binding(for: .closeTab).display == "⌘W"),
-            ("Next and Previous Space default to ⌥⌘→ and ⌥⌘←",
-             binding(for: .nextSpace).display == "⌥⌘→"
-                && binding(for: .previousSpace).display == "⌥⌘←"),
-            ("Go to Space N defaults to ⌃N",
-             binding(for: .goToSpace1).display == "⌃1" && binding(for: .goToSpace9).display == "⌃9"),
-            ("the Tab Switcher goes forwards on ⌃⇥, not backwards",
-             binding(for: .tabSwitcher).display == "⌃⇥"
-                && binding(for: .tabSwitcherBackwards).display == "⌃⇧⇥"),
-            ("Next and Previous Tab walk the sidebar on ⌥⌘↓ and ⌥⌘↑",
-             binding(for: .nextTab).display == "⌥⌘↓"
-                && binding(for: .previousTab).display == "⌥⌘↑"),
-            ("View History defaults to ⌘Y", binding(for: .viewHistory).display == "⌘Y"),
-            ("Downloads defaults to ⇧⌘J", binding(for: .showDownloads).display == "⇧⌘J"),
-            ("Minimize defaults to ⌘M", binding(for: .minimizeWindow).display == "⌘M"),
-            ("Vane Help ships unbound, the way Safari's Help item does — ⇧⌘/ is macOS's own",
-             binding(for: .vaneHelp).display == "---"),
-            ("Open File defaults to ⌘O", binding(for: .openFile).display == "⌘O"),
-            ("Save Page As defaults to ⇧⌘S, leaving ⌘S the sidebar's",
-             binding(for: .savePageAs).display == "⇧⌘S"
-                && binding(for: .toggleSidebar).display == "⌘S"),
-            ("Find Next and Previous default to ⌘G and ⇧⌘G",
-             binding(for: .findNext).display == "⌘G"
-                && binding(for: .findPrevious).display == "⇧⌘G"),
-            ("Select Tab 1 defaults to ⌘1", binding(for: .selectTab1).display == "⌘1"),
-            // The local monitor sees every keyDown in the app. If a bare keystroke ever
-            // resolved to a command, typing would stop working everywhere.
-            ("a bare letter matches no command", command(for: Keybinding("a", [])) == nil),
-            ("a bare digit matches no command", command(for: Keybinding("1", [])) == nil),
-            ("shift alone matches no command", command(for: Keybinding("A", [.shift])) == nil),
-            ("an unassigned binding matches no command", command(for: .unassigned) == nil),
-            ("Command Palette defaults to ⇧⌘P", binding(for: .commandPalette).display == "⇧⌘P"),
-            ("Zoom In defaults to ⌘+", binding(for: .zoomIn).display == "⌘+"),
-            ("Import Passwords ships unbound", binding(for: .importPasswords).display == "---"),
-            // Arc's split keys. ⌃⇧= and ⌃⇧- arrive as ⌃+ and ⌃_ because the shifted glyph
-            // already carries the shift — the same fold ⌘+ has always gone through.
-            ("Add Split View defaults to Arc's ⌃⇧=", binding(for: .addSplit).display == "⌃+"),
-            ("Remove Split defaults to Arc's ⌃⇧-", binding(for: .removeSplit).display == "⌃_"),
-            ("Next Pane defaults to ⌃⇧N", binding(for: .nextPane).display == "⌃⇧N"),
-        ]
 
         // Conflicts.
         out.append(("the shipped defaults do not collide with each other",

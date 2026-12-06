@@ -350,7 +350,6 @@ extension WKContentWorld {
         set { UserDefaults.standard.set(newValue, forKey: prefKey) }
     }
 
-    /// Pure, so `check()` can prove the thresholds actually reach the page.
     static func autoCommand(enter: Bool) -> String {
         "window.__vanePiPAuto && window.__vanePiPAuto("
             + "\(enter), \(Int(Look.minAutoPiP.width)), \(Int(Look.minAutoPiP.height)))"
@@ -406,75 +405,5 @@ extension WKContentWorld {
         case "inline", "fullscreen": false
         default: nil
         }
-    }
-
-    static func check() -> [(String, Bool)] {
-        [
-            ("picture-in-picture reads as active", state(from: "picture-in-picture") == true),
-            ("inline reads as inactive", state(from: "inline") == false),
-            // Fullscreen is not PiP: a tab that went fullscreen and back must not be left
-            // marked as detached, which would keep it pinned open against suspension.
-            ("fullscreen reads as inactive", state(from: "fullscreen") == false),
-            ("an unknown mode is ignored", state(from: "wat") == nil),
-            ("a non-string payload is ignored", state(from: 42) == nil),
-            ("the toggle helper is exposed, and cannot be overwritten",
-             script.contains("Object.defineProperty(window, '__vanePiP', { value: toggle })")),
-            ("the listener is capturing, so late players are caught", script.contains(", true)")),
-            // Auto-PiP. The decision is made in the page, where the video is, so what is
-            // provable here is that the page is asked the right question.
-            ("leaving a tab asks the page to detach", autoCommand(enter: true).contains("(true,")),
-            ("coming back asks it to go inline", autoCommand(enter: false).contains("(false,")),
-            ("the size floor reaches the page", autoCommand(enter: true).hasSuffix("(true, 200, 120)")),
-            ("a thumbnail is below the floor",
-             Look.minAutoPiP.width >= 200 && Look.minAutoPiP.height >= 120),
-            ("the auto helper is exposed, and cannot be overwritten",
-             script.contains("Object.defineProperty(window, '__vanePiPAuto', { value: auto })")),
-            ("a paused video is not detached", script.contains("if (v.paused || v.ended) { return 'idle'; }")),
-            ("an audio-only stream is never detached", script.contains("if (!v.videoWidth || !v.videoHeight)")),
-            ("a muted autoplay loop is never detached", script.contains("if (!live && (v.muted || !v.volume)) { return 'muted'; }")),
-            ("…but a muted call's camera still is", script.contains("v.srcObject instanceof MediaStream")),
-            ("a video too small to be watched is left alone", script.contains("return 'small';")),
-            ("a picture-in-picture the user opened is never taken away", script.contains("if (autoed &&")),
-            // The other half of that: our claim has to *end*, or a detach the user started
-            // after ours would be read as ours.
-            ("⌥⌘P hands the detach back to the user",
-             script.contains("v.webkitSetPresentationMode(next);") && script.range(
-                 of: "v.webkitSetPresentationMode(next);").map {
-                     script[$0.upperBound...].prefix(60).contains("autoed = false;")
-                 } == true),
-            ("leaving picture-in-picture by any route drops our claim",
-             script.contains("if (mode !== 'picture-in-picture') { autoed = false; }")),
-            ("the preference has one key, shared with Settings", prefKey == "autoPiP"),
-            // Aiming: `evaluateJavaScript(in: nil)` only ever reaches the main frame, so an
-            // embedded player answers 'unsupported' unless the frame holding it says so.
-            ("a frame with a video announces itself",
-             script.contains("webkit.messageHandlers.vanepip.postMessage('has-video')")),
-            ("a video that arrives later announces itself too",
-             script.contains("document.addEventListener('loadedmetadata'")),
-            ("the announcement is not mistaken for a mode", state(from: "has-video") == nil),
-            // The ⤢. Both PiP buttons come back as 'inline'; only "still playing" separates
-            // them, and only if our own exits are marked before they happen.
-            ("the request for the tab is not mistaken for a mode", state(from: "return") == nil),
-            ("only a playing video nobody here sent inline asks for the tab",
-             script.contains("if (mode === 'inline' && from === 'picture-in-picture' && !mine && !e.target.paused) {")
-                 && script.contains("webkit.messageHandlers.vanepip.postMessage('return')")),
-            // Esc out of a playing fullscreen video lands in the same listener as the ⤢.
-            ("…and only when it was in picture-in-picture, not fullscreen",
-             script.range(of: "var from = last;").map {
-                 script[$0.upperBound...].prefix(40).contains("last = mode;")
-             } == true),
-            ("the auto exit is marked as ours, so it does not read as the ⤢",
-             script.range(of: "v.webkitSetPresentationMode('inline');").map {
-                 script[..<$0.lowerBound].suffix(40).contains("ours = true;")
-             } == true),
-            ("⌥⌘P going inline is marked as ours too",
-             script.range(of: "v.webkitSetPresentationMode(next);").map {
-                 script[..<$0.lowerBound].suffix(40).contains("ours = (next === 'inline');")
-             } == true),
-            ("the mark is cleared by the mode change it was set for",
-             script.range(of: "var mine = ours;").map {
-                 script[$0.upperBound...].prefix(20).contains("ours = false;")
-             } == true),
-        ]
     }
 }

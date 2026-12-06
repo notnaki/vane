@@ -410,13 +410,12 @@ fixtures use a fake radio.
 Run the focused fixtures on a logged-in macOS desktop:
 
 ```sh
-swift test --filter 'SitePermissionTests|SitePermissionWebTests|WebNotification|SharedPresentationTests|LifecycleEfficiencyTests'
+swift test --filter 'SitePermissionTests|SitePermissionWebTests|WebNotification|SharedPresentationTests'
 swift test --filter 'WebSerialTests|SerialConnectionTests|WebSerialWebKitTests'
 swift test --filter 'FileSystemAccessDiskTests|FileSystemAccessWebKitTests'
 swift test --filter 'WebHIDTests|WebHIDWebKitTests'
 swift test --filter 'WebUSBTests|WebUSBWebKitTests|WebBluetoothTests|WebBluetoothWebKitTests'
 ./.build/debug/vane selfcheck --pure
-python3 scripts/check-permission-display.py
 ```
 
 The fixtures use isolated profiles/defaults, loopback HTTP, real WebKit frames and

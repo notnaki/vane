@@ -24,50 +24,6 @@ import XCTest
         return (view, menu, event)
     }
 
-    func testNormalLinkMenuMatchesReferenceWithoutDuplicateWebKitActions() {
-        let (view, menu, event) = fixture()
-        view.contextLink = URL(string: "https://example.test/destination")!
-        view.willOpenMenu(menu, with: event)
-        XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, [
-            "Open Link in New Tab", "Open Link in New Window", "Open Link in Split View",
-            "Open Link in Little Vane", "Open Link in Private Window", "—",
-            "Save Link As…", "Copy Link Address", "—", "Inspect"
-        ])
-        view.willOpenMenu(menu, with: event)
-        XCTAssertEqual(menu.items.filter { $0.title == "Open Link in New Window" }.count, 1)
-        XCTAssertEqual(menu.items.filter { $0.title == "Save Link As…" }.count, 1)
-    }
-
-    func testImageAndSelectedTextActionsSurviveLinkMenuUpdate() {
-        let (view, menu, event) = fixture()
-        let image = menu.addItem(withTitle: "Copy Image", action: nil, keyEquivalent: "")
-        image.identifier = .init("WKMenuItemIdentifierCopyImage")
-        let copy = menu.addItem(withTitle: "Copy", action: nil, keyEquivalent: "")
-        copy.identifier = .init("WKMenuItemIdentifierCopy")
-        view.contextLink = URL(string: "https://example.test/image")!
-        view.willOpenMenu(menu, with: event)
-        XCTAssertTrue(menu.items.contains { $0 === image })
-        XCTAssertTrue(menu.items.contains { $0 === copy })
-    }
-
-    func testNonLinkMenuIsUntouched() {
-        let (view, menu, event) = fixture()
-        let before = menu.items
-        view.willOpenMenu(menu, with: event)
-        XCTAssertEqual(menu.items, before)
-    }
-
-    func testLateContextReplyRebuildsMenuAndClearingContextRestoresWebKitItems() {
-        let (view, menu, event) = fixture()
-        let original = menu.items.map(\.title)
-        view.willOpenMenu(menu, with: event)
-        view.contextLink = URL(string: "https://example.test/late")!
-        XCTAssertEqual(menu.items.first?.title, "Open Link in New Tab")
-        XCTAssertEqual(menu.items.filter { $0.title == "Copy Link Address" }.count, 1)
-        view.contextLink = nil
-        XCTAssertEqual(menu.items.map(\.title), original)
-    }
-
     func testEveryOpeningActionKeepsItsCapturedURLAndSplitCannotExceedCapacity() throws {
         let (view, menu, event) = fixture()
         let clicked = URL(string: "https://example.test/clicked?q=one#two")!

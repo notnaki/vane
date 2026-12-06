@@ -1082,45 +1082,12 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// `vane selfcheck` — the runnable check. Round-trips the keychain, then drives the injected
-/// script against a real form in a real https origin: fill it, read the values back, submit
-/// it, and confirm the offer comes back up. Fails loudly if any link in that chain breaks.
+/// `vane selfcheck` — the in-app checks for history storage, password CSV import and the
+/// `check()` tables registered below. Fails loudly if any of them breaks.
 @MainActor enum SelfCheck {
-    private static var web: WKWebView?
-    private static var holder: NSWindow?
-    private static var bridge: Bridge?
-
-    private static let host = "vane-selftest.invalid"
-    private static let user = "ada@example.com"
-    private static let pass = "correct horse battery staple"
-
-    private static let page = """
-    <!doctype html><meta charset=utf-8><body>
-    <form id=signup>
-      <input type=email id=signupUser value=signup@example.com>
-      <input type=password id=signupPass value=signup-secret>
-    </form>
-    <form id=f>
-      <input type=text name=other value=decoy>
-      <input type=email id=u name=email>
-      <input type=password id=p name=password>
-      <button type=submit>Sign in</button>
-    </form>
-    <script>
-      // Stand in for a React-style controlled input: the component state only follows the
-      // native value setter plus an input event, never a bare .value assignment.
-      var state = { u: '', p: '' };
-      document.getElementById('u').addEventListener('input', function (e) { state.u = e.target.value; });
-      document.getElementById('p').addEventListener('input', function (e) { state.p = e.target.value; });
-      document.getElementById('f').addEventListener('submit', function (e) { e.preventDefault(); });
-      window.__state = function () { return JSON.stringify(state); };
-    </script></body>
-    """
-
-    /// `--pure` stops before anything that needs a keychain ACL or a window server, so the
-    /// logic can be proved on a headless CI box. The rest still runs locally, where a real
-    /// signed bundle is what makes the keychain assertions meaningful.
-    static func run(pureOnly: Bool = false) -> Never {
+    /// Offline checks only: no keychain ACL, no window server, no WebKit page. `--pure` is
+    /// still accepted, because CI and the docs pass it.
+    static func run() -> Never {
         var failures = 0
         func check(_ name: String, _ ok: Bool) {
             print((ok ? "  ok    " : "  FAIL  ") + name)
@@ -1177,17 +1144,6 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
         check("re-importing bookmarks adds nothing and deletes nothing",
               store.addBookmarks([(urlA, "Alpha"), (urlB, "Beta")]) == 0 && store.bookmarks().count == 2)
 
-        // Guards the transaction. Per-row inserts are one fsync each; 20k of them took
-        // minutes, which is why the importer used to cap at 5000 pages.
-        let many = (0..<20_000).map {
-            (URL(string: "https://bulk.example/\($0)")!, "Page \($0)", Date.now)
-        }
-        let began = Date.now
-        store.record(many)
-        let elapsed = Date.now.timeIntervalSince(began)
-        check("20k visits insert in one transaction (took \(String(format: "%.2f", elapsed))s)",
-              elapsed < 5 && store.recent(limit: 30_000).count > 20_000)
-
         // What the History window reads: every visit with its own time, searchable, and a
         // single line deletable without taking the other visits to that page with it.
         store.clearHistory()
@@ -1223,85 +1179,58 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
         check("clearHistory empties visits", { store.clearHistory(); return store.recent().isEmpty }())
         try? FileManager.default.removeItem(at: dir)
 
-        for (label, block) in [("window chrome", Look.check), ("sidebar motion", Motion.check),
-                               ("interaction sounds", InteractionSounds.check), ("tab archive", Archive.check),
-                               ("content blocker", Blocker.check), ("browser import", BrowserImport.check),
-                               ("import from arc", ArcImport.check), ("import from zen", ZenImport.check), ("chromium open tabs", ChromiumSessions.check), ("import from arc replacements", IndieImport.check),
-                               ("bookmark manager", BookmarkManager.check),
-                               ("favicons + tabs", Favicons.check), ("url handling", URLHandling.check),
-                               ("error pages", ErrorPage.check), ("site permissions", SitePermissions.check),
-                               ("site control center", SiteControl.check),
-                               ("developer mode", DeveloperMode.check),
-                               ("erase everything", EraseEverything.check),
-                               ("theme editor", ThemeEditor.check),
-                               ("links that open another app", ExternalApps.check),
-                               ("extensions", ExtensionHost.check),
-                               ("pinned extension actions", ExtensionPins.check),
-                               ("profiles + spaces", ProfileManager.check),
-                               ("spaces", Spaces.check),
-                               ("search engines", Search.check),
-                               ("search suggestions", SearchSuggestions.check),
-                               ("instant links", InstantLinks.check),
-                               ("ai chat", AIChat.check),
-                               ("certificate trust", CertificateTrust.check),
-                               ("crash recovery", Crash.check),
-                               ("reader", Reader.check),
-                               ("page translation", PageTranslation.check),
-                               ("act as chrome", ActAsChrome.check),
-                               ("command palette", Palette.check),
-                               ("find in page", Find.check),
-                               ("clear browsing data", BrowsingData.check),
-                               ("tab suspension", Suspension.check),
-                               ("battery saver", BatterySaver.check),
-                               ("keybindings", Keybindings.check),
-                               ("standard mac shortcuts", Standard.check),
-                               ("shortcuts pane", ShortcutsPane.check),
-                               ("history window", HistoryWindow.check),
-                               ("library", Library.check),
-                               ("easels", EaselChecks.check),
-                               ("internal pages", VanePages.check),
-                               ("downloads", Downloads.check),
-                               ("on-device ai", AppleAI.check),
-                               ("cloud ai", CloudAI.check),
-                               ("picture in picture", PictureInPicture.check),
-                               ("tidy downloads", TidyDownloads.check),
-                               ("tab row glyph", TabRowGlyph.check),
-                               ("tidy tabs", TidyTabs.check),
-                               ("tidy titles", TidyTitles.check),
-                               ("link previews", Previews.check),
-                               ("per-site zoom", Zoom.check),
-                               ("export", Export.check),
-                               ("tab audio", TabAudio.check),
-                               ("https-only", HTTPSOnly.check),
-                               ("bangs", Bangs.check),
-                               ("sidebar width", SidebarWidth.check),
-                               ("peeked window chrome", VaneWindow.check),
-                               ("little arc", LittleArc.check),
-                               ("air traffic control", AirTraffic.check),
-                               ("which window a key acts on", Windows.check),
-                               ("peek", Peek.check),
-                               ("link gestures", TabActions.check),
-                               ("recent tab switcher", TabSwitcher.check),
-                               ("toasts", Toasts.check),
-                               ("self-update", Release.check),
-                               ("bundle replacement", BundleReplacement.check),
-                               ("pinned folders", Pins.check),
-                               ("folder hover list", FolderHoverList.check),
-                               ("the pages the card holds", WebHost.check),
-                               ("split view", Split.check),
-                               ("mini audio player", MediaTray.check),
-                               ("pause all media", PauseAllMedia.check),
-                               ("multi-select", Selection.check),
-                               ("⌘Q asks before quitting", QuitAsk.check),
-                               ("local files", Files.check),
-                               ("saved passwords", Passwords.check),
-                               ("passwords pane", PasswordsPane.check),
-                               ("password chooser", PasswordChooser.check),
-                               ("back/forward history menu", NavHistory.check),
-                               ("drag landing", Landing.check),
-                               ("window.open popups", Popup.check),
-                               ("app icon", AppIcon.check),
-                               ("live folders", GitHub.check)] {
+        for (label, block) in [
+            ("tab archive", Archive.check),
+            ("content blocker", Blocker.check),
+            ("browser import", BrowserImport.check),
+            ("import from arc", ArcImport.check),
+            ("import from zen", ZenImport.check),
+            ("chromium open tabs", ChromiumSessions.check),
+            ("import from arc replacements", IndieImport.check),
+            ("bookmark manager", BookmarkManager.check),
+            ("url handling", URLHandling.check),
+            ("site permissions", SitePermissions.check),
+            ("developer mode", DeveloperMode.check),
+            ("erase everything", EraseEverything.check),
+            ("links that open another app", ExternalApps.check),
+            ("extensions", ExtensionHost.check),
+            ("profiles + spaces", ProfileManager.check),
+            ("spaces", Spaces.check),
+            ("search engines", Search.check),
+            ("search suggestions", SearchSuggestions.check),
+            ("instant links", InstantLinks.check),
+            ("certificate trust", CertificateTrust.check),
+            ("crash recovery", Crash.check),
+            ("reader", Reader.check),
+            ("act as chrome", ActAsChrome.check),
+            ("command palette", Palette.check),
+            ("clear browsing data", BrowsingData.check),
+            ("tab suspension", Suspension.check),
+            ("keybindings", Keybindings.check),
+            ("easels", EaselChecks.check),
+            ("internal pages", VanePages.check),
+            ("downloads", Downloads.check),
+            ("on-device ai", AppleAI.check),
+            ("cloud ai", CloudAI.check),
+            ("tidy downloads", TidyDownloads.check),
+            ("tab row glyph", TabRowGlyph.check),
+            ("tidy tabs", TidyTabs.check),
+            ("tidy titles", TidyTitles.check),
+            ("per-site zoom", Zoom.check),
+            ("export", Export.check),
+            ("https-only", HTTPSOnly.check),
+            ("bangs", Bangs.check),
+            ("air traffic control", AirTraffic.check),
+            ("self-update", Release.check),
+            ("bundle replacement", BundleReplacement.check),
+            ("pinned folders", Pins.check),
+            ("local files", Files.check),
+            ("saved passwords", Passwords.check),
+            ("passwords pane", PasswordsPane.check),
+            ("window.open popups", Popup.check),
+            ("app icon", AppIcon.check),
+            ("live folders", GitHub.check)
+        ] {
             print(label)
             for (name, ok) in block() { check(name, ok) }
         }
@@ -1355,521 +1284,6 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
 
         for (name, ok) in LinkContextWebView.check() { check(name, ok) }
 
-        if pureOnly { finish("PASS (pure)") }
-
-        print("window controls")
-        for (name, ok) in TrafficLightRest.checkControls() { check(name, ok) }
-
-        for (name, ok) in LinkContextWebView.checkMenu() { check(name, ok) }
-
-        // Not pure: `buildMenu` is the app's own menu bar, and building it needs `NSApp`.
-        // No window is opened — the whole point is to read the bar the user gets and prove
-        // every standard chord is on it exactly once, with the selector the table names.
-        // Built against a throwaway suite for the same reason `Standard.check` is: the bar
-        // takes its key equivalents from the live registry, so somebody who has moved ⌘T off
-        // New Tab would otherwise fail a check about the table this app ships.
-        print("the menu bar that ships")
-        let rows = Keybindings.withScratchDefaults("menubar") {
-            Standard.installed(buildMenu(), windows: NSApp.windowsMenu, help: NSApp.helpMenu,
-                               services: NSApp.servicesMenu)
-        } ?? [("scratch defaults suite is available", false)]
-        for (name, ok) in rows { check(name, ok) }
-
-        // Not pure: it reads the running bundle's Info.plist, and the bare binary out of
-        // .build has none. Two lists of the same UTIs — make-app.sh's CFBundleDocumentTypes
-        // and Files.types — are exactly the pair that drifts, and drift here is silent:
-        // Finder offers a type Vane then refuses to draw, or Vane draws one Finder never
-        // offers. Skipped rather than failed with no bundle, which is what the app runs as.
-        print("declared document types")
-        if let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]] {
-            let declared = Set(types.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] })
-            check("Info.plist declares exactly what Files.opens will open",
-                  declared == Set(Files.types.map(\.identifier)))
-        } else {
-            print("  --    no bundle (running the bare binary), nothing to compare")
-        }
-
-        print("tab reordering notifications")
-        for (name, ok) in TabOrderingChecks.check() { check(name, ok) }
-
-        // Not pure: the whole claim is about `Tab` objects surviving a switch, and a pure row
-        // over ids cannot tell a tab that was kept from one that was opened again for the
-        // same url. Only on a private `VANE_DATA_DIR` — this makes Spaces and pages, and a
-        // check run has no business writing either into somebody's real profile.
-        print("a Space kept alive across a switch")
-        if Store.overrideDirectory != nil {
-            let profileID = ProfileManager.shared.active.id
-            var here = ProfileManager.shared.createSpace(name: "Keepalive A", in: profileID)
-            var there = ProfileManager.shared.createSpace(name: "Keepalive B", in: profileID)
-            here.tabURLs = [URL(string: "https://a1.example/")!, URL(string: "https://a2.example/")!]
-            there.tabURLs = [URL(string: "https://b1.example/")!]
-            ProfileManager.shared.updateSpace(here)
-            ProfileManager.shared.updateSpace(there)
-            let store = TabStore(profileID: profileID, space: here)
-            let were = store.tabs.map(ObjectIdentifier.init)
-            let pages = store.tabs.map { ObjectIdentifier($0.web) }
-            check("a Space opens with its own tabs", were.count == 2)
-            // Wound back so the stamping is the only thing that can move them: the tab being
-            // read is stamped as the Space is put away, so its idle clock starts at the swipe
-            // rather than at whenever it was selected.
-            let opened = Date(timeIntervalSince1970: 1_000_000)
-            let read = store.current
-            store.tabs.forEach { $0.lastActive = opened }
-            store.switchTo(space: there)
-            check("the page you were reading starts its idle clock as the Space is put away",
-                  store.everyTab.first { $0.id == read }.map { $0.lastActive > opened } == true)
-            check("…and the pages behind it keep the clock they already had",
-                  store.everyTab.filter { $0.id != read && were.contains(ObjectIdentifier($0)) }
-                      .allSatisfy { $0.lastActive == opened })
-            check("switching shows the Space being entered", store.tabs.count == 1)
-            check("…and keeps the one being left alive behind it", store.everyTab.count == 3)
-            check("the idle sweep still counts the tabs a window is holding for a Space",
-                  Suspension.allTabs.filter { were.contains(ObjectIdentifier($0)) }.count == 2)
-            store.switchTo(space: here)
-            check("switching back brings the very same tabs, in the same order",
-                  store.tabs.map(ObjectIdentifier.init) == were)
-            check("…on the very same pages, so not one of them reloaded",
-                  store.tabs.map { ObjectIdentifier($0.web) } == pages)
-            store.switchTo(space: there)
-            let held = store.everyTab.count
-            Spaces.delete(here.id, in: profileID)
-            check("deleting a Space lets go of the tabs a window was keeping alive for it",
-                  held == 3 && store.everyTab.count == 1)
-            store.tabs.forEach { $0.tearDown() }
-            store.dropStashes()
-            TabStore.all.removeAll { $0 === store }
-            ProfileManager.shared.deleteSpace(there.id, in: profileID)
-        } else {
-            print("  --    no private VANE_DATA_DIR, nothing to switch")
-        }
-
-        // Not pure: the claim is about a real `Tab` being sent back to a real url, and about
-        // what a Space holds on disk afterwards — neither of which a row over values can
-        // say. Only on a private `VANE_DATA_DIR`; this writes a Space and reads it back.
-        // Almost no page is loaded: a pinned row comes up parked, and `park` is also how a
-        // wander is staged. The one exception is the last row, which makes the wandered row
-        // current to see what the Space remembers on the way out; that starts a load of a
-        // reserved `.example` name, which resolves nowhere and is asserted on by nothing.
-        print("a pinned row browsed away from the page it was pinned at")
-        if Store.overrideDirectory != nil {
-            let profileID = ProfileManager.shared.active.id
-            let home = URL(string: "https://home.example/")!
-            let away = URL(string: "https://away.example/x")!
-            var space = ProfileManager.shared.createSpace(name: "Pin Home", in: profileID)
-            space.pinnedTabURLs = [home]
-            ProfileManager.shared.updateSpace(space)
-            let store = TabStore(profileID: profileID, space: space)
-            if let row = store.tabs.first(where: { $0.kind == .pinned }) {
-                check("a row restored from disk stands for the url the saved list held",
-                      row.homeURL == home)
-                // The wander, staged: a page, a title and a back/forward list of its own.
-                let wander = Data("the wander's back/forward list".utf8)
-                row.park(url: away, Parked(title: "Away", state: wander))
-                check("browsing it elsewhere leaves its home where it was",
-                      row.homeURL == home && row.currentURL == away)
-                check("…and a live folder still knows the row by the pull request it stands for",
-                      store.rowURL(row.id.uuidString) == home.absoluteString)
-                check("…and its × offers to send it home rather than to take the pin off",
-                      TabRowGlyph.decide(kind: row.kind, suspended: row.suspended,
-                                         pane: false, atHome: row.atHome) == .unload)
-                store.savePins()
-                check("the Space holds the page it was pinned at, not the one it wandered to",
-                      ProfileManager.shared.spaces(for: profileID)
-                          .first { $0.id == space.id }?.pinnedTabURLs == [home])
-                // What a relaunch brings up, measured rather than reasoned about: the quit
-                // writes the Space and the sidecar, and a second store reads both back.
-                store.saveCurrentSpace()
-                if let saved = ProfileManager.shared.spaces(for: profileID).first(where: { $0.id == space.id }) {
-                    check("quitting writes the same page down, so both writers agree",
-                          saved.pinnedTabURLs == [home])
-                    // Simulate a new process; a second live window now shares this row.
-                    TabStore.all.removeAll { $0 === store }
-                    defer { TabStore.all.append(store) }
-                    let relaunched = TabStore(profileID: profileID, space: saved)
-                    let back = relaunched.tabs.first { $0.kind == .pinned }
-                    check("the next launch keeps the page the pinned row wandered to",
-                          back?.homeURL == home && back?.currentURL == away)
-                    check("…parked, with the wander's back/forward state",
-                          back?.suspended == true && back?.snapshot.state == wander)
-                    check("…and keeps the page's title until it is sent home",
-                          back?.title == "Away")
-                    relaunched.tabs.forEach { $0.tearDown() }
-                    TabStore.all.removeAll { $0 === relaunched }
-                }
-                store.close(row.id)
-                check("its × puts it back on its own page", row.currentURL == home)
-                check("…leaves it pinned, exactly where it was in the section",
-                      row.kind == .pinned && store.tabs.contains { $0 === row })
-                check("…throws the wander's back/forward list away with it",
-                      row.snapshot.state != wander)
-                check("…and stops calling itself by the name of a page it is not on",
-                      row.title == "home.example")
-                check("…so the press after that is the one that takes the pin off",
-                      TabRowGlyph.decide(kind: row.kind, suspended: row.suspended,
-                                         pane: false, atHome: row.atHome) == .unpin)
-                // The grid keeps the same promise. A favourite's × never reads as an
-                // unload — the tile closes — so this is the other arm of `close`.
-                let tile = store.restore([home], as: .favourite, parked: [:])[0]
-                tile.park(url: away, Parked(title: "Away", state: wander))
-                store.close(tile.id)
-                check("a favourite browsed elsewhere is put back on its own page too",
-                      tile.currentURL == home && tile.kind == .favourite)
-                // Last, because making it current wakes it: the row is wandered again and
-                // looked at, and the Space is left. It identifies the row by its home even
-                // though the sidecar restores the page it wandered to.
-                row.park(url: away, Parked(title: "Away", state: wander))
-                store.current = row.id
-                store.saveCurrentSpace()
-                check("leaving the Space on a wandered row remembers it by its home",
-                      row.homeURL == home && Spaces.lastTab(in: space.id) == home.absoluteString)
-            } else {
-                check("the Space came up with its pinned row", false)
-            }
-            store.tabs.forEach { $0.tearDown() }
-            store.dropStashes()
-            TabStore.all.removeAll { $0 === store }
-            ProfileManager.shared.deleteSpace(space.id, in: profileID)
-        } else {
-            print("  --    no private VANE_DATA_DIR, nothing to pin")
-        }
-
-        // Not pure: real commits on a real page. Only on a private `VANE_DATA_DIR`.
-        print("page translation across a navigation")
-        if Store.overrideDirectory != nil {
-            let store = TabStore(isPrivate: true)
-            let tab = store.newBlankTab(focus: false)
-            var serial = 0
-            for (name, ok) in PageTranslation.liveCheck(tab: tab, load: { html in
-                serial += 1
-                let url = URL(string: "https://translate\(serial).example/")!
-                tab.web.loadSimulatedRequest(URLRequest(url: url), responseHTML: html)
-                let deadline = Date().addingTimeInterval(5)
-                // `url` moves at provisional start; `isLoading` ends after commit and load.
-                while (tab.web.url != url || tab.web.isLoading || tab.loading), Date() < deadline {
-                    RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-                }
-                return tab.web.url == url && !tab.web.isLoading
-            }) { check(name, ok) }
-            store.tabs.forEach { $0.tearDown() }
-            TabStore.all.removeAll { $0 === store }
-        } else {
-            print("  --    no private VANE_DATA_DIR, nothing to translate")
-        }
-
-        print("closing a selected pinned page")
-        if Store.overrideDirectory != nil {
-            let store = TabStore(isPrivate: true)
-            let home = URL(string: "https://pin.example/")!
-            let away = URL(string: "https://pin.example/away")!
-            let row = store.newBlankTab(focus: false, as: .pinned)
-            row.park(url: home, Parked(title: "Pin"))
-            store.current = row.id
-            let today = store.newBlankTab(focus: false)
-            today.park(url: away, Parked(title: "Today"))
-            // Real committed pages exercise suspend, rather than a value-only close rule.
-            func load(_ url: URL) -> Bool {
-                row.web.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<p>Pin</p>")
-                let deadline = Date().addingTimeInterval(5)
-                while (row.web.url != url || row.loading), Date() < deadline {
-                    RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-                }
-                return row.web.url == url && !row.loading
-            }
-            check("the selected pin has a live page at home", load(home))
-            store.close(row.id)
-            check("closing the selected pin clears its sidebar selection",
-                  store.current == nil && store.active == nil)
-            check("closing keeps the pin parked and does not wake a Today tab",
-                  row.kind == .pinned && row.suspended && today.suspended
-                  && store.tabs.contains { $0 === row })
-            store.current = row.id
-            check("clicking the closed pin selects and resumes it",
-                  store.current == row.id && !row.suspended)
-            check("the selected pin can browse away from home", load(away))
-            store.close(row.id)
-            check("sending a selected pin home clears its sidebar selection too",
-                  store.current == nil && row.suspended && row.currentURL == home)
-            store.current = row.id
-            check("the reopened pin has a live page", load(home))
-            let other = store.newBlankTab()
-            store.close(row.id)
-            check("closing a background pin leaves the selected tab alone",
-                  store.current == other.id && row.suspended)
-            store.tabs.forEach { $0.tearDown() }
-            TabStore.all.removeAll { $0 === store }
-        } else {
-            print("  --    no private VANE_DATA_DIR, nothing to close")
-        }
-
-        print("keychain round-trip")
-        Passwords.delete(host: host, account: user)
-        Passwords.save(host: host, account: user, password: pass)
-        let hit = Passwords.lookup(host: host)
-        check("stored credential reads back", hit?.account == user && hit?.password == pass)
-        Passwords.save(host: host, account: user, password: pass + "2")
-        check("re-saving updates instead of duplicating", Passwords.lookup(host: host)?.password == pass + "2")
-        check("delete removes it", Passwords.delete(host: host, account: user))
-        check("lookup after delete is nil", Passwords.lookup(host: host) == nil)
-
-        print("autofill script")
-        let cfg = Tab.configuration()
-        cfg.userContentController.addUserScript(
-            WKUserScript(source: Autofill.script, injectionTime: .atDocumentEnd,
-                         forMainFrameOnly: false, in: Autofill.world))
-        cfg.userContentController.addUserScript(
-            WKUserScript(source: Autofill.shadowHint, injectionTime: .atDocumentStart,
-                         forMainFrameOnly: false, in: .page))
-        let b = Bridge()
-        bridge = b
-        cfg.userContentController.add(b, contentWorld: Autofill.world, name: "vanepw")
-        let w = WKWebView(frame: .init(x: 0, y: 0, width: 600, height: 400), configuration: cfg)
-        w.navigationDelegate = b
-        web = w
-        let win = NSWindow(contentRect: w.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        win.contentView = w
-        win.setFrameOrigin(NSPoint(x: -4000, y: -4000))
-        win.orderFront(nil)
-        holder = win
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
-            print("  FAIL  timed out (a keychain access prompt will do this — re-run and allow)")
-            exit(1)
-        }
-
-        b.onLoaded = {
-            // In the script's own world, like the app does it — the page world has no
-            // `__vaneFill` at all any more, which is the point of the world.
-            w.evaluateJavaScript("document.getElementById('u').focus()") { _, _ in
-                w.evaluateJavaScript(Autofill.fillJS(account: user, password: pass),
-                                     in: nil, in: Autofill.world) { result in
-                    let filled = try? result.get()
-                    check("fill reports a form was found", (filled as? Bool) == true)
-                    w.evaluateJavaScript("window.__state()") { state, _ in
-                        let s = (state as? String) ?? ""
-                        check("username reached component state", s.contains(user))
-                        check("password reached component state", s.contains(pass))
-                        check("decoy text field was not mistaken for the username", !s.contains("decoy"))
-                        w.evaluateJavaScript("document.getElementById('signupPass').value") { value, _ in
-                            check("fill leaves another form's password alone",
-                                  (value as? String) == "signup-secret")
-                        }
-                        // The page's own world cannot replace the isolated fill hook.
-                        w.evaluateJavaScript("typeof window.__vaneFill + \" \" + typeof window.__vaneAnchor") { kinds, _ in
-                            check("the page's own world cannot see the autofill hooks",
-                                  (kinds as? String) == "undefined undefined")
-                        }
-                        w.evaluateJavaScript("""
-                            document.getElementById('signupUser').value = 'signup@example.com';
-                            document.getElementById('signupPass').value = 'signup-secret';
-                            document.getElementById('signupUser').focus();
-                            document.getElementById('f').dispatchEvent(new Event('submit', {bubbles:true}));
-                            window.dispatchEvent(new Event('pagehide'));
-                            """) { _, _ in
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                                check("pagehide keeps the submitted login credential despite signup focus",
-                                      b.offered?.0 == user && b.offered?.1 == pass)
-                                b.offered = nil
-                                w.evaluateJavaScript("""
-                                    document.getElementById('p').value = '';
-                                    document.getElementById('signupUser').focus();
-                                    document.getElementById('f').dispatchEvent(new Event('submit', {bubbles:true}));
-                                    window.dispatchEvent(new Event('pagehide'));
-                                    """) { _, _ in
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                                        check("empty login submit cannot offer signup on pagehide",
-                                              b.offered == nil)
-                                        // A single-page app may replace just the username
-                                        // node after focus, leaving the password node in place.
-                                        w.evaluateJavaScript("""
-                                            document.getElementById('u').focus();
-                                            var oldUser = document.getElementById('u');
-                                            var newUser = document.createElement('input');
-                                            newUser.id = 'u';
-                                            newUser.type = 'email';
-                                            oldUser.replaceWith(newUser);
-                                            """) { _, _ in
-                                            w.evaluateJavaScript(
-                                                Autofill.fillJS(account: "new@example.com", password: "new-secret"),
-                                                in: nil, in: Autofill.world) { _ in
-                                                w.evaluateJavaScript("""
-                                                    JSON.stringify([document.getElementById('u').value,
-                                                                    document.getElementById('p').value])
-                                                    """) { values, _ in
-                                                    check("fill uses the replacement username node",
-                                                          (values as? String) == "[\"new@example.com\",\"new-secret\"]")
-                                                    b.offered = nil
-                                                    w.evaluateJavaScript("""
-                                                        document.getElementById('u').value = 'login@example.com';
-                                                        document.getElementById('p').value = 'login-secret';
-                                                        document.getElementById('p').dispatchEvent(new Event('input', {bubbles:true}));
-                                                        document.getElementById('f').dispatchEvent(new Event('submit', {bubbles:true}));
-                                                        document.getElementById('signupUser').value = 'signup@example.com';
-                                                        document.getElementById('signupPass').value = 'signup-secret';
-                                                        document.getElementById('signupUser').dispatchEvent(new Event('input', {bubbles:true}));
-                                                        document.getElementById('signupUser').focus();
-                                                        window.dispatchEvent(new Event('pagehide'));
-                                                        """) { _, _ in
-                                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                                                            check("editing another form cannot replace a submitted login offer",
-                                                                  b.offered?.0 == "login@example.com"
-                                                                    && b.offered?.1 == "login-secret")
-                                                            b.offered = nil
-                                                            w.evaluateJavaScript("""
-                                                                var oldLogin = document.getElementById('f');
-                                                                var loginParent = oldLogin.parentNode;
-                                                                var loginNext = oldLogin.nextSibling;
-                                                                oldLogin.remove();
-                                                                document.getElementById('signupUser').dispatchEvent(new Event('input', {bubbles:true}));
-                                                                document.getElementById('signupUser').focus();
-                                                                window.dispatchEvent(new Event('pagehide'));
-                                                                """) { _, _ in
-                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                                                                    check("editing preexisting signup after login removal keeps its offer",
-                                                                          b.offered == nil)
-                                                                    b.offered = nil
-                                                                    w.evaluateJavaScript("""
-                                                                        var replacement = document.createElement('form');
-                                                                        replacement.id = 'retry';
-                                                                        replacement.innerHTML = '<input id="retryUser" type="email"><input id="retryPass" type="password">';
-                                                                        loginParent.insertBefore(replacement, loginNext);
-                                                                        document.getElementById('retryUser').value = 'retry@example.com';
-                                                                        document.getElementById('retryPass').value = 'retry-secret';
-                                                                        document.getElementById('retryPass').dispatchEvent(new Event('input', {bubbles:true}));
-                                                                        document.getElementById('retryUser').focus();
-                                                                        window.dispatchEvent(new Event('pagehide'));
-                                                                        """) { _, _ in
-                                                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                                                                            check("edited replacement form offers its fetch login on pagehide",
-                                                                                  b.offered?.0 == "retry@example.com"
-                                                                                    && b.offered?.1 == "retry-secret")
-                                                                            print("window.open against a real page")
-                                                                            popupRows { rows in
-                                                                                for (name, ok) in rows { check(name, ok) }
-                                                                                finish("PASS")
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        w.loadSimulatedRequest(URLRequest(url: URL(string: "https://\(host)/login")!), responseHTML: page)
-        NSApplication.shared.run()
-        fatalError("unreachable")
-    }
-
-    private static var popupWeb: WKWebView?
-    private static var popupHolder: NSWindow?
-    private static var popupProbe: PopupProbe?
-
-    /// The one thing `--pure` cannot prove: `Popup.userInitiated` asked about a
-    /// `WKNavigationAction` WebKit actually made.
-    ///
-    /// Worth a stage of its own because the version of that function which read the gesture
-    /// flag with `value(forKey: "userInitiated")` passed every pure row there is and then
-    /// raised `NSUnknownKeyException` — an Objective-C exception, so a hard abort, not a
-    /// catchable error — on the *first real popup*, every time. Nothing short of a real page
-    /// calling `window.open` and a real delegate call finds that.
-    ///
-    /// So: an off-screen page in a simulated https origin calls `window.open`, and the
-    /// delegate asks the same three questions `Tab.webView(_:createWebViewWith:…)` asks.
-    /// Nothing is opened — the popup is refused with nil, which is the delegate's own way of
-    /// saying "no window" and leaves no tab and no floating window behind.
-    private static func popupRows(_ done: @escaping @MainActor ([(String, Bool)]) -> Void) {
-        let cfg = Tab.configuration()
-        // The app leaves this false — which is exactly why a gesture-less popup never gets
-        // this far in the app. Turned on here so the delegate *is* reached, because the
-        // delegate is what is under test.
-        cfg.preferences.javaScriptCanOpenWindowsAutomatically = true
-        let w = WKWebView(frame: .init(x: 0, y: 0, width: 480, height: 320), configuration: cfg)
-        let probe = PopupProbe()
-        w.uiDelegate = probe
-        w.navigationDelegate = probe
-        popupWeb = w
-        popupProbe = probe
-        let win = NSWindow(contentRect: w.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        win.contentView = w
-        win.setFrameOrigin(NSPoint(x: -4000, y: -4000))
-        win.orderFront(nil)
-        popupHolder = win
-
-        probe.onLoaded = {
-            w.evaluateJavaScript("window.open('about:blank', '_blank', 'width=451,height=600')") { _, _ in
-                // The delegate call is synchronous inside window.open, so it has already
-                // happened; the hop is only to get off WebKit's own stack before asserting.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    let said = probe.gesture.map { $0 ? "yes" : "no" } ?? "nothing — it raised or was never asked"
-                    done([
-                        ("a page's window.open reaches createWebViewWith", probe.asked),
-                        ("Popup.userInitiated survives a real WKNavigationAction, and said \(said)",
-                         probe.gesture != nil),
-                        // The row above is green on the no-SPI fallback too — `userInitiated`
-                        // answers "yes" and returns a non-nil Bool when the accessor is not
-                        // there at all. This is the row that goes red the day WebKit renames
-                        // it, which is the day Vane silently stops reading the gesture and
-                        // starts taking every popup at its word.
-                        ("WKNavigationAction still declares the gesture accessor it reads",
-                         WKNavigationAction.instancesRespond(to: NSSelectorFromString("_isUserInitiated"))),
-                        ("the size the page asked for arrives in WKWindowFeatures",
-                         probe.width == 451 && probe.height == 600),
-                        ("…and the placement is the one the pure table gives for that row",
-                         probe.placement == Popup.placement(width: probe.width, height: probe.height,
-                                                            toolbars: nil,
-                                                            userInitiated: probe.gesture ?? true)),
-                    ])
-                }
-            }
-        }
-        w.loadSimulatedRequest(URLRequest(url: URL(string: "https://\(host)/opener")!),
-                               responseHTML: "<!doctype html><meta charset=utf-8><body>opener")
-    }
-
-    /// A page that really calls `window.open`, answered by a delegate that asks Popups.swift
-    /// the same questions the browser does and then refuses the window.
-    private final class PopupProbe: NSObject, WKUIDelegate, WKNavigationDelegate {
-        var onLoaded: (() -> Void)?
-        var asked = false
-        var gesture: Bool?
-        var width: Double?
-        var height: Double?
-        var placement: Popup.Placement?
-
-        func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) { onLoaded?() }
-
-        func webView(_ w: WKWebView, createWebViewWith cfg: WKWebViewConfiguration,
-                     for action: WKNavigationAction,
-                     windowFeatures: WKWindowFeatures) -> WKWebView? {
-            asked = true
-            let initiated = Popup.userInitiated(action)   // the line that used to abort here
-            gesture = initiated
-            width = windowFeatures.width?.doubleValue
-            height = windowFeatures.height?.doubleValue
-            placement = Popup.placement(features: windowFeatures, userInitiated: initiated)
-            return nil
-        }
-    }
-
-    private final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        var offered: (String, String)?
-        var onLoaded: (() -> Void)?
-        func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) { onLoaded?() }
-        func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-            // The same handler now carries focus and dismiss notices. Only an offer has a
-            // password in it, and only an offer is what this check is watching for.
-            guard let b = m.body as? [String: Any], b["focus"] == nil, b["dismiss"] == nil,
-                  let password = b["password"] as? String else { return }
-            offered = ((b["account"] as? String) ?? "", password)
-        }
+        finish("PASS (pure)")
     }
 }

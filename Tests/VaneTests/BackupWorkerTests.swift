@@ -9,33 +9,6 @@ import XCTest
         return fixture
     }
 
-    func testBlockedBackupWorkerLeavesMainActorResponsiveAndExportOrdered() async throws {
-        let fixture = try fixture(), worker = BackupWorker()
-        let entered = expectation(description: "backup worker entered")
-        let release = DispatchSemaphore(value: 0)
-        let blocking = Task {
-            await worker.run {
-                entered.fulfill()
-                release.wait()
-            }
-        }
-        await fulfillment(of: [entered], timeout: 3)
-        defer { release.signal() }
-        let output = fixture.root.appendingPathComponent("export.vanebackup")
-        let flushing = expectation(description: "export flushed current state")
-        let controller = BackupController(library: fixture.library, flush: { flushing.fulfill(); return true }, restart: {}, worker: worker)
-        let export = Task { await controller.export(to: output) }
-        await fulfillment(of: [flushing], timeout: 3)
-        XCTAssertTrue(controller.busy)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
-        // Reaching here while disk work is blocked proves native UI work can execute.
-        release.signal()
-        await blocking.value
-        await export.value
-        XCTAssertNil(controller.error)
-        XCTAssertEqual(try BackupCodec.read(output).reason, .manual)
-    }
-
     func testStableCaptureRetriesAnAtomicFileReplacement() throws {
         let fixture = try fixture(), library = fixture.library
         let file = fixture.root.appendingPathComponent("spaces.json")

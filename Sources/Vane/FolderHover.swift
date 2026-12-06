@@ -103,10 +103,3 @@ private struct FolderHoverRow: View {
         .animation(Motion.reduced ? nil : Look.quick, value: hovered)
     }
 }
-
-extension FolderHoverList {
-    nonisolated static func check() -> [(String, Bool)] {
-        [("folder hover: empty query keeps every tab", matches(["A", "b"], " ") == [0, 1]),
-         ("folder hover: search ignores case", matches(["Coolors", "Sunum"], "sun") == [1])]
-    }
-}

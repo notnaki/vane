@@ -39,12 +39,6 @@ import WebKit
     /// takes a ticket, and a run whose ticket has been superseded writes nothing.
     private var generation = 0
 
-    #if DEBUG
-    // A scoped fixture can hold a real native result before the session consumes it.
-    // The default path still calls Tab.find directly.
-    var nativeSearchBoundary: (@MainActor (Tab, String, Bool) async -> Bool)?
-    #endif
-
     // MARK: Sessions
 
     /// One session per window: two windows each searching for something different is the
@@ -168,13 +162,7 @@ import WebKit
                 && tab.readingDocumentGeneration == document
         }
         guard current() else { return }
-        let hit: Bool
-        #if DEBUG
-        if let nativeSearchBoundary { hit = await nativeSearchBoundary(tab, text, forward) }
-        else { hit = await tab.find(text, forward: forward) }
-        #else
-        hit = await tab.find(text, forward: forward)
-        #endif
+        let hit = await tab.find(text, forward: forward)
         guard current() else { return }
         guard hit else {
             // WebKit found nothing, so whatever the counter said, there is nothing to be on.
@@ -254,50 +242,6 @@ import WebKit
     }
 
     // MARK: Offline check
-
-    static func check() -> [(String, Bool)] {
-        let script = measureScript("a\"b")
-        return [
-            ("nothing typed says nothing", label(index: 0, count: 0, query: "") == ""),
-            ("a match reads as n of m", label(index: 3, count: 12, query: "q") == "3 of 12"),
-            ("the first match reads as 1 of m", label(index: 1, count: 12, query: "q") == "1 of 12"),
-            ("a single match still says one of one", label(index: 1, count: 1, query: "q") == "1 of 1"),
-            ("no matches says so, in words", label(index: 0, count: 0, query: "q") == "No results"),
-            ("a match with no position yet reads as the first one",
-             label(index: 0, count: 4, query: "q") == "1 of 4"),
-            ("the spoken count names the query when nothing matched",
-             spoken(index: 0, count: 0, query: "zebra") == "No results for zebra"),
-            ("the spoken count is the same count",
-             spoken(index: 2, count: 9, query: "q") == "Match 2 of 9"),
-
-            ("next moves forward", step(index: 1, count: 3, forward: true) == 2),
-            ("previous moves back", step(index: 2, count: 3, forward: false) == 1),
-            ("next off the end wraps to the first", step(index: 3, count: 3, forward: true) == 1),
-            ("previous off the start wraps to the last",
-             step(index: 1, count: 3, forward: false) == 3),
-            ("with no matches there is nowhere to step",
-             step(index: 0, count: 0, forward: true) == 0 && step(index: 0, count: 0, forward: false) == 0),
-            ("stepping forward from nowhere lands on the first match",
-             step(index: 0, count: 5, forward: true) == 1),
-            ("stepping back from nowhere lands on the last",
-             step(index: 0, count: 5, forward: false) == 5),
-            ("one match wraps onto itself",
-             step(index: 1, count: 1, forward: true) == 1 && step(index: 1, count: 1, forward: false) == 1),
-
-            ("a plain query quotes as itself", quote("cat") == "\"cat\""),
-            ("a quote in the query is escaped", quote("a\"b") == "\"a\\\"b\""),
-            ("a backslash in the query is escaped", quote("a\\b") == "\"a\\\\b\""),
-            ("a newline in the query is escaped", quote("a\nb") == "\"a\\nb\""),
-            ("the measuring script cannot be broken out of",
-             !script.contains("(\"a\"b\")") && script.contains("\"a\\\"b\"")),
-            ("the measuring script skips markup nodes", script.contains("SCRIPT")),
-            ("the measuring script asks for the total and the position together",
-             script.contains("return [total, upTo]")),
-            ("…and reads the position off the page's own selection",
-             script.contains("window.getSelection()")
-                && script.contains("compareBoundaryPoints")),
-        ]
-    }
 }
 
 // MARK: - The bar

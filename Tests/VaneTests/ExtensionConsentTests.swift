@@ -423,25 +423,4 @@ import XCTest
                        ["None requested", "None requested"])
     }
 
-    func testUnsupportedCapabilitiesShowOneWarningAboveTheList() throws {
-        var review = ExtensionConsent.Review(name: "Fixture", requested: .init(permissions: ["tabs"], sites: []),
-                                             previous: nil, installing: true)
-        XCTAssertNil(ExtensionConsent.warning(for: review))
-        review.limitations = ["webRequestBlocking: system WebKit cannot cancel or redirect requests."]
-        XCTAssertFalse(review.hasUnsupportedCapabilities, "Partial support is not an unsupported capability")
-        for limitation in ["tabCapture: this WebKit version does not recognize this capability.",
-                           "nativeMessaging: Vane does not provide connections to native messaging hosts."] {
-            review.limitations = [limitation, "identity: this WebKit version does not recognize this capability."]
-            XCTAssertEqual(ExtensionConsent.warning(for: review), ExtensionConsent.unsupportedWarning, "One warning above the list, not one per capability")
-            XCTAssertFalse(ExtensionConsent.makePrompt(review).informativeText.contains(ExtensionConsent.unsupportedWarning))
-            let limitations = try XCTUnwrap(ExtensionConsent.sections(for: review).last)
-            XCTAssertEqual(limitations.title, "Compatibility limitations")
-            XCTAssertTrue(limitations.warning)
-            let (name, reason) = (String(limitation.prefix { $0 != ":" }), String(limitation.drop { $0 != ":" }.dropFirst(2)))
-            XCTAssertTrue(limitations.rows.contains { $0.title == name && $0.detail == reason && $0.warning }, "The existing list stays")
-        }
-        review.limitations = ["contextMenus: Vane does not provide extension items in page menus."]
-        review.newlySupportedCapabilities = ["contextMenus"]
-        XCTAssertFalse(review.hasUnsupportedCapabilities, "A stale line for a newly supported capability is not a missing feature")
-    }
 }

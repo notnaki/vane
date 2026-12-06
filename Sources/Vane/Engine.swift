@@ -387,36 +387,7 @@ enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
                 targetProfile: sourceProfile, targetPrivate: false, targetIsLittle: true)),
         ]
     }
-
-    /// AppKit menu fixture: preserves WebKit actions, installs once, rejects a stale reply,
-    /// and opens the URL captured by the item even after the pointer's context changes.
-    static func checkMenu() -> [(String, Bool)] {
-        let view = LinkContextWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Copy Link", action: nil, keyEquivalent: "")
-        var opened: URL?
-        view.openBackground = { opened = $0 }
-        let first = URL(string: "https://example.test/actual-link?q=one")!
-        view.contextLink = first
-        view.update(menu)
-        view.update(menu)
-        let item = menu.items.first { $0.identifier == itemID }
-        var out = [("link menu preserves WebKit items", menu.items.contains { $0.title == "Copy Link" }),
-                   ("link menu adds one Open Link in New Tab item", menu.items.filter { $0.identifier == itemID }.count == 1)]
-        view.contextLink = URL(string: "https://other.test/")
-        if let item { view.openLink(item) }
-        out.append(("link menu action uses captured clicked URL", opened == first))
-        view.contextLink = nil
-        view.update(menu)
-        out.append(("non-link context has no new-tab action", !menu.items.contains { $0.identifier == itemID }))
-        view.contextArmedAt = Date().timeIntervalSince1970
-        view.contextLink = first
-        view.receiveContextLink(["url": "https://stale.test/", "at": 1_000.0])
-        out.append(("a rejected stale reply leaves the current menu destination intact", view.contextLink == first))
-        return out
-    }
 }
-
 
 /// One AI rename, as the row needs to draw it: how many have landed on this tab (so a
 /// second one still animates) and the name the row was showing before this one arrived.
@@ -1640,7 +1611,6 @@ struct TitleReveal: Equatable, Sendable {
             TidyTitles.recordPinnedName(parked.title, for: home, in: profileID)
         }
     }
-
 
     /// Load it now, or park it if we know enough about it to draw it without loading.
     func open(_ url: URL, parked p: Parked?) {
@@ -4705,7 +4675,6 @@ struct Stash {
         let t = target > from ? target - 1 : target
         return after ? t + 1 : t
     }
-
 
     /// How many across the favourites grid runs, the way Arc lays it out: tiles grow to fill
     /// a row until there are enough for a square, then the rows fill up instead. 0 is the

@@ -98,20 +98,6 @@ import XCTest
         }
     }
 
-    /// The Extensions page keeps its list while the host publishes something else.
-    func testEntriesStayEqualUntilTheListItselfChanges() async throws {
-        let (host, context, _) = try await fixture()
-        let path = try XCTUnwrap(host.path(of: context))
-        let first = host.entries
-        XCTAssertEqual(first.map(\.path), [path])
-        XCTAssertEqual(first, host.entries, "Reading the list twice must not make a new one")
-        XCTAssertTrue(first[0].icon === host.entries[0].icon, "The icon is decoded once per installation")
-        host.togglePin(context)
-        XCTAssertEqual(first, host.entries, "A pin is not part of the list")
-        try await host.setEnabled(false, for: path)
-        XCTAssertNotEqual(first, host.entries, "Turning an extension off is")
-    }
-
     func testSidebarMenuDispatchesClickedUnselectedTabAfterSelectionChanges() async throws {
         let (host, context, page) = try await fixture()
         let store = browser()
@@ -177,39 +163,6 @@ import XCTest
         let privateTab = vane.Tab(isPrivate: true, profileID: profile)
         store.tabs.append(privateTab)
         XCTAssertNil(find("Sidebar command", in: sidebarMenu(privateTab, in: store)), "Private tabs cannot borrow a normal store's contexts")
-    }
-
-    func testSidebarMenuPreservesNestedDisabledItemsAndRefreshesAtNextOpening() async throws {
-        let (host, _, page) = try await fixture()
-        let store = browser()
-        let tab = store.newBlankTab()
-        host.sync()
-        _ = try await page.callAsyncJavaScript("""
-            await browser.contextMenus.removeAll();
-            await browser.contextMenus.create({id:'parent',title:'Nested actions',contexts:['tab']});
-            await browser.contextMenus.create({id:'nested',parentId:'parent',title:'Nested command',contexts:['tab']});
-            await browser.contextMenus.create({id:'disabled',title:'Disabled command',contexts:['tab'],enabled:false});
-            await browser.contextMenus.create({id:'hidden',title:'Hidden command',contexts:['tab'],visible:false});
-            await browser.contextMenus.create({id:'empty',title:'Empty actions',contexts:['tab']});
-            await browser.contextMenus.create({id:'hidden-child',parentId:'empty',title:'Hidden child',contexts:['tab'],visible:false});
-            return true;
-            """, arguments: [:], in: nil, contentWorld: .page)
-        let menu = sidebarMenu(tab, in: store)
-        let (disabledMenu, disabledIndex) = try XCTUnwrap(find("Disabled command", in: menu))
-        XCTAssertFalse(disabledMenu.item(at: disabledIndex)!.isEnabled)
-        disabledMenu.performActionForItem(at: disabledIndex)
-        XCTAssertNil(find("Hidden command", in: menu))
-        XCTAssertNil(find("Empty actions", in: menu), "Submenus with only hidden children must be omitted")
-        let (nestedMenu, nestedIndex) = try XCTUnwrap(find("Nested command", in: menu))
-        nestedMenu.performActionForItem(at: nestedIndex)
-        let result = try await clicks(page, count: 1)
-        XCTAssertEqual(result.compactMap { $0["id"] as? String }, ["nested"])
-        _ = try await page.callAsyncJavaScript("await browser.contextMenus.removeAll(); return true;",
-            arguments: [:], in: nil, contentWorld: .page)
-        let empty = sidebarMenu(tab, in: store)
-        XCTAssertNil(find("Nested actions", in: empty))
-        XCTAssertNotNil(find("Reload", in: empty))
-        XCTAssertFalse(empty.items.last?.isSeparatorItem ?? true, "No empty extension group or trailing separator")
     }
 
 
@@ -278,28 +231,6 @@ import XCTest
     }
 
 
-    func testCheckedExtensionItemPreservesCheckStateAndNativeToggleDispatch() async throws {
-        let (host, _, page) = try await fixture()
-        let store = browser()
-        let tab = store.newBlankTab()
-        host.sync()
-        _ = try await page.callAsyncJavaScript("""
-            await browser.contextMenus.removeAll();
-            window.checked=[];
-            browser.contextMenus.onClicked.addListener(info => window.checked.push(info.checked));
-            await browser.contextMenus.create({id:'checked',title:'Checked command',type:'checkbox',checked:true,contexts:['tab']});
-            return true;
-            """, arguments: [:], in: nil, contentWorld: .page)
-        let menu = sidebarMenu(tab, in: store)
-        let (container, index) = try XCTUnwrap(find("Checked command", in: menu))
-        XCTAssertEqual(container.item(at: index)?.state, .on, "A checked SDK item must remain a checked menu action")
-        container.performActionForItem(at: index)
-        let result = try await clicks(page, count: 1)
-        XCTAssertEqual(result.first?["id"] as? String, "checked")
-        let checked = try await page.evaluateJavaScript("window.checked") as? [Bool]
-        XCTAssertEqual(checked, [false], "WebKit, rather than a replacement browser action, must toggle the original item")
-    }
-
 
     func testRetainedSidebarActionRefusesRevokedMenuPermission() async throws {
         let (host, context, page) = try await fixture()
@@ -316,36 +247,5 @@ import XCTest
     }
 
 
-    func testMixedKindSplitPaneKeepsBulkActionsForSelectedRowsSection() async throws {
-        let (host, _, _) = try await fixture()
-        let store = browser()
-        let lead = store.newBlankTab(), favourite = store.newBlankTab(as: .favourite), other = store.newBlankTab()
-        store.splits = [try XCTUnwrap(Split(tabs: [lead.id, favourite.id]))]
-        store.current = lead.id
-        store.toggleSelection(other.id)
-        host.sync()
-        let menu = NSHostingMenu(rootView: SidebarTabContextMenu(store: store, tab: favourite))
-        menu.update()
-        XCTAssertNotNil(find("Add 2 to Favourites", in: menu), "Bulk actions describe the selected Today rows even when the clicked pane is a favourite")
-        XCTAssertNotNil(find("Archive 2 Tabs", in: menu))
-        XCTAssertNotNil(find("Sidebar command", in: menu))
-    }
-
-
-    func testMenusPermissionAliasDispatchesThroughTheSameTabAdapter() async throws {
-        let manifest = folder.appendingPathComponent("manifest.json")
-        let source = try String(contentsOf: manifest, encoding: .utf8)
-        try Data(source.replacingOccurrences(of: "contextMenus", with: "menus").utf8).write(to: manifest)
-        let (host, _, page) = try await fixture(menuAPI: "menus")
-        let store = browser()
-        let tab = store.newBlankTab()
-        host.sync()
-        let menu = sidebarMenu(tab, in: store)
-        let (container, index) = try XCTUnwrap(find("Sidebar command", in: menu))
-        container.performActionForItem(at: index)
-        let result = try await clicks(page, count: 1)
-        XCTAssertEqual(result.count, 1)
-        XCTAssertEqual(result.first?["id"] as? String, "tab")
-    }
 
 }

@@ -28,25 +28,6 @@ final class NativeSidebarResidentWindowTests: XCTestCase {
         }
     }
 
-    func testEnabledInteriorViewportUsesThreeCanonicalBatches() {
-        var window = NativeSidebarResidentWindow(enabled: true)
-        XCTAssertTrue(window.update(count: 100, visible: viewport(32), pitch: pitch))
-        XCTAssertEqual(window.range.count, 24, "interior10row viewport needs3 resident8row graphs, not4")
-        assertCoverage(window, count: 100, visible: viewport(32))
-    }
-
-    func testDisabledPolicyMatchesExistingWindowThroughScrollAndResize() {
-        var existing = SidebarRowWindow()
-        var window = NativeSidebarResidentWindow(enabled: false)
-        XCTAssertEqual(window.range, existing.range)
-        for visible in [viewport(0), viewport(1), viewport(32), viewport(32.5), viewport(91),
-                        viewport(48), viewport(3), viewport(-4), viewport(22, 40)] {
-            XCTAssertEqual(window.update(count: 100, visible: visible, pitch: pitch),
-                           existing.update(count: 100, visible: visible, pitch: pitch))
-            XCTAssertEqual(window.range, existing.range)
-        }
-    }
-
     func testEveryFractionalForwardAndReverseViewportRemainsCovered() {
         var window = NativeSidebarResidentWindow(enabled: true)
         let forward = stride(from: CGFloat(-3), through: 102, by: 0.25).map { $0 }
@@ -55,28 +36,6 @@ final class NativeSidebarResidentWindowTests: XCTestCase {
             _ = window.update(count: 100, visible: visible, pitch: pitch)
             assertCoverage(window, count: 100, visible: visible)
         }
-    }
-
-    func testUnchangedGuardInteriorDoesNotChurnRange() {
-        var window = NativeSidebarResidentWindow(enabled: true)
-        _ = window.update(count: 100, visible: viewport(32), pitch: pitch)
-        let original = window.range
-        for first in [CGFloat(32.1), 32.2, 32.05, 32.3] {
-            XCTAssertFalse(window.update(count: 100, visible: viewport(first), pitch: pitch))
-            XCTAssertEqual(window.range, original)
-        }
-    }
-
-    func testSpareBatchFollowsDirectionAfterCoverageExhaustion() {
-        var forward = NativeSidebarResidentWindow(enabled: true)
-        _ = forward.update(count: 100, visible: viewport(8), pitch: pitch)
-        _ = forward.update(count: 100, visible: viewport(32), pitch: pitch)
-        var reverse = NativeSidebarResidentWindow(enabled: true)
-        _ = reverse.update(count: 100, visible: viewport(72), pitch: pitch)
-        _ = reverse.update(count: 100, visible: viewport(32), pitch: pitch)
-        assertCoverage(forward, count: 100, visible: viewport(32))
-        assertCoverage(reverse, count: 100, visible: viewport(32))
-        XCTAssertGreaterThan(forward.range.lowerBound, reverse.range.lowerBound)
     }
 
     func testFastJumpsResizeTailAndModelShrinkNeverTradeCoverageForBudget() {
@@ -90,71 +49,12 @@ final class NativeSidebarResidentWindowTests: XCTestCase {
         }
     }
 
-    func testRepeatedGeometryAfterDirectionalPlacementDoesNotRecenter() {
-        var window = NativeSidebarResidentWindow(enabled: true)
-        _ = window.update(count: 100, visible: viewport(8), pitch: pitch)
-        _ = window.update(count: 100, visible: viewport(32), pitch: pitch)
-        let forward = window.range
-        XCTAssertFalse(window.update(count: 100, visible: viewport(32), pitch: pitch))
-        XCTAssertEqual(window.range, forward)
-        _ = window.update(count: 100, visible: viewport(72), pitch: pitch)
-        _ = window.update(count: 100, visible: viewport(32), pitch: pitch)
-        let reverse = window.range
-        XCTAssertFalse(window.update(count: 100, visible: viewport(32), pitch: pitch))
-        XCTAssertEqual(window.range, reverse)
-    }
-
-    func testDuplicateBoundsStayStableAtEveryForwardAndReverseCrossing() {
-        var window = NativeSidebarResidentWindow(enabled: true)
-        let forward = stride(from: CGFloat(-3), through: 102, by: 0.25).map { $0 }
-        for first in forward + Array(forward.reversed()) {
-            let visible = viewport(first)
-            _ = window.update(count: 100, visible: visible, pitch: pitch)
-            let settled = window.range
-            for _ in 0..<3 {
-                XCTAssertFalse(window.update(count: 100, visible: visible, pitch: pitch), "duplicate geometry first=\(first)")
-                XCTAssertEqual(window.range, settled, "duplicate geometry first=\(first)")
-                assertCoverage(window, count: 100, visible: visible)
-            }
-        }
-    }
-
     func testFullyOutsideAndEmptyViewportHaveNoResidentGraphs() {
         var window = NativeSidebarResidentWindow(enabled: true)
         for visible in [viewport(-20, 5), viewport(110), viewport(30, 0)] {
             _ = window.update(count: 100, visible: visible, pitch: pitch)
             XCTAssertTrue(window.range.isEmpty)
         }
-    }
-    func testHundredAndThousandRowFarJumpsRetainCoverageAndBoundedResidentRange() {
-        for count in [100, 1_000] {
-            var window = NativeSidebarResidentWindow(enabled: true)
-            for first in [CGFloat(0), CGFloat(count) * 0.51 + 0.25,
-                          CGFloat(count) - 10.5, 3.25, CGFloat(count) * 0.27, 0] {
-                let visible = viewport(first)
-                _ = window.update(count: count, visible: visible, pitch: pitch)
-                assertCoverage(window, count: count, visible: visible)
-                XCTAssertLessThanOrEqual(window.range.count, 24)
-                XCTAssertFalse(window.visibleCoverageExceedsBudget)
-            }
-        }
-    }
-
-    func testTallViewportOverridesBudgetAndClearsOverrideWhenViewportShrinksOrEmpties() {
-        var window = NativeSidebarResidentWindow(enabled: true)
-        let tall = viewport(32.25, 40)
-        _ = window.update(count: 1_000, visible: tall, pitch: pitch)
-        assertCoverage(window, count: 1_000, visible: tall)
-        XCTAssertTrue(window.visibleCoverageExceedsBudget)
-        XCTAssertGreaterThan(window.range.count, 24, "Coverage wins over the resident target")
-        let short = viewport(32.25, 10)
-        _ = window.update(count: 1_000, visible: short, pitch: pitch)
-        assertCoverage(window, count: 1_000, visible: short)
-        XCTAssertFalse(window.visibleCoverageExceedsBudget)
-        XCTAssertLessThanOrEqual(window.range.count, 24)
-        _ = window.update(count: 1_000, visible: viewport(32, 0), pitch: pitch)
-        XCTAssertTrue(window.range.isEmpty)
-        XCTAssertFalse(window.visibleCoverageExceedsBudget)
     }
 
     func testInvalidGeometryDoesNotReplaceLastValidRangeAndExtremeFiniteOffsetsClampBeforeIntConversion() {

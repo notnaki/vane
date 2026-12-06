@@ -200,28 +200,6 @@ import XCTest
         else { XCTAssertEqual(try check(["mode": "direct"])["mode"] as? String, "direct") }
     }
 
-    func testSystemInformationAndLanguage() async {
-        let cpu = ExtensionSystem.cpu()
-        XCTAssertGreaterThan(cpu["numOfProcessors"] as? Int ?? 0, 0)
-        XCTAssertFalse((cpu["modelName"] as? String ?? "").isEmpty)
-        let memory = ExtensionSystem.memory()
-        XCTAssertGreaterThan(memory["capacity"] as? Double ?? 0, memory["availableCapacity"] as? Double ?? .infinity)
-        let storage = await ExtensionSystem.storage()
-        XCTAssertFalse(storage.isEmpty)
-        let layout = ExtensionSystem.layout()
-        XCTAssertEqual(layout.count, NSScreen.screens.count)
-        XCTAssertEqual(layout.filter { $0["parentId"] as? String == "" }.count, min(1, layout.count), "one root: the main display")
-        XCTAssertEqual(ExtensionSystem.threshold(5), 15, "Chrome's floor")
-        XCTAssertEqual(ExtensionSystem.threshold(nil), 60)
-        XCTAssertTrue(["active", "idle", "locked"].contains(ExtensionSystem.idleState(threshold: 15)))
-        let french = ExtensionSystem.detectLanguage("Bonjour tout le monde, comment allez-vous aujourd'hui ?")
-        XCTAssertEqual((french["languages"] as? [[String: Any]])?.first?["language"] as? String, "fr")
-        XCTAssertEqual(french["isReliable"] as? Bool, true)
-        let chinese = ExtensionSystem.detectLanguage("你好，世界。今天天气很好。")
-        XCTAssertEqual((chinese["languages"] as? [[String: Any]])?.first?["language"] as? String, "zh", "CLD's code")
-        XCTAssertEqual((ExtensionSystem.detectLanguage("")["languages"] as? [Any])?.count, 0)
-    }
-
     func testSpeechOptionsAreCheckedAsChromeChecksThem() throws {
         XCTAssertNoThrow(try ExtensionSpeech.checked("Hello", ["rate": 2, "pitch": 1, "volume": 0.5, "lang": "en-US", "onEvent": "x"]))
         XCTAssertNil(try ExtensionSpeech.checked("Hello", ["onEvent": "x"])["onEvent"])

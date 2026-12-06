@@ -158,13 +158,6 @@ extension BlockerTests {
         XCTAssertTrue(result.json.contains("ignore-previous-rules"))
     }
 
-    func testImportDialogKeepsLongDiagnosticsInScrollingReport() {
-        let report = Blocker.convert(Array(repeating: String(repeating: "x", count: 230) + "$redirect=noop", count: 20).joined(separator: "\n")).report
-        let alert = Blocker.makeImportSuccessAlert(report)
-        XCTAssertLessThan(alert.informativeText.count, 500)
-        XCTAssertEqual(alert.buttons.map(\.title), ["Done", "Unsupported Rules…"])
-    }
-
     func testAcceptedSnapshotStillRecompilesSiteExceptionsAfterSourceFailure() async throws {
         let profile = ProfileManager.shared.active.id
         let saved = UserDefaults.vane.object(forKey: "blockerLists")

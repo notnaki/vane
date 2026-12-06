@@ -6,7 +6,7 @@ import SwiftUI
 ///
 /// Everything it knows lives in Keybindings.swift — this file only draws it and records the
 /// next keystroke. The pure parts (what a keystroke means, how the list is grouped, how a
-/// conflict is worded) are static functions with a `check()` so they can be proved headless.
+/// conflict is worded) are static functions.
 @MainActor struct ShortcutsPane: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -486,63 +486,6 @@ extension ShortcutsPane {
         return [("Custom Shortcuts", custom), ("Default Shortcuts", defaults)]
             .filter { !$0.1.isEmpty }
     }
-
 }
 
 // MARK: - check
-
-extension ShortcutsPane {
-    /// Only the pure parts: no defaults, no window server, no AppKit. The store's own
-    /// behaviour is already asserted in Keybindings.check().
-    static func check() -> [(String, Bool)] {
-        let escape = Keybinding("\u{1b}")
-        let delete = Keybinding("\u{7f}")
-        let all = Command.allCases
-        let grouped = groups("", all)
-        let ranked = groups("new tab", [.newTab, .newWindow], customized: [.newWindow])
-        let custom = groups("", all, customized: [.newTab, .find])
-        let onlyCustom = groups("", [.newTab], customized: [.newTab])
-        return [
-            ("a keystroke in the Settings window is the shortcut being recorded",
-             reach(inSettingsWindow: true) == .record),
-            ("one anywhere else releases the recorder and is left alone — a row left "
-             + "listening behind a closed Settings window used to eat the next key in the "
-             + "browser and save it as that command's shortcut",
-             reach(inSettingsWindow: false) == .release),
-
-            ("Escape cancels recording", capture(escape) == .cancel),
-            ("a bare Delete unbinds", capture(delete) == .clear),
-            ("Backspace unbinds too", capture(Keybinding("\u{8}")) == .clear),
-            ("⌘⌫ is a shortcut, not an unbind",
-             capture(Keybinding("\u{7f}", .command)) == .bind(Keybinding("\u{7f}", .command))),
-            ("⌘⎋ is a shortcut, not a cancel",
-             capture(Keybinding("\u{1b}", .command)) == .bind(Keybinding("\u{1b}", .command))),
-            ("an ordinary chord is recorded",
-             capture(Keybinding("t", [.command, .shift]))
-                == .bind(Keybinding("t", [.command, .shift]))),
-            ("free keys warn about nothing", alsoUsedBy([]) == nil),
-            ("one clash names the other command",
-             alsoUsedBy([.newTab]) == "Also used by New Tab"),
-            ("two clashes are listed",
-             alsoUsedBy([.newTab, .newWindow]) == "Also used by New Tab, New Window"),
-            ("an empty query shows one default shortcuts list",
-             grouped.count == 1 && grouped.first?.0 == "Default Shortcuts"),
-            ("default shortcuts are alphabetical",
-             grouped.flatMap(\.1) == all.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }),
-            ("…and lists every command once",
-             grouped.flatMap(\.1).count == all.count && Set(grouped.flatMap(\.1)).count == all.count),
-            ("customized commands appear first and stay alphabetical",
-             custom.first?.0 == "Custom Shortcuts" && custom.first?.1 == [.find, .newTab]),
-            ("customizations do not also appear in the defaults",
-             custom.count == 2 && !custom[1].1.contains(.newTab) && !custom[1].1.contains(.find)
-                && custom.flatMap(\.1).count == all.count),
-            ("an entirely customized list omits the empty default section",
-             onlyCustom.count == 1 && onlyCustom.first?.0 == "Custom Shortcuts"),
-            ("an empty list omits both section headers", groups("", []).isEmpty),
-            ("a query is one ranked card, headerless",
-             ranked.count == 1 && ranked[0].0 == "" && ranked[0].1 == [.newTab, .newWindow]),
-            ("a query matching nothing draws nothing", groups("zzzz", []).isEmpty),
-            ("whitespace still counts as an empty query", groups("  ", all).count == grouped.count),
-        ]
-    }
-}

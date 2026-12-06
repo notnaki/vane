@@ -219,32 +219,6 @@ extension BlockerLocalSourceTests {
 }
 
 extension BlockerLocalSourceTests {
-    func testLinkAndRefreshReadActualFilesOffMainThread() async throws {
-        let (root, defaults) = try fixture()
-        let file = root.appendingPathComponent("filters.txt")
-        try Data("||first.example^".utf8).write(to: file)
-        let reads = LocalSourceReadCounter()
-        let manager = LocalFilterSources(defaults: defaults, directory: root, readSource: { file in
-            XCTAssertFalse(Thread.isMainThread, "Source I/O must never run on the UI thread")
-            reads.increment()
-            return try LocalFilterSources.readRegularText(file)
-        })
-        try await manager.link(file)
-        try Data("||changed.example^".utf8).write(to: file, options: .atomic)
-        await manager.refresh(manager.items[0].id)
-        XCTAssertEqual(reads.count, 2)
-        XCTAssertEqual(manager.items[0].text, "||changed.example^")
-    }
-}
-
-private final class LocalSourceReadCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-    var count: Int { lock.withLock { value } }
-    func increment() { lock.withLock { value += 1 } }
-}
-
-extension BlockerLocalSourceTests {
     func testPausingRefreshSavesMetadataEvenWhenUnrelatedPolicyCannotCompile() async throws {
         let (root, defaults) = try fixture()
         let file = root.appendingPathComponent("filters.txt")

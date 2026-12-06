@@ -38,10 +38,6 @@ import WebKit
         return kind
     }
 
-    nonisolated static func currentProcessDescriptors(limit: Int = 4_096) -> DescriptorSnapshot {
-        descriptors(pid: getpid(), limit: limit).snapshot
-    }
-
     private nonisolated static func descriptors(pid: Int32, limit: Int = 4_096)
         -> (entries: [proc_fdinfo], snapshot: DescriptorSnapshot) {
         let capacity = min(4_096, max(1, limit))
@@ -169,13 +165,6 @@ import WebKit
     nonisolated static func maySample(_ captured: Identity, observed: Identity?, ownedPID: Int32?) -> Bool {
         captured.isSystemWebContent && captured.pid != getpid() && captured.pid == ownedPID
             && observed.map { $0.pid == captured.pid && $0.start == captured.start && $0.path == captured.path } == true
-    }
-
-    /// Opt-in profiling uses the same live-view ownership rule as failure samples.
-    static func ownedContentIdentity(for web: WKWebView) -> Identity? {
-        guard let pid = contentPID(web), let captured = identity(pid),
-              maySample(captured, observed: identity(pid), ownedPID: contentPID(web)) else { return nil }
-        return captured
     }
 
     nonisolated static func symbolsOnly(_ output: String) -> String {

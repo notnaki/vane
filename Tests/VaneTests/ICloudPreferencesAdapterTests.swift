@@ -328,32 +328,6 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
         }
     }
 
-    @MainActor func testExtensionSnapshotWorkerKeepsMainActorResponsive() async throws {
-        try await fixture { root, defaults, profile in
-            let entered = Mutex(false)
-            let gate = DispatchSemaphore(value: 0)
-            let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] },
-                readExtensions: { _, _, _ in
-                    entered.withLock { $0 = true }
-                    guard gate.wait(timeout: .now() + 5) == .success else {
-                        throw ICloudFailure.invalid("Snapshot worker blocked the main actor past the test deadline.")
-                    }
-                    return []
-                })
-            let task = Task { @MainActor in try await adapter.capture([.extensions]) }
-            defer { gate.signal() }
-            let deadline = Date().addingTimeInterval(3)
-            while !entered.withLock({ $0 }) {
-                guard Date() < deadline else { throw ICloudFailure.invalid("Snapshot worker did not enter before the test deadline.") }
-                try await Task.sleep(for: .milliseconds(1))
-            }
-            // Reaching this actor turn before releasing disk work proves the UI is live.
-            gate.signal()
-            let rows = try await task.value
-            XCTAssertTrue(rows.isEmpty)
-        }
-    }
-
     @MainActor func testExtensionSyncDataHasOneSeparateCategoryOwner() async throws {
         try await fixture { root, defaults, profile in
             let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })

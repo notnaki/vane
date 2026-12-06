@@ -32,8 +32,7 @@ import SwiftUI
     }
 
     /// The whole decision, as a pure function of the preference and whether there is an
-    /// ordinary window to add a tab to. `nonisolated` so `selfcheck --pure` can prove the
-    /// table without a window server.
+    /// ordinary window to add a tab to.
     ///
     /// Little Arc does not care whether a window is open: it is a window of its own, and
     /// Arc opens one either way. "Current Space" does — with nothing open there is no
@@ -475,90 +474,6 @@ import SwiftUI
                 rebuild()
             }
         }
-    }
-
-    // MARK: - check
-
-    /// The routing table and the bar's geometry, proved offline.
-    nonisolated static func check() -> [(String, Bool)] {
-        [
-            ("a link opens a Little Arc when that is the preference, window or no window",
-             route(preferLittle: true, hasWindow: true) == .little
-                && route(preferLittle: true, hasWindow: false) == .little),
-            ("\u{201C}Current Space\u{201D} with a window open adds a tab to it",
-             route(preferLittle: false, hasWindow: true) == .tab),
-            ("\u{201C}Current Space\u{201D} with nothing open makes the window it needs",
-             route(preferLittle: false, hasWindow: false) == .newWindow),
-            ("the preference is the only thing that can choose Little Arc",
-             route(preferLittle: false, hasWindow: true) != .little
-                && route(preferLittle: false, hasWindow: false) != .little),
-            ("Little Arc never falls back to a tab",
-             route(preferLittle: true, hasWindow: true) != .tab),
-            ("the window is Arc's size", Look.littleWidth == 1000 && Look.littleHeight == 700),
-            ("its bar puts the pill's centre on the traffic lights' line",
-             Look.littleTopInset + Look.pillHeight / 2 == Look.lightsCentre),
-            ("the pill is the sidebar's pill, at the sidebar's height",
-             Look.streamlined || Look.pillHeight == Look.rowHeight),
-        ] + openIn()
-    }
-
-    /// "Open in ⟨Space⟩": the label, and the rule that decides which Space it names.
-    nonisolated static func openIn() -> [(String, Bool)] {
-        let (work, personal, gone) = (UUID(), UUID(), UUID())
-        let both = [work, personal]
-        return [
-            ("the button names the Space the page would land in",
-             openInTitle(space: "Work") == "Open in Work"),
-            ("a Space named with spaces around it is still named cleanly",
-             openInTitle(space: "  Work  ") == "Open in Work"),
-            ("no Space to name leaves no dangling preposition",
-             openInTitle(space: nil) == "Open in"),
-            ("\u{2026}and neither does a Space whose name is blank",
-             openInTitle(space: "   ") == "Open in"),
-            ("the browser window's Space is the one offered",
-             target(spaces: both, showing: personal, last: work) == personal),
-            ("with no window open, the Space the profile was last left in",
-             target(spaces: both, showing: nil, last: personal) == personal),
-            ("with neither, the profile's first Space",
-             target(spaces: both, showing: nil, last: nil) == work),
-            ("a Space deleted while the Little Vane stood open is not offered",
-             target(spaces: both, showing: gone, last: personal) == personal),
-            ("\u{2026}and neither is a stale last-used one",
-             target(spaces: both, showing: nil, last: gone) == work),
-            ("a profile with no Spaces at all names none",
-             target(spaces: [], showing: work, last: personal) == nil),
-            ("the menu keeps the profile's own order, whichever Space is current",
-             target(spaces: both, showing: personal, last: nil) == personal
-                && both == [work, personal]),
-
-            // A private Little Vane. Arc's incognito holds no Space, so the whole of
-            // "which Space?" is the wrong question — and answering it anyway named one the
-            // page never reached.
-            ("a private Little Vane names no Space, whatever the profile holds",
-             target(spaces: both, showing: personal, last: work, isPrivate: true) == nil),
-            ("…and an ordinary one is unaffected by the same call",
-             target(spaces: both, showing: personal, last: work, isPrivate: false) == personal),
-            ("…so its button names the window instead",
-             openInTitle(space: nil, isPrivate: true) == "Open in Window"),
-            ("…and says so even if a Space name is handed to it anyway",
-             openInTitle(space: "Work", isPrivate: true) == "Open in Window"),
-            ("an ordinary one still names its Space",
-             openInTitle(space: "Work", isPrivate: false) == "Open in Work"),
-            ("a private page may be handed to a Private Window",
-             canHand(pageIsPrivate: true, windowIsPrivate: true)),
-            ("…and never to an ordinary one, which would write it into history",
-             !canHand(pageIsPrivate: true, windowIsPrivate: false)),
-            ("an ordinary page may be handed to an ordinary window",
-             canHand(pageIsPrivate: false, windowIsPrivate: false)),
-            ("…and never to a Private Window, which would throw it away",
-             !canHand(pageIsPrivate: false, windowIsPrivate: true)),
-            ("the hand-off names the Space it went to",
-             moved(to: "Work", isPrivate: false) == "Moved to Work."),
-            ("…the window when there is no Space to name",
-             moved(to: nil, isPrivate: false) == "Moved to the browser window."),
-            ("…and the Private Window by name, never a Space",
-             moved(to: "Work", isPrivate: true) == "Moved to the Private Window."),
-        ]
     }
 }
 

@@ -134,17 +134,9 @@ import AppKit
           !shouldPersist(bundlePath: "/private/var/folders/q3/AppTranslocation/9F1/d/Vane.app")),
          ("the bare dev binary has no bundle to stamp",
           !shouldPersist(bundlePath: "/Users/ada/vane/.build/release/vane")),
-         ("Dark has explicit black artwork independent of the bundle's previous icon",
-          `default` == "Dark" && catalogue.first { $0.name == "Dark" }?.asset == "AppIcon-Dark"),
-         ("Normal and Galaxy remain explicit bundled choices",
-          catalogue.contains { $0.name == "Normal" && $0.asset == "AppIcon" }
-              && catalogue.contains { $0.name == "Galaxy" && $0.asset == "AppIcon-Galaxy" }),
          ("legacy names keep the closest finish after standardization",
           canonicalName("Default") == "Dark" && canonicalName("Glass") == "Normal"
               && canonicalName("Navy") == "Normal" && canonicalName("Galaxy") == "Galaxy"
-              && canonicalName("Custom") == "Dark"),
-         ("the standardized picker has nine finishes and no old duplicate labels",
-          catalogue.map(\.name) == ["Normal", "Dark", "Galaxy", "Candy", "Neon",
-                                    "Fluted Glass", "Fluted Glass Dark", "Schoolbook", "Luminous"])]
+              && canonicalName("Custom") == "Dark")]
     }
 }

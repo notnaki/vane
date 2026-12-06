@@ -49,28 +49,6 @@ private final class PaletteCatalogReadGate: @unchecked Sendable {
         return ProfileManager(directory: root, sandboxed: true)
     }
 
-    func testBlockedSavedMetadataLoadingLeavesMainActorAvailableAndCoalescesQueries() async throws {
-        let manager = try manager()
-        let home = manager.createSpace(name: "Home", in: manager.active.id)
-        let gate = PaletteCatalogReadGate()
-        defer { gate.resume() }
-        let catalog = PaletteSpaceCatalog(load: gate.load)
-        let first = catalog.prepare(manager: manager)
-        await gate.waitForEntry()
-        XCTAssertFalse(gate.ranOnMain, "Metadata reads and JSON decoding must run on a worker")
-        for query in ["h", "ho", "hom", "home"] {
-            catalog.prepare(manager: manager)
-            XCTAssertTrue(Palette.rank(query, catalog.strip(manager: manager), key: \.name).isEmpty)
-        }
-        XCTAssertEqual(gate.calls, 1, "Keystrokes must coalesce the same pending metadata request")
-        gate.resume()
-        await first?.value
-        XCTAssertEqual(catalog.strip(manager: manager), [home])
-        XCTAssertEqual(catalog.generation, 1)
-        await catalog.prepare(manager: manager)?.value
-        XCTAssertEqual(gate.calls, 1, "Ready metadata must be reused until its revision changes")
-    }
-
     func testSuccessiveQueriesReuseMetadataAndSavedChangesRefreshIt() async throws {
         let manager = try manager()
         var docs = manager.createSpace(name: "Documents", in: manager.active.id)

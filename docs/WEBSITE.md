@@ -74,6 +74,6 @@ links. The existing `node tests/galaxy.test.cjs` entry point runs this
 fixture with the other website regressions. `python3 tests/site-links.py` checks
 local references and the sitemap. Check page anchors,
 responsive layouts, and successful public HTML/icon/image responses after
-deployment. The app branch no longer runs the website fixtures. Its CI routing and aggregate
+deployment. The app branch no longer runs the website fixtures. Its CI change-scope and aggregate
 gates still reject unknown or mixed application changes; native job definitions
 and their failure requirements are unchanged.

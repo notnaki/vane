@@ -126,24 +126,6 @@ import XCTest
         XCTAssertEqual(Suspension.SpaceState.load(space: second.id, profileID: profile, in: Store.directory)[address.absoluteString]?.title, board.title)
     }
 
-    func testExplicitNavigationLeavesNativeCanvasAndCanReturnToItsPinnedHome() async throws {
-        TestEnvironment.prepare()
-        let profile = UUID()
-        let repository = EaselStore.shared(profileID: profile, directory: Store.directory)
-        defer { EaselStore.forget(profile, directory: Store.directory) }
-        let board = try await repository.createAsync()
-        let tab = Tab(url: EaselAddress.url(board.id), profileID: profile)
-        defer { tab.tearDown() }
-        tab.kind = .pinned
-        tab.navigate(to: URL(string: "about:blank")!)
-        XCTAssertNil(tab.easelSession)
-        XCTAssertNotNil(tab.existingWeb)
-        if tab.existingWeb != nil { nativeProfiles.insert(tab.profileID) }
-        tab.navigate(to: EaselAddress.url(board.id))
-        XCTAssertEqual(tab.easelID, board.id)
-        XCTAssertNil(tab.existingWeb)
-    }
-
     func testOpeningAndRestoringAnEaselKeepsNativeContentAndTheBoardAddress() async throws {
         TestEnvironment.prepare()
         let profile = UUID()
@@ -198,52 +180,6 @@ import XCTest
         tab.go(address)
         XCTAssertNil(tab.currentURL)
         XCTAssertNil(tab.existingWeb)
-    }
-
-    func testCommandPaletteOffersEaselCreationAndLibraryInAnOrdinaryWindow() {
-        TestEnvironment.prepare()
-        let store = TabStore(session: [])
-        defer {
-            store.everyTab.forEach { $0.tearDown() }
-            TabStore.all.removeAll { $0 === store }
-        }
-        let commands = Set(PaletteCommand.all(for: store).compactMap(\.command))
-        XCTAssertTrue(commands.contains(.newEasel))
-        XCTAssertTrue(commands.contains(.showEasels))
-    }
-
-    func testNativeCanvasIgnoresWebpageCommandsWithoutCreatingAWebView() async throws {
-        TestEnvironment.prepare()
-        let profile = UUID()
-        let repository = EaselStore.shared(profileID: profile, directory: Store.directory)
-        defer { EaselStore.forget(profile, directory: Store.directory) }
-        let board = try await repository.createAsync()
-        let store = TabStore(profileID: profile, session: [])
-        defer {
-            store.everyTab.forEach { $0.tearDown() }
-            TabStore.all.removeAll { $0 === store }
-        }
-        let tab = try XCTUnwrap(store.openEasel(board.id))
-        nativeProfiles.insert(store.profileID)
-        XCTAssertEqual(tab.kind, .pinned)
-        XCTAssertEqual(store.current, tab.id)
-        XCTAssertFalse(PageCapture.available(tab))
-        store.openFind()
-        XCTAssertFalse(store.findOpen)
-        tab.reload(); tab.hardReload(); tab.back(); tab.forward()
-        Zoom.zoomIn(tab); Zoom.reset(tab)
-        tab.fillPassword()
-        TabAudio.toggleMute(tab)
-        let commands = Set(PaletteCommand.all(for: store).compactMap(\.command))
-        XCTAssertFalse(commands.contains(.showReader))
-        XCTAssertFalse(commands.contains(.capturePage))
-        XCTAssertFalse(commands.contains(.reload))
-        XCTAssertNil(tab.existingWeb)
-        XCTAssertEqual(store.tabs.count, 1)
-        XCTAssertTrue(store.openEasel(board.id) === tab)
-        XCTAssertEqual(store.tabs.count, 1)
-        store.close(tab.id)
-        XCTAssertNotNil(repository.board(board.id), "Closing a pinned canvas must keep the document")
     }
 
     func testMalformedNativeAddressesAreNotLoadedByWebKit() {

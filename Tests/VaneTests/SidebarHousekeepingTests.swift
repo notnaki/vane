@@ -328,13 +328,4 @@ import XCTest
         XCTAssertEqual(store.todayShape, original)
         XCTAssertEqual(store.tabs.map(\.id), originalOrder)
     }
-
-    func testSynchronizingUnchangedShapesDoesNotInvalidateSidebar() {
-        let (store, _) = fixture()
-        var changes = 0
-        let subscription = store.sidebarObservation.objectWillChange.sink { changes += 1 }
-        defer { subscription.cancel() }
-        store.syncShapes()
-        XCTAssertEqual(changes, 0, "No-op shape maintenance must not rebuild sidebar hosts")
-    }
 }

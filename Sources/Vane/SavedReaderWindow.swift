@@ -2,7 +2,6 @@ import AppKit
 import SwiftUI
 import WebKit
 import Combine
-import CFNetwork
 
 @MainActor enum SavedReaderDocument {
     static func html(article: ReadingArticle) -> String {
@@ -28,42 +27,7 @@ import CFNetwork
     }
 }
 
-enum SavedReaderNavigation {
-    static func failureDescription(_ error: NSError, document: URL) -> String {
-        var chain = [error]
-        for _ in 0..<2 {
-            guard let next = chain.last?.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
-            chain.append(next)
-        }
-        var report = "domain=\(String(error.domain.prefix(256))), code=\(error.code), message=\(String(error.localizedDescription.prefix(2_048)))"
-        for (index, underlying) in chain.dropFirst().enumerated() {
-            report += "; underlying[\(index)]={domain=\(String(underlying.domain.prefix(256))), code=\(underlying.code)}"
-        }
-        for native in chain {
-            let candidates = [native.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
-                              // Retain string-only errors from older/underlying loaders.
-                              // CFNetwork still exposes this payload key without the
-                              // deprecated Foundation symbol.
-                              (native.userInfo[kCFURLErrorFailingURLStringErrorKey as String] as? String).flatMap(URL.init(string:))]
-            if let url = candidates.compactMap({ $0 }).first(where: { $0.absoluteString == document.absoluteString }) {
-                report += "; failingURL=\(String(url.absoluteString.prefix(2_048)))"
-                break
-            }
-        }
-        return report
-    }
-
-}
-
 @MainActor enum SavedReaderWindow {
-    struct LoadSnapshot {
-        let web: WKWebView
-        let document: URL
-        let state: String
-        let policy: String
-        let failure: String?
-    }
-
     private struct Key: Hashable { var profile: UUID; var article: UUID }
     private static var sessions: [Key: SavedReaderSession] = [:]
     private static var opening = Set<Key>()
@@ -105,11 +69,6 @@ enum SavedReaderNavigation {
     static func close(articleID: UUID, profileID: UUID) {
         sessions[Key(profile: profileID, article: articleID)]?.window.close()
     }
-    static func loadSnapshot(articleID: UUID, profileID: UUID) -> LoadSnapshot? {
-        guard let session = sessions[Key(profile: profileID, article: articleID)] else { return nil }
-        return LoadSnapshot(web: session.web, document: session.document,
-                            state: session.loadState, policy: session.loadPolicy, failure: session.loadFailure)
-    }
 }
 
 @MainActor enum SavedReaderLivePage {
@@ -138,9 +97,6 @@ enum SavedReaderNavigation {
     @Published var message: String?
     private var observation: AnyCancellable?
     private var appliedPreferences: String?
-    private(set) var loadState = "not requested"
-    private(set) var loadPolicy = "not received"
-    private(set) var loadFailure: String?
     init(article: ReadingArticle, content: SavedReaderContent, repository: ReadingQueueStore, origin: TabStore) {
         let articleID = article.id
         self.articleID = articleID; self.repository = repository; self.origin = origin
@@ -158,10 +114,7 @@ enum SavedReaderNavigation {
         window.delegate = self; web.navigationDelegate = self
         window.contentView = NSHostingView(rootView: SavedReaderView(session: self, repository: repository))
         window.center()
-        loadState = "requested"
-        if web.load(URLRequest(url: document)) == nil {
-            loadState = "load returned nil"
-        }
+        web.load(URLRequest(url: document))
         observation = repository.$revision.sink { [weak self] _ in
             guard let self else { return }
             if self.repository.invalidated || !self.repository.articles.contains(where: { $0.id == articleID }) { self.window.close() }
@@ -181,7 +134,6 @@ enum SavedReaderNavigation {
         web.evaluateJavaScript(script)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        loadState = "finished"
         appliedPreferences = nil
         applyPreferences()
     }
@@ -191,26 +143,15 @@ enum SavedReaderNavigation {
         onClose?(); onClose = nil
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard let url = action.request.url else { loadPolicy = "cancel nil URL"; return .cancel }
+        guard let url = action.request.url else { return .cancel }
         if action.targetFrame?.isMainFrame == true, (action.request.httpMethod ?? "GET") == "GET", transport.allowsNavigation(url) {
-            loadPolicy = "allow \(url.absoluteString)"
             return .allow
         }
-        loadPolicy = "cancel \(url.absoluteString)"
         if action.navigationType == .linkActivated { open(url) }
         return .cancel
     }
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { loadState = "provisional" }
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { loadState = "committed" }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { recordFailure(error, stage: "committed failure") }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        recordFailure(error, stage: "provisional failure")
         message = "Could not open the saved copy. \(error.localizedDescription)"
-    }
-    private func recordFailure(_ error: Error, stage: String) {
-        let native = error as NSError
-        loadState = stage
-        loadFailure = SavedReaderNavigation.failureDescription(native, document: document)
     }
 }
 

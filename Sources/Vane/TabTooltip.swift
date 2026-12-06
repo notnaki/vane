@@ -240,7 +240,6 @@ final class TabTooltipAnchorView: NSView {
     // Position and admit tooltips only within the control's own visible portion.
     var tooltipRect: NSRect { bounds.intersection(visibleRect) }
     private var tracking: NSTrackingArea?
-    private let rebuildTracking = ProcessInfo.processInfo.environment["VANE_DIAG_REBUILD_TOOLTIP_TRACKING"] == "1"
 
     init(tooltip: TabTooltip = .shared) {
         self.tooltip = tooltip
@@ -269,9 +268,7 @@ final class TabTooltipAnchorView: NSView {
         super.updateTrackingAreas()
         // AppKit recomputes .inVisibleRect as clipping and geometry change; the
         // registration's owner and options stay constant throughout this view's life.
-        // Keep the old path available for an independent same-binary measurement.
-        if tracking != nil && !rebuildTracking { return }
-        if let tracking { removeTrackingArea(tracking) }
+        if tracking != nil { return }
         let area = NSTrackingArea(rect: .zero,
             options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(area)

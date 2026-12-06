@@ -58,7 +58,6 @@ enum FavouriteLanding {
     private var ghost: NSPanel?
     private weak var sourceWindow: NSWindow?
     var ownsGhost: Bool { Dragging.shared.sourcePreview === self }
-    var isTracking: Bool { timer != nil }
 
     func prepareSource(in store: TabStore) {
         self.store = store

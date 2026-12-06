@@ -71,32 +71,4 @@ import WebKit
         case (let d, let s): return "Paused \(tabs(d)) · \(tabs(s)) still playing"
         }
     }
-
-    nonisolated static func check() -> [(String, Bool)] {
-        let script = MediaTray.script
-        let branch: Substring = {
-            guard let a = script.range(of: "cmd === 'pauseAll'"),
-                  let b = script.range(of: "return did ?", range: a.upperBound..<script.endIndex) else { return "" }
-            return script[a.lowerBound..<b.upperBound]
-        }()
-        let a = UUID(), b = UUID()
-        return [
-            ("pause all sends pauseAll, never the toggle",
-             MediaTray.command(command) == "window.__vaneMedia && window.__vaneMedia('pauseAll')"),
-            ("the page's pauseAll exists", !branch.isEmpty),
-            ("pauseAll never plays", !branch.contains("play(") && !branch.contains("handlers.play")
-                && !branch.contains("'play'")),
-            ("pauseAll pauses every running element and the page's pause",
-             branch.contains("el.pause()") && branch.contains("handlers.pause(")
-                && branch.contains("[videos, audios]")),
-            ("pauseAll leaves MediaStream (call) elements alone",
-             branch.contains("el.srcObject instanceof MediaStream")),
-            ("pause all is a menu action the palette lists", PaletteCommand.registered.contains(.pauseAllMedia)),
-            ("nothing paused and nothing audible says so", summary(paused: [], still: []) == "Nothing is playing"),
-            ("an audible tab is never 'nothing is playing'", summary(paused: [], still: [a]) == "1 tab still playing"),
-            ("a tab still playing is not counted as paused",
-             summary(paused: [a, b], still: [b]) == "Paused 1 tab · 1 tab still playing"),
-            ("paused tabs are counted", summary(paused: [a, b], still: []) == "Paused 2 tabs"),
-        ]
-    }
 }

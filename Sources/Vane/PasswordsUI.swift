@@ -15,7 +15,7 @@ import SwiftUI
 /// then forgets it again a minute later.
 ///
 /// The pure parts (grouping, search, what a keystroke means, what VoiceOver is allowed to
-/// hear) are static functions with a `check()`, so they can be proved headless.
+/// hear) are static functions.
 @MainActor struct PasswordsPane: View {
     var settingsProfileID: UUID? = nil
     @ObservedObject private var manager = ProfileManager.shared
@@ -1124,7 +1124,6 @@ struct PasswordChooser: View {
             tab.chooserHovered = false
         } }
     }
-
 }
 
 struct PasswordChooserCard: View {
@@ -1331,78 +1330,6 @@ extension PasswordChooser {
               tab.passwordChoice != nil || tab.passwordGeneration != nil else { return false }
         tab.closeChooser(.escape)
         return true
-    }
-
-    static func check() -> [(String, Bool)] {
-        let viewport = CGSize(width: 800, height: 600)
-        let mid = CGRect(x: 100, y: 200, width: 320, height: 0)
-        let height: CGFloat = 72
-        return [
-            ("focus opens the list", opens(.focus, sinceFill: 10)),
-            ("…but not straight after a fill", opens(.focus, sinceFill: 0) == false),
-            ("…and the grace window does end", opens(.focus, sinceFill: refillGrace)),
-            ("blur closes it", opens(.blur, sinceFill: 10) == false),
-            ("…unless it is the click on a row that caused it",
-             opens(.blur, sinceFill: 10, pointerInside: true)),
-            ("…and a click still closes it, pointer or no pointer",
-             opens(.click, sinceFill: 10, pointerInside: true) == false),
-            ("a click elsewhere closes it", opens(.click, sinceFill: 10) == false),
-            ("typing closes it even when the pointer is over the card",
-             opens(.input, sinceFill: 10, pointerInside: true) == false),
-            ("the page's input message means typing", ChooserEvent(page: "input") == .input),
-            ("scrolling closes it", opens(.scroll, sinceFill: 10) == false),
-            ("navigating closes it", opens(.navigate, sinceFill: 10) == false),
-            ("the window losing key closes it", opens(.resign, sinceFill: 10) == false),
-            ("switching tabs closes it", opens(.tabSwitch, sinceFill: 10) == false),
-            ("Escape closes it", opens(.escape, sinceFill: 10) == false),
-            ("picking a row closes it", opens(.filled, sinceFill: 10) == false),
-
-            ("the page's blur is a blur", ChooserEvent(page: "blur") == .blur),
-            ("the page's scroll is a scroll", ChooserEvent(page: "scroll") == .scroll),
-            ("the page's history move is a navigation", ChooserEvent(page: "navigate") == .navigate),
-            ("anything else the page says still closes it",
-             opens(ChooserEvent(page: "whatever"), sinceFill: 10) == false),
-
-            ("the list is as wide as the field", width(of: mid, in: viewport) == 320),
-            ("…never narrower than a username needs",
-             width(of: CGRect(x: 0, y: 0, width: 40, height: 0), in: viewport)
-                == Look.chooserWidth),
-            ("…and never wider than the pane",
-             width(of: CGRect(x: 0, y: 0, width: 5000, height: 0), in: viewport) == 800),
-
-            ("an anchor inside the pane is left where it is",
-             place(anchor: mid, in: viewport, height: height) == CGPoint(x: 100, y: 200)),
-            ("…one near the right edge is pulled in",
-             place(anchor: CGRect(x: 700, y: 200, width: 240, height: 0),
-                   in: viewport, height: height)?.x == 800 - Look.chooserWidth),
-            ("…one near the bottom is lifted",
-             place(anchor: CGRect(x: 100, y: 590, width: 240, height: 0),
-                   in: viewport, height: height)?.y == 528),
-            ("…and a narrow field still gets a readable list",
-             place(anchor: CGRect(x: 780, y: 10, width: 10, height: 0),
-                   in: viewport, height: height)?.x == 800 - Look.chooserWidth),
-            ("a negative anchor is refused",
-             place(anchor: CGRect(x: -50, y: 10, width: 100, height: 0),
-                   in: viewport, height: height) == nil),
-            ("an anchor past the right edge is refused",
-             place(anchor: CGRect(x: 900, y: 10, width: 100, height: 0),
-                   in: viewport, height: height) == nil),
-            ("an anchor below the page is refused",
-             place(anchor: CGRect(x: 10, y: 900, width: 100, height: 0),
-                   in: viewport, height: height) == nil),
-            ("a pane with no size draws nothing",
-             place(anchor: mid, in: .zero, height: height) == nil),
-
-            ("↓ steps down the list", step(0, by: 1, of: 3) == 1),
-            ("↑ steps up it", step(2, by: -1, of: 3) == 1),
-            ("↓ off the end wraps to the top", step(2, by: 1, of: 3) == 0),
-            ("↑ off the top wraps to the end", step(0, by: -1, of: 3) == 2),
-            ("one row stays put", step(0, by: 1, of: 1) == 0),
-            ("no rows is index zero", step(0, by: 1, of: 0) == 0),
-
-            ("two rows and a footer is a known height",
-             PasswordChooser.height(rows: 2) == chromeHeight + Look.passwordChooserRow * 2),
-        ]
     }
 }
 
