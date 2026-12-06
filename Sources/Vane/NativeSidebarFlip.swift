@@ -117,40 +117,53 @@ extension View {
         let key: String
         init(_ layer: CALayer, _ key: String) { self.layer = layer; self.key = key }
     }
-    /// Every slide still running, so a Space switch or the user's scroll can end them.
-    private static var played: [Played] = []
-    private static var liveScroll: NSObjectProtocol?
-    private static weak var observedScroll: NSScrollView?
+    /// One scroll view's slides still running, so a Space switch in its window or the
+    /// user's own scroll there can end them; and the update's scroll clamp it gathers.
+    @MainActor private final class Slides {
+        var played: [Played] = []
+        var clamp: Clamp?
+        nonisolated(unsafe) var liveScroll: NSObjectProtocol?
+        deinit { if let liveScroll { NotificationCenter.default.removeObserver(liveScroll) } }
 
-    private static func play(_ animation: CAAnimation, on layer: CALayer, key: String) {
-        played.removeAll { $0.layer?.animation(forKey: $0.key) == nil }
-        layer.add(animation, forKey: key)
-        played.append(Played(layer, key))
-    }
-
-    /// Lands everything the sidebar's slides still carry where it rests.
-    static func cancel() {
-        for slide in played { slide.layer?.removeAnimation(forKey: slide.key) }
-        played.removeAll()
-        clamp = nil
-    }
-
-    /// The user's own scroll takes over from the clamp and the slides.
-    private static func observe(_ scroll: NSScrollView) {
-        guard observedScroll !== scroll else { return }
-        if let liveScroll { NotificationCenter.default.removeObserver(liveScroll) }
-        observedScroll = scroll
-        liveScroll = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification,
-                                                            object: scroll, queue: .main) { _ in
-            MainActor.assumeIsolated { cancel() }
+        func play(_ animation: CAAnimation, on layer: CALayer, key: String) {
+            played.removeAll { $0.layer?.animation(forKey: $0.key) == nil }
+            layer.add(animation, forKey: key)
+            played.append(Played(layer, key))
         }
+
+        func cancel() {
+            for slide in played { slide.layer?.removeAnimation(forKey: slide.key) }
+            played.removeAll()
+            clamp = nil
+        }
+    }
+    private static var slidesKey: UInt8 = 0
+
+    /// The slides of `scroll`, the sidebar's own; the user's scroll there takes over from them.
+    private static func slides(of scroll: NSScrollView) -> Slides {
+        if let slides = objc_getAssociatedObject(scroll, &slidesKey) as? Slides { return slides }
+        let slides = Slides()
+        objc_setAssociatedObject(scroll, &slidesKey, slides, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        slides.liveScroll = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification,
+                                                                   object: scroll, queue: .main) { [weak slides] _ in
+            MainActor.assumeIsolated { slides?.cancel() }
+        }
+        return slides
+    }
+
+    /// Lands everything the sidebar around `section` still carries where it rests.
+    static func cancel(around section: NSView) {
+        guard let scroll = section.enclosingScrollView,
+              let slides = objc_getAssociatedObject(scroll, &slidesKey) as? Slides else { return }
+        slides.cancel()
     }
 
     /// `edge` is the section's old bottom and `from` how far below their rest the
     /// followers were drawn, both in the section's points.
     static func slide(below section: NSView, edge: CGFloat, from: CGFloat, _ motion: NativeSidebarFlip) {
-        guard abs(from) > 0.01, let document = section.enclosingScrollView?.documentView,
+        guard abs(from) > 0.01, let scroll = section.enclosingScrollView, let document = scroll.documentView,
               let root = document.layer, let own = section.layer else { return }
+        let slides = Self.slides(of: scroll)
         let line = root.convert(CGPoint(x: 0, y: edge), from: own).y
         let down = root.convert(CGPoint(x: 0, y: edge + 1), from: own).y - line
         guard abs(down) > 0.5 else { return }
@@ -165,12 +178,10 @@ extension View {
         for layer in followers {
             guard let parent = layer.superlayer else { continue }
             let scale = parent.convert(CGPoint(x: 0, y: 1), from: own).y - parent.convert(CGPoint.zero, from: own).y
-            play(motion.animation(keyPath: "position.y", from: from * scale), on: layer, key: "vane.sidebarFlip.follow.\(count)")
+            slides.play(motion.animation(keyPath: "position.y", from: from * scale), on: layer,
+                        key: "vane.sidebarFlip.follow.\(count)")
         }
-        if let scroll = section.enclosingScrollView {
-            observe(scroll)
-            followClamp(scroll, document: document, shrink: from, motion)
-        }
+        followClamp(scroll, slides, document: document, shrink: from, motion)
     }
 
     /// One structural update's change to the scroll content, gathered across every section
@@ -183,25 +194,25 @@ extension View {
         var shrink: CGFloat = 0
         var key: String
     }
-    private static var clamp: Clamp?
 
     /// Content that shrinks while scrolled near its end makes AppKit clamp the scroll offset
     /// at once, and everything in view would jump by it. While SwiftUI animated the list,
     /// it carried that clamp along the list's own curve: the offset went from where it was
     /// to where it rests with the rows (so, scrolled to the end, the end stayed put). Draw
     /// the document there, on its layer, so the clamp is never seen.
-    private static func followClamp(_ scroll: NSScrollView, document: NSView, shrink: CGFloat, _ motion: NativeSidebarFlip) {
+    private static func followClamp(_ scroll: NSScrollView, _ slides: Slides, document: NSView, shrink: CGFloat,
+                                    _ motion: NativeSidebarFlip) {
         guard let layer = document.layer, let parent = layer.superlayer else { return }
         let clip = scroll.contentView
-        if clamp?.document != ObjectIdentifier(document) {
-            clamp = Clamp(document: ObjectIdentifier(document), offset: clip.bounds.minY, height: document.frame.height,
+        if slides.clamp?.document != ObjectIdentifier(document) {
+            slides.clamp = Clamp(document: ObjectIdentifier(document), offset: clip.bounds.minY, height: document.frame.height,
                           viewport: clip.bounds.height, key: "vane.sidebarFlip.clamp.\(count)")
             // Every report of one update arrives before the next turn of the run loop.
-            DispatchQueue.main.async { clamp = nil }
+            DispatchQueue.main.async { [weak slides] in MainActor.assumeIsolated { slides?.clamp = nil } }
         }
-        guard var current = clamp else { return }
+        guard var current = slides.clamp else { return }
         current.shrink += shrink
-        clamp = current
+        slides.clamp = current
         layer.removeAnimation(forKey: current.key)
         // The content never falls below the viewport (`SidebarViewportMinimumHeight`).
         let height = max(current.viewport, current.height - current.shrink)
@@ -209,7 +220,7 @@ extension View {
         guard clamped > 0.5, current.shrink > 0 else { return }
         // Drawn `clamped` points further down the content than AppKit now scrolls it.
         let scale = parent.convert(CGPoint(x: 0, y: 1), from: layer).y - parent.convert(CGPoint.zero, from: layer).y
-        play(motion.animation(keyPath: "position.y", from: -clamped * scale), on: layer, key: current.key)
+        slides.play(motion.animation(keyPath: "position.y", from: -clamped * scale), on: layer, key: current.key)
     }
 
     private static func collect(_ layer: CALayer, own: CALayer, ancestors: Set<ObjectIdentifier>,

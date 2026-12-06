@@ -674,8 +674,6 @@ private final class NativeBatchMouseObservation {
     private var carriedOwners = Set<UUID>()
     /// When the latest running motion comes to rest, in `CACurrentMediaTime`.
     private var motionEnd: CFTimeInterval = 0
-    /// Owners whose last rows left in a motion, kept until their rows have faded.
-    private var departing: [NativeSidebarBatchCarrier] = []
     private var rowWindow = NativeSidebarResidentWindow()
     private var generation: UInt64 = 0
     private var geometryRevision: UInt64 = 0
@@ -892,8 +890,8 @@ private final class NativeBatchMouseObservation {
         // A visit is never left, or found, mid-motion.
         for entry in cache.values { resetMotion(entry) }
         releaseMask()
-        dropDeparting()
-        NativeSidebarFlipFollowers.cancel()
+        motionEnd = 0
+        NativeSidebarFlipFollowers.cancel(around: self)
         cache.removeAll(); mounted.removeAll(); groups.removeAll(); parked.removeAll(); ownership.removeAll(); anchors.removeAll()
         // Parked roots keep the old box, frozen; a drag or theme change here must not
         // invalidate other Spaces' rows. Reactivated roots are rebuilt with this one.
@@ -1100,34 +1098,20 @@ private final class NativeBatchMouseObservation {
         for key in Array(groups.keys) { groups[key]?.sort { $0.index < $1.index } }
         let currentOwners = Set(ownership.values)
         for key in Array(cache.keys) where !currentOwners.contains(key) {
-            guard let entry = cache.removeValue(forKey: key) else { continue }
+            // As on main, an owner whose last row leaves goes at once.
+            cache.removeValue(forKey: key)?.carrier.removeFromSuperview()
             parked.removeValue(forKey: key)
-            let wasMounted = mounted.remove(key) != nil
+            mounted.remove(key)
             batchCounts.graphEvictions += 1
-            guard let motion, wasMounted, entry.carrier.superview === self else {
-                entry.carrier.removeFromSuperview()
-                continue
-            }
-            // Its last rows leave as any row does, fading where they were; then it goes.
-            entry.host.rootView = makeRoot(slots: [], parked: [], placement: motion.animation)
-            entry.host.occupy([], width: bounds.width)
-            departing.append(entry.carrier)
-            DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self, weak carrier = entry.carrier] in
-                guard let carrier else { return }
-                self?.departing.removeAll { $0 === carrier }
-                carrier.removeFromSuperview()
-            }
         }
         placements.removeAll()
         carriedOwners.removeAll()
-        // Owners no row of the previous layout belongs to: theirs all arrive now.
-        let fresh = Set(groups.keys.filter { previousGroups[$0] == nil && cache[$0] == nil })
         let moves = motion.map { plan($0, previousGroups: previousGroups) } ?? [:]
         if motion == nil && !carriesMotion {
             // An immediate update lands everything where it rests, mid-motion or not.
             for entry in cache.values { resetMotion(entry) }
             releaseMask()
-            dropDeparting()
+            motionEnd = 0
             settledMotion = motionCount
         }
         interactions = interactions.filter { authorizedRowIDs.contains($0.value) }
@@ -1147,7 +1131,7 @@ private final class NativeBatchMouseObservation {
         // Mounts the owners this update brings into view, so they join the motion too.
         reconcileLastGeometry()
         if let motion {
-            play(motion, moves: moves, fresh: fresh, oldHeight: oldHeight, slidesFollowers: transaction.nativeSidebarFlip != nil)
+            play(motion, moves: moves, oldHeight: oldHeight, slidesFollowers: transaction.nativeSidebarFlip != nil)
         }
         refreshClip()
     }
@@ -1212,7 +1196,7 @@ private final class NativeBatchMouseObservation {
 
     /// Plays a planned list motion on the mounted owners' layers. The section is clipped to
     /// its own animated extent, and whatever the sidebar draws below it slides with it.
-    private func play(_ motion: NativeSidebarFlip, moves: [UUID: Move], fresh: Set<UUID>, oldHeight: CGFloat,
+    private func play(_ motion: NativeSidebarFlip, moves: [UUID: Move], oldHeight: CGFloat,
                       slidesFollowers: Bool) {
         motionCount &+= 1
         let id = motionCount
@@ -1231,8 +1215,9 @@ private final class NativeBatchMouseObservation {
             entry.motion = id
             place(entry, slots: slots)
             if abs(move.from) > 0.01 { carry(entry, from: move.from, motion) }
-            // A new owner's rows have no root to arrive in: it fades in whole, as they would.
-            if fresh.contains(key) { carry(entry, keyPath: "opacity", from: -1, motion) }
+            // A new owner draws its rows from its first frame, unfaded, as main's did: there,
+            // every update that adds rows unsettles the section's disclosure sample, so even
+            // an existing owner's root took no insertion animation.
         }
         let newHeight = sectionHeight
         if newHeight != oldHeight || anyRolling { maskExtent(from: oldHeight, motion, id: id) }
@@ -1249,11 +1234,11 @@ private final class NativeBatchMouseObservation {
     /// One owner's layer carried by Core Animation from `from` points away to its rest.
     /// Additive, so a motion that interrupts another adds to it: the owner continues from
     /// where it is drawn, at the speed it had.
-    private func carry(_ entry: Entry, keyPath: String = "position.y", from: CGFloat, _ motion: NativeSidebarFlip) {
+    private func carry(_ entry: Entry, from: CGFloat, _ motion: NativeSidebarFlip) {
         entry.host.wantsLayer = true
         guard let layer = entry.host.layer else { return }
-        let key = "vane.sidebarFlip.\(keyPath).\(motionCount)"
-        layer.add(motion.animation(keyPath: keyPath, from: from), forKey: key)
+        let key = "vane.sidebarFlip.\(motionCount)"
+        layer.add(motion.animation(keyPath: "position.y", from: from), forKey: key)
         entry.animationKeys.append(key)
     }
 
@@ -1279,11 +1264,6 @@ private final class NativeBatchMouseObservation {
         maskedMotion = id
     }
     private static var maskName: String { "vane.sidebarFlip.extent" }
-    private func dropDeparting() {
-        for carrier in departing { carrier.removeFromSuperview() }
-        departing.removeAll()
-        motionEnd = 0
-    }
     private func releaseMask() {
         if layer?.mask?.name == Self.maskName { layer?.mask = nil }
         maskedMotion = nil
@@ -1733,7 +1713,7 @@ private final class NativeBatchMouseObservation {
         interactions.removeAll(); pressedRows.removeAll(); requestedProtection.removeAll()
         readinessRowIDs.removeAll(); authorizedRowIDs.removeAll(); rowIndexByID.removeAll()
         releaseMask()
-        dropDeparting()
+        motionEnd = 0
         motion = nil; placements.removeAll(); carriedOwners.removeAll()
         content = nil; inherited = EnvironmentValues()
     }

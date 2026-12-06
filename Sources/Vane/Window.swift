@@ -30,23 +30,6 @@ final class VaneWindow: NSWindow {
     private var liveResizeHoldsKeyViewLoop = false
     /// Animated chrome or list motion holds the deferral until this deadline.
     private var motionKeyViewLoopEnd: DispatchTime?
-    /// Whether anything asked for the loop to be recalculated while the deferral held it:
-    /// only a focusable view that moved does, never a fill or a fade.
-    private var keyViewLoopRequested = false
-    private static let keyViewLoopNeedsRecalc = NSSelectorFromString("_setKeyViewLoopNeedsRecalc:")
-    /// Without AppKit's marker (a future macOS), every deferral counts as one that moved.
-    private static let observesKeyViewLoopRequests = NSWindow.instancesRespond(to: keyViewLoopNeedsRecalc)
-
-    /// Where a window that recalculates its own loop notes that it must; SwiftUI calls it
-    /// whenever a focusable view moves while the deferral holds the loop.
-    @objc(_setKeyViewLoopNeedsRecalc:) private func noteKeyViewLoopNeedsRecalc(_ needed: Bool) {
-        if needed, keyViewLoopBeforeLiveResize != nil { keyViewLoopRequested = true }
-        typealias Marker = @convention(c) (NSWindow, Selector, Bool) -> Void
-        guard Self.observesKeyViewLoopRequests,
-              let marker = class_getMethodImplementation(NSWindow.self, Self.keyViewLoopNeedsRecalc) else { return }
-        unsafeBitCast(marker, to: Marker.self)(self, Self.keyViewLoopNeedsRecalc, needed)
-    }
-
     /// SwiftUI rebuilds the whole key-view loop each frame a focusable view moves, in a
     /// window that does not recalculate its own: over half the main thread of a folder
     /// opening, a third of a sidebar slide's. While anything animates, let it mark the
@@ -109,7 +92,6 @@ final class VaneWindow: NSWindow {
 
     private func holdKeyViewLoop() {
         guard keyViewLoopBeforeLiveResize == nil else { return }
-        keyViewLoopRequested = false
         keyViewLoopBeforeLiveResize = autorecalculatesKeyViewLoop
         autorecalculatesKeyViewLoop = true
     }
@@ -120,8 +102,7 @@ final class VaneWindow: NSWindow {
               let previous = keyViewLoopBeforeLiveResize else { return }
         keyViewLoopBeforeLiveResize = nil
         autorecalculatesKeyViewLoop = previous
-        if keyViewLoopRequested || !Self.observesKeyViewLoopRequests { keyViewLoopStale = true }
-        keyViewLoopRequested = false
+        keyViewLoopStale = true
     }
 
     /// A second close command cancels the pending close; a command after its
@@ -331,7 +312,6 @@ final class VaneWindow: NSWindow {
         // the tab count. Let it mark the loop stale instead, until the drag ends.
         liveResizeHoldsKeyViewLoop = true
         holdKeyViewLoop()
-        keyViewLoopRequested = true
     }
 
     func proposedPageResize(_ size: NSSize) -> NSSize {
