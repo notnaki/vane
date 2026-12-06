@@ -8,7 +8,7 @@ import SQLite3
         let root = URL(fileURLWithPath: "/synthetic/Arc")
         let url = URL(string: "https://selection.example.test/")!
         var sidebar = ArcSidebar()
-        sidebar.spaces = [.init(id: "space", title: "Work", profileDirectory: "SidebarOnly", themeHex: nil,
+        sidebar.spaces = [.init(id: "space", title: "Work", profileDirectory: "SidebarOnly", theme: nil,
                                 pinned: [.tab(url: url, title: "Pinned")], today: [])]
         sidebar.favourites = ["SidebarOnly": [url]]
         var vault = ArcImport.Vault(directory: "Default", path: root.appendingPathComponent("User Data/Default"))

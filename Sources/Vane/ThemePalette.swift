@@ -20,6 +20,17 @@ struct ThemeColor: Codable, Equatable, Hashable, Sendable {
         self.init(red: c.redComponent, green: c.greenComponent, blue: c.blueComponent)
     }
 
+    /// Extended-sRGB components, as Arc and most other browsers store a colour. Taken into
+    /// P3 rather than through hex, so a wide-gamut pick does not clip on the way in.
+    init?(sRGB red: Double, _ green: Double, _ blue: Double) {
+        guard [red, green, blue].allSatisfy(\.isFinite) else { return nil }
+        let parts = [red, green, blue].map { CGFloat(min(max($0, -1), 2)) } + [1]
+        guard let c = NSColor(colorSpace: .extendedSRGB, components: parts, count: 4)
+            .usingColorSpace(.displayP3) else { return nil }
+        func unit(_ v: CGFloat) -> Double { min(max(Double(v), 0), 1) }
+        self.init(red: unit(c.redComponent), green: unit(c.greenComponent), blue: unit(c.blueComponent))
+    }
+
     var isValid: Bool { [red, green, blue].allSatisfy { $0.isFinite && (0...1).contains($0) } }
 
     var nsColor: NSColor {

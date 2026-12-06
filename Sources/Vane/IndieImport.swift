@@ -69,12 +69,6 @@ enum IndieImport {
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false else { return nil }
         return url
     }
-    private static func hex(_ any: Any?) -> String? {
-        guard var s = any as? String else { return nil }
-        if s.hasPrefix("#") { s.removeFirst() }
-        guard s.count == 6 || s.count == 8, s.allSatisfy(\.isHexDigit) else { return nil }
-        return "#" + s.prefix(6).uppercased()
-    }
     private static func date(_ seconds: Double?, plus epoch: Double = 0) -> Date? {
         guard let seconds, seconds.isFinite else { return nil }
         let unix = seconds + epoch
@@ -92,9 +86,9 @@ enum IndieImport {
             }
         }
     }
-    private static func space(_ id: String, _ title: String, theme: String? = nil, icon: String? = nil,
+    private static func space(_ id: String, _ title: String, theme: ImportedTheme? = nil, icon: String? = nil,
                               pinned: [ArcRow], today: [ArcRow]) -> ArcSpace {
-        ArcSpace(id: id, title: title, profileDirectory: ZenImport.directory, themeHex: theme,
+        ArcSpace(id: id, title: title, profileDirectory: ZenImport.directory, theme: theme,
                  pinned: pinned, today: today, icon: ZenImport.icon(icon))
     }
     private static func sidebar(_ spaces: [ArcSpace], _ favourites: [URL]) -> ArcSidebar {
@@ -238,12 +232,12 @@ enum IndieImport {
     ]
 
     static func search(spaces: Any?, pins: Any?, folders: Any?, sessions: [String: Any]) -> ArcSidebar {
-        var list: [(id: String, name: String, theme: String?, icon: String?)] = []
+        var list: [(id: String, name: String, theme: ImportedTheme?, icon: String?)] = []
         for s in dicts(spaces) {
             guard let id = ident(s["id"]), !list.contains(where: { $0.id == id }) else { continue }
             let c = s["colour"] as? Int ?? 0
             let theme = c > 0 && c < searchColours.count
-                ? ArcSidebar.hex(red: searchColours[c].0, green: searchColours[c].1, blue: searchColours[c].2) : nil
+                ? ImportedTheme(colors: [ThemeColor(sRGB: searchColours[c].0, searchColours[c].1, searchColours[c].2)]) : nil
             list.append((id, text(s["name"]) ?? "Space", theme, text(s["icon"])))
         }
         let synthesized = !list.contains { $0.id == searchFirst }
@@ -325,6 +319,22 @@ enum IndieImport {
     // Session.json `{windows:[{spaces:[{spaceID,tabs:[{id,url,title,customTitle,groupID}]}],
     // tabGroups:[{id,name}]}]}`; History.sqlite `visits(url,title,last_visit)`, Unix seconds.
 
+    /// `SpaceColor` raw values, as the sidebar dot draws them (`paletteSwatch`; the older
+    /// two-tone names take their light swatch). Zigzag keeps a look, not RGB, so these were
+    /// worked out from its `paint`/OKLab code (Dec 2026). Beta names map as Zigzag renames them;
+    /// an unknown name is Zigzag's graphite.
+    static let zigzagColours: [String: String] = [
+        "slate": "#8EA3B8", "stone": "#ADA188", "smoke": "#485362", "azure": "#1CA4E8", "navy": "#254FA0",
+        "seafoam": "#12B8A5", "pine": "#12B080", "fern": "#3EB634", "citron": "#B79F18", "coral": "#FA671F",
+        "red": "#FB574E", "iris": "#9C86FA", "pink": "#F060A1", "mist": "#75A4F4", "dew": "#5EBB7B",
+        "shell": "#E58959", "orchid": "#C48ADA", "snow": "#FFFFFF", "graphite": "#8E8E93", "ink": "#1C1C1E",
+        "sky": "#73A0DF", "sage": "#7AAF70", "sand": "#C69350", "rose": "#D7828E", "lavender": "#AA8FD6",
+        "mint": "#53B391", "peach": "#D6876D",
+        "lagoon": "#8EA3B8", "sunset": "#FA671F", "dusk": "#254FA0", "citrus": "#B79F18", "midnight": "#254FA0",
+        "petrol": "#12B080", "forest": "#12B080", "merlot": "#FB574E", "watermelon": "#FA671F",
+        "fuchsia": "#F060A1", "volt": "#3EB634", "lilac": "#9C86FA", "dune": "#ADA188",
+    ]
+
     static func zigzag(library: Any?, session: Any?) -> ArcSidebar {
         let top = library as? Dict ?? [:]
         var groups: [(id: String, name: String, parent: String?)] = []
@@ -356,7 +366,9 @@ enum IndieImport {
             }
             var today = Tree(groups)
             for t in open[id] ?? [] { today.add(tab(web(t["url"]), t["title"], custom: t["customTitle"]), in: ident(t["groupID"])) }
-            spaces.append(space(id, text(s["name"]) ?? "Space", icon: text(s["icon"]), pinned: pinned.rows(), today: today.rows()))
+            let colour = text(s["color"]).map { zigzagColours[$0] ?? "#8E8E93" }
+            spaces.append(space(id, text(s["name"]) ?? "Space", theme: ImportedTheme(hex: [colour]), icon: text(s["icon"]),
+                                pinned: pinned.rows(), today: today.rows()))
         }
         return sidebar(spaces, dicts(top["favorites"]).compactMap { web($0["url"]) })
     }
@@ -401,8 +413,8 @@ enum IndieImport {
             let accent = s["accent"] as? Dict
             let theme = accent.flatMap { a in
                 number(a["red"]).flatMap { r in number(a["green"]).flatMap { g in number(a["blue"]).map { b in
-                    ArcSidebar.hex(red: r, green: g, blue: b) } } }
-            }
+                    ThemeColor(sRGB: r, g, b) } } }
+            }.flatMap { ImportedTheme(colors: [$0]) }
             spaces.append(space(text(s["id"]) ?? "magnetite-\(i)", title, theme: theme, icon: text(s["icon"]),
                                 pinned: rows(s["pinned"], depth: 0),
                                 today: dicts(s["today"]).compactMap { item($0, pinned: false) }))
@@ -442,6 +454,11 @@ enum IndieImport {
     // unnamed space at the top level); node `{type:tab|folder|split, title, url, custom_title,
     // saved_url, saved_title, live, live_item, children}`. A live folder's items are skipped.
 
+    /// `kSpaceColorPalette` in Compass's `browser/sidebar/space_model.h`; grey is no tint, and
+    /// so is a name Compass cannot read.
+    static let compassColours = ["blue": "#3B82F6", "purple": "#8B5CF6", "pink": "#EC4899", "red": "#EF4444",
+                                 "orange": "#F97316", "yellow": "#EAB308", "green": "#22C55E"]
+
     static func compass(order: Any?, files: [Any]) -> ArcSidebar {
         func rows(_ any: Any?, pinned: Bool, depth: Int) -> [ArcRow] {
             dicts(any).flatMap { n -> [ArcRow] in
@@ -466,7 +483,8 @@ enum IndieImport {
             for s in top["version"] as? Int == 1 ? [top] : dicts(top["spaces"]) {
                 let icon = s["icon"] as? Dict
                 spaces.append(space(text(s["id"])?.lowercased() ?? "compass-\(spaces.count)", text(s["name"]) ?? "Space",
-                                    theme: hex(s["color"]), icon: text(icon?["emoji"]) ?? text(icon?["symbol"]),
+                                    theme: ImportedTheme(hex: [text(s["color"]).map { compassColours[$0] ?? $0 }]),
+                                    icon: text(icon?["emoji"]) ?? text(icon?["symbol"]),
                                     pinned: rows(s["pinned"], pinned: true, depth: 0),
                                     today: rows(s["today"], pinned: false, depth: 0)))
             }
@@ -531,7 +549,9 @@ enum IndieImport {
                 else if flag(t["pinnedRow"]) { pinned.add(tab(home, t["title"], custom: t["customTitle"]), in: text(t["folderId"])) }
                 else { today.add(tab(web(t["url"]), t["title"], custom: t["customTitle"]), in: groupOf[id]) }
             }
-            let theme = ((s["theme"] as? Dict)?["colors"] as? [Any])?.first.flatMap { hex($0) }
+            let look = s["theme"] as? Dict
+            let theme = ImportedTheme(hex: look?["colors"] as? [Any] ?? [], tint: number(look?["intensity"]),
+                                      grain: number(look?["grain"]))
             spaces.append(space(sid, text(s["name"]) ?? "Space", theme: theme, icon: text(s["icon"]),
                                 pinned: pinned.rows(), today: today.rows()))
         }
@@ -582,9 +602,10 @@ enum IndieImport {
                 today.add(tab(web(t["url"]), t["title"]), in: ident(t["folderID"]))
             }
             let icon = s["icon"] as? Dict
-            let colour = dicts((s["theme"] as? Dict)?["colors"]).first
-            let theme = colour.flatMap { c in number(c["r"]).flatMap { r in number(c["g"]).flatMap { g in number(c["b"]).map { b in
-                ArcSidebar.hex(red: r, green: g, blue: b) } } } }
+            let look = s["theme"] as? Dict
+            let theme = ImportedTheme(colors: dicts(look?["colors"]).map { c in
+                number(c["r"]).flatMap { r in number(c["g"]).flatMap { g in number(c["b"]).flatMap { b in ThemeColor(sRGB: r, g, b) } } }
+            }, appearance: text(look?["appearance"]), tint: number(look?["intensity"]), grain: number(look?["grain"]))
             out.append(space(id, text(s["name"]) ?? "Space", theme: theme,
                              icon: text((icon?["emoji"] as? Dict)?["_0"]) ?? text((icon?["symbol"] as? Dict)?["_0"]),
                              pinned: pinned, today: today.rows()))
@@ -697,7 +718,9 @@ enum IndieImport {
             containers.append(ident(s["favoritesContainerID"]))
             let theme = s["theme"] as? Dict
             spaces.append(space(id, text(s["title"]) ?? "Space",
-                                theme: hex((theme?["colors"] as? [Any])?.first) ?? hex(theme?["accent"]),
+                                theme: ImportedTheme(hex: (theme?["colors"] as? [Any]).flatMap { $0.isEmpty ? nil : $0 } ?? [theme?["accent"]],
+                                                     appearance: text(theme?["appearance"]), tint: number(theme?["intensity"]),
+                                                     grain: number(theme?["noise"])),
                                 icon: text(s["emoji"]) ?? text(s["symbol"]),
                                 pinned: rows(ident(s["pinnedContainerID"]).flatMap { items[$0] }?["children"], pinned: true, depth: 0),
                                 today: rows(ident(s["todayContainerID"]).flatMap { items[$0] }?["children"], pinned: false, depth: 0)))
@@ -865,9 +888,7 @@ enum IndieImport {
             }
             favourites += dicts(s["favorites"]).compactMap { web($0["pinned_url"]) }
             let colour = s["color"] as? Int
-            let theme = colour.map { c in
-                ArcSidebar.hex(red: Double((c >> 16) & 0xFF) / 255, green: Double((c >> 8) & 0xFF) / 255, blue: Double(c & 0xFF) / 255)
-            }
+            let theme = colour.flatMap { ImportedTheme(colors: [ImportedTheme.packed($0)]) }
             spaces.append(space(text(s["id"]) ?? "ilo-\(i)", name.isEmpty ? "Space" : name, theme: theme, icon: text(s["icon"]),
                                 pinned: pinned.rows(), today: []))
         }
@@ -934,6 +955,7 @@ enum IndieImport {
         // Zigzag
         let z = zigzag(library: j(#"{"spaces":[{"id":"S1","name":"Home","color":"slate","icon":"🏠","bookmarks":[{"id":"B1","url":"https://a.com/","title":"A"},{"id":"B2","url":"https://b.com/","title":"B"}],"folders":[{"id":"F1","name":"Docs","bookmarkIDs":["B2"],"isOpen":true}]}],"favorites":[{"id":"X","url":"https://fav.com/","title":"Fav"}],"searchEngine":"google"}"#),
                        session: j(#"{"windows":[{"frame":[0,0,1,1],"sidebarVisible":true,"sidebarWidth":240,"currentSpaceID":"S1","spaces":[{"spaceID":"S1","tabs":[{"id":"T1","url":"https://news.com/","title":"News","lastActivated":0,"createdAt":0,"groupID":"G1","customTitle":"N"}]}],"bookmarkTabs":[],"tabGroups":[{"id":"G1","name":"Grp","isOpen":true}]}]}"#))
+        assert("zigzag: a palette name comes across as its swatch", z.spaces.first?.themeHex == "#8EA3B8")
         assert("zigzag: space bookmarks are pinned rows in their folders",
                z.spaces.first?.pinned == [t("https://a.com/", "A"), .folder(name: "Docs", rows: [t("https://b.com/", "B")])])
         assert("zigzag: session tabs are Today in their groups; favorites",
@@ -958,7 +980,8 @@ enum IndieImport {
         // Compass
         let c = compass(order: j(##"{"version":1,"profiles":["Default"],"order":["b","a"]}"##), files: [j(##"{"version":2,"active":"a","spaces":[{"id":"a","name":"Home","color":"#ff0000","icon":{"emoji":"🏠"},"archive_after_hours":12,"pinned":[{"id":"1","type":"tab","url":"https://gh.com/x","title":"x","saved_url":"https://gh.com/","saved_title":"GitHub","custom_title":"Code"},{"id":"2","type":"folder","title":"F","children":[{"id":"3","type":"split","title":"","children":[{"id":"4","type":"tab","url":"https://l.com/","title":"L"},{"id":"5","type":"tab","url":"https://r.com/","title":"R"}]}]},{"id":"6","type":"folder","title":"PRs","live":{"plugin":"gh"},"children":[{"id":"7","type":"tab","url":"https://pr.com/","title":"PR","live_item":"k"}]}],"today":[{"id":"8","type":"tab","url":"https://news.com/","title":"N"}],"archive":[]},{"id":"b","name":"Work","color":"blue","pinned":[],"today":[]}],"favorites":[{"id":"9","type":"tab","url":"https://fav.com/","title":"Fav"}],"link_rules":[]}"##) as Any])
         assert("compass: Spaces in the directory's order, hex colour, emoji",
-               c.spaces.map(\.title) == ["Work", "Home"] && c.spaces.last?.themeHex == "#FF0000")
+               c.spaces.map(\.title) == ["Work", "Home"] && c.spaces.last?.themeHex == "#FF0000"
+                   && c.spaces.first?.themeHex == "#3B82F6")
         assert("compass: saved pages, split panes flattened in folders, live folders skipped",
                c.spaces.last?.pinned == [t("https://gh.com/", "GitHub", "Code"),
                                          .folder(name: "F", rows: [t("https://l.com/", "L"), t("https://r.com/", "R")])]
@@ -967,7 +990,8 @@ enum IndieImport {
         // Bay
         let b = bay(j(##"{"version":2,"spaces":{"default":{"id":"default","name":"Home","color":"blue","icon":"🏠","createdAt":0,"theme":{"colors":["#00ff00"],"intensity":1,"grain":0}},"incognito:x":{"id":"incognito:x","name":"P","color":"blue","icon":null,"createdAt":0}},"spaceOrder":["default"],"tabs":[{"id":"t1","windowId":"","spaceId":"default","url":"https://yt.com/watch","title":"YT","favicon":null,"pinned":true,"muted":false,"zoom":1,"customTitle":null,"customIcon":null,"pinnedUrl":"https://yt.com/","navigation":null,"openerId":null,"createdAt":0,"lastActiveAt":0},{"id":"t2","windowId":"","spaceId":"default","url":"https://gh.com/x","title":"GH","favicon":null,"pinned":false,"pinnedRow":true,"folderId":"f2","muted":false,"zoom":1,"customTitle":"Code","customIcon":null,"pinnedUrl":"https://gh.com/","navigation":null,"openerId":null,"createdAt":0,"lastActiveAt":0},{"id":"t3","windowId":"","spaceId":"default","url":"https://news.com/","title":"N","favicon":null,"pinned":false,"muted":false,"zoom":1,"customTitle":null,"customIcon":null,"pinnedUrl":null,"navigation":null,"openerId":null,"createdAt":0,"lastActiveAt":0}],"tabLists":{"default":["t3","t2","t1"]},"groups":[{"id":"g","spaceId":"default","name":"Read","icon":null,"color":null,"collapsed":false,"pinned":false,"tabIds":["t3"],"createdAt":0}],"pinnedFolders":[{"id":"f1","spaceId":"default","name":"Outer","icon":null,"collapsed":false,"createdAt":0},{"id":"f2","parentId":"f1","spaceId":"default","name":"Inner","icon":null,"collapsed":false,"createdAt":0}]}"##))
         assert("bay: private Spaces skipped; theme colour",
-               b.spaces.map(\.title) == ["Home"] && b.spaces.first?.themeHex == "#00FF00")
+               b.spaces.map(\.title) == ["Home"] && b.spaces.first?.themeHex == "#00FF00"
+                   && b.spaces.first?.theme?.tint == 1 && b.spaces.first?.theme?.grain == 0)
         assert("bay: pinned tiles are favourites, pinned rows nest in folders, the rest Today in groups",
                fav(b) == [u("https://yt.com/")]
                    && b.spaces.first?.pinned == [.folder(name: "Outer", rows: [.folder(name: "Inner", rows: [t("https://gh.com/", "GH", "Code")])])]
@@ -991,6 +1015,8 @@ enum IndieImport {
         ]
         let entities = aircSpaces.map { ("space", $0) } + aircItems.map { ("item", $0) } + aircTabs.map { ("tab", $0) }
         let a = airc(entities.compactMap { e in j(e.1).map { (e.0, $0) } })
+        assert("airc: intensity and grain; an automatic appearance stays automatic",
+               a.spaces.last?.theme?.tint == 0.8 && a.spaces.last?.theme?.grain == 0 && a.spaces.last?.theme?.appearance == nil)
         assert("airc: Spaces by order with theme and emoji",
                a.spaces.map(\.title) == ["Work", "Home"] && a.spaces.last?.themeHex == "#FF0000"
                    && a.spaces.last?.icon == ZenImport.icon("🏠"))
@@ -1026,6 +1052,9 @@ enum IndieImport {
         // Cra
         let tabData = { (url: String, saved: String, title: String) in #"{"tab":{"_0":{"url":"\#(url)","savedURL":"\#(saved)","savedTitle":"\#(title)","muted":false}}}"# }
         let k = cra(j(##"{"version":1,"spaceOrder":["A2","A1"],"spaces":[{"id":"A1","title":"Home","emoji":"🏠","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF"},"favoritesContainerID":"C1","pinnedContainerID":"C2","todayContainerID":"C3","createdAt":"2026-11-06T08:00:00Z"},{"id":"A2","title":"Work","emoji":"","theme":{"colors":[],"intensity":0.5,"noise":0,"appearance":"light"},"favoritesContainerID":"C4","pinnedContainerID":"C5","todayContainerID":"C6","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C1","children":["T1"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A1"}}}}},{"id":"C2","children":["F1","T2"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A1"}}}}},{"id":"C3","children":["S1"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A1"}}}}},{"id":"T1","parentID":"C1","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":\##(tabData("https://fav.com/x", "https://fav.com/", "Fav"))},{"id":"F1","parentID":"C2","title":"Reading","children":["T3"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"folder":{}}},{"id":"T3","parentID":"F1","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":\##(tabData("https://read.com/2", "https://read.com/", "Article"))},{"id":"T2","parentID":"C2","title":"Mine","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":\##(tabData("https://gh.com/", "https://gh.com/", "GitHub"))},{"id":"S1","parentID":"C3","children":["T4","T5"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"split":{"_0":{"orientation":"horizontal"}}}},{"id":"T4","parentID":"S1","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":\##(tabData("https://l.com/", "https://l.com/", "L"))},{"id":"T5","parentID":"S1","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":\##(tabData("https://r.com/", "https://r.com/", "R"))}]}"##))
+        assert("cra: every colour, intensity, noise as grain, light appearance",
+               k.spaces.last?.theme?.colors.count == 2 && k.spaces.last?.theme?.tint == 0.5
+                   && k.spaces.last?.theme?.grain == 0 && k.spaces.last?.theme?.appearance == "light")
         assert("cra: spaceOrder, theme, enum-coded tabs and folders with renames",
                k.spaces.map(\.title) == ["Work", "Home"] && k.spaces.last?.themeHex == "#8389FF"
                    && k.spaces.last?.pinned == [.folder(name: "Reading", rows: [t("https://read.com/", "Article")]), t("https://gh.com/", "GitHub", "Mine")])
