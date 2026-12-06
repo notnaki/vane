@@ -82,6 +82,9 @@ enum Look {
     /// Between the pill's glyphs and the host between them. An action badge is sized against
     /// it: a badge wider than its icon plus this gap would touch the glyph beside it.
     static let pillGlyphGap: CGFloat = 8
+    /// How far the pill's trailing glyphs sit out past `pillInset`: Arc keeps the Site
+    /// Controls box 10.5pt from the pill's edge, not the host's 14pt plus the control's slack.
+    static let pillGlyphOutset: CGFloat = 7.5
     /// The Tidy | Clear divider row, with half of `sectionGap` on either side.
     static let tidyRow: CGFloat = 13
     /// How many Today tabs a Space has to hold before Tidy and Clear are offered at all.
