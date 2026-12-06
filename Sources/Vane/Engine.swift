@@ -4437,8 +4437,7 @@ struct Stash {
             unpin(id)
             return
         }
-        let outcome = TabStore.closing(i, kinds: tabs.map(\.kind), lastActive: tabs.map(\.lastActive),
-                                      loaded: tabs.map { $0.existingWeb != nil })
+        let outcome = TabStore.closing(i, kinds: tabs.map(\.kind), lastActive: tabs.map(\.lastActive))
         // A favourite or a pinned tab is the same tab, only moved into its section: closing
         // it leaves it exactly as it is, and only Unfavourite/Unpin ever takes it out.
         // Nothing is "closed", so nothing is pushed for Reopen Closed Tab either.
@@ -4481,7 +4480,7 @@ struct Stash {
         // again. Its remaining pane is a better answer than "the neighbouring row": the user
         // is looking at the rest of the split, not at the list.
         let pane = dropPane(id)
-        if current == id { current = pane ?? outcome.next.map { tabs[$0].id } }
+        if current == id { current = pane ?? outcome.next.map { tabs[$0].id } ?? (outcome.keep ? nil : openPinHandover) }
     }
 
     /// What closing the tab at `i` does, as pure index math over the strip's kinds. A
@@ -4490,23 +4489,33 @@ struct Stash {
     /// close: a kept tab hands over to the most recently used Today tab, a Today tab to its
     /// neighbour — unless that neighbour is one of the kept ones, because waking a favourite
     /// over something else closing is exactly the "ones on top go away" the user complained
-    /// of. The one exception is the last Today tab going: then the most recently used pinned
-    /// tab that is still *open* (`loaded`) takes over, as Arc does — it is already awake, so
-    /// nothing is woken. nil means the content column goes bare.
-    static func closing(_ i: Int, kinds: [TabKind], lastActive: [Date],
-                        loaded: [Bool]? = nil) -> (keep: Bool, next: Int?) {
+    /// of. nil means the column has no Today tab to go to; see `openPinHandover`.
+    static func closing(_ i: Int, kinds: [TabKind], lastActive: [Date]) -> (keep: Bool, next: Int?) {
         let keep = kinds[i] != .today
-        var rest = kinds, recent = lastActive, open = loaded ?? kinds.map { _ in false }
-        if !keep { rest.remove(at: i); recent.remove(at: i); open.remove(at: i) }
+        var rest = kinds, recent = lastActive
+        if !keep { rest.remove(at: i); recent.remove(at: i) }
         if keep {
             let ordinary = rest.indices.filter { rest[$0] == .today }
             return (true, ordinary.max { recent[$0] < recent[$1] })
         }
         guard !rest.isEmpty else { return (false, nil) }
         let neighbour = min(i, rest.count - 1)
-        if rest[neighbour] == .today { return (false, neighbour) }
-        let pins = rest.indices.filter { rest[$0] == .pinned && open[$0] }
-        return (false, pins.max { recent[$0] < recent[$1] })
+        return (false, rest[neighbour] == .today ? neighbour : nil)
+    }
+
+    /// What a window shows once its last Today tab has gone, by ⌘W, a bulk archive or
+    /// another window on the Space: the most recently used pinned tab that is still open,
+    /// as Arc does. Only an open one — a parked or never-loaded pin is never woken for this,
+    /// and nil leaves the column bare.
+    var openPinHandover: Tab.ID? {
+        TabStore.recentOpenPin(kinds: tabs.map(\.kind), lastActive: tabs.map(\.lastActive),
+                               open: tabs.map { !$0.suspended
+                                   && ($0.existingWeb != nil || $0.easelSession != nil || $0.vanePage != nil) })
+            .map { tabs[$0].id }
+    }
+
+    nonisolated static func recentOpenPin(kinds: [TabKind], lastActive: [Date], open: [Bool]) -> Int? {
+        kinds.indices.filter { kinds[$0] == .pinned && open[$0] }.max { lastActive[$0] < lastActive[$1] }
     }
 
     func cycle(_ delta: Int) {

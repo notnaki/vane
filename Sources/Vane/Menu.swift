@@ -639,9 +639,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 }
 
 /// ⇧⌘K, and the sidebar's `Clear`: today's tabs go to the archive, not to the bin.
-/// Archiving every tab would leave the window with nothing showing, which is exactly what
-/// Arc does — the sidebar stays, the page area goes bare and the search bar is a keystroke
-/// away. Favourites and pinned tabs are untouched.
+/// With every Today tab gone the window shows the most recently used open pinned tab, and
+/// goes bare when none is open — see `openPinHandover`. Favourites and pinned tabs are
+/// untouched.
 @MainActor private func clearTabs() {
     guard let s = Windows.main else { return }
     let doomed = s.tabs.filter { $0.kind == .today }
