@@ -445,6 +445,17 @@ struct FavouriteSessionFingerprint: Equatable {
     private var retry: Task<Void, Never>?
     private var generation = 0
     private var reads = 0
+    private var finished = false
+    private var polling = false
+    private var previous: FavouritePreviewResult?
+    /// The hidden page only reads DOM text, so skip images, fonts and media to cut its bandwidth.
+    /// ponytail: compiled once on first use; that first preview loads unblocked rather than waiting.
+    private static var lean: WKContentRuleList?
+    private static let leanRules: Void = {
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "vane.favouritePreview.lean",
+            encodedContentRuleList: #"[{"trigger":{"url-filter":".*","resource-type":["image","media","font"]},"action":{"type":"block"}}]"#
+        ) { list, _ in Task { @MainActor in FavouriteWebLoader.lean = list } }
+    }()
 
     func load(_ context: FavouritePreviewContext) async -> FavouritePreviewResult {
         cancel()
@@ -453,6 +464,8 @@ struct FavouriteSessionFingerprint: Equatable {
         cfg.webExtensionController = nil
         cfg.mediaTypesRequiringUserActionForPlayback = .all
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
+        _ = Self.leanRules
+        if let lean = Self.lean { cfg.userContentController.add(lean) }
         let web = WKWebView(frame: NSRect(origin: .zero, size: Previews.viewport), configuration: cfg)
         web.customUserAgent = ActAsChrome.userAgent(for: context.entryURL, profileID: context.profileID, isPrivate: false)
         web.navigationDelegate = self; web.uiDelegate = self
@@ -483,15 +496,22 @@ struct FavouriteSessionFingerprint: Equatable {
         // Retire the page, including timers/media, instead of leaving a hidden service polling.
         web?.load(URLRequest(url: URL(string: "about:blank")!))
         host?.orderOut(nil); host?.contentView = nil; host?.close(); host = nil; web = nil
-        context = nil; reads = 0
+        context = nil; reads = 0; finished = false; polling = false; previous = nil
         let pending = continuation; continuation = nil; pending?.resume(returning: result)
     }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { if webView === web { extract() } }
+    // Read as soon as the document is parsed instead of waiting for every subresource.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { if webView === web, !polling { extract() } }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === web else { return }
+        // After the full load, unrecognised pages give up after ~2.4 s rather than the 8 s deadline.
+        finished = true; reads = 0
+        if !polling { extract() }
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { if webView === web { finish(.unavailable) } }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { if webView === web { finish(.unavailable) } }
     private func extract() {
-        guard let web, let context, continuation != nil, reads < 6 else { finish(.unavailable); return }
-        reads += 1
+        guard let web, let context, continuation != nil, !finished || reads < 48 else { finish(.unavailable); return }
+        reads += 1; polling = true
         let ticket = generation, adapter = DOMFavouritePreviewAdapter(service: context.service)
         web.evaluateJavaScript(adapter.script, in: nil, in: .defaultClient) { [weak self] result in
             guard let self, self.generation == ticket else { return }
@@ -501,9 +521,16 @@ struct FavouriteSessionFingerprint: Equatable {
                let extraction = try? JSONDecoder().decode(FavouritePreviewExtraction.self, from: data) {
                 parsed = adapter.parse(extraction)
             }
+            // Google's apps render after parsing and may fill lists in batches or draw the account
+            // header late: before the full load, only a list seen twice in a row and never a sign-out counts.
+            if context.service != .github, !self.finished {
+                if parsed == .signedOut || (parsed != .unavailable && parsed != self.previous) {
+                    self.previous = parsed; parsed = .unavailable
+                }
+            }
             if parsed != .unavailable { self.finish(parsed); return }
             self.retry = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
                 guard let self, self.generation == ticket else { return }
                 self.extract()
             }
