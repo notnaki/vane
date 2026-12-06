@@ -26,6 +26,85 @@ final class VaneWindow: NSWindow {
     private var keyViewLoopBeforeLiveResize: Bool?
     /// A drag deferred rebuilds that SwiftUI has not yet made up for.
     private var keyViewLoopStale = false
+    /// A live resize holds the deferral until the drag ends.
+    private var liveResizeHoldsKeyViewLoop = false
+    /// Animated chrome or list motion holds the deferral until this deadline.
+    private var motionKeyViewLoopEnd: DispatchTime?
+
+    /// SwiftUI rebuilds the whole key-view loop each frame a focusable view moves, in a
+    /// window that does not recalculate its own: over half the main thread of a folder
+    /// opening, a third of a sidebar slide's. While anything animates, let it mark the
+    /// loop stale instead, and rebuild it once after the motion, as a live resize does.
+    func deferKeyViewLoop(through duration: TimeInterval) {
+        let end = DispatchTime.now() + duration
+        if let current = motionKeyViewLoopEnd, current >= end { return }
+        let waiting = motionKeyViewLoopEnd != nil
+        motionKeyViewLoopEnd = end
+        holdKeyViewLoop()
+        if !waiting { releaseKeyViewLoopAfterMotion() }
+    }
+
+    /// Seconds until the current chrome or list motion is over; 0 at rest.
+    var motionRemaining: TimeInterval {
+        guard let end = motionKeyViewLoopEnd else { return 0 }
+        return max(0, Double(Int64(end.uptimeNanoseconds) - Int64(DispatchTime.now().uptimeNanoseconds)) / 1e9)
+    }
+
+    /// Every visible browser window: a list or Space animation names no window.
+    static func deferKeyViewLoops(through duration: TimeInterval) {
+        // Nil in model-only tests that never create the application.
+        guard let app = NSApp as NSApplication? else { return }
+        for case let window as VaneWindow in app.windows where window.isVisible {
+            window.deferKeyViewLoop(through: duration)
+        }
+    }
+
+    private func releaseKeyViewLoopAfterMotion() {
+        guard let end = motionKeyViewLoopEnd else { return }
+        DispatchQueue.main.asyncAfter(deadline: end) { [weak self] in
+            guard let self, let end = self.motionKeyViewLoopEnd else { return }
+            guard DispatchTime.now() >= end else { return self.releaseKeyViewLoopAfterMotion() }
+            // Stale until keyboard navigation next walks it: rebuilding here re-lays
+            // out the whole window (25–35 ms), a hitch right as each motion lands.
+            self.motionKeyViewLoopEnd = nil
+            self.restoreKeyViewLoop()
+        }
+    }
+
+    override func selectNextKeyView(_ sender: Any?) {
+        rebuildStaleKeyViewLoop()
+        super.selectNextKeyView(sender)
+    }
+
+    override func selectPreviousKeyView(_ sender: Any?) {
+        rebuildStaleKeyViewLoop()
+        super.selectPreviousKeyView(sender)
+    }
+
+    override func selectKeyView(following view: NSView) {
+        rebuildStaleKeyViewLoop()
+        super.selectKeyView(following: view)
+    }
+
+    override func selectKeyView(preceding view: NSView) {
+        rebuildStaleKeyViewLoop()
+        super.selectKeyView(preceding: view)
+    }
+
+    private func holdKeyViewLoop() {
+        guard keyViewLoopBeforeLiveResize == nil else { return }
+        keyViewLoopBeforeLiveResize = autorecalculatesKeyViewLoop
+        autorecalculatesKeyViewLoop = true
+    }
+
+    /// The window's own setting returns once neither a drag nor a motion holds it.
+    private func restoreKeyViewLoop() {
+        guard !liveResizeHoldsKeyViewLoop, motionKeyViewLoopEnd == nil,
+              let previous = keyViewLoopBeforeLiveResize else { return }
+        keyViewLoopBeforeLiveResize = nil
+        autorecalculatesKeyViewLoop = previous
+        keyViewLoopStale = true
+    }
 
     /// A second close command cancels the pending close; a command after its
     /// publication may proceed as a normal reopen.
@@ -232,10 +311,8 @@ final class VaneWindow: NSWindow {
         // rebuilds the whole key-view loop at once in a window that does not
         // recalculate its own: a quarter of the main thread per frame, growing with
         // the tab count. Let it mark the loop stale instead, until the drag ends.
-        if keyViewLoopBeforeLiveResize == nil {
-            keyViewLoopBeforeLiveResize = autorecalculatesKeyViewLoop
-            autorecalculatesKeyViewLoop = true
-        }
+        liveResizeHoldsKeyViewLoop = true
+        holdKeyViewLoop()
     }
 
     func proposedPageResize(_ size: NSSize) -> NSSize {
@@ -249,11 +326,8 @@ final class VaneWindow: NSWindow {
     /// full screen ends the drag without the rebuild; its chrome is not resized.
     func endPageResize(rebuildingKeyViewLoop: Bool = true) {
         resizeAnchor = nil
-        if let previous = keyViewLoopBeforeLiveResize {
-            keyViewLoopBeforeLiveResize = nil
-            autorecalculatesKeyViewLoop = previous
-            keyViewLoopStale = true
-        }
+        liveResizeHoldsKeyViewLoop = false
+        restoreKeyViewLoop()
         if !rebuildingKeyViewLoop { keyViewLoopStale = false }
         livePageResizeBuffer?.finish()
         resizePreparation?.endLiveResize()
@@ -267,6 +341,7 @@ final class VaneWindow: NSWindow {
     private func rebuildStaleKeyViewLoop() {
         guard keyViewLoopStale, keyViewLoopBeforeLiveResize == nil, livePageResizeBuffer == nil,
               let view = contentView else { return }
+        guard isVisible else { keyViewLoopStale = false; return }
         keyViewLoopStale = false
         let size = view.frame.size
         // Two points, so a centred control still moves a whole one. Inward: a
@@ -291,6 +366,7 @@ final class VaneWindow: NSWindow {
     func noteChromeMotion(through duration: TimeInterval) {
         let end = DispatchTime.now() + duration
         if end > chromeMotionEnd { chromeMotionEnd = end }
+        deferKeyViewLoop(through: duration + 0.05)
         guard !isChromeMoving else { return }
         isChromeMoving = true
         chromeMotion &+= 1

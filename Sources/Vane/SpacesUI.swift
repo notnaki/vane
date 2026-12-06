@@ -1321,7 +1321,9 @@ private struct SpaceSwipe: ViewModifier {
             guard let self, let store, self.monitor != nil, self.store === store,
                   !store.spaceSwiping, !self.landing, store.palette == nil,
                   !store.creatingSpace, !store.libraryOpen, store.librarySwipeProgress == nil else { return }
-            guard ProcessInfo.processInfo.systemUptime >= self.preparationNotBefore else {
+            // Building two hidden hosting trees mid-animation drops its frames.
+            guard ProcessInfo.processInfo.systemUptime >= self.preparationNotBefore,
+                  (store.window as? VaneWindow)?.motionRemaining ?? 0 == 0 else {
                 self.schedulePreparation(in: store)
                 return
             }
@@ -1361,7 +1363,11 @@ private struct SpaceSwipe: ViewModifier {
         // Preparing two hosting trees during the floating panel's spring blocks its
         // middle frames. Let that travel (including its tail) finish before idle work.
         let revealDelay = !store.sidebarShown && store.sidebarPeeking && !Motion.reduced ? 0.35 : 0.08
-        let delay = max(revealDelay, preparationNotBefore - ProcessInfo.processInfo.systemUptime)
+        // After motion, wait out a short quiet spell too: the next action often follows at
+        // once (another tab, a second toggle), and two trees are ~50 ms of main thread.
+        let motion = (store.window as? VaneWindow)?.motionRemaining ?? 0
+        let delay = max(revealDelay, preparationNotBefore - ProcessInfo.processInfo.systemUptime,
+                        motion > 0 ? motion + 0.3 : 0)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
@@ -2082,22 +2088,25 @@ private struct SpaceSwipe: ViewModifier {
                     CATransaction.flush()
                 }
             } else {
-                // Within a profile, prepare under the captured rows before starting
-                // travel, while retaining the immediate native-animation contract
-                // of select/land. Commit the new wash and curve together.
-                guard let host else { slide.cancel(); return }
-                CATransaction.begin()
-                defer { CATransaction.commit(); CATransaction.flush() }
+                // Within a profile, send the captured travel to the compositor first,
+                // then commit the switch before returning (the immediate contract of
+                // select/land) and lay out the live destination under the moving rows.
+                // The compositor keeps the committed travel moving through that layout
+                // (tens of milliseconds), which used to hold the first moving frame.
+                // A flush after the switch would run AppKit's display cycle, laying the
+                // whole window out before the travel was committed.
+                guard let host, let window = store.window, host.window === window else { slide.cancel(); return }
+                slide.start(duration: duration, completion: finish)
+                CATransaction.flush()
                 _ = self.activate(destination, in: store)
                 guard self.transition == token, host.spaceSlide === slide, slide.isActive,
-                      let window = store.window, host.window === window,
-                      store.currentSpaceID == destination.id else {
+                      host.window === window, store.currentSpaceID == destination.id else {
                     slide.cancel()
                     return
                 }
                 host.layoutDisplayedProfile()
                 window.displayIfNeeded()
-                slide.start(duration: duration, completion: finish)
+                CATransaction.flush()
             }
         } else {
             if let host = store.window?.contentView as? BrowserWindowHost,

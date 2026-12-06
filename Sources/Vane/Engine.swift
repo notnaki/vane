@@ -3614,7 +3614,12 @@ struct Stash {
     /// each have their own open. `.address` is what ⌘L, ⌘T and clicking the address pill
     /// open — the place to type a url or a search.
     @Published var palette: PaletteMode? {
-        didSet { if palette != nil { librarySwipeMonitor.cancelPendingActivation() } }
+        didSet {
+            if palette != nil { librarySwipeMonitor.cancelPendingActivation() }
+            if palette != oldValue, !Motion.reduced {
+                (window as? VaneWindow)?.deferKeyViewLoop(through: Look.appearDuration + 0.15)
+            }
+        }
     }
     /// Little Vane and Peek with the toolbar auto-hidden: each bump brings the bar back for
     /// a moment (a shortcut acted on it), and a nonzero hold keeps it up while its Open in
@@ -5627,6 +5632,9 @@ struct Stash {
     /// first, so a press during one commits at once and can itself take the slide.
     func selectSpace(_ space: Space) {
         if space.id != currentSpaceID { spaceGesture.monitor.yieldToCommandSwitch(in: self) }
+        if space.id != currentSpaceID, !Motion.spaceReduced {
+            (window as? VaneWindow)?.deferKeyViewLoop(through: Motion.keyViewLoopDeferral + 0.15)
+        }
         let host = window?.contentView as? BrowserWindowHost
         guard space.profileID == profileID, space.id != currentSpaceID, host != nil,
               host?.spaceSlide == nil, !spaceSwiping, spaceGesture.sectionsView != nil,
