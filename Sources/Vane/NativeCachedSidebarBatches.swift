@@ -977,9 +977,11 @@ private final class NativeBatchMouseObservation {
         for (index, row) in rows.enumerated() {
             folderAncestors.removeAll { $0.depth >= row.visible.depth }
             let ancestor = folderAncestors.last { $0.distance > 0 }
-            let visible = disclosureViewport.intersects(CGRect(x: 0, y: CGFloat(index) * pitch,
-                                                               width: bounds.width, height: Look.rowHeight))
-            if let motion, visible, previousRows[row.id] == nil, let ancestor {
+            // A row the strip carries through the viewport rolls with it, even one that rests
+            // below it: main drew every row of the strip wherever its slide passed.
+            if let motion, previousRows[row.id] == nil, let ancestor,
+               disclosureViewport.intersects(CGRect(x: 0, y: CGFloat(index) * pitch - ancestor.distance,
+                                                    width: bounds.width, height: Look.rowHeight + ancestor.distance)) {
                 rollouts[index] = SidebarFolderRolloutGeometry(distance: ancestor.distance,
                     headerID: ancestor.id, animation: motion.animation,
                     clipTop: CGFloat(ancestor.index + 1 - index) * pitch, start: ancestor.start)
@@ -1423,6 +1425,11 @@ private final class NativeBatchMouseObservation {
         // Closing controls have lost model authority. Keep only their already
         // mounted owners until the visual strip has passed beneath its header.
         for key in mounted where groups[key]?.contains(where: { $0.rollout?.closing == true }) == true {
+            wanted.insert(key)
+        }
+        // A strip still unfolding draws every row its slide carries through the viewport,
+        // wherever those rows rest; settling drops their rollouts, and with them this.
+        for (key, slots) in groups where slots.contains(where: { $0.rollout.map { $0.native && !$0.closing } == true }) {
             wanted.insert(key)
         }
         let wantedGroups = wanted.compactMap { key -> (key: UUID, value: [NativeSidebarOwnedSlot])? in
