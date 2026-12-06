@@ -145,34 +145,35 @@ struct FolderArtwork: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        Self.ink(openness).applying(CGAffineTransform(a: rect.width / 16, b: 0, c: 0, d: rect.height / 16,
-                                                      tx: rect.minX, ty: rect.minY))
+        let transform = CGAffineTransform(a: rect.width / 16, b: 0, c: 0, d: rect.height / 16,
+                                          tx: rect.minX, ty: rect.minY)
+        guard openness >= 0, openness <= 1 else { return Self.ink(openness).applying(transform) }
+        return Path(Self.outline(step: Int((openness * CGFloat(Self.steps)).rounded()))).applying(transform)
     }
 
     /// The ink's boolean geometry is costly to resolve on every animation frame, so the
     /// outline is resolved once per 1/256 of openness (a few thousandths of a point apart),
     /// all of them off the main thread the first time any folder icon is drawn. Rest is
     /// exact: 0 and 1 are steps of their own.
-    private static let steps: CGFloat = 256
-    private static let resolved = Mutex<[Path?]>(Array(repeating: nil, count: Int(steps) + 1))
+    static let steps = 256
+    private static let resolved = Mutex<[Path?]>(Array(repeating: nil, count: steps + 1))
     private static let prepare: Void = DispatchQueue.global(qos: .utility).async {
-        for step in 0...Int(steps) where resolved.withLock({ $0[step] == nil }) {
-            let path = Path(outline(CGFloat(step) / steps).cgPath)
+        for step in 0...steps where resolved.withLock({ $0[step] == nil }) {
+            let path = Path(ink(CGFloat(step) / CGFloat(steps)).cgPath)
             resolved.withLock { $0[step] = path }
         }
     }
 
-    private static func ink(_ openness: CGFloat) -> Path {
-        guard openness >= 0, openness <= 1 else { return outline(openness) }
+    /// The outline at `step` of `steps` open, in the 16-point box.
+    static func outline(step: Int) -> CGPath {
         _ = prepare
-        let step = Int((openness * steps).rounded())
-        if let path = resolved.withLock({ $0[step] }) { return path }
-        let path = Path(outline(CGFloat(step) / steps).cgPath)
+        if let path = resolved.withLock({ $0[step] }) { return path.cgPath }
+        let path = Path(ink(CGFloat(step) / CGFloat(steps)).cgPath)
         resolved.withLock { $0[step] = path }
-        return path
+        return path.cgPath
     }
 
-    private static func outline(_ openness: CGFloat) -> Path {
+    private static func ink(_ openness: CGFloat) -> Path {
         let offset = FolderFace.hingeOffset(openness)
         let rotation = FolderFace.rotation(openness)
         func point(_ cx: CGFloat, _ cy: CGFloat, _ ox: CGFloat, _ oy: CGFloat) -> CGPoint {

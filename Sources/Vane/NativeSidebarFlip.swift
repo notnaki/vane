@@ -165,50 +165,153 @@ extension View {
     }
 }
 
-/// A row decoration with animations of its own (a folder's icon, its chevron), hosted on
-/// its own so their frames re-render the decoration alone, not the native row owner of
-/// eight rows around it. It lays out, draws and animates exactly as it would inline; it
-/// takes the row's environment and transaction, and lets every click and hover through.
+/// What a folder row's decoration shows, which its own layer animates between.
+enum NativeSidebarDecorationMotion: Equatable {
+    /// The folder's outline, open or closed; the decoration's content paints its colour.
+    case folder(open: Bool)
+    /// The content turned by this many degrees, clockwise.
+    case turn(degrees: Double)
+}
+
+/// A folder row's icon or chevron: SwiftUI draws it only where it rests, and Core
+/// Animation plays its motion on the decoration's own layer — the chevron turning about
+/// its centre, the folder's outline through the very shapes `FolderArtwork` draws.
+///
+/// In SwiftUI those animations re-rendered the whole row owner on every frame, and with
+/// it the sidebar's layout: a hosting view anywhere inside the sidebar hands each of its
+/// updates up to the sidebar's own, however it is nested.
 struct NativeSidebarDecoration<Content: View>: NSViewRepresentable {
+    let motion: NativeSidebarDecorationMotion
+    let reduced: Bool
     let content: Content
-    init(_ content: Content) { self.content = content }
+
+    init(_ motion: NativeSidebarDecorationMotion, reduced: Bool, @ViewBuilder content: () -> Content) {
+        self.motion = motion
+        self.reduced = reduced
+        self.content = content()
+    }
 
     final class Host: NSHostingView<AnyView> {
-        var revision: UInt64 = 0
+        var motion: NativeSidebarDecorationMotion?
+        /// The outline a folder's colour shows through, and the steps it last played.
+        private var outline: CAShapeLayer?
+        private var played: [CGPath] = []
+        private var playedSteps: [Int] = []
+
         required init(rootView: AnyView) {
             super.init(rootView: rootView)
             sizingOptions = []
             safeAreaRegions = []
+            wantsLayer = true
             setAccessibilityElement(false)
         }
         @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        /// Each animation frame asks for a constraints pass, and AppKit hands that to the
-        /// containing row owner, which would lay out all its rows again. The decoration
-        /// is sized by SwiftUI and has no constraints; its own layout pass still runs.
-        override var needsUpdateConstraints: Bool {
-            get { false }
-            set {}
-        }
         override var acceptsFirstResponder: Bool { false }
+
+        override func layout() {
+            super.layout()
+            guard let outline, case .folder(let open)? = motion else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            outline.frame = bounds
+            outline.path = place(FolderArtwork.outline(step: open ? FolderArtwork.steps : 0))
+            CATransaction.commit()
+        }
+
+        /// The outline in this layer's space: `FolderArtwork`'s 16-point box, centred.
+        private func place(_ path: CGPath) -> CGPath {
+            let box = Look.tileIcon
+            var transform = isFlipped
+                ? CGAffineTransform(a: box / 16, b: 0, c: 0, d: box / 16,
+                                    tx: (bounds.width - box) / 2, ty: (bounds.height - box) / 2)
+                : CGAffineTransform(a: box / 16, b: 0, c: 0, d: -box / 16,
+                                    tx: (bounds.width - box) / 2, ty: (bounds.height + box) / 2)
+            return path.copy(using: &transform) ?? path
+        }
+
+        func show(_ next: NativeSidebarDecorationMotion, animated: Bool) {
+            let last = motion
+            motion = next
+            guard let layer else { return }
+            switch next {
+            case .folder(let open):
+                let outline = self.outline ?? {
+                    let mask = CAShapeLayer()
+                    mask.fillColor = .black
+                    layer.mask = mask
+                    self.outline = mask
+                    return mask
+                }()
+                let target = open ? FolderArtwork.steps : 0
+                // Where an interrupted motion is drawn now; otherwise the other end.
+                let shown = outline.presentation()?.path
+                let current = played.indices.first { played[$0] === shown }.map { playedSteps[$0] }
+                    ?? (open ? 0 : FolderArtwork.steps)
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                outline.frame = bounds
+                outline.path = place(FolderArtwork.outline(step: target))
+                outline.removeAnimation(forKey: "vane.folder")
+                played = []; playedSteps = []
+                if animated, case .folder(let was)? = last, was != open, current != target {
+                    playedSteps = Array(stride(from: current, through: target, by: current < target ? 1 : -1))
+                    played = playedSteps.map { place(FolderArtwork.outline(step: $0)) }
+                    let curve = open ? FolderMotion.opening : FolderMotion.closing
+                    let animation = CAKeyframeAnimation(keyPath: "path")
+                    animation.values = played
+                    // Discrete: each frame shows one of the outlines SwiftUI would draw.
+                    animation.calculationMode = .discrete
+                    animation.keyTimes = (0...played.count).map { NSNumber(value: Double($0) / Double(played.count)) }
+                    animation.timingFunction = CAMediaTimingFunction(controlPoints: Float(curve.x1), Float(curve.y1),
+                                                                     Float(curve.x2), Float(curve.y2))
+                    animation.duration = UIAnimation.feedback.duration(curve.duration)
+                    outline.add(animation, forKey: "vane.folder")
+                }
+                CATransaction.commit()
+            case .turn(let degrees):
+                guard animated, case .turn(let was)? = last, was != degrees else { return }
+                // Additive, so a turn that interrupts another continues from where it's drawn.
+                let anchor = layer.anchorPoint
+                let centre = CGPoint(x: bounds.width * (0.5 - anchor.x), y: bounds.height * (0.5 - anchor.y))
+                let clockwise: CGFloat = superview?.isFlipped == false ? -1 : 1
+                let offset = CGFloat((was - degrees) * .pi / 180) * clockwise
+                let count = 24
+                let animation = CAKeyframeAnimation(keyPath: "transform")
+                animation.values = (0..<count).map { index in
+                    let angle = offset * (1 - CGFloat(index) / CGFloat(count - 1))
+                    return NSValue(caTransform3D: CATransform3DConcat(
+                        CATransform3DConcat(CATransform3DMakeTranslation(-centre.x, -centre.y, 0),
+                                            CATransform3DMakeRotation(angle, 0, 0, 1)),
+                        CATransform3DMakeTranslation(centre.x, centre.y, 0)))
+                }
+                animation.isAdditive = true
+                animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                animation.duration = Look.quickSeconds
+                layer.add(animation, forKey: "vane.turn.\(CACurrentMediaTime())")
+            }
+        }
     }
 
-    private func root(_ context: Context, revision: UInt64) -> AnyView {
-        // A hosting view's root doesn't carry the caller's transaction; replay it.
-        let transaction = context.transaction
-        return AnyView(content.environment(\.self, context.environment)
-            .transaction(value: revision) { $0 = transaction })
+    private func root(_ context: Context) -> AnyView {
+        AnyView(content.environment(\.self, context.environment)
+            .transaction { $0.animation = nil; $0.disablesAnimations = true })
     }
 
-    func makeNSView(context: Context) -> Host { Host(rootView: root(context, revision: 0)) }
+    func makeNSView(context: Context) -> Host {
+        let host = Host(rootView: root(context))
+        host.show(motion, animated: false)
+        return host
+    }
 
     func updateNSView(_ host: Host, context: Context) {
-        host.revision &+= 1
-        host.rootView = root(context, revision: host.revision)
+        host.rootView = root(context)
+        guard host.motion != motion else { return }
+        host.show(motion, animated: !reduced && !context.transaction.disablesAnimations && host.window != nil)
     }
 
+    /// It fills the box its caller lays out for it.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: Host, context: Context) -> CGSize? {
-        // ponytail: the decorations are fixed-size, so their ideal size is their size.
-        nsView.fittingSize
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
     }
 }
