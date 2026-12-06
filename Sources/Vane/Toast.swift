@@ -162,7 +162,8 @@ import SwiftUI
     /// A sticky toast has no clock: it is there until the × or the verb, and a timer that
     /// took it away would be the one bug this kind of toast exists to not have.
     private func schedule(_ toast: Toast) {
-        guard !toast.sticky, queue.latest?.id == toast.id,
+        // The "Update Complete" card waits for its × too: it is news you came back to read.
+        guard !toast.sticky, !toast.updateComplete, queue.latest?.id == toast.id,
               !hovering.contains(toast.id) else { return }
         timers[toast.id]?.cancel()
         timers[toast.id] = Task { [weak self] in
@@ -507,8 +508,8 @@ struct UpdateReadyPill: View {
 }
 
 /// Arc's "Update Complete": on the first launch after an update the card rises out of the
-/// footer already open, and its one verb shimmers a few times so the eye finds it. An
-/// ordinary toast underneath — it times out, and a resting pointer holds it.
+/// footer already open, and its one verb shimmers a few times so the eye finds it. It has
+/// no clock: it stays until its × or its verb.
 struct UpdateCompleteCard: View {
     let toast: Toasts.Toast
     @ObservedObject private var toasts = Toasts.shared
@@ -524,6 +525,19 @@ struct UpdateCompleteCard: View {
                 .font(Look.Typography.secondary.font)
                 .foregroundStyle(Look.barSelectedText)
                 .frame(maxWidth: .infinity, minHeight: Look.toastHeight)
+                .overlay(alignment: .trailing) {
+                    Button { toasts.dismiss(toast) } label: {
+                        Image(systemName: "xmark")
+                            .font(Look.rowGlyph)
+                            .frame(width: Look.rowTarget, height: Look.rowTarget)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(TactileButtonStyle(scales: false))
+                    .foregroundStyle(Look.barText)
+                    .padding(.trailing, Look.inset / 2)
+                    .help("Dismiss")
+                    .accessibilityLabel("Dismiss \(Toasts.spoken(toast.text))")
+                }
             Rectangle().fill(Look.barStroke).frame(height: 1)
             Button { toasts.act(toast) } label: {
                 Label(toast.action?.title ?? "See What’s New", systemImage: "heart.circle.fill")
