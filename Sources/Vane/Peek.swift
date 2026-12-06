@@ -188,7 +188,25 @@ import WebKit
 
     /// The one bit of state SwiftUI has to see. A class so `Peek` can set it from outside the
     /// view tree — which is what makes the close animation run before the window goes.
-    @MainActor final class Shown: ObservableObject { @Published var on = false }
+    /// Arc's badge: the peeked page's favicon on the corner of the tab it came out of, for
+    /// as long as the Peek is up. ponytail: one shared object, because there is one Peek.
+    @MainActor final class Mark: ObservableObject {
+        static let shared = Mark()
+        @Published private(set) var source: Tab.ID?
+        @Published private(set) var page: Tab?
+        func set(_ source: Tab.ID?, _ page: Tab?) {
+            Motion.animate(Look.peekAppear) { self.source = source; self.page = page }
+        }
+    }
+
+    @MainActor final class Shown: ObservableObject {
+        @Published var on = false
+        /// ⌘O: the card grows to fill the page area, the way Arc's does, before the window goes.
+        @Published var expanded = false
+        /// Where the click was, in the window's flipped coordinates: Arc grows the card out
+        /// of the link and shrinks it back there. Nil (keyboard, Reopen) scales from centre.
+        var origin: CGPoint?
+    }
 
     /// Bounds measured from the page card, in the full-window SwiftUI coordinate space.
     @MainActor final class ContentArea: ObservableObject {
@@ -201,9 +219,9 @@ import WebKit
         let inset = max(content.width * (1 - Look.peekFraction) / 2,
                         Look.peekButtonSize + Look.peekButtonGap + Look.inset)
         return CGRect(x: content.minX + min(inset, content.width / 2),
-                      y: content.minY + content.height * (1 - Look.peekFraction) / 2,
+                      y: content.minY + min(Look.peekVerticalInset, content.height / 2),
                       width: max(0, content.width - 2 * inset),
-                      height: content.height * Look.peekFraction)
+                      height: max(0, content.height - 2 * Look.peekVerticalInset))
     }
 
     // MARK: - Opening
@@ -259,6 +277,13 @@ import WebKit
         host.addChildWindow(window, ordered: .above)
         window.setFrame(host.frame, display: true)
         window.makeKeyAndOrderFront(nil)
+        // ponytail: the pointer stands in for the link's rect — the click that routed here
+        // just happened, so it is on the link. A link activated from the keyboard falls
+        // back to the centre scale when the pointer is outside the window.
+        let mouse = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        if parked == nil, window.contentLayoutRect.contains(mouse) {
+            session.shown.origin = CGPoint(x: mouse.x, y: window.frame.height - mouse.y)
+        }
 
         // The window covers the parent exactly, so a resize has to be followed; a *move* is
         // AppKit's job once the window is a child. The parent closing takes the Peek with it.
@@ -282,6 +307,7 @@ import WebKit
         ]
 
         withAnimation(Motion.reduced ? nil : Look.peekAppear) { session.shown.on = true }
+        Mark.shared.set(source.id, store.active)
         axAnnounce("Peeking \(url.host() ?? url.absoluteString). Press Escape to close, "
                    + "\u{2318}O to open it as a tab.")
     }
@@ -310,6 +336,7 @@ import WebKit
     static func close(animated: Bool = true) {
         guard let session = live else { return }
         live = nil
+        Mark.shared.set(nil, nil)
         session.watchers.forEach(NotificationCenter.default.removeObserver)
         if let tab = session.store.active, let url = tab.currentURL {
             lastClosed = Closed(url: url, page: tab.snapshot, source: session.source,
@@ -338,6 +365,7 @@ import WebKit
         if live?.window === window {
             live?.watchers.forEach(NotificationCenter.default.removeObserver)
             live = nil
+            Mark.shared.set(nil, nil)
         }
         guard let store = TabStore.all.first(where: { $0.window === window }) else { return }
         store.tabs.forEach { $0.tearDown() }
@@ -370,15 +398,26 @@ import WebKit
                 return
             }
         }
-        let moved = target.newTabBeside(session.source)
         live = nil                                  // the hand-off closes it; don't re-arm reopen
+        Mark.shared.set(nil, nil)
         session.watchers.forEach(NotificationCenter.default.removeObserver)
         // The page is not gone, it is a tab — so there is nothing to bring back, and
         // nothing here to keep the parent's store alive after the tab already does.
         lastClosed = nil
-        LittleArc.hand(page, into: moved, of: target, from: session.store, saying: "Opened as a tab.")
-        if inSplit { Motion.list { target.addPane(moved.id, beside: session.source) } }
-        dismantle(session)
+        // Arc: the row grows into the sidebar while the card grows to fill the page area.
+        // The Peek's own page stays on top while the tab resumes underneath it, so the
+        // swap lands on a loaded page rather than a blank one.
+        Motion.list {
+            let moved = target.newTabBeside(session.source)
+            LittleArc.hand(page, into: moved, of: target, from: session.store, saying: "Opened as a tab.")
+            if inSplit { target.addPane(moved.id, beside: session.source) }
+        }
+        guard !inSplit, !Motion.reduced else { return dismantle(session) }
+        withAnimation(Look.peekExpand) { session.shown.expanded = true }
+        Task {
+            try? await Task.sleep(for: .seconds(Look.peekExpandHold))
+            dismantle(session)
+        }
     }
 
     // MARK: - Reopen
@@ -500,7 +539,9 @@ private struct PeekView: View {
         GeometryReader { geo in
             let content = contentArea.bounds.isEmpty
                 ? CGRect(origin: .zero, size: geo.size) : contentArea.bounds
-            let frame = Peek.cardFrame(in: content)
+            let frame = shown.expanded ? content : Peek.cardFrame(in: content)
+            // Closed, the card sits shrunk at the link it came out of (Arc's zoom).
+            let at = shown.on || shown.origin == nil ? CGPoint(x: frame.midX, y: frame.midY) : shown.origin!
             ZStack {
                 // Dims the window behind, and is the click target that closes: everywhere
                 // outside the card is "I'm done with this". A real Button, not a tap
@@ -508,16 +549,16 @@ private struct PeekView: View {
                 // Keyboard Access, so the trait said "button" for something nothing but a
                 // mouse could press.
                 Button { Peek.close() } label: {
-                    Look.peekScrim.opacity(shown.on ? 1 : 0).contentShape(.rect)
+                    Look.peekScrim.opacity(shown.on && !shown.expanded ? 1 : 0).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close Peek")
                 .accessibilityHint("Closes the page floating over the window.")
                 card
                     .frame(width: frame.width, height: frame.height)
-                    .scaleEffect(shown.on ? 1 : Look.appearScale)
+                    .scaleEffect(shown.on ? 1 : shown.origin == nil ? Look.appearScale : Look.peekOriginScale)
                     .opacity(shown.on ? 1 : 0)
-                    .position(x: frame.midX, y: frame.midY)
+                    .position(at)
             }
         }
         .ignoresSafeArea()
@@ -531,27 +572,28 @@ private struct PeekView: View {
 
     private var card: some View {
         Group {
+            // Arc's Peek is the page and nothing else: no strip above it. Where it is
+            // stays one hover away on the Close button, and in Site Controls once ⌘O'd.
             if let tab = store.active {
-                CompactBarStack {
-                    VStack(spacing: 0) {
-                        PeekOriginBar(tab: tab)
-                        Divider()
-                    }
-                } page: {
-                    WebView(web: tab.web).id(tab.id)
-                }
+                WebView(web: tab.web).id(tab.id)
             } else {
                 Color.clear
             }
         }
         // A floating surface over the whole window, like the command bar — so it takes the
-        // command bar's corner and its shadow rather than inventing a second pair.
-        .clipShape(.rect(cornerRadius: Look.barRadius))
+        // command bar's corner and its shadow rather than inventing a second pair. Expanded,
+        // it takes the page card's corner so the hand-off to the tab is seamless.
+        .clipShape(.rect(cornerRadius: shown.expanded ? Look.pageRadius : Look.barRadius))
         .shadow(color: Look.barShadow, radius: Look.barShadowRadius, y: Look.barShadowY)
         // A vertical rail beside the page, clear of both its content and its rounded edge.
         .overlay(alignment: .topTrailing) {
-            PeekBar().fixedSize()
-                .offset(x: Look.peekButtonSize + Look.peekButtonGap)
+            PeekBar(origin: store.active.map {
+                Peek.identity(url: $0.currentURL, secureContent: $0.secureContent,
+                              trusted: $0.certificateTrusted, failed: $0.displayingNavigationError)
+            })
+            .fixedSize()
+            .offset(x: Look.peekButtonSize + Look.peekButtonGap)
+            .opacity(shown.expanded ? 0 : 1)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Peek")
@@ -562,50 +604,13 @@ private struct PeekView: View {
     }
 }
 
-/// A browser-owned strip outside the page's drawing area, including after redirects.
-private struct PeekOriginBar: View {
-    @ObservedObject var tab: Tab
-    @State private var showingDetails = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        let identity = Peek.identity(url: tab.currentURL, secureContent: tab.secureContent,
-                                     trusted: tab.certificateTrusted, failed: tab.displayingNavigationError)
-        Button { showingDetails.toggle() } label: {
-            HStack(spacing: Look.inset) {
-                Image(systemName: identity.glyph)
-                Text(identity.origin).lineLimit(1).truncationMode(.middle).layoutPriority(1)
-                Spacer(minLength: 0)
-                Text(identity.connection).font(Look.caption).lineLimit(1)
-            }
-            .font(Look.small)
-            .foregroundStyle(Look.inkPrimary)
-            .padding(Look.inset)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .focused($focused)
-        .background(Look.barMaterial)
-        .preference(key: CompactBarEngaged.self, value: showingDetails || focused)
-        .help(identity.fullURL + "\n" + identity.connection)
-        .accessibilityLabel(identity.origin + ", " + identity.connection)
-        .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: Look.inset) {
-                Text(identity.fullURL).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                SiteControlPopover(tab: tab)
-            }
-            .padding(Look.inset)
-            .frame(width: 340)
-        }
-        .onChange(of: identity.fullURL) { showingDetails = false }
-    }
-}
-
 /// Close, expand into a tab, and add to Split View, in visual and keyboard order.
 private struct PeekBar: View {
+    let origin: Peek.Identity?
     var body: some View {
         VStack(spacing: Look.peekButtonGap) {
-            PeekButton("xmark", "Close Peek (Esc)") { Peek.close() }
+            PeekButton("xmark", "Close Peek (Esc)"
+                       + (origin.map { "\n" + $0.origin + " — " + $0.connection } ?? "")) { Peek.close() }
             PeekButton("arrow.up.left.and.arrow.down.right", "Open as Tab (\u{2318}O)") { Peek.openAsTab() }
             PeekButton("rectangle.split.2x1", "Add to Split") {
                 Peek.openAsTab(inSplit: true)
@@ -652,4 +657,37 @@ private struct PeekButton: View {
     }
 }
 
-// MARK: - check
+/// The corner badge on a favourite while a Peek out of it is up: a dark rounded square with
+/// the page's favicon, springing in from small the way Arc's does.
+struct PeekBadge: View {
+    let source: Tab.ID
+    @ObservedObject private var mark = Peek.Mark.shared
+
+    var body: some View {
+        ZStack {
+            if mark.source == source, let page = mark.page {
+                PeekBadgeIcon(page: page)
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct PeekBadgeIcon: View {
+    @ObservedObject var page: Tab
+    var body: some View {
+        RoundedRectangle(cornerRadius: Look.peekBadgeRadius)
+            .fill(Color.black)
+            .frame(width: Look.peekBadgeSize, height: Look.peekBadgeSize)
+            .overlay {
+                if let icon = page.favicon {
+                    Image(nsImage: icon).resizable().interpolation(.high)
+                        .frame(width: Look.peekBadgeIcon, height: Look.peekBadgeIcon)
+                        .transition(.opacity)
+                }
+            }
+            .animation(Motion.reduced ? nil : Look.quick, value: page.favicon)
+    }
+}

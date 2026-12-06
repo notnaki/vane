@@ -2570,6 +2570,9 @@ private struct FavoriteTile: View {
             .accessibilityAction(named: "Pin Tab") { store.move(tab.id, to: .pinned) }
             .accessibilityAction(named: "Close Tab") { store.close(tab.id) }
             .favouritePreview(tab: tab, store: store, hover: favouriteHover) { previewFocusRequested = true }
+            .overlay(alignment: .topTrailing) {
+                PeekBadge(source: tab.id).offset(x: Look.peekBadgeSize / 3)   // top flush with the tile, as Arc's
+            }
     }
 
     private func surface(held: Bool = false) -> some View {

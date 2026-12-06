@@ -794,6 +794,13 @@ enum Look {
         .spring(duration: UIAnimation.sidebar.duration(0.18), bounce: 0.08)
     }
     static let appearScale: CGFloat = 0.97
+    /// Arc grows a Peek out of the link: this small at the click, full size centred.
+    static let peekOriginScale: CGFloat = 0.08
+    /// ⌘O: the card fills the page area about as fast as Arc's (~one frame at 15fps).
+    static var peekExpand: Animation { .easeOut(duration: UIAnimation.surfaces.duration(0.18)) }
+    /// The Peek's page stays over the new tab a beat past the expansion so the tab
+    /// underneath has resumed by the time it is uncovered.
+    static var peekExpandHold: Double { UIAnimation.surfaces.duration(0.18) + 0.25 }
     /// The tab list changing shape: a row arriving, leaving, or moving between sections. A
     /// touch of spring, the way Arc's rows settle, but short enough that ⌘W ⌘W ⌘W never
     /// queues up behind itself.
@@ -888,10 +895,16 @@ enum Look {
 
     // Peek: a floating page centered inside the browser's content area.
     /// Of the content area, each way; a narrow page also leaves room for the button rail.
-    static let peekFraction: CGFloat = 0.8
-    static let peekButtonSize: CGFloat = 36
-    static let peekButtonGap: CGFloat = 10
-    static let peekButtonGlyph = Font.system(size: 16, weight: .semibold)
+    /// Measured off Arc: 81% of the page area's width, centred, and all but 2pt of its height.
+    static let peekFraction: CGFloat = 0.81
+    static let peekVerticalInset: CGFloat = 2
+    static let peekButtonSize: CGFloat = 32
+    static let peekButtonGap: CGFloat = 11
+    static let peekButtonGlyph = Font.system(size: 14, weight: .semibold)
+    /// Arc's corner badge on a favourite a Peek came out of, measured off its tile.
+    static let peekBadgeSize: CGFloat = 18
+    static let peekBadgeIcon: CGFloat = 12
+    static let peekBadgeRadius: CGFloat = 5
     /// Its scrim. Deliberately not `Look.scrim`: that one sits under a 760pt bar in the
     /// middle of the window, where the page around it is plainly still there. A Peek covers
     /// four fifths of the window, so the strip left over has to read as *behind* on its own,
