@@ -1051,9 +1051,12 @@ private final class NativeBatchMouseObservation {
                 closingFolders.removeAll { $0.depth >= row.visible.depth }
                 if let ancestor = closingFolders.last, !authorizedRowIDs.contains(row.id), modelIDs.contains(row.id),
                    let owner = ownership[row.id], mounted.contains(owner),
-                   previousGroups[owner]?.contains(where: { $0.id == row.id && $0.rollout?.closing != true }) == true,
-                   disclosureViewport.intersects(CGRect(x: 0, y: CGFloat(index) * pitch,
-                                                       width: bounds.width, height: Look.rowHeight)) {
+                   let previous = previousGroups[owner]?.first(where: { $0.id == row.id }),
+                   previous.rollout?.closing != true,
+                   // A row still unfolding is drawn on its slide, wherever it rests.
+                   previous.rollout?.native == true
+                    || disclosureViewport.intersects(CGRect(x: 0, y: CGFloat(index) * pitch,
+                                                            width: bounds.width, height: Look.rowHeight)) {
                     let geometry = SidebarFolderRolloutGeometry(distance: ancestor.distance,
                         headerID: ancestor.id, animation: motion.animation,
                         clipTop: CGFloat(ancestor.index + 1 - index) * pitch, start: ancestor.start, closing: true)
@@ -1206,8 +1209,10 @@ private final class NativeBatchMouseObservation {
         for (key, move) in moves {
             guard let entry = cache[key], let slots = groups[key] else { continue }
             guard mounted.contains(key) else {
-                // Drawn nowhere: it rejoins at rest, never replaying this motion.
+                // Drawn nowhere: it rejoins at rest, never replaying this motion. It still
+                // settles with it, so its rollouts are cleared.
                 resetMotion(entry)
+                entry.motion = id
                 continue
             }
             anyRolling = anyRolling || move.edge != nil || (!move.uniform && slots.contains { $0.rollout != nil })
