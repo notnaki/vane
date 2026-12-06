@@ -357,6 +357,9 @@ private struct NativeSidebarRowLayoutAnchor: NSViewRepresentable {
 
 private struct NativeSidebarPlacedSlot<Content: View>: View {
     let slot: NativeSidebarOwnedSlot
+    /// Core Animation carries the owner whole: its rows land at their new places at once,
+    /// while rows that come or go still fade where they are.
+    let carried: Bool
     let finished: (UUID) -> Void
     let content: Content
     var body: some View {
@@ -370,7 +373,10 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
             .disabled(inert)
             .accessibilityHidden(inert)
             // Parked rows rest beneath the section's first row, inert under the live row there.
-            .offset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap))
+            // A row just parked still travels there as it fades, as it always has.
+            .transaction({ if carried && !slot.parked { $0.animation = nil } }) {
+                $0.offset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap))
+            }
     }
 }
 
@@ -394,9 +400,11 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     let total: Int
     let generation: UInt64
     let inherited: NativeSidebarInheritedEnvironment
-    /// How SwiftUI moves this owner's rows to new slots: nil when Core Animation carries
-    /// the owner whole, or when the update is immediate. Captured per structural update.
+    /// How SwiftUI animates this owner's rows as they change slots, arrive and leave: nil
+    /// when the update is immediate. Captured per structural update.
     let placement: Animation?
+    /// Whether Core Animation carries the owner whole, so SwiftUI only fades its rows.
+    var carried = false
     let viewport: SidebarRowsViewport
     let navigation: NativeSidebarNavigation
     weak var interactionOwner: (any NativeSidebarInteractionRetaining)?
@@ -406,7 +414,7 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(slots + parked) { slot in
-                NativeSidebarPlacedSlot(slot: slot, finished: { finishedClosing(slot.id, $0) },
+                NativeSidebarPlacedSlot(slot: slot, carried: carried, finished: { finishedClosing(slot.id, $0) },
                                         content: slotContent(slot))
                     .environment(\.bufferedSidebarFocus, BufferedSidebarFocus(row: slot.id, viewport: viewport))
                     .environment(\.nativeSidebarNavigationRow, NativeSidebarNavigationRow(row: slot.id, navigation: navigation))
@@ -660,8 +668,14 @@ private final class NativeBatchMouseObservation {
     private var maskedMotion: UInt64?
     /// The last motion whose end has been reached.
     private var settledMotion: UInt64 = 0
-    /// Owners whose rows SwiftUI moves itself in the current update, and how.
+    /// How SwiftUI animates each owner's rows in the current update.
     private var placements: [UUID: Animation] = [:]
+    /// Owners Core Animation carries whole in the current update.
+    private var carriedOwners = Set<UUID>()
+    /// When the latest running motion comes to rest, in `CACurrentMediaTime`.
+    private var motionEnd: CFTimeInterval = 0
+    /// Owners whose last rows left in a motion, kept until their rows have faded.
+    private var departing: [NativeSidebarBatchCarrier] = []
     private var rowWindow = NativeSidebarResidentWindow()
     private var generation: UInt64 = 0
     private var geometryRevision: UInt64 = 0
@@ -878,6 +892,8 @@ private final class NativeBatchMouseObservation {
         // A visit is never left, or found, mid-motion.
         for entry in cache.values { resetMotion(entry) }
         releaseMask()
+        dropDeparting()
+        NativeSidebarFlipFollowers.cancel()
         cache.removeAll(); mounted.removeAll(); groups.removeAll(); parked.removeAll(); ownership.removeAll(); anchors.removeAll()
         // Parked roots keep the old box, frozen; a drag or theme change here must not
         // invalidate other Spaces' rows. Reactivated roots are rebuilt with this one.
@@ -1084,17 +1100,34 @@ private final class NativeBatchMouseObservation {
         for key in Array(groups.keys) { groups[key]?.sort { $0.index < $1.index } }
         let currentOwners = Set(ownership.values)
         for key in Array(cache.keys) where !currentOwners.contains(key) {
-            cache.removeValue(forKey: key)?.carrier.removeFromSuperview()
+            guard let entry = cache.removeValue(forKey: key) else { continue }
             parked.removeValue(forKey: key)
-            mounted.remove(key)
+            let wasMounted = mounted.remove(key) != nil
             batchCounts.graphEvictions += 1
+            guard let motion, wasMounted, entry.carrier.superview === self else {
+                entry.carrier.removeFromSuperview()
+                continue
+            }
+            // Its last rows leave as any row does, fading where they were; then it goes.
+            entry.host.rootView = makeRoot(slots: [], parked: [], placement: motion.animation)
+            entry.host.occupy([], width: bounds.width)
+            departing.append(entry.carrier)
+            DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self, weak carrier = entry.carrier] in
+                guard let carrier else { return }
+                self?.departing.removeAll { $0 === carrier }
+                carrier.removeFromSuperview()
+            }
         }
         placements.removeAll()
+        carriedOwners.removeAll()
+        // Owners no row of the previous layout belongs to: theirs all arrive now.
+        let fresh = Set(groups.keys.filter { previousGroups[$0] == nil && cache[$0] == nil })
         let moves = motion.map { plan($0, previousGroups: previousGroups) } ?? [:]
         if motion == nil && !carriesMotion {
             // An immediate update lands everything where it rests, mid-motion or not.
             for entry in cache.values { resetMotion(entry) }
             releaseMask()
+            dropDeparting()
             settledMotion = motionCount
         }
         interactions = interactions.filter { authorizedRowIDs.contains($0.value) }
@@ -1114,7 +1147,7 @@ private final class NativeBatchMouseObservation {
         // Mounts the owners this update brings into view, so they join the motion too.
         reconcileLastGeometry()
         if let motion {
-            play(motion, moves: moves, oldHeight: oldHeight, slidesFollowers: transaction.nativeSidebarFlip != nil)
+            play(motion, moves: moves, fresh: fresh, oldHeight: oldHeight, slidesFollowers: transaction.nativeSidebarFlip != nil)
         }
         refreshClip()
     }
@@ -1131,7 +1164,9 @@ private final class NativeBatchMouseObservation {
     /// Decides one list motion for Core Animation. Every owner whose rows all travel alike
     /// is carried whole on its own layer, from where it was drawn to where SwiftUI is about
     /// to lay it out; a folding strip is clipped at its header's reveal edge. An owner whose
-    /// rows travel unequally (only a reorder makes one) moves them in SwiftUI instead.
+    /// rows travel unequally, or that moves while one of its rows leaves (which must fade
+    /// where it was), moves them in SwiftUI instead. Either way SwiftUI fades the rows that
+    /// come and go, on the same curve.
     private func plan(_ motion: NativeSidebarFlip, previousGroups: [UUID: [NativeSidebarOwnedSlot]]) -> [UUID: Move] {
         var moves: [UUID: Move] = [:]
         for (key, slots) in groups {
@@ -1158,12 +1193,17 @@ private final class NativeBatchMouseObservation {
                     if let edge, abs(edge - reveal) > 0.5 { uniform = false } else { edge = reveal }
                 }
             }
+            if uniform, let from, abs(from) > 0.01 {
+                let kept = Set(slots.map(\.id)).union((parked[key] ?? []).map(\.id))
+                if previous.keys.contains(where: { !kept.contains($0) }) { uniform = false }
+            }
+            placements[key] = motion.animation
             if uniform {
+                carriedOwners.insert(key)
                 groups[key] = slots.map { var slot = $0; slot.rollout?.native = true; return slot }
                 moves[key] = Move(uniform: true, from: from ?? 0, offset: offset, edge: edge)
             } else {
                 // SwiftUI moves this owner's rows itself; only its carried offset is undone here.
-                placements[key] = motion.animation
                 moves[key] = Move(uniform: false, from: entry?.offset ?? 0, offset: 0, edge: nil)
             }
         }
@@ -1172,7 +1212,8 @@ private final class NativeBatchMouseObservation {
 
     /// Plays a planned list motion on the mounted owners' layers. The section is clipped to
     /// its own animated extent, and whatever the sidebar draws below it slides with it.
-    private func play(_ motion: NativeSidebarFlip, moves: [UUID: Move], oldHeight: CGFloat, slidesFollowers: Bool) {
+    private func play(_ motion: NativeSidebarFlip, moves: [UUID: Move], fresh: Set<UUID>, oldHeight: CGFloat,
+                      slidesFollowers: Bool) {
         motionCount &+= 1
         let id = motionCount
         var anyRolling = false
@@ -1190,23 +1231,29 @@ private final class NativeBatchMouseObservation {
             entry.motion = id
             place(entry, slots: slots)
             if abs(move.from) > 0.01 { carry(entry, from: move.from, motion) }
+            // A new owner's rows have no root to arrive in: it fades in whole, as they would.
+            if fresh.contains(key) { carry(entry, keyPath: "opacity", from: -1, motion) }
         }
         let newHeight = sectionHeight
         if newHeight != oldHeight || anyRolling { maskExtent(from: oldHeight, motion, id: id) }
         if slidesFollowers, newHeight != oldHeight {
             NativeSidebarFlipFollowers.slide(below: self, edge: oldHeight, from: oldHeight - newHeight, motion)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self] in self?.settle(id) }
+        // Settled when every motion still running has come to rest: a short one that lands
+        // first must not release the clips a longer one still draws within.
+        let now = CACurrentMediaTime()
+        motionEnd = max(motionEnd, now + motion.duration)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (motionEnd - now)) { [weak self] in self?.settle(id) }
     }
 
     /// One owner's layer carried by Core Animation from `from` points away to its rest.
     /// Additive, so a motion that interrupts another adds to it: the owner continues from
     /// where it is drawn, at the speed it had.
-    private func carry(_ entry: Entry, from: CGFloat, _ motion: NativeSidebarFlip) {
+    private func carry(_ entry: Entry, keyPath: String = "position.y", from: CGFloat, _ motion: NativeSidebarFlip) {
         entry.host.wantsLayer = true
         guard let layer = entry.host.layer else { return }
-        let key = "vane.sidebarFlip.\(motionCount)"
-        layer.add(motion.animation(keyPath: "position.y", from: from), forKey: key)
+        let key = "vane.sidebarFlip.\(keyPath).\(motionCount)"
+        layer.add(motion.animation(keyPath: keyPath, from: from), forKey: key)
         entry.animationKeys.append(key)
     }
 
@@ -1232,6 +1279,11 @@ private final class NativeBatchMouseObservation {
         maskedMotion = id
     }
     private static var maskName: String { "vane.sidebarFlip.extent" }
+    private func dropDeparting() {
+        for carrier in departing { carrier.removeFromSuperview() }
+        departing.removeAll()
+        motionEnd = 0
+    }
     private func releaseMask() {
         if layer?.mask?.name == Self.maskName { layer?.mask = nil }
         maskedMotion = nil
@@ -1468,13 +1520,14 @@ private final class NativeBatchMouseObservation {
     private func setRoot(_ entry: Entry, slots: [NativeSidebarOwnedSlot], animate: Bool = true) {
         place(entry, slots: slots)
         entry.host.rootView = makeRoot(slots: slots, parked: parked[entry.key] ?? [],
-                                       placement: animate ? placements[entry.key] : nil)
+                                       placement: animate ? placements[entry.key] : nil,
+                                       carried: animate && carriedOwners.contains(entry.key))
         batchCounts.rootUpdates += 1
     }
     private func makeRoot(slots: [NativeSidebarOwnedSlot], parked: [NativeSidebarOwnedSlot],
-                          placement: Animation? = nil) -> Root {
+                          placement: Animation? = nil, carried: Bool = false) -> Root {
         Root(slots: slots, parked: parked, total: rows.count, generation: generation,
-             inherited: sharedEnvironment, placement: placement,
+             inherited: sharedEnvironment, placement: placement, carried: carried,
              viewport: viewport, navigation: navigation,
              interactionOwner: (interactionLease as (any NativeSidebarInteractionRetaining)?) ?? self,
              committed: { [weak self] anchor in self?.rowDidLayout(anchor) },
@@ -1680,7 +1733,8 @@ private final class NativeBatchMouseObservation {
         interactions.removeAll(); pressedRows.removeAll(); requestedProtection.removeAll()
         readinessRowIDs.removeAll(); authorizedRowIDs.removeAll(); rowIndexByID.removeAll()
         releaseMask()
-        motion = nil; placements.removeAll()
+        dropDeparting()
+        motion = nil; placements.removeAll(); carriedOwners.removeAll()
         content = nil; inherited = EnvironmentValues()
     }
 }

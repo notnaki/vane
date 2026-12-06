@@ -7,8 +7,9 @@ import XCTest
         let space = UUID()
         XCTAssertFalse(exit.leaving(shown: true, in: space))
         XCTAssertTrue(exit.arriving)
+        // The stack evaluates its rows again for the same change: still an insertion.
         XCTAssertFalse(exit.leaving(shown: true, in: space))
-        XCTAssertFalse(exit.arriving)
+        XCTAssertTrue(exit.arriving)
         // Today empties: the divider stays, fading, until the fade it began is over.
         XCTAssertTrue(exit.leaving(shown: false, in: space))
         let generation = exit.generation
@@ -16,6 +17,22 @@ import XCTest
         XCTAssertTrue(exit.finish(generation))
         XCTAssertFalse(exit.leaving(shown: false, in: space))
         XCTAssertFalse(exit.finish(generation))
+        // Shown again later: an insertion once more.
+        XCTAssertFalse(exit.leaving(shown: true, in: space))
+        XCTAssertTrue(exit.arriving)
+    }
+
+    func testRepeatedEvaluationKeepsTheExitGoing() {
+        let exit = SidebarTidyExit()
+        let space = UUID()
+        _ = exit.leaving(shown: true, in: space)
+        XCTAssertTrue(exit.leaving(shown: false, in: space))
+        let generation = exit.generation
+        // Evaluated again for the same change: the same fade, not a new one.
+        XCTAssertTrue(exit.leaving(shown: false, in: space))
+        XCTAssertFalse(exit.arriving)
+        XCTAssertEqual(exit.generation, generation)
+        XCTAssertTrue(exit.finish(generation))
     }
 
     func testReturningOrSwitchingSpaceCancelsTheExit() {

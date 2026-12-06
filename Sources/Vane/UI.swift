@@ -4123,8 +4123,10 @@ private struct SidebarSpaceSectionContent: View {
     /// Whether the last render inserted the divider, rather than kept one still fading out.
     private(set) var arriving = false
 
-    /// Whether the divider is on its way out. Read once per render of the section.
+    /// Whether the divider is on its way out. Changes state only when its inputs do, so the
+    /// stack may evaluate its rows any number of times for one change.
     func leaving(shown now: Bool, in space: UUID?) -> Bool {
+        guard now != shown || space != self.space else { return exiting }
         defer { shown = now; self.space = space }
         arriving = now && !shown && (!exiting || space != self.space)
         if now || space != self.space { exiting = false; generation &+= 1; return false }

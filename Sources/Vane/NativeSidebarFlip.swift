@@ -108,9 +108,43 @@ extension View {
 /// that section's changing extent: the layers SwiftUI and AppKit draw there, found by
 /// where they lie, carried from where they were drawn to where they now rest.
 ///
-/// TODO: replace with LayerSlide.swift
+/// ponytail: found by walking the document's layers on each change; a shared layer-slide
+/// helper, should the sidebar get one, could take this over.
 @MainActor enum NativeSidebarFlipFollowers {
     private static var count: UInt64 = 0
+    private final class Played {
+        weak var layer: CALayer?
+        let key: String
+        init(_ layer: CALayer, _ key: String) { self.layer = layer; self.key = key }
+    }
+    /// Every slide still running, so a Space switch or the user's scroll can end them.
+    private static var played: [Played] = []
+    private static var liveScroll: NSObjectProtocol?
+    private static weak var observedScroll: NSScrollView?
+
+    private static func play(_ animation: CAAnimation, on layer: CALayer, key: String) {
+        played.removeAll { $0.layer?.animation(forKey: $0.key) == nil }
+        layer.add(animation, forKey: key)
+        played.append(Played(layer, key))
+    }
+
+    /// Lands everything the sidebar's slides still carry where it rests.
+    static func cancel() {
+        for slide in played { slide.layer?.removeAnimation(forKey: slide.key) }
+        played.removeAll()
+        clamp = nil
+    }
+
+    /// The user's own scroll takes over from the clamp and the slides.
+    private static func observe(_ scroll: NSScrollView) {
+        guard observedScroll !== scroll else { return }
+        if let liveScroll { NotificationCenter.default.removeObserver(liveScroll) }
+        observedScroll = scroll
+        liveScroll = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification,
+                                                            object: scroll, queue: .main) { _ in
+            MainActor.assumeIsolated { cancel() }
+        }
+    }
 
     /// `edge` is the section's old bottom and `from` how far below their rest the
     /// followers were drawn, both in the section's points.
@@ -131,9 +165,12 @@ extension View {
         for layer in followers {
             guard let parent = layer.superlayer else { continue }
             let scale = parent.convert(CGPoint(x: 0, y: 1), from: own).y - parent.convert(CGPoint.zero, from: own).y
-            layer.add(motion.animation(keyPath: "position.y", from: from * scale), forKey: "vane.sidebarFlip.follow.\(count)")
+            play(motion.animation(keyPath: "position.y", from: from * scale), on: layer, key: "vane.sidebarFlip.follow.\(count)")
         }
-        if let scroll = section.enclosingScrollView { followClamp(scroll, document: document, shrink: from, motion) }
+        if let scroll = section.enclosingScrollView {
+            observe(scroll)
+            followClamp(scroll, document: document, shrink: from, motion)
+        }
     }
 
     /// One structural update's change to the scroll content, gathered across every section
@@ -172,7 +209,7 @@ extension View {
         guard clamped > 0.5, current.shrink > 0 else { return }
         // Drawn `clamped` points further down the content than AppKit now scrolls it.
         let scale = parent.convert(CGPoint(x: 0, y: 1), from: layer).y - parent.convert(CGPoint.zero, from: layer).y
-        layer.add(motion.animation(keyPath: "position.y", from: -clamped * scale), forKey: current.key)
+        play(motion.animation(keyPath: "position.y", from: -clamped * scale), on: layer, key: current.key)
     }
 
     private static func collect(_ layer: CALayer, own: CALayer, ancestors: Set<ObjectIdentifier>,
@@ -248,6 +285,12 @@ struct NativeSidebarDecoration<Content: View>: NSViewRepresentable {
         @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override var acceptsFirstResponder: Bool { false }
+
+        /// Reduced motion lands a turn or an unfolding already under way where it rests.
+        func cutMotion() {
+            layer?.removeAllAnimations()
+            outline?.removeAnimation(forKey: "vane.folder")
+        }
 
         override func layout() {
             super.layout()
@@ -346,6 +389,7 @@ struct NativeSidebarDecoration<Content: View>: NSViewRepresentable {
 
     func updateNSView(_ host: Host, context: Context) {
         host.rootView = root(context)
+        if reduced { host.cutMotion() }
         guard host.motion != motion else { return }
         host.show(motion, animated: !reduced && !context.transaction.disablesAnimations && host.window != nil)
     }
