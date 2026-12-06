@@ -100,6 +100,8 @@ import XCTest
     }
 
     func clickFirstControl() async throws {
+        // Each click is new input: a page gets one pop-up per click (Popup.firstForInput).
+        AutoDownloads.lastInput += 1
         _ = try await opener.web.evaluateJavaScript("document.querySelector('button,a').click(); void 0")
         try await compatibilityWait { self.child != nil }
     }

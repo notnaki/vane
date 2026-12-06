@@ -228,7 +228,8 @@ import XCTest
             }
             let shown = try XCTUnwrap(window)
             let web = try XCTUnwrap(shown.contentView as? WKWebView)
-            XCTAssertEqual(shown.subtitle, "127.0.0.1", "The page's host, not the extension's word")
+            XCTAssertEqual(shown.subtitle, "http://127.0.0.1:\(try XCTUnwrap(web.url?.port))",
+                           "The page's origin, not the extension's word; plain http says so")
             XCTAssertTrue(web.configuration.websiteDataStore === host.controller.configuration.defaultWebsiteDataStore,
                           "The profile's own cookies")
             if let directory = ProcessInfo.processInfo.environment["VANE_AUTH_SCREENSHOT_DIR"] {
