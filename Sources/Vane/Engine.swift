@@ -4437,7 +4437,8 @@ struct Stash {
             unpin(id)
             return
         }
-        let outcome = TabStore.closing(i, kinds: tabs.map(\.kind), lastActive: tabs.map(\.lastActive))
+        let outcome = TabStore.closing(i, kinds: tabs.map(\.kind), lastActive: tabs.map(\.lastActive),
+                                      loaded: tabs.map { $0.existingWeb != nil })
         // A favourite or a pinned tab is the same tab, only moved into its section: closing
         // it leaves it exactly as it is, and only Unfavourite/Unpin ever takes it out.
         // Nothing is "closed", so nothing is pushed for Reopen Closed Tab either.
@@ -4489,18 +4490,23 @@ struct Stash {
     /// close: a kept tab hands over to the most recently used Today tab, a Today tab to its
     /// neighbour — unless that neighbour is one of the kept ones, because waking a favourite
     /// over something else closing is exactly the "ones on top go away" the user complained
-    /// of. nil means the content column goes bare.
-    static func closing(_ i: Int, kinds: [TabKind], lastActive: [Date]) -> (keep: Bool, next: Int?) {
+    /// of. The one exception is the last Today tab going: then the most recently used pinned
+    /// tab that is still *open* (`loaded`) takes over, as Arc does — it is already awake, so
+    /// nothing is woken. nil means the content column goes bare.
+    static func closing(_ i: Int, kinds: [TabKind], lastActive: [Date],
+                        loaded: [Bool]? = nil) -> (keep: Bool, next: Int?) {
         let keep = kinds[i] != .today
-        var rest = kinds, recent = lastActive
-        if !keep { rest.remove(at: i); recent.remove(at: i) }
+        var rest = kinds, recent = lastActive, open = loaded ?? kinds.map { _ in false }
+        if !keep { rest.remove(at: i); recent.remove(at: i); open.remove(at: i) }
         if keep {
             let ordinary = rest.indices.filter { rest[$0] == .today }
             return (true, ordinary.max { recent[$0] < recent[$1] })
         }
         guard !rest.isEmpty else { return (false, nil) }
         let neighbour = min(i, rest.count - 1)
-        return (false, rest[neighbour] == .today ? neighbour : nil)
+        if rest[neighbour] == .today { return (false, neighbour) }
+        let pins = rest.indices.filter { rest[$0] == .pinned && open[$0] }
+        return (false, pins.max { recent[$0] < recent[$1] })
     }
 
     func cycle(_ delta: Int) {
