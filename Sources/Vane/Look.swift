@@ -347,7 +347,6 @@ enum Look {
         static let sidebar = Style(size: Look.streamlined ? 13 : 14, weight: .regular)
         static let sidebarHeading = Style(size: Look.streamlined ? 13 : 14, weight: .semibold)
         static let caption = Style(size: 11, weight: .regular)
-        static let section = Style(size: 11, weight: .semibold)
         static let secondary = Style(size: 12, weight: .regular)
         static let heading = Style(size: 13, weight: .semibold)
         static let result = Style(size: 13, weight: .medium)
@@ -370,8 +369,8 @@ enum Look {
     static let spaceTitle = Typography.heading.font
     static let folderTitle = Typography.sidebarHeading.font
     static let caption = Typography.caption.font
-    /// Tidy | Clear: caption-sized but heavy, the way Arc sets them.
-    static let sectionCaption = Typography.section.font
+    /// Tidy | Clear: a point under caption, heavy, so the pair stays narrow.
+    static let sectionCaption = Typography.compactCaption.font
     /// A settings footnote. Arc's are 12, a step under the rows they explain.
     static let footnote = Typography.secondary.font
     static let heading = Typography.heading.font

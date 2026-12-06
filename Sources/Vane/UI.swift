@@ -4859,7 +4859,7 @@ struct SidebarTidySurface<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Hairline()
             actions()
         }
