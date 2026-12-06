@@ -37,6 +37,8 @@ struct LibraryScrollView<Content: View>: View {
     @State private var interaction = LibraryScrollbarInteraction()
     @State private var dragOrigin: CGFloat?
     @State private var bridge = LibraryScrollbarBridge()
+    @State private var scrolled = false
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
 
@@ -69,6 +71,19 @@ struct LibraryScrollView<Content: View>: View {
             } else if old.scrolls && old.offset != new.offset {
                 interaction.pulse(at: now)
             }
+        }
+        // The sidebar's cutoff line: once rows pass under the search bar, a hairline
+        // marks where they go, as Arc's Library does.
+        .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.minY > 0.5 } action: { _, value in
+            scrolled = value
+        }
+        .overlay(alignment: .top) {
+            Rectangle().fill(Look.hairline)
+                .frame(height: 1 / max(1, displayScale))
+                .opacity(scrolled ? 1 : 0)
+                .animation(animation, value: scrolled)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .onScrollPhaseChange { _, phase in
             guard metrics.scrolls else { return }

@@ -844,9 +844,9 @@ extension Look {
     // Measured against Arc: a row's two lines are Regular, the title one step brighter.
     static let libraryTitleText = LibraryTextStyle(size: 14, weight: .regular)
     static let librarySubtitleText = LibraryTextStyle(size: 13, weight: .regular)
-    /// Above that field, so its centre lands on the traffic lights' own line — the column
-    /// runs to the window's top edge, so this is measured from there.
-    static let libraryHead: CGFloat = lightsCentre - libraryField / 2
+    /// Above that field, measured from the window's top edge (the column runs to it).
+    /// Arc's field sits 10pt down, a little below the traffic lights' line.
+    static let libraryHead: CGFloat = 10
     /// A Space's card in the Spaces section, and the air around it. Each card wears its own
     /// Space's ground, so the gap between two of them has to read as a gap.
     static let spaceCard: CGFloat = 180

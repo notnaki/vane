@@ -17,6 +17,8 @@ struct SidebarTrafficLightMotion: AnimatableModifier {
     /// peeking panel's inset while it is out. A fraction, so the lights travel with the
     /// strip as it slides in or out rather than jumping ahead of it.
     var stay: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
 
     private var stayingOffset: CGPoint {
         CGPoint(x: lightsInset + (1 - visibility) * MainToolbar.lightsShift.width,
@@ -45,25 +47,37 @@ struct SidebarTrafficLightMotion: AnimatableModifier {
                 TrafficLightPlacement(store: store,
                     offset: libraryOpen ? .zero : CGPoint(x: slide + lightsInset, y: lightsInset),
                     visibility: libraryOpen ? 1 : visibility,
-                    stay: libraryOpen ? 0 : stay, stayingOffset: stayingOffset, peeking: peeking)
+                    stay: libraryOpen ? 0 : stay, stayingOffset: stayingOffset, peeking: peeking,
+                    library: libraryOpen ? 1 : 0)
+                    // Only the lights glide with the Library; the sidebar's own views do not
+                    // take an animation from it.
+                    .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: libraryOpen)
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
     }
 }
 
-private struct TrafficLightPlacement: NSViewRepresentable {
+private struct TrafficLightPlacement: NSViewRepresentable, Animatable {
     let store: TabStore
     let offset: CGPoint
     let visibility: CGFloat
     let stay: CGFloat
     let stayingOffset: CGPoint
     let peeking: Bool
+    /// The Library's share of the placement: Arc lowers its lights onto the Library's
+    /// search field and nudges them 4pt right. A fraction, so they glide there.
+    var library: CGFloat
+    nonisolated var animatableData: CGFloat {
+        get { library }
+        set { library = newValue }
+    }
+    static let libraryLift = CGPoint(x: 4, y: Look.libraryHead + Look.libraryField / 2 - Look.lightsCentre)
 
     func makeNSView(context: Context) -> TrafficLightPlacementView { TrafficLightPlacementView() }
     func updateNSView(_ view: TrafficLightPlacementView, context: Context) {
         view.store = store
-        view.offset = offset
+        view.offset = CGPoint(x: offset.x + Self.libraryLift.x * library, y: offset.y + Self.libraryLift.y * library)
         view.visibility = visibility
         view.stay = stay
         view.stayingOffset = stayingOffset
