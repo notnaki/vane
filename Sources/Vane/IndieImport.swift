@@ -373,7 +373,10 @@ enum IndieImport {
     // state.json `{sidebar: SidebarSnapshot{favorites:[{profile_id,items:[TabItem]}],
     // spaces:[{id,title,icon,accent:{red,green,blue},pinned:[node],today:[TabItem],bookmarks:[node]}]}}`,
     // node = `{kind:"tab", url,title,custom_title,home_url}` or `{kind:"folder",title,children}`.
-    // Its history is Chromium's, under `cef`.
+    // Newer versions write `favorite_list` (one list, in sidebar order) beside the per-profile
+    // `favorites`, and may drop `favorites`: then the list alone says which there are.
+    // History is Magnetite's own `history.json` `[{url,title,visited_at}]`; `cef` holds the
+    // Chromium profile (bookmarks; its history is mostly empty).
 
     static func magnetite(_ any: Any?) -> (sidebar: ArcSidebar, bookmarks: [BookmarkImportItem]) {
         let bar = (any as? Dict)?["sidebar"] as? Dict ?? [:]
@@ -407,13 +410,25 @@ enum IndieImport {
                               folder: { $0["kind"] as? String == "folder" ? dicts($0["children"]) : nil },
                               url: { $0["kind"] as? String == "tab" ? web($0["url"]) : nil })
         }
-        let favourites = dicts(bar["favorites"]).flatMap { dicts($0["items"]) }.compactMap { web($0["home_url"]) ?? web($0["url"]) }
+        let order = dicts(bar["favorite_list"])
+        var favs = bar["favorites"] == nil ? order : dicts(bar["favorites"]).flatMap { dicts($0["items"]) }
+        let rank = Dictionary(order.enumerated().compactMap { i, f in text(f["id"]).map { ($0, i) } }, uniquingKeysWith: { a, _ in a })
+        favs = favs.enumerated().sorted { (text($0.1["id"]).flatMap { rank[$0] } ?? .max, $0.0) < (text($1.1["id"]).flatMap { rank[$0] } ?? .max, $1.0) }.map(\.1)
+        let favourites = favs.compactMap { web($0["home_url"]) ?? web($0["url"]) }
         return (sidebar(spaces, favourites), bookmarks)
     }
 
     private static func readMagnetite(_ folder: URL) throws -> Library {
         let parsed = magnetite(try json(folder.appendingPathComponent("state.json")))
-        return Library(sidebar: parsed.sidebar, bookmarks: parsed.bookmarks)
+        return Library(sidebar: parsed.sidebar, history: newest(magnetiteHistory(try? json(folder.appendingPathComponent("history.json")))),
+                       bookmarks: parsed.bookmarks)
+    }
+
+    static func magnetiteHistory(_ any: Any?) -> [Visit] {
+        dicts(any).compactMap { v in
+            guard let url = web(v["url"]), let s = number(v["visited_at"]), let at = date(s) else { return nil }
+            return (url, text(v["title"]) ?? "", at)
+        }
     }
 
     // MARK: Compass
@@ -929,6 +944,13 @@ enum IndieImport {
                    && m.sidebar.spaces.first?.today == [t("https://news.com/", "N")] && m.sidebar.spaces.first?.themeHex == "#FF0000")
         assert("magnetite: favourites and per-Space bookmarks",
                fav(m.sidebar) == [u("https://fav.com/")] && m.bookmarks.first?.folder == "Home / Read")
+        let ml = magnetite(j(#"{"sidebar":{"favorites":[{"profile_id":"default","items":[{"id":"a","url":"https://a.com/","title":"A"},{"id":"b","url":"https://b.com/","title":"B"}]}],"favorite_list":[{"id":"b","url":"https://b.com/","title":"B"},{"id":"a","url":"https://a.com/","title":"A"}],"spaces":[]}}"#))
+        let mo = magnetite(j(#"{"sidebar":{"favorite_list":[{"id":"c","url":"https://c.com/","title":"C"}],"spaces":[]}}"#))
+        assert("magnetite: favorite_list orders favourites, and stands alone without favorites",
+               fav(ml.sidebar) == [u("https://b.com/"), u("https://a.com/")] && fav(mo.sidebar) == [u("https://c.com/")])
+        let mh = magnetiteHistory(j(#"[{"id":"1","url":"https://h.com/","title":"H","visited_at":1794306000},{"id":"2","url":"about:blank","title":"","visited_at":1}]"#))
+        assert("magnetite: history.json visits in seconds, web pages only",
+               mh.count == 1 && mh.first?.url == u("https://h.com/") && mh.first?.at.timeIntervalSince1970 == 1794306000)
 
         // Compass
         let c = compass(order: j(##"{"version":1,"profiles":["Default"],"order":["b","a"]}"##), files: [j(##"{"version":2,"active":"a","spaces":[{"id":"a","name":"Home","color":"#ff0000","icon":{"emoji":"🏠"},"archive_after_hours":12,"pinned":[{"id":"1","type":"tab","url":"https://gh.com/x","title":"x","saved_url":"https://gh.com/","saved_title":"GitHub","custom_title":"Code"},{"id":"2","type":"folder","title":"F","children":[{"id":"3","type":"split","title":"","children":[{"id":"4","type":"tab","url":"https://l.com/","title":"L"},{"id":"5","type":"tab","url":"https://r.com/","title":"R"}]}]},{"id":"6","type":"folder","title":"PRs","live":{"plugin":"gh"},"children":[{"id":"7","type":"tab","url":"https://pr.com/","title":"PR","live_item":"k"}]}],"today":[{"id":"8","type":"tab","url":"https://news.com/","title":"N"}],"archive":[]},{"id":"b","name":"Work","color":"blue","pinned":[],"today":[]}],"favorites":[{"id":"9","type":"tab","url":"https://fav.com/","title":"Fav"}],"link_rules":[]}"##) as Any])
