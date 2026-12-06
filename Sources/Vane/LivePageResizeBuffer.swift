@@ -826,9 +826,13 @@ struct LivePageResizeAnchor {
             if covered(sizes(latest)) { publish() }
             else if frameDriver != nil, let preparedRequest,
                     covered(sizes(preparedRequest)),
-                    Self.between(preparedRequest.frame.size, (published?.frame ?? baselineFrame).size, latest.frame.size) {
+                    Self.between(preparedRequest.frame.size, (published?.frame ?? baselineFrame).size, latest.frame.size)
+                        || published.map({ !covered(sizes($0)) }) == true {
                 // The pointer moved on during the paint: show the painted size, then chase it.
-                // Never past the latest input: a reversal waits for its own paint.
+                // Never past the latest input: a reversal waits for its own paint, unless
+                // the window still shows a wider size than this paint. A shrink prepared
+                // while starved display frames never published it lands narrower than the
+                // window, which bares the grey ground beside the page until the next paint.
                 publish(preparedRequest)
             }
             else if stagesExactNavigation, !ending, let preparedRequest,
