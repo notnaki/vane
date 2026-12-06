@@ -230,6 +230,23 @@ import XCTest
         }
     }
 
+    /// The previous page's microphone stop must not land on the next page's own request.
+    func testAnAllowedPageAskingAsItLoadsKeepsItsMicrophone() async throws {
+        try await load("<p>First</p>")
+        SitePermissions.remember(scope: try XCTUnwrap(SitePermissions.scope(for: tab)), type: .microphone, allow: true)
+        try await load("""
+        <script>window.track = 'pending';
+        navigator.mediaDevices.getUserMedia({audio: true}).then(s => {
+          const t = s.getAudioTracks()[0]; window.track = t.readyState + ':' + t.muted; })
+          .catch(e => { window.track = 'error:' + e.name; });</script><p>Second</p>
+        """, path: "/second")
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.track") as? String != "pending" }
+        try await Task.sleep(for: .milliseconds(300))
+        let track = try await tab.web.evaluateJavaScript("window.track") as? String
+        XCTAssertEqual(track, "live:false")
+        XCTAssertEqual(tab.web.microphoneCaptureState, .active)
+    }
+
     func testJavaScriptLocationBlockReturnsPermissionDeniedAndPersists() async throws {
         try await load("<p>Location request</p>")
         try await visibleLocationDocument()
