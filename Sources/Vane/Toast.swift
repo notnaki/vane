@@ -92,10 +92,9 @@ import SwiftUI
     /// Automatic page notices may fill an empty ordinary slot, but must not replace an
     /// action the user can still take — including one held past its expiry by hovering.
     static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
-                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false,
-                     updateComplete: Bool = false) {
+                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false) {
         guard replacingCurrent || shared.queue.latest == nil else { return }
-        shared.put(Toast(text: text, action: action, wraps: wraps, updateComplete: updateComplete,
+        shared.put(Toast(text: text, action: action, wraps: wraps,
                          owner: store.map(ObjectIdentifier.init)))
     }
 
@@ -114,9 +113,10 @@ import SwiftUI
     /// caller's, so the same pill can be rewritten as its news changes.
     static func stick(_ text: String, id: UUID,
                       action: (title: String, run: @MainActor () -> Void)? = nil,
-                      updateReady: Bool = false) {
+                      updateReady: Bool = false, updateComplete: Bool = false) {
         if let previous = shared.queue.sticky, previous.id != id { shared.dismiss(previous) }
-        shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady))
+        shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady,
+                                 updateComplete: updateComplete))
     }
 
     /// Only the toast that put it there can take it back, by id — a stale caller must not
@@ -162,8 +162,7 @@ import SwiftUI
     /// A sticky toast has no clock: it is there until the × or the verb, and a timer that
     /// took it away would be the one bug this kind of toast exists to not have.
     private func schedule(_ toast: Toast) {
-        // The "Update Complete" card waits for its × too: it is news you came back to read.
-        guard !toast.sticky, !toast.updateComplete, queue.latest?.id == toast.id,
+        guard !toast.sticky, queue.latest?.id == toast.id,
               !hovering.contains(toast.id) else { return }
         timers[toast.id]?.cancel()
         timers[toast.id] = Task { [weak self] in
@@ -508,8 +507,8 @@ struct UpdateReadyPill: View {
 }
 
 /// Arc's "Update Complete": on the first launch after an update the card rises out of the
-/// footer already open, and its one verb shimmers a few times so the eye finds it. It has
-/// no clock: it stays until its × or its verb.
+/// footer already open, and its one verb shimmers a few times so the eye finds it. Sticky:
+/// no clock, and other toasts go below it rather than replacing it; it stays until its × or verb.
 struct UpdateCompleteCard: View {
     let toast: Toasts.Toast
     @ObservedObject private var toasts = Toasts.shared

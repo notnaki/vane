@@ -535,11 +535,15 @@ extension Release {
         defaults.set(running, forKey: Self.lastLaunchedKey)
         guard Self.isBundled, let tag = Release.releaseNotesTag(running: running, lastLaunched: last),
               let url = Release.releaseNotesURL(tag: tag) else { return }
-        // Not over a toast the user can still act on, such as a crash-restore offer. Every window, like
-        // the updater's own toasts: whichever is in front a second in may be closed.
-        Toasts.show("Updated to Vane \(tag)",
-                    action: ("See What’s New", { (Windows.current ?? Windows.open()).newTab(url) }),
-                    in: nil, replacingCurrent: false, updateComplete: true)
+        // Sticky, so it waits for its × instead of timing out or being replaced by the next
+        // toast. Not over the updater's own sticky notice, which the user can still act on; and
+        // a later one (an even newer version found) replaces it, as the fresher news.
+        // Every window: whichever is in front a second in may be closed.
+        if Toasts.shared.queue.sticky == nil {
+            Toasts.stick("Updated to Vane \(tag)", id: UUID(),
+                         action: ("See What’s New", { (Windows.current ?? Windows.open()).newTab(url) }),
+                         updateComplete: true)
+        }
         UpdateSheenTrigger.shared.play()
     }
 
