@@ -1141,8 +1141,6 @@ extension TabStore {
         return kept
     }
 
-    func previewTabs(in space: Space) -> [Tab]? { previewState(in: space)?.tabs }
-
 }
 
 private struct SpaceSwipe: ViewModifier {

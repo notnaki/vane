@@ -15,7 +15,6 @@ private final class LibraryCatalogReadGate: @unchecked Sendable {
 
     init(blockedCall: Int = 1) { self.blockedCall = blockedCall }
     var calls: Int { lock.withLock { count } }
-    var ranOnMain: Bool { lock.withLock { mainThread } }
     func load(directory: URL, profiles: [UUID]) -> [LibrarySpaceCatalog.Entry] {
         let rows = LibrarySpaceCatalog.read(directory: directory, profiles: profiles)
         let block = lock.withLock {

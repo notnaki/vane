@@ -17,8 +17,6 @@ private final class Task7WorkerGate: @unchecked Sendable {
     private var maximumRunning = 0
     private var count = 0
     var usedFallback: Bool { condition.withLock { timedOut } }
-    var calls: Int { condition.withLock { count } }
-    var maxConcurrent: Int { condition.withLock { maximumRunning } }
 
     func block() {
         condition.lock()

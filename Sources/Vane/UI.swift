@@ -4034,12 +4034,6 @@ private struct SidebarSpacePresentation: View {
     }
 }
 
-struct SidebarSpaceSections: View {
-    @EnvironmentObject private var store: TabStore
-
-    var body: some View { SidebarSpaceSectionContent(store: store) }
-}
-
 private struct SidebarSpaceSectionContent: View {
     @SidebarObserved var store: TabStore
     @State private var pinnedRowsCache = Feel02SidebarRowsCache()

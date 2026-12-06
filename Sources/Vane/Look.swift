@@ -247,8 +247,6 @@ enum Look {
     static let footerInset: CGFloat = 10
     /// A favourite tile's icon slot: the same 16pt as a row's.
     static let tileIcon: CGFloat = 16
-    /// A space dot in the footer.
-    static let dot: CGFloat = 8
     /// The line a drop will land on: before or after a tile, above or below a row.
     static let dropLine: CGFloat = 2
     /// The half of a row a dropped tab will take when the two go side by side. The same
@@ -592,71 +590,6 @@ enum Look {
         return base + (0.9 - base) * ThemeIntensity.boost(strength)
     }
 
-    /// Intensity mixes the selected colour with a neutral wash. The strongest settings
-    /// additionally increase opacity, with a small dark-appearance shade correction.
-    nonisolated static func ground(hex: String, dark: Bool, strength: Double = defaultTint)
-        -> (r: Double, g: Double, b: Double)? {
-        guard let h = hsb(hex: hex) else { return nil }
-        let c = rgb(h: h.h, s: h.s, b: h.b)
-        let v = min(max(strength, 0), 1)
-        let shade = dark ? 1 - 0.075 * ThemeIntensity.boost(v) : 1
-        return ((0.5 + (c.r - 0.5) * v) * shade, (0.5 + (c.g - 0.5) * v) * shade,
-                (0.5 + (c.b - 0.5) * v) * shade)
-    }
-
-    static func groundColor(hex: String, dark: Bool, strength: Double) -> Color {
-        guard let c = ground(hex: hex, dark: dark, strength: strength) else { return .clear }
-        return Color(.sRGB, red: c.r, green: c.g, blue: c.b)
-    }
-
-    /// Two grounds mixed, `fraction` of the way from the first to the second. Straight linear
-    /// interpolation in sRGB rather than through hue: the two washes are both nearly black
-    /// (or nearly white), so the arc a hue interpolation takes between them is a detour
-    /// through colours neither Space wears.
-    nonisolated static func mixed(_ a: (r: Double, g: Double, b: Double),
-                                  _ b: (r: Double, g: Double, b: Double),
-                                  _ fraction: Double) -> (r: Double, g: Double, b: Double) {
-        let f = min(max(fraction, 0), 1)
-        return (a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f)
-    }
-
-    /// The window's ground part-way between two Spaces, for the tint cross-fade under a live
-    /// swipe: the sidebar has to already be wearing some of the Space the fingers are pulling
-    /// in, or the colour arrives after the content and the switch reads as two events.
-    /// At `fraction` 0 this is exactly `groundColor(hex:dark:strength:)`.
-    static func groundColor(hex: String, towards other: String, fraction: Double,
-                            dark: Bool, strength: Double) -> Color {
-        guard let a = ground(hex: hex, dark: dark, strength: strength),
-              let b = ground(hex: other, dark: dark, strength: strength)
-        else { return groundColor(hex: hex, dark: dark, strength: strength) }
-        let c = mixed(a, b, fraction)
-        return Color(.sRGB, red: c.r, green: c.g, blue: c.b)
-    }
-
-    /// A Space's ground as gradient stops. One colour is one stop — a flat wash, bit for bit
-    /// what every Space had before the editor could hold more than one — and several are the
-    /// diagonal Arc mixes across the window. Pure.
-    nonisolated static func stops(_ colors: [String], dark: Bool, strength: Double = defaultTint)
-        -> [(r: Double, g: Double, b: Double)] {
-        colors.compactMap { ground(hex: $0, dark: dark, strength: strength) }
-    }
-
-    /// The same, dragged `fraction` of the way towards the Space a swipe is pulling in. The
-    /// shorter palette repeats its last colour rather than losing a stop: a two-colour Space
-    /// swiped into a one-colour one arrives as a flat wash, instead of the gradient
-    /// collapsing to half its length halfway through the gesture.
-    nonisolated static func stops(_ a: [String], towards b: [String], fraction: Double,
-                                  dark: Bool, strength: Double)
-        -> [(r: Double, g: Double, b: Double)] {
-        let from = stops(a, dark: dark, strength: strength)
-        let to = stops(b, dark: dark, strength: strength)
-        guard !from.isEmpty, !to.isEmpty, fraction != 0 else { return from }
-        let f = min(max(fraction, 0), 1)
-        return (0..<max(from.count, to.count)).map {
-            mixed(from[min($0, from.count - 1)], to[min($0, to.count - 1)], f)
-        }
-    }
-
     /// A tile of static noise, laid over the ground at `grain` × `grainMax`. Arc's themes
     /// have a faint film grain over the wash; this is that, and nothing else.
     ///
@@ -734,7 +667,6 @@ enum Look {
     /// thing on screen. Black rather than a material: it must darken, not blur again.
     /// Light: Arc hardly dims the page, and the bar's own shadow does most of the lifting.
     static let scrimOpacity = 0.12
-    static let scrim = Color.black.opacity(scrimOpacity)
     /// The bar's ground: Arc's is #141414 and all but opaque (20 over a black page, 23 over
     /// a (22,22,24) one). Always dark, whatever the appearance — the bar forces its colour
     /// scheme — so these are plain white alphas, not `ink`.

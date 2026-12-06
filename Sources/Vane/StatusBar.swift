@@ -81,9 +81,6 @@ enum StatusBar {
         return Hover(url: raw, target: destination)
     }
 
-    /// The legacy string shape is also accepted for a restored page's older script.
-    nonisolated static func link(from body: Any) -> String? { hover(from: body)?.url }
-
     /// What the capsule shows for a url. The `https://` every link has is dropped, the way
     /// Chrome and Arc drop it; `http://` stays, because a plain-http link is worth seeing.
     /// A bare `/` path goes too. Anything longer than `max` keeps its head and its tail with
@@ -213,25 +210,4 @@ enum PillState {
         return "\(Int((level * 100).rounded()))%"
     }
 
-    nonisolated static func check() -> [(String, Bool)] {
-        [
-            ("https with nothing wrong is not flagged", !insecure(scheme: "https", onlySecureContent: true, trusted: true)),
-            ("plain http is flagged", insecure(scheme: "http", onlySecureContent: true, trusted: true)),
-            ("HTTP in capitals is still http", insecure(scheme: "HTTP", onlySecureContent: true, trusted: true)),
-            ("https with mixed content is flagged", insecure(scheme: "https", onlySecureContent: false, trusted: true)),
-            ("https over a clicked-through certificate is flagged", insecure(scheme: "https", onlySecureContent: true, trusted: false)),
-            ("nothing loaded is not insecure", !insecure(scheme: nil, onlySecureContent: false, trusted: false)),
-            ("a file is not insecure", !insecure(scheme: "file", onlySecureContent: false, trusted: true)),
-            ("about: is not insecure", !insecure(scheme: "about", onlySecureContent: false, trusted: true)),
-            ("http wears the broken lock", glyph(scheme: "http") == "lock.slash"),
-            ("a secure page with a problem wears the warning", glyph(scheme: "https") == "exclamationmark.triangle"),
-            ("100 % shows no chip", zoomLabel(1.0) == nil),
-            ("125 % shows 125%", zoomLabel(1.25) == "125%"),
-            ("85 % shows 85%, not 84%", zoomLabel(0.85) == "85%"),
-            ("115 % rounds to 115%", zoomLabel(1.15) == "115%"),
-            ("a hair off 100 % is still 100 %", zoomLabel(1.0001) == nil),
-            ("an old off-ladder level still reads as a whole percent", zoomLabel(1.2100000000000002) == "121%"),
-            ("nonsense shows no chip", zoomLabel(.nan) == nil && zoomLabel(.infinity) == nil),
-        ]
-    }
 }

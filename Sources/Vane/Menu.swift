@@ -176,21 +176,6 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     }
 }
 
-/// The Find submenu's next/previous. AppKit dispatches `performTextFinderAction:` and asks
-/// the *sender* which action it is, so the tag is the whole difference between them. The
-/// key still comes from the registry, and the monitor sends the same selector at the
-/// responder chain with the same sender.
-@MainActor private func finderItem(_ command: Command, _ action: NSTextFinder.Action) -> NSMenuItem {
-    let selector = #selector(NSResponder.performTextFinderAction(_:))
-    let binding = Keybindings.binding(for: command)
-    let entry = NSMenuItem(title: command.title, action: selector,
-                           keyEquivalent: binding.menuKeyEquivalent)
-    entry.keyEquivalentModifierMask = binding.menuModifierMask
-    entry.tag = action.rawValue
-    Keybindings.actions[command] = { NSApp.sendAction(selector, to: nil, from: entry) }
-    return entry
-}
-
 @MainActor private func developItems() -> [NSMenuItem] {
     let inspector = item(.showWebInspector) {
         Inspector.show(Windows.current?.active?.existingWeb)

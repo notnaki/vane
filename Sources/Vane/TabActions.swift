@@ -7,15 +7,6 @@ import WebKit
 /// there, and Escape stops a page that is still loading.
 enum TabActions {
 
-    /// What a click on a link should do, given the modifiers it was made with.
-    /// `focus` is only meaningful when `beside` is true, and neither is when `little` is.
-    struct Intent: Equatable {
-        let beside: Bool
-        let focus: Bool
-        /// ⌥⌘-click: the link goes into a Little Arc instead of into this window at all.
-        var little = false
-    }
-
     /// `WKNavigationAction.buttonNumber` is a *mask*, not an index, whatever its name says:
     /// measured against a real mouse it reports 1 for a left click and 4 for a wheel click,
     /// which is `NSEvent.pressedMouseButtons` bit order (left 1, right 2, other 4). Guessing
@@ -24,34 +15,6 @@ enum TabActions {
     /// ponytail ceiling: a mouse that reports its wheel click as something else navigates in
     /// place, which is what happened before this existed.
     static let middleButton = 4
-
-    /// Nil means "let it navigate here", which is the answer for an ordinary click and for
-    /// every navigation that is not a click at all (a redirect, a form post, JavaScript).
-    ///
-    /// ⌘ opens beside and stays put — the point of ⌘-click is to keep reading and collect
-    /// links as you go. ⇧⌘ opens beside and goes there. A middle-click is ⌘-click with the
-    /// wheel, the way every other browser has it.
-    ///
-    /// ⌥⌘ is Arc's "I want to read this, not keep it": the link floats off into a Little Arc
-    /// rather than becoming a tab this window now has to be tidied of. It is tested before ⌘
-    /// on its own, and a middle-click with ⌥ held is still a plain background tab — the wheel
-    /// is not a gesture anyone combines with a modifier on purpose.
-    static func intent(command: Bool, option: Bool = false, shift: Bool, button: Int) -> Intent? {
-        if button == middleButton { return Intent(beside: true, focus: false) }
-        guard command else { return nil }
-        if option { return Intent(beside: false, focus: false, little: true) }
-        return Intent(beside: true, focus: shift)
-    }
-
-    /// The same question asked of a real navigation. Only a click on a link counts: a ⌘ held
-    /// down while a page redirects itself is not a request for a tab.
-    @MainActor static func intent(for action: WKNavigationAction) -> Intent? {
-        guard action.navigationType == .linkActivated else { return nil }
-        return intent(command: action.modifierFlags.contains(.command),
-                      option: action.modifierFlags.contains(.option),
-                      shift: action.modifierFlags.contains(.shift),
-                      button: action.buttonNumber)
-    }
 
     /// A click on a *sidebar row*, which has no link in it and so cannot go through `intent`.
     /// Arc's three answers, and the order they have to be tested in: ⌥⌘ hands the row's page

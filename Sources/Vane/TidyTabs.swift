@@ -150,10 +150,6 @@ import Foundation
         today > 0 && (hovering || offersHousekeeping(today: today, threshold: Look.tidyThreshold))
     }
 
-    static func offersClear(_ store: TabStore, hovering: Bool = false) -> Bool {
-        offersClear(today: todayCount(store), hovering: hovering)
-    }
-
     /// Tidy specifically: the pile, plus the preference being on. Clear does not ask the
     /// second question — it is not an AI feature and has nothing to switch off.
     nonisolated static func shouldOffer(today: Int, threshold: Int, enabled: Bool) -> Bool {

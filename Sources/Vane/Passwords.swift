@@ -63,11 +63,6 @@ enum Passwords {
         return "vane-" + UserDefaults.suiteName(forDataDir: dataDir) + profile
     }
 
-    private static func query(host: String, account: String? = nil,
-                              profileID: UUID) -> [String: Any] {
-        query(origin: PasswordOrigin(host: host), account: account, profileID: profileID)
-    }
-
     private static func query(origin: PasswordOrigin, account: String? = nil,
                               profileID: UUID) -> [String: Any] {
         var q: [String: Any] = [
@@ -119,10 +114,6 @@ enum Passwords {
         }
     }
 
-    private static func ref(origin: PasswordOrigin, account: String, profileID: UUID) -> Data? {
-        try? referenceChecked(origin: origin, account: account, profileID: profileID)
-    }
-
     static func referenceChecked(origin: PasswordOrigin, account: String, profileID: UUID,
         copyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching) throws -> Data? {
         var q = query(origin: origin, account: account, profileID: profileID)
@@ -144,17 +135,6 @@ enum Passwords {
     }
 
     // MARK: Reading and writing
-
-    /// True when the credential is stored. It can fail: the keychain's primary key for an
-    /// Internet password does not include the creator code, so another app's item for the
-    /// same site and account collides with ours — the add is refused, and there is nothing
-    /// of Vane's to update in its place. Silent failure there is a password the user
-    /// believes is saved and is not.
-    @discardableResult
-    static func save(host: String, account: String, password: String,
-                     profileID: UUID = ProfileManager.activeProfileID) -> Bool {
-        save(origin: PasswordOrigin(host: host), account: account, password: password, profileID: profileID)
-    }
 
     @discardableResult
     static func save(origin: PasswordOrigin, account: String, password: String,
@@ -218,31 +198,10 @@ enum Passwords {
         }
     }
 
-    /// Nil when nothing is stored. With several accounts for one host this is the one the
-    /// chooser would put first — see `matches`.
-    static func lookup(host: String,
-                       profileID: UUID = ProfileManager.activeProfileID) -> (account: String, password: String)? {
-        guard let hit = matches(host: host, profileID: profileID).first,
-              let secret = password(host: hit.host, account: hit.account, profileID: profileID)
-        else { return nil }
-        return (hit.account, secret)
-    }
-
     enum CredentialRead: Sendable {
         case found(account: String, password: String)
         case missing
         case unavailable(OSStatus)
-    }
-
-    /// Every saved login for one host, best first: whatever was filled here most recently,
-    /// then the never-used ones alphabetically. More than one is what raises the chooser on
-    /// the page; one keeps the old fill-and-go behaviour.
-    ///
-    /// Names only. The page needs to know *whether* there is a choice long before anything
-    /// needs a password, and answering that must not decrypt anything.
-    static func matches(host: String,
-                        profileID: UUID = ProfileManager.activeProfileID) -> [Login] {
-        matches(origin: PasswordOrigin(host: host), profileID: profileID)
     }
 
     static func matches(origin: PasswordOrigin,
@@ -411,12 +370,6 @@ enum Passwords {
             else { return nil }
             return Login(origin: origin, account: item[kSecAttrAccount as String] as? String ?? "")
         }.sorted { ($0.host, $0.account) < ($1.host, $1.account) }
-    }
-
-    @discardableResult
-    static func delete(host: String, account: String,
-                       profileID: UUID = ProfileManager.activeProfileID) -> Bool {
-        delete(origin: PasswordOrigin(host: host), account: account, profileID: profileID)
     }
 
     @discardableResult
@@ -720,22 +673,11 @@ enum Passwords {
             .compactMapValues { ($0 as? Double).map(Date.init(timeIntervalSince1970:)) }
     }
 
-    static func recordUse(host: String, account: String,
-                          profileID: UUID = ProfileManager.activeProfileID) {
-        recordUse(origin: PasswordOrigin(host: host), account: account, profileID: profileID)
-    }
-
     static func recordUse(origin: PasswordOrigin, account: String,
                           profileID: UUID = ProfileManager.activeProfileID) {
         var d = UserDefaults.vane.dictionary(forKey: usedKey(profileID)) ?? [:]
         d[origin.key(account: account)] = Date.now.timeIntervalSince1970
         UserDefaults.vane.set(d, forKey: usedKey(profileID))
-    }
-
-    /// A deleted login must not leave its timestamp behind to promote the next login that
-    /// happens to be saved under the same host and account.
-    private static func forgetUse(host: String, account: String, profileID: UUID) {
-        forgetUse(origin: PasswordOrigin(host: host), account: account, profileID: profileID)
     }
 
     private static func forgetUse(origin: PasswordOrigin, account: String, profileID: UUID) {
@@ -795,14 +737,6 @@ enum Passwords {
     static func allowSaving(host: String, profileID: UUID = ProfileManager.activeProfileID) {
         let hosts = neverSaved(profileID: profileID).filter { $0 != host.lowercased() }
         UserDefaults.vane.set(hosts, forKey: neverKey(profileID))
-    }
-
-    /// Renaming an account in the pane is a delete plus a save, and the timestamp is keyed
-    /// on the account — so without this, correcting a typo in a username silently demotes
-    /// that login to the bottom of its own site's chooser.
-    static func renameUse(host: String, from: String, to: String,
-                          profileID: UUID = ProfileManager.activeProfileID) {
-        renameUse(origin: PasswordOrigin(host: host), from: from, to: to, profileID: profileID)
     }
 
     static func renameUse(origin: PasswordOrigin, from: String, to: String,

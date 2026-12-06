@@ -43,26 +43,6 @@ struct NativeCachedSidebarBatchCounts: Sendable {
     /// Interpolated disclosure samples presented, however many owners each reached.
     var disclosureUpdates = 0
 }
-@MainActor protocol NativeCachedSidebarBatchesReporting: AnyObject {
-    var usesThreeBatchBudget: Bool { get }
-    var requestedMaxGraphBudget: Int { get }
-    var visibleCoverageExceedsBudget: Bool { get }
-    var residentRowRange: Range<Int> { get }
-    var stagingEnabled: Bool { get }
-    var attachedLogicalRows: Int { get }
-    var cachedLogicalRows: Int { get }
-    var attachedGraphCount: Int { get }
-    /// Nominal viewport plus two endpoint owners; interaction keepalives,
-    /// tall viewports, AX expansion and reordered sparse owners may exceed it.
-    var nominalAttachedGraphBudget: Int { get }
-    var attachedGraphBudgetExceeded: Bool { get }
-    var cachedGraphCount: Int { get }
-    var inactiveGraphCount: Int { get }
-    var batchCounts: NativeCachedSidebarBatchCounts { get }
-    /// What every cached root of the section now inherits.
-    var inheritedIsEnabled: Bool { get }
-    var recordsProtectionTreeScans: Bool { get set }
-}
 
 /// A row never changes hosting owner while its structural model identity exists.
 /// Absolute positions are independent of that owner, including cross-chunk moves.
@@ -1070,7 +1050,7 @@ private final class NativeBatchMouseObservation {
     deinit { NotificationCenter.default.removeObserver(self) }
 }
 
-@MainActor final class NativeCachedSidebarBatchesView<Content: View>: NSView, NativeCachedSidebarBatchesReporting, NativeSidebarInteractionRetaining, SidebarWarmOwnerRetaining {
+@MainActor final class NativeCachedSidebarBatchesView<Content: View>: NSView, NativeSidebarInteractionRetaining, SidebarWarmOwnerRetaining {
     private typealias Root = NativeSidebarBatchRoot<Content>
     private final class Entry {
         let host: NativeSidebarBatchHostingView<Content>
@@ -1180,21 +1160,6 @@ private final class NativeBatchMouseObservation {
     fileprivate(set) var batchCounts = NativeCachedSidebarBatchCounts()
     // Opt-in owner-level diagnostics; no per-node instrumentation in shipping.
     var recordsProtectionTreeScans = false
-    var usesThreeBatchBudget: Bool { rowWindow.usesThreeBatchBudget }
-    var requestedMaxGraphBudget: Int { rowWindow.requestedMaxGraphBudget }
-    var visibleCoverageExceedsBudget: Bool { rowWindow.visibleCoverageExceedsBudget }
-    var residentRowRange: Range<Int> { rowWindow.range }
-    var stagingEnabled: Bool { false }
-    var attachedLogicalRows: Int { mounted.reduce(0) { $0 + (groups[$1]?.count ?? 0) } }
-    var cachedLogicalRows: Int { cache.keys.reduce(0) { $0 + (groups[$1]?.count ?? 0) } }
-    var attachedGraphCount: Int { mounted.count }
-    var nominalAttachedGraphBudget: Int { usesThreeBatchBudget ? requestedMaxGraphBudget + 2 : 0 }
-    var attachedGraphBudgetExceeded: Bool {
-        nominalAttachedGraphBudget > 0 && attachedGraphCount > nominalAttachedGraphBudget
-    }
-    var cachedGraphCount: Int { cache.count }
-    var inactiveGraphCount: Int { inactiveOwners.values.reduce(0) { $0 + $1.entries.count } }
-    var inheritedIsEnabled: Bool { sharedEnvironment.values.isEnabled }
     private var pitch: CGFloat { Look.rowHeight + Look.rowGap }
     private var sectionHeight: CGFloat { max(0, CGFloat(rows.count) * pitch - Look.rowGap) }
     override var isFlipped: Bool { true }

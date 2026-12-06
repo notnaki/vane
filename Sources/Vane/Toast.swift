@@ -70,7 +70,6 @@ import SwiftUI
         /// One sticky toast at a time: the second is the same update saying something newer,
         /// never a second thing to read.
         mutating func stick(_ toast: Toast) { sticky = toast }
-        mutating func unstick() { sticky = nil }
     }
 
     static let shared = Toasts()

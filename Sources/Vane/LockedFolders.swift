@@ -122,7 +122,6 @@ extension Pins {
 
 /// A sidebar unlock request is presented inside the page card, never in a Vane popup.
 @MainActor final class FolderUnlockRequest {
-    let id = UUID()
     let target: UUID
     var replies: [FolderAuthentication.Reply]
     init(target: UUID, reply: @escaping FolderAuthentication.Reply) {

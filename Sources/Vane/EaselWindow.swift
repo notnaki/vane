@@ -8,7 +8,6 @@ import UniformTypeIdentifiers
     @Published var selected: UUID?
     @Published var message: String?
     @Published var requestedImage: UUID?
-    @Published var capturing = false
     @Published var liveItems: Set<UUID> = []
     var insertionPoint = CGPoint(x: 120, y: 140)
     init(_ repository: EaselStore) { self.repository = repository; selected = repository.boards.first?.id }
@@ -118,16 +117,6 @@ import UniformTypeIdentifiers
 @MainActor enum EaselWindow {
     private static var capturing: Set<UUID> = []
 
-    @discardableResult static func show(profileID: UUID, boardID: UUID? = nil, create: Bool = false,
-                                       in origin: TabStore? = nil) async -> EaselSession? {
-        guard let store = origin ?? BookmarkManager.browserWindow(for: profileID),
-              store.profileID == profileID, !store.isPrivate, !store.isLittle,
-              let tab = await store.openEaselAsync(boardID, create: create) else { return nil }
-        store.window?.makeKeyAndOrderFront(nil)
-        return tab.easelSession
-    }
-
-    static var focused: EaselSession? { Windows.current?.active?.easelSession }
     static var canOpen: Bool { Windows.current.map { !$0.isPrivate && !$0.isLittle } ?? false }
     static func open(in store: TabStore?, create: Bool = false) {
         guard let store, !store.isPrivate, !store.isLittle else { return }

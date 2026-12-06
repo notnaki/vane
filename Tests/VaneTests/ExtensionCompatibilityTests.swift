@@ -92,19 +92,6 @@ import XCTest
         XCTAssertFalse(sidePanel.contains(where: ExtensionDiagnostics.isUnsupported), "\(sidePanel)")
     }
 
-    private func options(_ context: WKWebExtensionContext) async throws -> WKWebView {
-        let config = try XCTUnwrap(context.webViewConfiguration)
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 500, height: 300), configuration: config)
-        views.append(view)
-        view.load(URLRequest(url: try XCTUnwrap(context.optionsPageURL)))
-        let deadline = ContinuousClock.now + .seconds(10)
-        while view.isLoading || view.title != "Extension fixture" {
-            if ContinuousClock.now >= deadline { throw NSError(domain: "ExtensionLoadTimeout", code: 1) }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        return view
-    }
-
     func testApprovedContentScriptExecutesOnlyInItsProfileAndMatchingOrigin() async throws {
         _ = try await load()
         let tab = Tab(profileID: profile)

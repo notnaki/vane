@@ -1373,27 +1373,6 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         return host
     }
 
-    func prepare(_ store: TabStore) {
-        guard let window, store.window == nil, store.parkedIn === window,
-              !store.profileVisible else { return }
-        let host = profileHosts(for: store)
-        let visible = current.flatMap { hosts[$0]?.content }
-        for view in host.views {
-            view.isHidden = true
-            view.frame = bounds
-            view.autoresizingMask = [.width, .height]
-        }
-        if host.content.superview !== self {
-            addSubview(host.content, positioned: .below, relativeTo: visible ?? paletteLayer)
-        }
-        if host.palette.superview !== paletteLayer { paletteLayer.addSubview(host.palette) }
-        host.content.needsLayout = true
-        host.palette.needsLayout = true
-        host.content.layoutSubtreeIfNeeded()
-        host.palette.layoutSubtreeIfNeeded()
-        CATransaction.flush()
-    }
-
     /// A committed profile already has its captured native rows. Prepare the
     /// displayed roots without walking the parked profiles' pending layouts.
     func layoutDisplayedProfile() {

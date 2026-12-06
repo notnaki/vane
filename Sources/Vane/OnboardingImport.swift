@@ -171,7 +171,6 @@ import SwiftUI
     private let readSource: @Sendable (BrowserProfile) throws -> BrowserImport.Source
     private var generation = UUID()
     var selected: Candidate? { candidates.first { $0.id == selectedID } }
-    var isBusy: Bool { phase == .scanning || phase == .importing }
     var canConfirm: Bool {
         phase == .review && selected.map { candidate in
             candidate.sections.contains { isIncluded($0, in: candidate) }

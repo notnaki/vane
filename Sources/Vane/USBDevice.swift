@@ -17,7 +17,6 @@ struct USBError: Error, Equatable, Sendable {
     static func security(_ message: String) -> USBError { USBError(name: "SecurityError", message: message) }
     static func notFound(_ message: String) -> USBError { USBError(name: "NotFoundError", message: message) }
     static func network(_ message: String) -> USBError { USBError(name: "NetworkError", message: message) }
-    static func notSupported(_ message: String) -> USBError { USBError(name: "NotSupportedError", message: message) }
 }
 
 struct USBEndpoint: Equatable, Sendable {
@@ -280,8 +279,6 @@ struct USBSetup: Equatable, Sendable {
     var value: UInt16
     var index: UInt16
 
-    var recipient: UInt8 { requestType & 0x1f }
-    var kind: UInt8 { requestType >> 5 & 3 }
 }
 
 /// How a transfer ended, as WebUSB names it; nil status is an error the page sees as one.

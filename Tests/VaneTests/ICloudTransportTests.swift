@@ -476,5 +476,4 @@ private final class MemoryCloudBackend: ICloudTransportBackend {
         events.append("send"); sent += records
         return ICloudBackendExchange(received: [], acknowledged: Array(records.prefix(saveLimit)), state: Data("state".utf8))
     }
-    func remove(_ categories: Set<ICloudCategory>) async throws { events.append("remove") }
 }

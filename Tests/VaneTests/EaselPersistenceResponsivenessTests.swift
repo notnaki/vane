@@ -27,7 +27,6 @@ final class EaselWorkerGate: @unchecked Sendable {
     }
     func resume() { release.signal() }
     var ranOnMain: Bool { lock.withLock { mainThreadWork } }
-    var recorded: [String] { lock.withLock { events } }
 }
 
 @MainActor final class EaselPersistenceResponsivenessTests: XCTestCase {

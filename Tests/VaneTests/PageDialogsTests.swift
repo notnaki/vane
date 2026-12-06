@@ -45,10 +45,6 @@ import XCTest
         return (try XCTUnwrap(window.attachedSheet), result)
     }
 
-    private func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
-        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
-    }
-
     private func card(_ sheet: NSWindow) throws -> StyledAlert {
         try XCTUnwrap((sheet as? StyledAlert.Panel)?.alert)
     }

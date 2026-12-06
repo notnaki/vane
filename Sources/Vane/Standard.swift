@@ -128,18 +128,6 @@ enum Standard {
         // help item. `Keybindings.reserved` refuses it so nobody can bind it either.
     ]
 
-    /// The rows the window answers rather than the menu bar. ⌘1–⌘8 and ⌘9 are hidden
-    /// zero-size SwiftUI buttons beside the sidebar (`Shortcuts` in UI.swift) reading the same
-    /// registry binding, which is where Arc keeps them too: no browser lists "Select Tab 4"
-    /// in a menu, and nine more rows in the Tabs menu would bury the four anybody opens it
-    /// for. They are in this table all the same, because the chord still has to be Vane's and
-    /// still has to be exactly ⌘N — and `installed` proves no menu item quietly takes it away
-    /// from the window.
-    static let inWindow: Set<Command> = [
-        .selectTab1, .selectTab2, .selectTab3, .selectTab4, .selectTab5,
-        .selectTab6, .selectTab7, .selectTab8, .selectLastTab,
-    ]
-
     /// The row a menu item is built from, by the title the menu shows.
     static func row(_ title: String) -> Row? {
         rows.first { $0.title == title }
@@ -201,34 +189,4 @@ enum Standard {
 
     // MARK: - check
 
-    /// The table checked against the registry beside it: a standard chord is either one of
-    /// Vane's own commands — in which case this is the chord that command has to *ship* on —
-    /// or it is nobody's, so the keystroke reaches AppKit.
-    ///
-    /// `Command.defaultBinding` throughout, never `Keybindings.binding(for:)`. What a user
-    /// has since chosen in Settings ▸ Shortcuts is their business; what the app hands them on
-    /// day one is this file's.
-    nonisolated static func shipped() -> [(String, Bool)] {
-        var out: [(String, Bool)] = []
-        for row in rows where row.key.isAssigned {
-            switch row.answer {
-            case .command(let command):
-                out.append(("\(row.title) ships on \(row.key.display)",
-                            command.defaultBinding == row.key))
-            case .selector:
-                out.append(("\(row.key.display) is left to AppKit — no Vane command ships on it",
-                            !Command.allCases.contains { $0.defaultBinding == row.key }))
-            }
-        }
-        // Said once more from the registry's end, so a command shipping on a standard chord
-        // cannot hide behind a row that does not mention it.
-        out.append(("no Vane command ships on a standard chord that is not its own",
-                    Command.allCases.allSatisfy { command in
-                        let binding = command.defaultBinding
-                        guard binding.isAssigned,
-                              let row = rows.first(where: { $0.key == binding }) else { return true }
-                        return row.answer == .command(command)
-                    }))
-        return out
-    }
 }

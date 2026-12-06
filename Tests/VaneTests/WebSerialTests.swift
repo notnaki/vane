@@ -78,26 +78,6 @@ final class SerialPty: @unchecked Sendable {
         return Array(heard)
     }
 
-    /// The device repeats everything back until `count` bytes have gone round.
-    func echo(_ count: Int) {
-        DispatchQueue.global().async { [self] in
-            var chunk = [UInt8](repeating: 0, count: 65536)
-            var echoed = 0
-            let deadline = ContinuousClock.now + .seconds(20)
-            while echoed < count, ContinuousClock.now < deadline {
-                var wait = pollfd(fd: master, events: Int16(POLLIN), revents: 0)
-                guard poll(&wait, 1, 50) > 0 else { continue }
-                let got = Darwin.read(master, &chunk, chunk.count)
-                guard got > 0 else { continue }
-                var offset = 0
-                while offset < got, ContinuousClock.now < deadline {
-                    let sent = chunk.withUnsafeBytes { Darwin.write(master, $0.baseAddress! + offset, got - offset) }
-                    if sent > 0 { offset += sent } else { usleep(500) }
-                }
-                echoed += got
-            }
-        }
-    }
 }
 
 /// Validation, matching and the grant store: no device, no page.

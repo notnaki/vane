@@ -18,13 +18,6 @@ import Combine
 
     // MARK: - Public API
 
-    /// Off is a real choice (some sites break, some users pay for the ads), so it persists.
-    /// Defaults on — a browser that ships a blocker and leaves it off ships nothing.
-    static var enabled: Bool {
-        get { enabled(for: ProfileManager.shared.active.id) }
-        set { setEnabled(newValue, for: ProfileManager.shared.active.id) }
-    }
-
     /// Per profile: one profile can browse with the blocker off without turning it off for
     /// the others. The default profile keeps the un-suffixed key, so an existing preference
     /// carries over.

@@ -63,8 +63,6 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         stores[id] = store; return store
     }
 
-    func ensureProfile(_ id: UUID) async throws { try profiles.ensureICloudProfile(id) }
-
     /// Opaque, committed ancestor identities. Absence becomes a fence only in the
     /// journal after this complete inventory succeeds; it contains no parent payload.
     func ancestorInventory() async throws -> [ICloudDeletionFence] {

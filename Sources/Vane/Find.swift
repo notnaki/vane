@@ -45,9 +45,6 @@ import WebKit
     /// normal case, and a shared query would fight over the count.
     static func session(for store: TabStore) -> Find { store.findSession }
 
-    /// The session of the window the keys are going to.
-    static var current: Find? { Windows.current.map(session(for:)) }
-
     // MARK: Pure
 
     /// The count, in the words the bar draws. Nothing typed says nothing — an empty field

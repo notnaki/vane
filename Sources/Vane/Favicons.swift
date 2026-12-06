@@ -77,10 +77,6 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
 /// Ceiling: no ETag/Cache-Control handling, so an icon only changes when the LRU sweep
 /// evicts it; the upgrade path is writing the response headers next to the bytes.
 @MainActor final class Favicons: ObservableObject {
-    /// The active profile's cache. An icon on disk is a record that a host was visited, so
-    /// it is profile data like any other; the default profile still uses the `favicons/`
-    /// folder it always used.
-    static var shared: Favicons { cache(for: ProfileManager.shared.active.id) }
 
     private static var caches: [UUID: Favicons] = [:]
     private static var retirements: [UUID: Task<Void, Never>] = [:]
@@ -627,37 +623,6 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
         guard let host = key(for: url) else { return nil }
         let digest = SHA256.hash(data: Data((url.path.isEmpty ? "/" : url.path).utf8)).prefix(8)
         return host + "@" + digest.map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// The letter a site is known by, for the box a favicon has not filled yet — a brand-new
-    /// tab, a site that declares no icon, a page still being fetched from a host we have
-    /// never been to. Arc puts the site's initial there; it never puts a spinner there, which
-    /// is the whole point: a row is a place, and a place does not flicker while it loads.
-    ///
-    /// The name is the label under the public suffix, so `mail.google.com` is a G and not an
-    /// M, and `www.bbc.co.uk` is a B and not a C. That is `TidyTabs.registrableDomain`'s
-    /// question and it is asked there rather than answered twice: a tab with no icon and a
-    /// group of tabs with one then agree about what the site is called, and the handful of
-    /// two-part suffixes it knows (co.uk, com.au, co.jp …) is one list to fix, not two.
-    ///
-    /// Two hosts have no name to take a letter from:
-    ///
-    /// - An address literal. Every label is a number, and "the label under the suffix" would
-    ///   make `127.0.0.1` a 0; its first digit is at least stable.
-    /// - A punycode host. `xn--fiqs8s` is an encoding, not a word, and every one of them
-    ///   would be an X — the one letter that would be wrong for all of them at once. There
-    ///   is no public API to turn it back into the label a reader would recognise, so this
-    ///   gives up and the globe stands in. Upgrade path: an IDN decode, and the letter falls
-    ///   out of it.
-    nonisolated static func letter(for url: URL?) -> String? {
-        guard let host = url?.host()?.lowercased(), !host.isEmpty else { return nil }
-        let labels = host.split(separator: ".")
-        let name = labels.allSatisfy({ $0.allSatisfy(\.isNumber) })
-            ? labels.first.map(String.init)
-            : TidyTabs.registrableDomain(host).split(separator: ".").first.map(String.init)
-        guard let name, !name.hasPrefix("xn--"),
-              let c = name.first(where: { $0.isLetter || $0.isNumber }) else { return nil }
-        return String(c).uppercased()
     }
 
     // MARK: Disk

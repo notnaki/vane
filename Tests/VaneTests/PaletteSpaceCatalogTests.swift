@@ -12,7 +12,6 @@ private final class PaletteCatalogReadGate: @unchecked Sendable {
     private var mainThread = false
 
     var calls: Int { lock.withLock { count } }
-    var ranOnMain: Bool { lock.withLock { mainThread } }
 
     func load(directory: URL, profiles: [UUID]) -> [Space] {
         let snapshot = PaletteSpaceCatalog.read(directory: directory, profiles: profiles)

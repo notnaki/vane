@@ -514,13 +514,6 @@ import WebKit
         metadataIcons[path] = NSImage(contentsOf: url)
     }
 
-    /// The controller a new WKWebView's configuration must be pointed at. See the wiring note
-    /// at the top of this file. Resolves through the store's *profile*, so calling it on the
-    /// wrong host still returns the right controller.
-    func configuration(for store: TabStore) -> WKWebExtensionController {
-        Self.host(for: store.profileID).controller
-    }
-
     // MARK: Install / remove
 
     @discardableResult
