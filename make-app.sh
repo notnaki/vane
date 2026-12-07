@@ -131,6 +131,48 @@ cp "$ICON_SERVICE_BIN" "$ICON_SERVICE/Contents/MacOS/VaneIconService"
 if [ -f "$ICONOUT/AppIcon.icns" ]; then cp "$ICONOUT/AppIcon.icns" "$APP/Contents/Resources/"; fi
 if [ -f "$ICONOUT/Assets.car" ];   then cp "$ICONOUT/Assets.car"   "$APP/Contents/Resources/"; fi
 
+# Shortcuts, Siri and Spotlight find App Intents only through Metadata.appintents, which
+# Xcode makes and SwiftPM does not. Same two steps as Xcode: the compiler extracts the
+# intents' constant values (a typecheck of Intents.swift against the module, a few seconds),
+# then appintentsmetadataprocessor turns them into the bundle. Xcode-only tool: a release
+# without it would ship intents nobody can see, so only non-release builds may skip it.
+echo ">> extracting App Intents metadata..."
+if TOOLCHAIN_SWIFTC="$(xcrun --find swiftc 2>/dev/null)" \
+   && xcrun --find appintentsmetadataprocessor >/dev/null 2>&1 \
+   && XCODE_BUILD="$(xcodebuild -version 2>/dev/null | awk '/Build version/ {print $3}')" \
+   && [ -n "$XCODE_BUILD" ]; then
+  INTENTS="$(mktemp -d)"
+  TOOLCHAIN="$(dirname "$(dirname "$(dirname "$TOOLCHAIN_SWIFTC")")")"
+  SDK="$(xcrun --sdk macosx --show-sdk-path)"
+  TRIPLE="$(uname -m)-apple-macos26.0"   # Package.swift's platform, as is --deployment-target
+  # The C target's module, which SwiftPM would otherwise map for the compiler.
+  mkdir -p "$INTENTS/bridge"
+  printf 'module ExtensionResourceBridge {\n  umbrella header "%s"\n  export *\n}\n' \
+    "$(pwd)/Sources/ExtensionResourceBridge/include/ExtensionResourceBridge.h" > "$INTENTS/bridge/module.modulemap"
+  # Xcode's list (SWIFT_EMIT_CONST_VALUE_PROTOCOLS) for the protocols Intents.swift adopts.
+  echo '["AppIntent", "AppEntity", "EntityQuery", "AppShortcutsProvider"]' > "$INTENTS/protocols.json"
+  DEFINES=(-D SWIFT_PACKAGE); [ "$CONF" = debug ] && DEFINES+=(-D DEBUG)
+  OTHER_SOURCES=()
+  while IFS= read -r source; do OTHER_SOURCES+=("$source"); done \
+    < <(find "$(pwd)/Sources/Vane" -name '*.swift' ! -name Intents.swift | sort)
+  xcrun swiftc -frontend -typecheck -primary-file "$(pwd)/Sources/Vane/Intents.swift" "${OTHER_SOURCES[@]}" \
+    -module-name vane -target "$TRIPLE" -sdk "$SDK" -swift-version 6 "${DEFINES[@]}" -I "$INTENTS/bridge" \
+    -emit-const-values-path "$INTENTS/Intents.swiftconstvalues" -const-gather-protocols-file "$INTENTS/protocols.json"
+  echo "$(pwd)/Sources/Vane/Intents.swift" > "$INTENTS/sources.txt"
+  echo "$INTENTS/Intents.swiftconstvalues" > "$INTENTS/constvalues.txt"
+  xcrun appintentsmetadataprocessor --output "$APP/Contents/Resources" --toolchain-dir "$TOOLCHAIN" \
+    --module-name vane --sdk-root "$SDK" --xcode-version "$XCODE_BUILD" --platform-family macOS \
+    --deployment-target 26.0 --target-triple "$TRIPLE" --source-file-list "$INTENTS/sources.txt" \
+    --swift-const-vals-list "$INTENTS/constvalues.txt" --force
+  rm -rf "$INTENTS"
+  grep -q '"SwitchSpaceIntent"' "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata" \
+    || { echo "FAIL: Metadata.appintents is missing Vane's intents"; exit 1; }
+elif [ "$CONF" = release ]; then
+  echo "FAIL: App Intents metadata needs Xcode (appintentsmetadataprocessor)"; exit 1
+else
+  echo "  WARN: no Xcode toolchain; Shortcuts will not see Vane's actions in this build"
+fi
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
