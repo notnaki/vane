@@ -42,6 +42,9 @@ import SwiftUI
     private var playing: [(layer: CALayer, key: String)] = []
     /// Bumped by `stop`, whose removed slides still report completion.
     private var generation = 0
+    /// Glides the window's traffic lights to a Library share on the slide's clock
+    /// (`TrafficLightPlacementView`), so they leave with the click, not with SwiftUI's update.
+    var lights: ((_ library: CGFloat, _ begin: CFTimeInterval) -> Void)?
 
     func register(_ view: NSView, as role: Role) {
         markers[role] = { [weak view] in view }
@@ -57,6 +60,8 @@ import SwiftUI
     /// is published. True when it did: the slide no longer waits on the main thread,
     /// so work that would hold its first frame may join that update.
     func lead(to target: CGFloat) -> Bool {
+        // Already leading there: a caller started it ahead of its own work.
+        if lead?.target == target { return true }
         guard !Motion.reduced, !Motion.isInstant, !BatterySaver.shared.isActive,
               lead == nil, let ready, ready.enabled, let from = lastTarget, from != target,
               let layers = movingLayers() else { return false }
@@ -81,6 +86,7 @@ import SwiftUI
             reveal.reveal(sidebar, origin: markers[.sidebar]?()?.layer, from: geometry.sidebarShown(from),
                           to: geometry.sidebarShown(target), begin: begin, timing: timing)
         }
+        lights?(target, begin)
         CATransaction.commit()
         // To the render server now, ahead of the main thread's work on the state change.
         CATransaction.flush()
@@ -90,6 +96,7 @@ import SwiftUI
             guard let self, let lead = self.lead, lead.begin == begin else { return }
             self.dropLead()
             self.restore()
+            self.lights?(from, CACurrentMediaTime())
         }
         return true
     }
