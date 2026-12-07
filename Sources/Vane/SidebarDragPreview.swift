@@ -115,6 +115,7 @@ enum FavouriteLanding {
 
     func setDestination(_ next: Destination?) {
         guard destination != next else { return }
+        if next?.index != destination?.index { TrackpadHaptics.snap(to: next.map { "favourite-\($0.index)" }) }
         Dragging.shared.favouriteShape(next?.width, from: self)
         Motion.animate(Look.quick) { destination = next }
     }

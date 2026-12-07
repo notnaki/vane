@@ -591,6 +591,7 @@ private struct GeneralPane: View {
     @AppStorage("checkForUpdates") private var autoUpdate = true
     @AppStorage(UpdateChannel.preferenceKey) private var updateChannel = UpdateChannel.stable.rawValue
     @AppStorage(InteractionSounds.preferenceKey) private var interactionSounds = false
+    @AppStorage(TrackpadHaptics.preferenceKey) private var trackpadHaptics = true
     @AppStorage(SpaceFooterPreferences.showIconsKey) private var showSpaceIcons = true
     @AppStorage(Look.interfaceStyleKey) private var interfaceStyle = "default"
     @State private var isDefault = URLHandling.isDefaultBrowser
@@ -613,6 +614,10 @@ private struct GeneralPane: View {
                         .onChange(of: interactionSounds) { _, enabled in
                             if enabled { InteractionSounds.play(.copy) }
                         }
+                }
+                SettingsRow("Trackpad haptics", icon: "hand.point.up.left.fill", tint: .orange) {
+                    Toggle("Trackpad haptics", isOn: $trackpadHaptics).labelsHidden()
+                        .help("Tap a Force Touch trackpad when a drag snaps into place or a swipe will switch Spaces.")
                 }
                 SettingsRow("Space icons in the footer", icon: "square.grid.2x2.fill", tint: .purple) {
                     Toggle("Show Space icons in the footer", isOn: $showSpaceIcons).labelsHidden()

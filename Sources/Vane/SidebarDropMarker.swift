@@ -31,6 +31,10 @@ import SwiftUI
               let overlay = nativeOverlay, let window = view.window,
               overlay.window === window, rect.width.isFinite, rect.height.isFinite,
               rect.minX.isFinite, rect.minY.isFinite else { return }
+        // One tap per line position, in document space so auto-scroll is not a new slot.
+        // The bottom of one row and the top of the next draw the same line.
+        let place = view.convert(rect, to: view.enclosingScrollView?.documentView ?? overlay)
+        TrackpadHaptics.snap(to: [place.minX.rounded(), place.midY.rounded()])
         remember(view.convert(rect, to: overlay))
     }
 
