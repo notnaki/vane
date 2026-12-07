@@ -179,8 +179,10 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         }
     }
 
+    // Readiness, not a latency check: shared CI runners have taken over 5 s to install the
+    // bridge, focus a field and read the Keychain (InvalidTransition is teardown noise after).
     private func wait(for stage: String = "fixture condition", file: StaticString = #filePath, line: UInt = #line,
-                      timeout: Duration = .seconds(5), diagnostics: () async -> String = { "" },
+                      timeout: Duration = .seconds(15), diagnostics: () async -> String = { "" },
                       _ condition: () async throws -> Bool) async throws {
         let clock = ContinuousClock(), started = clock.now
         let deadline = started.advanced(by: timeout)
@@ -1092,7 +1094,6 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             try await wait { !tab.web.isLoading }
             tab.fillPassword()
             // A requested fill reads the Keychain first; only a refusal can be judged by time.
-            // Real Keychain reads on a shared CI runner have taken over 5 s.
             if expected.isEmpty { try await Task.sleep(for: .milliseconds(200)) }
             else { try await wait(timeout: .seconds(30)) { try await js(tab.web, "password.value") as? String == expected } }
             expectEqual(try await js(tab.web, "password.value") as? String, expected)
