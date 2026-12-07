@@ -28,7 +28,8 @@ struct OpenURLInVaneIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult {
         let url = try VaneIntents.webURL($url)
         AppLifecycle.shared.afterBootstrap {
-            if let store = Windows.main { store.shown.newTab(url) } else { Windows.open(urls: [url]) }
+            // Never a Private Window: it has no Space and throws the page away.
+            if let store = Windows.main, !store.isPrivate { store.shown.newTab(url) } else { Windows.open(urls: [url]) }
         }
         return .result()
     }
@@ -107,7 +108,7 @@ struct SpaceQuery: EntityStringQuery {
         }
     }
 
-    /// Siri's "Switch to Work": names containing the words, case- and accent-insensitive.
+    /// The answer to "Which Space?": names containing it, case- and accent-insensitive.
     nonisolated static func matching(_ string: String, in spaces: [SpaceEntity]) -> [SpaceEntity] {
         let query = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return spaces }

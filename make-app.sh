@@ -144,7 +144,7 @@ if TOOLCHAIN_SWIFTC="$(xcrun --find swiftc 2>/dev/null)" \
   INTENTS="$(mktemp -d)"
   TOOLCHAIN="$(dirname "$(dirname "$(dirname "$TOOLCHAIN_SWIFTC")")")"
   SDK="$(xcrun --sdk macosx --show-sdk-path)"
-  TRIPLE="$(uname -m)-apple-macos26.0"
+  TRIPLE="$(uname -m)-apple-macos26.0"   # Package.swift's platform, as is --deployment-target
   # The C target's module, which SwiftPM would otherwise map for the compiler.
   mkdir -p "$INTENTS/bridge"
   printf 'module ExtensionResourceBridge {\n  umbrella header "%s"\n  export *\n}\n' \
