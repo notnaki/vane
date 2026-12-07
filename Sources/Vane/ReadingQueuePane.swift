@@ -153,7 +153,7 @@ struct ReadingQueuePane: View {
                 guard !origin.isPrivate, collection.repository(for: item.profileID) != nil else { return }
                 if article.hasOfflineContent == false {
                     if article.hasQueueMetadata != false, let url = ReadingArticleCodec.webURL(article.sourceURL) {
-                        SavedReaderLivePage.open(url, profileID: item.profileID); Library.close(origin)
+                        Library.leadClose(origin); SavedReaderLivePage.open(url, profileID: item.profileID); Library.close(origin)
                     }
                 } else { openSaved(item) }
             } label: {
@@ -188,7 +188,7 @@ struct ReadingQueuePane: View {
             .disabled(article.hasQueueMetadata == false)
         Button("Open Live Page") {
             guard !origin.isPrivate, article.hasQueueMetadata != false, collection.repository(for: item.profileID) != nil, let url = ReadingArticleCodec.webURL(article.sourceURL) else { return }
-            SavedReaderLivePage.open(url, profileID: item.profileID); Library.close(origin)
+            Library.leadClose(origin); SavedReaderLivePage.open(url, profileID: item.profileID); Library.close(origin)
         }
         .disabled(article.hasQueueMetadata == false)
         if article.hasOfflineContent != false {

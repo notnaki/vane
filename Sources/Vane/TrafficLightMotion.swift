@@ -17,8 +17,6 @@ struct SidebarTrafficLightMotion: AnimatableModifier {
     /// peeking panel's inset while it is out. A fraction, so the lights travel with the
     /// strip as it slides in or out rather than jumping ahead of it.
     var stay: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var batterySaver = BatterySaver.shared
 
     private var stayingOffset: CGPoint {
         CGPoint(x: lightsInset + (1 - visibility) * MainToolbar.lightsShift.width,
@@ -45,7 +43,6 @@ struct SidebarTrafficLightMotion: AnimatableModifier {
             .opacity(visibility)
             .background {
                 LibraryLightsPlacement(store: store, gesture: store.libraryGesture, libraryOpen: libraryOpen,
-                    animation: reduceMotion || batterySaver.isActive ? nil : Look.quick,
                     offset: libraryOpen ? .zero : CGPoint(x: slide + lightsInset, y: lightsInset),
                     visibility: libraryOpen ? 1 : visibility,
                     stay: libraryOpen ? 0 : stay, stayingOffset: stayingOffset, peeking: peeking)
@@ -56,13 +53,12 @@ struct SidebarTrafficLightMotion: AnimatableModifier {
 }
 
 /// Follows the Library swipe with the finger, and glides on a button or shortcut. Its own
-/// view, so a swipe's frames re-evaluate the lights alone, not the sidebar around them;
-/// and its own animation, so the sidebar's views take none from the Library opening.
+/// view, so a swipe's frames re-evaluate the lights alone, not the sidebar around them.
+/// The glide plays on the render server (`TrafficLightPlacementView`), not through SwiftUI.
 private struct LibraryLightsPlacement: View {
     let store: TabStore
     @ObservedObject var gesture: LibraryGesture
     let libraryOpen: Bool
-    let animation: Animation?
     let offset: CGPoint
     let visibility: CGFloat
     let stay: CGFloat
@@ -72,12 +68,11 @@ private struct LibraryLightsPlacement: View {
     var body: some View {
         TrafficLightPlacement(store: store, offset: offset, visibility: visibility, stay: stay,
                               stayingOffset: stayingOffset, peeking: peeking,
-                              library: gesture.progress ?? (libraryOpen ? 1 : 0))
-            .animation(gesture.progress == nil ? animation : nil, value: libraryOpen)
+                              library: gesture.progress ?? (libraryOpen ? 1 : 0), swiping: gesture.progress != nil)
     }
 }
 
-private struct TrafficLightPlacement: NSViewRepresentable, Animatable {
+private struct TrafficLightPlacement: NSViewRepresentable {
     let store: TabStore
     let offset: CGPoint
     let visibility: CGFloat
@@ -85,12 +80,11 @@ private struct TrafficLightPlacement: NSViewRepresentable, Animatable {
     let stayingOffset: CGPoint
     let peeking: Bool
     /// The Library's share of the placement: Arc lowers its lights onto the Library's
-    /// search field and nudges them 4pt right. A fraction, so they glide there.
-    var library: CGFloat
-    nonisolated var animatableData: CGFloat {
-        get { library }
-        set { library = newValue }
-    }
+    /// search field and nudges them 4pt right. A fraction, so a finger carries them there.
+    let library: CGFloat
+    /// A swipe owns the Library share: under a finger the lights follow it, and its
+    /// animated settle glides them.
+    let swiping: Bool
 
     func makeNSView(context: Context) -> TrafficLightPlacementView { TrafficLightPlacementView() }
     func updateNSView(_ view: TrafficLightPlacementView, context: Context) {
@@ -101,18 +95,32 @@ private struct TrafficLightPlacement: NSViewRepresentable, Animatable {
         view.stay = stay
         view.stayingOffset = stayingOffset
         view.peeking = peeking
+        view.following = swiping && context.transaction.animation == nil
         view.place()
     }
 }
 
 final class TrafficLightPlacementView: NSView {
-    weak var store: TabStore?
+    weak var store: TabStore? {
+        didSet {
+            guard store !== oldValue else { return }
+            // The Library's slide leads at the click; the lights leave on the same clock.
+            store?.librarySwipeMonitor.slide.lights = { [weak self] library, begin in
+                guard let self else { return }
+                self.library = library
+                self.place(begin: begin)
+            }
+        }
+    }
     var offset = CGPoint.zero
     var visibility: CGFloat = 1
     var stay: CGFloat = 0
     var stayingOffset = CGPoint.zero
     var peeking = false
     var library: CGFloat = 0
+    var following = false
+    /// The Library share the lights were last placed at.
+    private var placedLibrary: CGFloat?
     /// Measured on Arc: its Library lights sit 4pt right of the sidebar's and centred on
     /// the Library's search field.
     static let libraryLift = CGPoint(x: 4, y: Look.libraryHead + Look.libraryField / 2 - Look.lightsCentre)
@@ -141,7 +149,8 @@ final class TrafficLightPlacementView: NSView {
                 visibility + (1 - visibility) * s)
     }
 
-    func place() {
+    /// `begin` is when a glide starts (`CACurrentMediaTime()` clock); 0 starts it at commit.
+    func place(begin: CFTimeInterval = 0) {
         // Parked profile graphs can still update. Only the mounted owner may
         // position this window's controls.
         guard let store, store.profileVisible, let window = window as? VaneWindow,
@@ -152,6 +161,17 @@ final class TrafficLightPlacementView: NSView {
         let lifted = CGPoint(x: offset.x + Self.libraryLift.x * lift, y: offset.y + Self.libraryLift.y * lift)
         let place = Self.resolve(offset: lifted, visibility: visibility, stay: stay, staying: stayingOffset,
                                  fullScreen: fullScreen)
-        window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
+        // Not on a full-screen change: the lights snap there, in macOS's own strip.
+        let moved = !fullScreen && placedLibrary.map { abs($0 - library) > 0.01 } ?? false
+        placedLibrary = library
+        // A change of Library share off a finger glides on the render server, so a main
+        // thread busy with the Library's own update cannot step it.
+        guard moved, !following, !Motion.reduced, !Motion.isInstant, !BatterySaver.shared.isActive else {
+            window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
+            return
+        }
+        window.glideTrafficLights(begin: begin) {
+            window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
+        }
     }
 }

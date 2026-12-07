@@ -188,6 +188,13 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         open(section, in: store)
     }
 
+    /// Starts the close's slide now, ahead of work that would hold its first frame: a tab
+    /// opened from the Library mounts a web view whose first paint the window's next
+    /// commit waits on, and a slide started after it shows up most of the way through.
+    static func leadClose(_ store: TabStore) {
+        if store.libraryOpen { _ = store.librarySwipeMonitor.slide.lead(to: 0) }
+    }
+
     /// Escape, a leftward swipe, the back arrow, and opening a page out of the Library. The key view goes back
     /// to the page, so the next keystroke is the page's rather than falling on a rail that is
     /// not there any more.
@@ -1570,6 +1577,7 @@ private struct ArchivedRow: View, Equatable {
             guard let saved = ProfileManager.shared.profiles.first(where: { $0.id == profile.id }) else { return }
             target = Windows.switchTo(profile: saved)
         }
+        Library.leadClose(store)
         target.restore(entry)
         Library.close(store)
         if target !== store { Library.close(target) }
@@ -1655,6 +1663,7 @@ private struct BoostsPane: View {
         guard let url = URL(string: entry.origin),
               let profile = profiles.profiles.first(where: { $0.id == entry.profileID }) else { return }
         let target = store.profileID == profile.id ? store : Windows.switchTo(profile: profile)
+        Library.leadClose(store)
         target.newTabFromApp(url)
         Library.close(store)
         if target !== store { Library.close(target) }
