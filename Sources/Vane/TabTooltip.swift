@@ -84,7 +84,9 @@ enum TabTooltipLayout {
 
     func handle(_ event: NSEvent) -> NSEvent {
         // Keep hover membership so moving off a clicked control can re-arm its row,
-        // without reopening a tooltip while the pointer stays still after input.
+        // without reopening a tooltip while the pointer stays still after input. Input also
+        // ends a preview's warm swap, so the next row waits its full delay again.
+        warmUntil = .distantPast
         dismissPresentation()
         return event
     }
@@ -218,6 +220,7 @@ enum TabTooltipLayout {
     }
 
     func dismiss() {
+        warmUntil = .distantPast
         hovered.removeAllObjects()
         dismissPresentation()
     }
