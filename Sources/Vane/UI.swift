@@ -5541,7 +5541,7 @@ private struct TabRowContent: View {
         let title = facts.title
         return surface()
         .inStrip(tab.id, strip)
-        .tabTooltip(title, enabled: !renaming)
+        .tabTooltip(title, enabled: !renaming, preview: tab, in: store)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dragWidth = $0 }
         .onDrag {
             dragPayload(tab, in: store, at: spot,

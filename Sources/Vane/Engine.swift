@@ -414,6 +414,10 @@ struct TitleReveal: Equatable, Sendable {
     /// One live page can be mounted in one window. Other windows draw its last snapshot.
     @Published var presentationOwner: UUID?
     @Published var windowSnapshot: NSImage?
+    /// The page as it last looked, for the sidebar's hover preview. Taken when the tab is
+    /// left, so an asleep tab still has one. ponytail: one card-sized image per tab in memory
+    /// (~0.5 MB); drop it on sleep if memory matters.
+    var previewSnapshot: NSImage?
     var presentationGeneration = 0
     var permissionGeneration: UInt = 0
     let draftProtection = DraftProtection()
@@ -428,6 +432,21 @@ struct TitleReveal: Equatable, Sendable {
     /// Parked rows need only metadata. Reading `web` is an explicit demand for a page;
     /// maintenance and session persistence use `existingWeb` to avoid creating one.
     private(set) var existingWeb: WKWebView?
+    /// Refreshes `previewSnapshot` from a page that is on screen; never wakes or loads one.
+    /// Starts at once, so a tab being left is captured before its page leaves the window.
+    func refreshPreviewSnapshot(then done: (@MainActor () -> Void)? = nil) {
+        guard !suspended, let web = existingWeb, web.window != nil, !web.isHiddenOrHasHiddenAncestor else { return }
+        let configuration = WKSnapshotConfiguration()
+        configuration.snapshotWidth = TabPreviewCard.width as NSNumber
+        configuration.afterScreenUpdates = false
+        web.takeSnapshot(with: configuration) { [weak self, weak web] image, _ in
+            MainActor.assumeIsolated {
+                guard let self, let image, let web, self.existingWeb === web else { return }
+                self.previewSnapshot = image
+                done?()
+            }
+        }
+    }
     private static var preparedFirstPage: (profileID: UUID, web: WKWebView)?
 
     #if DEBUG
@@ -3520,6 +3539,7 @@ struct Stash {
             // The tab being left behind starts its idle clock now, not when it was opened.
             if let old = previousTab {
                 old.lastActive = .now
+                if oldValue != current { old.refreshPreviewSnapshot() }
                 if oldValue != current {
                     old.easelSession?.liveItems.removeAll()
                     if let web = old.existingWeb { FullscreenNotice.hide(over: web, immediately: true) }

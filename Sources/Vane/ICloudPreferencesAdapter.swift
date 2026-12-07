@@ -41,7 +41,7 @@ import WebKit
         .search: ["searchEngine", "searchSuggestions", "customSearchEngines", "homepage"],
         .keyboardShortcuts: ["keybindings.v1"],
         .portablePreferences: ["warnBeforeQuit", "restoreSession", "afterCrash", "stackSplits", "toastSeconds",
-            "interactionSounds", "linkPreviews", "peekLinks", "libraryHoverCategory", "favouritePreviews",
+            "interactionSounds", "linkPreviews", "peekLinks", "libraryHoverCategory", "tabPreviews", "favouritePreviews",
             "favouritePreviews.github", "favouritePreviews.gmail", "favouritePreviews.calendar", "autoPiP",
             "externalLinks", "optionCommandClickLittleVane", "shiftClickPeek", "userAgent", "inspector",
             AIConnections.preferenceKey, "appleAI", "tidyTabs", "tidyPreview", "tidyDownloads", "tidyTitles", "instantLinks", "aiAssistant"],
