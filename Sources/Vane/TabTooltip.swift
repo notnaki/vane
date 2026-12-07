@@ -260,9 +260,11 @@ enum TabTooltipLayout {
                 let owner = owner
                 WindowMotion.animate(panel, frame: panel.frame.offsetBy(dx: -4, dy: 0), alpha: 0, duration: 0.12,
                                      timing: CAMediaTimingFunction(name: .easeIn))
-                retiring = (panel, owner, Task { @MainActor [weak self] in
+                retiring = (panel, owner, Task { @MainActor [weak self, weak panel] in
                     do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
-                    self?.retire()
+                    // Only its own panel: a reclaimed-then-retired one has its own timer.
+                    guard let self, let panel, self.retiring?.panel === panel else { return }
+                    self.retire()
                 })
             } else {
                 Self.close(panel, owner: owner)
