@@ -47,6 +47,9 @@ enum TabTooltipLayout {
     /// A tab preview is showing, or one was just left by the pointer: the next row's preview
     /// then swaps in with no delay, the way tooltips do.
     private var showingPreview = false
+    /// A preview fading out. The next row's preview, arriving within the fade, takes it over
+    /// and glides there instead of a second card appearing.
+    private var retiring: (panel: NSPanel, owner: NSWindow?, task: Task<Void, Never>)?
     private var warmUntil = Date.distantPast
     var isPending: Bool { pending != nil }
     var isVisible: Bool { panel != nil }
@@ -72,7 +75,7 @@ enum TabTooltipLayout {
                 watch(name, object: owner)
             }
         }
-        if warm { show(for: anchor, fading: false); return }
+        if warm { show(for: anchor); return }
         let delay = anchor.showsPreview ? 500 : 550
         pending = Task { [weak self, weak anchor] in
             do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
@@ -115,14 +118,14 @@ enum TabTooltipLayout {
             queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.dismiss() } })
     }
 
-    private func show(for anchor: TabTooltipAnchorView, fading: Bool = true) {
+    private func show(for anchor: TabTooltipAnchorView) {
         guard anchor.enabled, let owner = anchor.window, owner.isKeyWindow, NSApp.isActive,
               !anchor.isHiddenOrHasHiddenAncestor, !anchor.tooltipRect.isEmpty,
               let screen = owner.screen else { dismiss(); return }
         let pointer = anchor.convert(owner.convertPoint(fromScreen: mouseLocation()), from: nil)
         guard anchor.tooltipRect.contains(pointer) else { dismiss(); return }
         if anchor.showsPreview, let tab = anchor.previewTab {
-            showPreview(tab, for: anchor, owner: owner, screen: screen, fading: fading)
+            showPreview(tab, for: anchor, owner: owner, screen: screen)
             return
         }
         let surface = TabTooltipSurface(title: anchor.title, hint: anchor.hint,
@@ -151,11 +154,25 @@ enum TabTooltipLayout {
         }
     }
 
-    private func showPreview(_ tab: Tab, for anchor: TabTooltipAnchorView, owner: NSWindow, screen: NSScreen,
-                             fading: Bool) {
+    private func showPreview(_ tab: Tab, for anchor: TabTooltipAnchorView, owner: NSWindow, screen: NSScreen) {
         let theme = anchor.theme
-        let hosting = NSHostingView(rootView: TabPreviewCard(tab: tab, image: tab.previewSnapshot, theme: theme))
+        let card = TabPreviewCard(tab: tab, image: tab.previewSnapshot, theme: theme)
         let rect = owner.convertToScreen(anchor.convert(anchor.tooltipRect, to: nil))
+        if let old = retiring, old.owner === owner, !Motion.reduced,
+           let hosting = old.panel.contentView as? NSHostingView<TabPreviewCard> {
+            // Moving between rows: the card glides to the new row and swaps its content.
+            old.task.cancel(); retiring = nil
+            hosting.rootView = card
+            let frame = TabTooltipLayout.besideFrame(anchor: rect, size: hosting.fittingSize, screen: screen.visibleFrame)
+            panel = old.panel
+            showingPreview = true
+            WindowMotion.animate(old.panel, frame: frame, alpha: 1, duration: 0.12,
+                                 timing: CAMediaTimingFunction(name: .easeOut))
+            refreshSnapshot(tab, hosting: hosting, anchor: anchor, theme: theme)
+            return
+        }
+        retire()
+        let hosting = NSHostingView(rootView: card)
         let frame = TabTooltipLayout.besideFrame(anchor: rect, size: hosting.fittingSize, screen: screen.visibleFrame)
         let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
@@ -170,9 +187,8 @@ enum TabTooltipLayout {
         panel.contentView = hosting
         self.panel = panel
         showingPreview = true
-        // The favourite preview's arrival: 0.12 s ease-out, drifting in 4 pt. A swap between
-        // rows arrives at once, like a tooltip.
-        let animated = fading && !Motion.reduced
+        // The favourite preview's arrival: 0.12 s ease-out, drifting in 4 pt.
+        let animated = !Motion.reduced
         if animated { panel.alphaValue = 0; panel.setFrameOrigin(NSPoint(x: frame.minX - 4, y: frame.minY)) }
         owner.addChildWindow(panel, ordered: .above)
         panel.orderFront(nil)
@@ -180,7 +196,12 @@ enum TabTooltipLayout {
             WindowMotion.animate(panel, frame: frame, alpha: 1, duration: 0.12,
                                  timing: CAMediaTimingFunction(name: .easeOut))
         }
-        // A page on screen gets a fresh picture; anything else keeps its last one.
+        refreshSnapshot(tab, hosting: hosting, anchor: anchor, theme: theme)
+    }
+
+    /// A page on screen gets a fresh picture; anything else keeps its last one.
+    private func refreshSnapshot(_ tab: Tab, hosting: NSHostingView<TabPreviewCard>, anchor: TabTooltipAnchorView,
+                                 theme: SpaceChromeTheme) {
         tab.refreshPreviewSnapshot { [weak self, weak hosting, weak anchor] in
             guard let self, let hosting, let anchor, self.anchor === anchor else { return }
             hosting.rootView = TabPreviewCard(tab: tab, image: tab.previewSnapshot, theme: theme)
@@ -233,15 +254,37 @@ enum TabTooltipLayout {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
         if let panel {
-            WindowMotion.cancel(panel)
-            owner?.removeChildWindow(panel)
-            panel.close()
-            panel.contentView = nil
+            if showingPreview && !Motion.reduced {
+                // The favourite preview's exit: 0.12 s ease-in, drifting back 4 pt.
+                retire()
+                let owner = owner
+                WindowMotion.animate(panel, frame: panel.frame.offsetBy(dx: -4, dy: 0), alpha: 0, duration: 0.12,
+                                     timing: CAMediaTimingFunction(name: .easeIn))
+                retiring = (panel, owner, Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+                    self?.retire()
+                })
+            } else {
+                Self.close(panel, owner: owner)
+            }
         }
         panel = nil
         owner = nil
         anchor = nil
         showingPreview = false
+    }
+
+    private func retire() {
+        guard let old = retiring else { return }
+        old.task.cancel(); retiring = nil
+        Self.close(old.panel, owner: old.owner)
+    }
+
+    private static func close(_ panel: NSPanel, owner: NSWindow?) {
+        WindowMotion.cancel(panel)
+        owner?.removeChildWindow(panel)
+        panel.close()
+        panel.contentView = nil
     }
 }
 
@@ -415,7 +458,7 @@ extension View {
 /// The sidebar row's hover preview: the page as it last looked, its title and its site, on
 /// the Space's flat bubble like the tooltip it replaces. Never wakes the tab.
 struct TabPreviewCard: View {
-    static let width: CGFloat = 240
+    static let width: CGFloat = 200
     static let key = "tabPreviews"
     static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
     @ObservedObject var tab: Tab
@@ -443,8 +486,7 @@ struct TabPreviewCard: View {
                 Text(TidyTitles.title(for: tab))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.94))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
                 if let domain {
                     Text(domain).font(.system(size: 11, weight: .medium))
                         .foregroundStyle(theme.bubbleHint).lineLimit(1)
@@ -454,8 +496,8 @@ struct TabPreviewCard: View {
         }
         .frame(width: Self.width, alignment: .leading)
         .background(theme.bubble)
-        .clipShape(.rect(cornerRadius: 14))
-        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.14), lineWidth: 1) }
+        .clipShape(.rect(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.14), lineWidth: 1) }
         .environment(\.colorScheme, .dark)
         .accessibilityHidden(true)
     }
