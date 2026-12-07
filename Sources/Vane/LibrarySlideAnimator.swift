@@ -1,0 +1,203 @@
+import AppKit
+import QuartzCore
+import SwiftUI
+
+/// Plays an animated Library open or close on the render server (`LayerSlide`).
+///
+/// SwiftUI lays out the destination once and the page card, the sidebar and the panel
+/// are translated back to where they were. Interpolating the slide through SwiftUI
+/// laid out the whole window on every frame, about 13–40 ms each, which no 120 Hz
+/// display can keep up with, and a throttled Mac (Low Power Mode) fell further behind.
+///
+/// The slide starts at the click (`lead`), before SwiftUI's update of the destination,
+/// which takes 20–50 ms of main thread: the render server moves the layers as they
+/// are, and `update` swaps in the destination's animations on the same clock.
+///
+/// Mid slide the sidebar is stacked under the page card and cut at the card's leading
+/// edge by a `LayerSlide.Reveal` that slides with it.
+@MainActor final class LibrarySlideAnimator {
+    enum Role: CaseIterable { case page, sidebar, panel }
+
+    struct Geometry {
+        let panelWidth: CGFloat
+        /// The page card's leading edge at a progress.
+        let pageLeading: (CGFloat) -> CGFloat
+        /// How much of the sidebar shows at a progress, from its own leading edge.
+        func sidebarShown(_ progress: CGFloat) -> CGFloat {
+            max(0, pageLeading(progress) - panelWidth * progress)
+        }
+    }
+
+    private var markers: [Role: () -> NSView?] = [:]
+    private var lastTarget: CGFloat?
+    private var running = 0
+    /// Called once the slide (and any retarget of it) has landed.
+    var settle: ((CGFloat) -> Void)?
+    private let reveal = LayerSlide.Reveal()
+    /// What the driver last saw: whether a toggle now would slide here, and with what geometry.
+    private var ready: (enabled: Bool, geometry: Geometry)?
+    /// A slide started at the click, ahead of SwiftUI's layout of its destination.
+    private var lead: (target: CGFloat, begin: CFTimeInterval, layers: [CALayer], keys: [String])?
+    /// The slides playing now, to stop should a finger take the Library over.
+    private var playing: [(layer: CALayer, key: String)] = []
+    /// Bumped by `stop`, whose removed slides still report completion.
+    private var generation = 0
+
+    func register(_ view: NSView, as role: Role) {
+        markers[role] = { [weak view] in view }
+    }
+
+    private func movingLayers() -> [Role: CALayer]? {
+        let views = Role.allCases.compactMap { markers[$0]?() }
+        guard views.count == Role.allCases.count, let layers = LayerSlide.movingLayers(for: views) else { return nil }
+        return Dictionary(uniqueKeysWithValues: zip(Role.allCases, layers))
+    }
+
+    /// Starts the slide toward `target` now, before the state change that asks for it
+    /// is published. True when it did: the slide no longer waits on the main thread,
+    /// so work that would hold its first frame may join that update.
+    func lead(to target: CGFloat) -> Bool {
+        guard !Motion.reduced, !Motion.isInstant, !BatterySaver.shared.isActive,
+              lead == nil, let ready, ready.enabled, let from = lastTarget, from != target,
+              let layers = movingLayers() else { return false }
+        let geometry = ready.geometry, begin = CACurrentMediaTime()
+        let timing = LayerSlide.Timing.easeOut(Look.appearDuration)
+        var moved: [CALayer] = [], keys: [String] = []
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        func move(_ role: Role, by delta: CGFloat) {
+            guard abs(delta) > 0.01, let layer = layers[role] else { return }
+            let key = "librarySlideLead-\(UUID())"
+            layer.add(LayerSlide.animation(from: 0, to: delta, begin: begin, timing: timing, hold: true), forKey: key)
+            moved.append(layer); keys.append(key)
+        }
+        move(.page, by: geometry.pageLeading(target) - geometry.pageLeading(from))
+        move(.sidebar, by: geometry.panelWidth * (target - from))
+        move(.panel, by: geometry.panelWidth * (target - from))
+        // At rest the sidebar is stacked over the page, until SwiftUI restacks it for the
+        // slide: the cut keeps it off the card meanwhile. (A negative `zPosition` would
+        // sink it under the window's own background too.)
+        if let sidebar = layers[.sidebar] {
+            reveal.reveal(sidebar, origin: markers[.sidebar]?()?.layer, from: geometry.sidebarShown(from),
+                          to: geometry.sidebarShown(target), begin: begin, timing: timing)
+        }
+        CATransaction.commit()
+        // To the render server now, ahead of the main thread's work on the state change.
+        CATransaction.flush()
+        lead = (target, begin, moved, keys)
+        // Should the state change never arrive, settle back rather than hold the layers.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Look.appearDuration + 0.25) { [weak self] in
+            guard let self, let lead = self.lead, lead.begin == begin else { return }
+            self.dropLead()
+            self.restore()
+        }
+        return true
+    }
+
+    private func dropLead() {
+        guard let lead else { return }
+        for layer in lead.layers { for key in lead.keys { layer.removeAnimation(forKey: key) } }
+        self.lead = nil
+    }
+
+    /// `settled` is where the view last landed; `enabled` false hands the geometry to
+    /// SwiftUI (a finger, the floating sidebar), which then needs nothing from here.
+    func update(target: CGFloat, settled: CGFloat, animated: Bool, enabled: Bool, geometry: Geometry) {
+        ready = (enabled, geometry)
+        let from = lastTarget
+        lastTarget = target
+        guard enabled else { stop(); return }
+        guard let from, target != from else {
+            // Back from a gesture, possibly already at its destination.
+            if target != settled, running == 0, lead == nil {
+                DispatchQueue.main.async { [weak self] in self?.land(target) }
+            }
+            return
+        }
+        let led = lead?.target == target ? lead?.begin : nil
+        // In the same transaction as the destination's layout, so no frame shows both.
+        dropLead()
+        guard animated, let layers = movingLayers() else {
+            DispatchQueue.main.async { [weak self] in self?.land(target) }
+            return
+        }
+        let begin = led ?? CACurrentMediaTime()
+        let timing = LayerSlide.Timing.easeOut(Look.appearDuration)
+        let generation = generation
+        running += 1
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == generation else { return }
+                self.running -= 1
+                if self.running == 0 { self.land(self.lastTarget ?? target) }
+            }
+        }
+        func translate(_ role: Role, by delta: CGFloat) {
+            guard abs(delta) > 0.01, let layer = layers[role] else { return }
+            let key = LayerSlide.add(LayerSlide.animation(from: delta, to: 0, begin: begin, timing: timing), to: layer)
+            playing.append((layer, key))
+        }
+        translate(.page, by: geometry.pageLeading(from) - geometry.pageLeading(target))
+        translate(.sidebar, by: geometry.panelWidth * (from - target))
+        translate(.panel, by: geometry.panelWidth * (from - target))
+        CATransaction.commit()
+        // A window ordered out mid slide may never report completion: land anyway.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Look.appearDuration + 0.5) { [weak self] in
+            guard let self, self.generation == generation, self.running > 0 else { return }
+            self.running = 0
+            self.generation &+= 1
+            self.land(self.lastTarget ?? target)
+        }
+        // SwiftUI lays the sidebar out inside its layer during this commit, moving its
+        // coordinates; place the cut once that layout is done.
+        guard let sidebar = layers[.sidebar] else { return }
+        let marker = markers[.sidebar]?()?.layer
+        let shown = (geometry.sidebarShown(from), geometry.sidebarShown(target))
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.lastTarget == target else { return }
+            self.reveal.reveal(sidebar, origin: marker, from: shown.0, to: shown.1, begin: begin, timing: timing)
+        }
+    }
+
+    /// A finger took over mid slide: drop what is playing, so it does not add to the
+    /// positions SwiftUI now interpolates.
+    private func stop() {
+        let led = lead != nil
+        dropLead()
+        guard led || !playing.isEmpty || running > 0 else { return }
+        for (layer, key) in playing { layer.removeAnimation(forKey: key) }
+        playing.removeAll()
+        running = 0
+        generation &+= 1
+        restore()
+    }
+
+    private func restore() { reveal.remove() }
+
+    private func land(_ target: CGFloat) {
+        guard running == 0, lastTarget == target, lead == nil else { return }
+        playing.removeAll()
+        // In one turn, so SwiftUI's clip and its landing layout commit together.
+        restore()
+        settle?(target)
+    }
+}
+
+/// Hands each change of the Library's destination to the animator, with the
+/// transaction that carried it: animated toggles slide, everything else lands.
+struct LibrarySlideDriver: NSViewRepresentable {
+    let animator: LibrarySlideAnimator
+    let target: CGFloat
+    let settled: CGFloat
+    let enabled: Bool
+    let geometry: LibrarySlideAnimator.Geometry
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let transaction = context.transaction
+        let animated = enabled && !Motion.reduced && transaction.animation != nil && !transaction.disablesAnimations
+        animator.update(target: target, settled: settled, animated: animated, enabled: enabled, geometry: geometry)
+    }
+}

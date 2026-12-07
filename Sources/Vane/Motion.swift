@@ -30,8 +30,13 @@ import SwiftUI
     static func instant<T>(_ body: () throws -> T) rethrows -> T {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
+        instantDepth += 1
+        defer { instantDepth -= 1 }
         return try withTransaction(transaction, body)
     }
+    private static var instantDepth = 0
+    /// Inside `instant`: work that animates outside SwiftUI should not start either.
+    static var isInstant: Bool { instantDepth > 0 }
 
     /// Long enough for a list spring (`Look.list`) to settle visually.
     static var keyViewLoopDeferral: TimeInterval { Look.listSeconds + 0.15 }

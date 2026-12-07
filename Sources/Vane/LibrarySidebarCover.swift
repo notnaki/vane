@@ -138,5 +138,16 @@ import SwiftUI
 struct LibrarySidebarCoverGate: ViewModifier {
     @ObservedObject var cover: LibrarySidebarCover
     let blocked: Bool
-    func body(content: Content) -> some View { content.disabled(blocked || cover.covered) }
+    func body(content: Content) -> some View {
+        content.disabled(blocked || cover.covered)
+            .environment(\.libraryCoversSidebar, cover.covered && !blocked)
+    }
+}
+
+extension EnvironmentValues {
+    /// The sidebar is disabled only because the Library covers it. Its native rows skip
+    /// that disable: they refuse focus, hits and key views under the Library themselves
+    /// (`LibrarySidebarCover.hidesSidebar`), and handing it to them re-rendered every
+    /// row, 40–60 ms with a few hundred tabs, just as a Library slide landed.
+    @Entry var libraryCoversSidebar = false
 }

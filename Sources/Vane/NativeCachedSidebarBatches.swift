@@ -479,7 +479,9 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     /// once per owner, for every responder change while the sidebar is covered.
     override var acceptsFirstResponder: Bool {
         // …and under a Library still sliding over it, before that disable is applied.
-        if !rootView.inherited.values.isEnabled || LibrarySidebarCover.hidesSidebar(in: window) { return false }
+        let values = rootView.inherited.values
+        // A cover-only update may have skipped this box: read the rows' own enabled state.
+        if !(values.isEnabled || values.libraryCoversSidebar) || LibrarySidebarCover.hidesSidebar(in: window) { return false }
         return super.acceptsFirstResponder
     }
     /// Keyboard navigation hands a row its focus directly, without asking first.
@@ -488,6 +490,9 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
         return super.becomeFirstResponder()
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
+        // Under the Library the rows keep their enabled environment (see
+        // `libraryCoversSidebar`); nothing there may be hovered or hit.
+        if LibrarySidebarCover.hidesSidebar(in: window) { return nil }
         let local = convert(point, from: superview)
         // Destinations and reveal edges are the section's; during a disclosure the
         // carrier may present this owner some way from the section's origin.
@@ -1334,7 +1339,14 @@ private final class NativeBatchMouseObservation {
               environment.sidebarNativeReadinessScope == inherited.sidebarNativeReadinessScope,
               environment.sidebarNativeReadinessOwnerID == inherited.sidebarNativeReadinessOwnerID,
               environment.accessibilityReduceMotion == inherited.accessibilityReduceMotion else { return false }
+        // The Library covering or uncovering the sidebar flips `isEnabled` above the rows
+        // and nothing they read: handing every cached root that update cost 20–30 ms.
+        let coverOnly = environment.libraryCoversSidebar != inherited.libraryCoversSidebar
+            && (environment.isEnabled || environment.libraryCoversSidebar)
+                == (inherited.isEnabled || inherited.libraryCoversSidebar)
+            && NativeSidebarPublicEnvironment.sameRowValues(environment, inherited)
         inherited = environment
+        if coverOnly { return true }
         // As a replaced root took it: no animation of its own.
         withTransaction(\.animation, nil) { sharedEnvironment.values = environment }
         return true
