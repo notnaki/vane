@@ -1091,8 +1091,8 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
                 responseHTML: "<form><input id=user autocomplete=username><input id=password type=password></form>")
             try await wait { !tab.web.isLoading }
             // `fillPassword` asks the bridge for its anchor once and drops the fill if the
-            // document has not answered yet, so wait for that answer like `fixture` does.
-            // Refusals keep no bridge to wait for: it never installs over http.
+            // document has not answered, so make sure it can. Refusals have no bridge to
+            // wait for: it never installs over http.
             if !expected.isEmpty {
                 try await wait(for: "autofill bridge anchor") {
                     try await self.js(tab.web, "window.__vaneAnchor ? window.__vaneAnchor() : 'null'",
@@ -1102,7 +1102,15 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             tab.fillPassword()
             // A requested fill reads the Keychain first; only a refusal can be judged by time.
             if expected.isEmpty { try await Task.sleep(for: .milliseconds(200)) }
-            else { try await wait { try await js(tab.web, "password.value") as? String == expected } }
+            else {
+                try await wait(for: "owner fill", diagnostics: {
+                    // A recurrence should say whether the Keychain was slow or the fill was dropped.
+                    let started = ContinuousClock.now
+                    let read = Passwords.password(origin: origin, account: "ada", profileID: profile)
+                    return "keychainRead=\(started.duration(to: .now)) found=\(read != nil) " +
+                        "pendingUI=\(Passwords.hasPendingOperations) saveProblem=\(tab.passwordSaveProblem ?? "nil")"
+                }) { try await js(tab.web, "password.value") as? String == expected }
+            }
             expectEqual(try await js(tab.web, "password.value") as? String, expected)
             _ = try await js(tab.web, "user.value='typed'; password.value='typed-secret'; document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
             try await Task.sleep(for: .milliseconds(100))
