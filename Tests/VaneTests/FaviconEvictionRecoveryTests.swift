@@ -22,11 +22,12 @@ private actor FaviconRecoveryRequests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try Self.svg.write(to: directory.appendingPathComponent("restored-cache.invalid"))
-        let cache = Favicons(profileID: profile, fetch: { _ in nil })
-        let tab = Tab()
+        // The tab's own cache: park loads through it, and a second cache for another
+        // profile would race it to set (or clear) the same favicon.
+        let tab = Tab(profileID: profile), cache = tab.favicons
         defer { tab.tearDown() }
+        addTeardownBlock { await Favicons.forget(profile).value }
         tab.park(url: URL(string: "https://restored-cache.invalid/")!, Parked(title: "Restored"))
-        cache.load(for: tab)
         try await waitUntil { tab.favicon != nil }
         XCTAssertEqual(cache.generation, 1, "Restoration must notify cache-only icon leaves too")
         XCTAssertTrue(cache.icon(for: tab.currentURL!) === tab.favicon)
