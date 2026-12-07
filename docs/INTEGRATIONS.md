@@ -278,6 +278,24 @@ current name stays.
 [Translate Page](FEATURES.md#translate-page) uses Apple's on-device translation, not
 Max or a cloud service.
 
+## Shortcuts, Siri, and Spotlight
+
+Vane adds four actions to the Shortcuts app, Siri, and Spotlight. Each one brings Vane
+to the front:
+
+- **Open URL in Vane** opens a page in a new tab in the current Space.
+- **New Search in Vane** opens the search bar, like ⌘T.
+- **Open in Little Vane** opens a page in a Little Vane window.
+- **Switch to Space** shows the Space you pick in the front window.
+
+The two URL actions accept only http and https addresses. Siri also knows phrases such as
+"New search in Vane".
+
+Builds from source get these actions only when Xcode is installed: `make-app.sh` uses
+Xcode's `appintentsmetadataprocessor` to write `Metadata.appintents` into the app.
+macOS lists the actions of ad-hoc signed builds but rejects some of their App Intents
+requests, since they have no team ID, so try them in a build signed with your team.
+
 ## GitHub Live Folders
 
 A Live Folder is a pinned folder of GitHub pull requests. Choose **New Live Folder…** from
