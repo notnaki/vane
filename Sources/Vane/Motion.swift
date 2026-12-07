@@ -19,7 +19,10 @@ import SwiftUI
     }
 
     static func animate<T>(_ animation: Animation, _ body: () throws -> T) rethrows -> T {
-        guard reduced else { return try withAnimation(animation, body) }
+        guard reduced else {
+            VaneWindow.deferKeyViewLoops(through: keyViewLoopDeferral)
+            return try withAnimation(animation, body)
+        }
         return try instant(body)
     }
 
@@ -29,6 +32,9 @@ import SwiftUI
         transaction.disablesAnimations = true
         return try withTransaction(transaction, body)
     }
+
+    /// Long enough for a list spring (`Look.list`) to settle visually.
+    static var keyViewLoopDeferral: TimeInterval { Look.listSeconds + 0.15 }
 
     /// System-wide Reduce Motion. Read from AppKit rather than the SwiftUI environment
     /// because the writes this guards happen in the model, where there is no environment.
@@ -59,6 +65,7 @@ import SwiftUI
     static func space<T>(_ animation: Animation,
                          completionCriteria: AnimationCompletionCriteria = .logicallyComplete,
                          _ body: () throws -> T, completion: @escaping () -> Void = {}) rethrows -> T {
+        if !spaceReduced { VaneWindow.deferKeyViewLoops(through: keyViewLoopDeferral) }
         var transaction = Transaction(animation: spaceReduced ? nil : animation)
         transaction.disablesAnimations = spaceReduced
         transaction[SpaceTransition.self] = true
@@ -69,6 +76,7 @@ import SwiftUI
 
 extension Transaction {
     var isSpaceHandoff: Bool { self[Motion.SpaceHandoff.self] }
+    var isSpaceTransition: Bool { self[Motion.SpaceTransition.self] }
 }
 
 extension View {

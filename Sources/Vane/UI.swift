@@ -3974,6 +3974,8 @@ struct SpaceSectionsLayout<Header: View, Rows: View>: View {
                     .background(SidebarSectionsViewport(tracesLiveInput: tracesLiveInput))
             }
             .scrollIndicators(.never)
+            // A list change lands at once; the native sections play its motion on layers.
+            .nativeSidebarFlipMotion()
             .modifier(ScrollViewportPosition(initialOffset: initialOffset, resetIdentity: resetIdentity,
                 offersScrollToTop: true, animatesScrollToTop: animatesCutoffs))
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
@@ -4038,9 +4040,14 @@ private struct SidebarSpacePresentation: View {
 private struct SidebarSpaceSectionContent: View {
     @SidebarObserved var store: TabStore
     @State private var pinnedRowsCache = Feel02SidebarRowsCache()
+    /// Held, not observed: the Tidy divider kept while it fades out. See `SidebarTidyExit`.
+    @State private var tidyExit = SidebarTidyExit()
+    /// Renders again once that fade is over, to let the divider go.
+    @State private var tidyExitPass = 0
     @Environment(\.nativeCachedSidebarBatches) private var groupedNativeRows
 
     var body: some View {
+        let _ = tidyExitPass
         let pinned = pinnedRowsCache.resolve(in: store, shape: store.pins)
         SpaceSectionsLayout(resetIdentity: store.currentSpaceID,
                             retainsRows: Feel02SidebarRowsCache.retainsRows(in: store),
@@ -4048,12 +4055,46 @@ private struct SidebarSpaceSectionContent: View {
                             reportOffset: { store.spaceGesture.sidebarOffset = $0 }) {
             SpaceRow(store: store).id(store.currentSpaceID)
         } rows: {
+            let tidy = TidyTabs.todayCount(store) > 0
+            let leaving = tidyExit.leaving(shown: tidy, in: store.currentSpaceID)
             PinnedTabs(store: store, snapshot: pinned)
-            if TidyTabs.todayCount(store) > 0 {
-                TidyRow().id(store.currentSpaceID)
-                    .transition(.opacity)
+            Group {
+                if tidy || leaving {
+                    TidyRow().id(store.currentSpaceID)
+                        // A list change lands at once (see `nativeSidebarFlipMotion`) and the
+                        // rows below move on layers; the divider itself still fades on the
+                        // list's own curve. Only its opacity: where it lies is the stack's.
+                        .opacity(leaving ? 0 : 1)
+                        // Only as it starts or stops leaving: any wider, and SwiftUI would
+                        // move it too, on top of the layers carrying it.
+                        .transaction(value: leaving) { transaction in
+                            if let flip = transaction.nativeSidebarFlip { transaction.animation = flip.animation }
+                        }
+                        // Leaving, it takes no room and fades where it was, as a removal
+                        // transition did, while the rows below slide up over it.
+                        .frame(height: leaving ? 0 : nil, alignment: .top)
+                        .padding(.bottom, leaving ? -Look.rowGap : 0)
+                        .allowsHitTesting(!leaving)
+                        .accessibilityHidden(leaving)
+                        .transition(.opacity)
+                }
+            }
+            // Arriving, it fades in as an insertion on the same curve. (Back before it has
+            // gone, it is still in place and only its opacity returns.)
+            .transaction(value: tidy) { [arriving = tidyExit.arriving] transaction in
+                if arriving, let flip = transaction.nativeSidebarFlip { transaction.animation = flip.animation }
+            }
+            .onChange(of: leaving) { _, leaving in
+                guard leaving else { return }
+                // Gone once the fade has played; it is invisible from then on either way.
+                let generation = tidyExit.generation
+                DispatchQueue.main.asyncAfter(deadline: .now() + NativeSidebarFlip(approximating: Look.list).duration) {
+                    if tidyExit.finish(generation) { tidyExitPass &+= 1 }
+                }
             }
             NewTabRow(store: store)
+                // Everything from here down slides by the divider's pitch as it comes or goes.
+                .background(NativeSidebarFlipInsertion(present: tidy, extent: Look.tidyPitch))
                 .id(store.currentSpaceID)
                 .background(alignment: .topLeading) {
                     // An empty native owner still acknowledges its section, but
@@ -4069,6 +4110,35 @@ private struct SidebarSpaceSectionContent: View {
             OpenTabs(store: store)
             TodayEndDropArea(store: store).id(store.currentSpaceID)
         }
+    }
+}
+
+/// Keeps the Tidy divider in the stack after Today empties, until its fade has played: a
+/// list change lands at once, so a removal transition would have nothing to animate it with.
+@MainActor final class SidebarTidyExit {
+    private var shown = false
+    private var space: UUID?
+    private var exiting = false
+    private(set) var generation = 0
+    /// Whether the last render inserted the divider, rather than kept one still fading out.
+    private(set) var arriving = false
+
+    /// Whether the divider is on its way out. Changes state only when its inputs do, so the
+    /// stack may evaluate its rows any number of times for one change.
+    func leaving(shown now: Bool, in space: UUID?) -> Bool {
+        guard now != shown || space != self.space else { return exiting }
+        defer { shown = now; self.space = space }
+        arriving = now && !shown && (!exiting || space != self.space)
+        if now || space != self.space { exiting = false; generation &+= 1; return false }
+        if shown { exiting = true; generation &+= 1 }
+        return exiting
+    }
+
+    /// The fade begun at `generation` is over; true when that lets the divider go.
+    func finish(_ generation: Int) -> Bool {
+        guard generation == self.generation, exiting else { return false }
+        exiting = false
+        return true
     }
 }
 
@@ -4331,8 +4401,9 @@ private struct FolderRow: View {
     private func labelRow(held: Bool = false) -> some View {
         SidebarRow(selected: false, held: held,
                    keyboardEnabled: store.renamingFolder != folder.id, action: { store.toggleFolder(folder.id, in: shape) }) {
+            // A drag preview is drawn to an image, which native decorations can't be.
             FolderGlyph(folder: folder, live: LiveFolders.shared(for: store.profileID), dropOpen: receiving,
-                        allowsHoverPreview: !held && !locked, showsArrivals: showsArrivals)
+                        allowsHoverPreview: !held && !locked, showsArrivals: showsArrivals, native: !held)
         } label: {
             if !held && store.renamingFolder == folder.id {
                 FolderNameField(store: store, folder: folder, shape: shape)
@@ -4340,7 +4411,7 @@ private struct FolderRow: View {
                 Text(folder.shownName).font(Look.folderTitle)
             }
         } trailing: {
-            FolderDisclosure(folder: folder, locked: locked)
+            FolderDisclosure(folder: folder, locked: locked, native: !held)
         }
     }
 
@@ -4360,6 +4431,8 @@ private struct FolderRow: View {
 struct FolderDisclosure: View {
     let folder: Folder
     let locked: Bool
+    /// The chevron turns on its own layer; see `NativeSidebarDecoration`.
+    var native = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
@@ -4375,7 +4448,16 @@ struct FolderDisclosure: View {
                     .contentTransition(.symbolEffect(.replace))
                     .transaction { if Motion.reduced { $0.disablesAnimations = true } }
             }
-            if !locked {
+            if !locked, native {
+                let degrees: Double = folder.collapsed ? -90 : 0
+                let chevron = Image(systemName: "chevron.down").font(Look.rowGlyph)
+                // The chevron's own layout box, which the decoration fills.
+                chevron.hidden().overlay {
+                    NativeSidebarDecoration(.turn(degrees: degrees), reduced: reduced) {
+                        chevron.rotationEffect(.degrees(degrees))
+                    }
+                }
+            } else if !locked {
                 Image(systemName: "chevron.down")
                     .font(Look.rowGlyph)
                     .rotationEffect(.degrees(folder.collapsed ? -90 : 0))
@@ -4436,6 +4518,8 @@ struct FolderGlyph: View {
     var dropOpen = false
     var allowsHoverPreview = true
     var showsArrivals = false
+    /// The default icon opens on its own layer; see `NativeSidebarDecoration`.
+    var native = false
     private var arrivalMark: Bool { showsArrivals && folder.collapsed && !dropOpen }
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     private var expanded: Bool { !folder.collapsed || dropOpen }
@@ -4444,7 +4528,14 @@ struct FolderGlyph: View {
     private var openness: CGFloat { iconOpen ? 1 : 0 }
     var body: some View {
         Group {
-            if folder.icon == Folder.defaultIcon {
+            if folder.icon == Folder.defaultIcon, native {
+                // The colour `FolderIcon` fills with, through the outline its layer draws.
+                NativeSidebarDecoration(.folder(open: iconOpen), reduced: reduced) {
+                    // Wider than the box: the open outline leans out past it.
+                    Rectangle().fill(.foreground).frame(width: Look.tileIcon * 2, height: Look.tileIcon * 2)
+                }
+                .frame(width: Look.tileIcon, height: Look.tileIcon)
+            } else if folder.icon == Folder.defaultIcon {
                 FolderIcon(open: expanded, previewing: previewing)
                     .frame(width: Look.tileIcon, height: Look.tileIcon)
                     .id(reduceMotion || batterySaver.isActive)

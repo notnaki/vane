@@ -87,6 +87,9 @@ enum Look {
     static let pillGlyphOutset: CGFloat = 7.5
     /// The Tidy | Clear divider row, with half of `sectionGap` on either side.
     static let tidyRow: CGFloat = 13
+    /// How far the divider moves what follows it in the sidebar's row stack: the row, its
+    /// padding (`sectionGap / 2 - rowGap` either side; see `SidebarTidySurface`) and one gap.
+    static var tidyPitch: CGFloat { tidyRow + 2 * (sectionGap / 2 - rowGap) + rowGap }
     /// How many Today tabs a Space has to hold before Tidy and Clear are offered at all.
     /// Below it there is no pile: five tabs fit in the strip and the one you want is the one
     /// you can already see, so two housekeeping actions over them are noise on every new
@@ -707,7 +710,8 @@ enum Look {
     static let lifted: Double = 0.3
     // Motion. Short and easing out: a fill should arrive under the pointer, never chase it.
     /// Hover and selection fills.
-    static var quick: Animation { .easeOut(duration: UIAnimation.feedback.duration(0.15)) }
+    static var quickSeconds: Double { UIAnimation.feedback.duration(0.15) }
+    static var quick: Animation { .easeOut(duration: quickSeconds) }
     /// The address pill crossfades its host while the search prompt slides in from the left.
     static var pillChange: Animation { .easeOut(duration: UIAnimation.feedback.duration(0.18)) }
     static let pillPromptTravel: CGFloat = 16
@@ -744,7 +748,8 @@ enum Look {
     static var listSeconds: Double { UIAnimation.tabList.duration(defaultListSeconds) }
     static var list: Animation { .spring(duration: listSeconds, bounce: 0.12) }
     /// Closing should finish near the departing row's fade, without a reorder spring's tail.
-    static var tabClose: Animation { .easeOut(duration: UIAnimation.tabClosing.duration(0.14)) }
+    static var tabCloseSeconds: Double { UIAnimation.tabClosing.duration(0.14) }
+    static var tabClose: Animation { .easeOut(duration: tabCloseSeconds) }
     /// Today rows fade away before their neighbours finish sliding into the gap.
     static var tabRemovalFade: Animation { .easeOut(duration: UIAnimation.tabClosing.duration(0.08)) }
     /// The status bar: how long a link is hovered before its url appears, and how fast the
