@@ -1090,6 +1090,15 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             tab.web.loadSimulatedRequest(URLRequest(url: URL(string: address)!),
                 responseHTML: "<form><input id=user autocomplete=username><input id=password type=password></form>")
             try await wait { !tab.web.isLoading }
+            // `fillPassword` asks the bridge for its anchor once and drops the fill if the
+            // document has not answered yet, so wait for that answer like `fixture` does.
+            // Refusals keep no bridge to wait for: it never installs over http.
+            if !expected.isEmpty {
+                try await wait(for: "autofill bridge anchor") {
+                    try await self.js(tab.web, "window.__vaneAnchor ? window.__vaneAnchor() : 'null'",
+                                      world: Autofill.world) as? String != "null"
+                }
+            }
             tab.fillPassword()
             // A requested fill reads the Keychain first; only a refusal can be judged by time.
             if expected.isEmpty { try await Task.sleep(for: .milliseconds(200)) }
