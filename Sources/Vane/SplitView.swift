@@ -652,6 +652,7 @@ private struct SplitDivider: View {
     /// and a divider that goes away while hovered — a pane closing under the pointer — would
     /// otherwise leave the resize cursor on the whole app.
     @State private var pushed = false
+    @State private var even = false
 
     var body: some View {
         Rectangle()
@@ -684,11 +685,11 @@ private struct SplitDivider: View {
                         if first { base = from }
                         let moved = vertical ? value.translation.height : value.translation.width
                         var delta = Double(moved / max(extent, 1))
-                        // A 6pt catch where the two neighbours are even: 50/50 for two panes.
-                        var even = false
+                        // A catch where the two neighbours are even (50/50 for two panes): 6pt
+                        // to fall in, 12pt to pull out, like the sidebar's default width.
                         if from.indices.contains(index + 1) {
                             let evenDelta = (from[index + 1] - from[index]) / 2
-                            even = abs(delta - evenDelta) * Double(extent) <= 6
+                            even = abs(delta - evenDelta) * Double(extent) <= (even && !first ? 12 : 6)
                             if even { delta = evenDelta }
                         }
                         TrackpadHaptics.snap(to: even ? "split-even" : nil, quietly: first)

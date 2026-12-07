@@ -3267,6 +3267,7 @@ struct TabDrop: DropDelegate {
         }
         let offer = place(location, splitting: splitting)
         // Gaps tap from the drawn line (`SidebarDropMarker`); a split offer has no line.
+        if offer == nil { TrackpadHaptics.snap(to: nil) }
         if offer?.band == .onto { TrackpadHaptics.snap(to: "onto-\(target?.id.uuidString ?? "")-\(String(describing: offer?.half))") }
 
         side = offer?.band

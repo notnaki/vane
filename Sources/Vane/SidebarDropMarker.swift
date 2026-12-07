@@ -8,11 +8,13 @@ import SwiftUI
     @Published private(set) var frame: CGRect?
     @Published private(set) var session: UUID?
     private weak var nativeOverlay: NSView?
+    private var tappedLine: CGPoint?
 
     func offer(_ target: String?, session: UUID) {
         if self.session != session {
             self.session = session
             frame = nil
+            tappedLine = nil
         }
         if self.target != target { self.target = target }
     }
@@ -32,9 +34,13 @@ import SwiftUI
               overlay.window === window, rect.width.isFinite, rect.height.isFinite,
               rect.minX.isFinite, rect.minY.isFinite else { return }
         // One tap per line position, in document space so auto-scroll is not a new slot.
-        // The bottom of one row and the top of the next draw the same line.
+        // The bottom of one row and the top of the next draw a line's width apart.
         let place = view.convert(rect, to: view.enclosingScrollView?.documentView ?? overlay)
-        TrackpadHaptics.snap(to: [place.minX.rounded(), place.midY.rounded()])
+        let line = CGPoint(x: place.minX.rounded(), y: place.midY.rounded())
+        let same = tappedLine.map { abs($0.x - line.x) <= 1 && abs($0.y - line.y) <= Look.dropLine + 1 } ?? false
+        if !same { tappedLine = line }
+        let slot = same ? tappedLine ?? line : line
+        TrackpadHaptics.snap(to: [slot.x, slot.y])
         remember(view.convert(rect, to: overlay))
     }
 
