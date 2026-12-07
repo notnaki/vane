@@ -22,6 +22,14 @@ enum TabTooltipLayout {
         return CGRect(x: min(max(x, safe.minX), safe.maxX - width),
                       y: min(max(y, safe.minY), safe.maxY - height), width: width, height: height)
     }
+
+    /// A tab preview sits beside the row, top-aligned with it, like a favourite's preview.
+    static func besideFrame(anchor: CGRect, size: CGSize, screen: CGRect) -> CGRect {
+        let safe = screen.insetBy(dx: 8, dy: 8)
+        return CGRect(x: min(max(anchor.maxX + 8, safe.minX), safe.maxX - size.width),
+                      y: min(max(anchor.maxY - size.height, safe.minY), safe.maxY - size.height),
+                      width: size.width, height: size.height)
+    }
 }
 
 /// A single passive tooltip for tabs and controls, outside clipped scroll views. Its anchor never
@@ -36,6 +44,10 @@ enum TabTooltipLayout {
     private var monitor: Any?
     private var observers: [NSObjectProtocol] = []
     private let hovered = NSHashTable<TabTooltipAnchorView>.weakObjects()
+    /// A tab preview is showing, or one was just left by the pointer: the next row's preview
+    /// then swaps in with no delay, the way tooltips do.
+    private var showingPreview = false
+    private var warmUntil = Date.distantPast
     var isPending: Bool { pending != nil }
     var isVisible: Bool { panel != nil }
 
@@ -45,6 +57,7 @@ enum TabTooltipLayout {
 
     func schedule(for anchor: TabTooltipAnchorView) {
         guard anchor.enabled else { return }
+        let warm = anchor.showsPreview && (showingPreview || Date() < warmUntil)
         dismissPresentation()
         self.anchor = anchor
         owner = anchor.window
@@ -59,8 +72,10 @@ enum TabTooltipLayout {
                 watch(name, object: owner)
             }
         }
+        if warm { show(for: anchor, fading: false); return }
+        let delay = anchor.showsPreview ? 500 : 550
         pending = Task { [weak self, weak anchor] in
-            do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
             guard let self, let anchor, self.anchor === anchor else { return }
             self.pending = nil
             self.show(for: anchor)
@@ -98,12 +113,16 @@ enum TabTooltipLayout {
             queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.dismiss() } })
     }
 
-    private func show(for anchor: TabTooltipAnchorView) {
+    private func show(for anchor: TabTooltipAnchorView, fading: Bool = true) {
         guard anchor.enabled, let owner = anchor.window, owner.isKeyWindow, NSApp.isActive,
               !anchor.isHiddenOrHasHiddenAncestor, !anchor.tooltipRect.isEmpty,
               let screen = owner.screen else { dismiss(); return }
         let pointer = anchor.convert(owner.convertPoint(fromScreen: mouseLocation()), from: nil)
         guard anchor.tooltipRect.contains(pointer) else { dismiss(); return }
+        if anchor.showsPreview, let tab = anchor.previewTab {
+            showPreview(tab, for: anchor, owner: owner, screen: screen, fading: fading)
+            return
+        }
         let surface = TabTooltipSurface(title: anchor.title, hint: anchor.hint,
                                         shortcut: anchor.shortcut, compact: anchor.centered, theme: anchor.theme)
         let hosting = NSHostingView(rootView: surface)
@@ -130,6 +149,42 @@ enum TabTooltipLayout {
         }
     }
 
+    private func showPreview(_ tab: Tab, for anchor: TabTooltipAnchorView, owner: NSWindow, screen: NSScreen,
+                             fading: Bool) {
+        let theme = anchor.theme
+        let hosting = NSHostingView(rootView: TabPreviewCard(tab: tab, image: tab.previewSnapshot, theme: theme))
+        let rect = owner.convertToScreen(anchor.convert(anchor.tooltipRect, to: nil))
+        let frame = TabTooltipLayout.besideFrame(anchor: rect, size: hosting.fittingSize, screen: screen.visibleFrame)
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.ignoresMouseEvents = true
+        panel.isReleasedWhenClosed = false
+        panel.isExcludedFromWindowsMenu = true
+        panel.hidesOnDeactivate = true
+        panel.animationBehavior = .none
+        panel.contentView = hosting
+        self.panel = panel
+        showingPreview = true
+        // The favourite preview's arrival: 0.12 s ease-out, drifting in 4 pt. A swap between
+        // rows arrives at once, like a tooltip.
+        let animated = fading && !Motion.reduced
+        if animated { panel.alphaValue = 0; panel.setFrameOrigin(NSPoint(x: frame.minX - 4, y: frame.minY)) }
+        owner.addChildWindow(panel, ordered: .above)
+        panel.orderFront(nil)
+        if animated {
+            WindowMotion.animate(panel, frame: frame, alpha: 1, duration: 0.12,
+                                 timing: CAMediaTimingFunction(name: .easeOut))
+        }
+        // A page on screen gets a fresh picture; anything else keeps its last one.
+        tab.refreshPreviewSnapshot { [weak self, weak hosting, weak anchor] in
+            guard let self, let hosting, let anchor, self.anchor === anchor else { return }
+            hosting.rootView = TabPreviewCard(tab: tab, image: tab.previewSnapshot, theme: theme)
+        }
+    }
+
     func refresh(for anchor: TabTooltipAnchorView) {
         guard self.anchor === anchor, let panel, let owner = anchor.window,
               let screen = owner.screen,
@@ -153,6 +208,7 @@ enum TabTooltipLayout {
 
     func exit(for anchor: TabTooltipAnchorView) {
         let wasHovered = hovered.contains(anchor)
+        if showingPreview && self.anchor === anchor { warmUntil = Date().addingTimeInterval(0.3) }
         dismiss(for: anchor)
         // Only a pointer exit may re-arm a tooltip canceled by input. Disabled or
         // dismantled sibling controls must not silently undo that cancellation.
@@ -182,6 +238,7 @@ enum TabTooltipLayout {
         panel = nil
         owner = nil
         anchor = nil
+        showingPreview = false
     }
 }
 
@@ -236,6 +293,14 @@ final class TabTooltipAnchorView: NSView {
     private(set) var shortcut: String?
     private(set) var centered = false
     private(set) var enabled = true
+    /// Set on sidebar tab rows: the tooltip shows the tab's preview card instead.
+    private(set) weak var previewTab: Tab?
+    private(set) weak var previewStore: TabStore?
+    var showsPreview: Bool {
+        guard let previewStore, previewTab != nil else { return false }
+        // Not over a Peek, nor from a collapsed sidebar sliding in and out.
+        return TabPreviewCard.enabled && previewStore.sidebarShown && Peek.live == nil
+    }
     // SwiftUI can report an ancestor's clip beyond this representable's bounds.
     // Position and admit tooltips only within the control's own visible portion.
     var tooltipRect: NSRect { bounds.intersection(visibleRect) }
@@ -249,7 +314,10 @@ final class TabTooltipAnchorView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func configure(title: String, hint: String? = "Double-click to rename", shortcut: String? = nil,
-                   centered: Bool = false, enabled: Bool, theme: SpaceChromeTheme = SpaceChromeTheme()) {
+                   centered: Bool = false, enabled: Bool, theme: SpaceChromeTheme = SpaceChromeTheme(),
+                   preview: Tab? = nil, store: TabStore? = nil) {
+        previewTab = preview
+        previewStore = store
         let changed = self.title != title || self.hint != hint || self.shortcut != shortcut
             || self.centered != centered || self.theme != theme
         self.theme = theme
@@ -291,10 +359,13 @@ private struct TabTooltipAnchor: NSViewRepresentable {
     let shortcut: String?
     let centered: Bool
     let enabled: Bool
+    var preview: Tab? = nil
+    var store: TabStore? = nil
     @Environment(\.spaceChromeTheme) private var theme
     func makeNSView(context: Context) -> TabTooltipAnchorView { TabTooltipAnchorView() }
     func updateNSView(_ view: TabTooltipAnchorView, context: Context) {
-        view.configure(title: title, hint: hint, shortcut: shortcut, centered: centered, enabled: enabled, theme: theme)
+        view.configure(title: title, hint: hint, shortcut: shortcut, centered: centered, enabled: enabled, theme: theme,
+                       preview: preview, store: store)
     }
     static func dismantleNSView(_ view: TabTooltipAnchorView, coordinator: ()) {
         view.tooltip.dismiss(for: view)
@@ -307,6 +378,8 @@ private struct TabTooltipModifier: ViewModifier {
     var shortcut: String? = nil
     var centered = false
     let enabled: Bool
+    var preview: Tab? = nil
+    var store: TabStore? = nil
     @Environment(\.isEnabled) private var controlEnabled
     @ObservedObject private var dragging = Dragging.shared
     func body(content: Content) -> some View {
@@ -314,14 +387,15 @@ private struct TabTooltipModifier: ViewModifier {
         // tinted NSAppearance for it on every environment change, which is every frame of a
         // folder disclosure.
         content.background(TabTooltipAnchor(title: title, hint: hint, shortcut: shortcut, centered: centered,
-            enabled: enabled && controlEnabled && dragging.tab == nil && dragging.folder == nil)
+            enabled: enabled && controlEnabled && dragging.tab == nil && dragging.folder == nil,
+            preview: preview, store: store)
             .tint(nil).accentColor(nil))
     }
 }
 
 extension View {
-    func tabTooltip(_ title: String, enabled: Bool) -> some View {
-        modifier(TabTooltipModifier(title: title, enabled: enabled))
+    func tabTooltip(_ title: String, enabled: Bool, preview: Tab? = nil, in store: TabStore? = nil) -> some View {
+        modifier(TabTooltipModifier(title: title, enabled: enabled, preview: preview, store: store))
     }
 
     /// Custom chrome hints share the tabs' passive panel and cancellation rules.
@@ -332,5 +406,54 @@ extension View {
             shortcut: shortcut,
             centered: true, enabled: enabled))
             .accessibilityHint([title, hint, shortcut].compactMap { $0 }.joined(separator: ". "))
+    }
+}
+
+/// The sidebar row's hover preview: the page as it last looked, its title and its site, on
+/// the Space's flat bubble like the tooltip it replaces. Never wakes the tab.
+struct TabPreviewCard: View {
+    static let width: CGFloat = 240
+    static let key = "tabPreviews"
+    static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+    @ObservedObject var tab: Tab
+    let image: NSImage?
+    let theme: SpaceChromeTheme
+
+    private var domain: String? {
+        guard let host = tab.currentURL?.host() else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
+                if let image {
+                    Image(nsImage: image).resizable().scaledToFill()
+                } else {
+                    TabIcon(tab: tab, size: 32).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(theme.bubbleHover)
+                }
+            }
+            .frame(width: Self.width, height: Self.width * 0.625, alignment: .top)
+            .clipped()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(TidyTitles.title(for: tab))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.94))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let domain {
+                    Text(domain).font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(theme.bubbleHint).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+        }
+        .frame(width: Self.width, alignment: .leading)
+        .background(theme.bubble)
+        .clipShape(.rect(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.14), lineWidth: 1) }
+        .environment(\.colorScheme, .dark)
+        .accessibilityHidden(true)
     }
 }

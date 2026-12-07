@@ -722,6 +722,7 @@ private struct PreviewsPane: View {
     @AppStorage(Peek.prefKey) private var peekLinks = true
     @AppStorage(LibraryHoverCategory.key) private var libraryPreview = "downloads"
 
+    @AppStorage(TabPreviewCard.key) private var tabPreviews = true
     @AppStorage("favouritePreviews") private var favourites = true
     @AppStorage("favouritePreviews.github") private var favouriteGitHub = true
     @AppStorage("favouritePreviews.gmail") private var favouriteGmail = true
@@ -729,6 +730,12 @@ private struct PreviewsPane: View {
 
     var body: some View {
         Pane {
+            SettingsCard {
+                SettingsRow("Show tab previews on hover", icon: "rectangle.on.rectangle.angled", tint: .purple) {
+                    Toggle("Show tab previews on hover", isOn: $tabPreviews).labelsHidden()
+                }
+                Footnote("Rest the pointer on a sidebar tab to see how its page last looked. Asleep tabs show their last picture and are never woken for it.")
+            }
             SettingsCard {
                 SettingsRow("Preview favourites on hover", icon: "star.fill", tint: .purple) {
                     Toggle("Preview favourites on hover", isOn: $favourites).labelsHidden()
