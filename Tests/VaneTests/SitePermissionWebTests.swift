@@ -224,6 +224,11 @@ import XCTest
         try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.result") as? String != "pending" }
         let started = try await tab.web.evaluateJavaScript("window.result") as? String
         try XCTSkipUnless(started == "started", "WebKit started no recognition here: \(started ?? "nil")")
+        // `onstart` can arrive before capture does; a mute sent before then has nothing to end.
+        // Give capture up to 2 s to come up, as the revoke test above lets it settle.
+        for _ in 0..<20 where tab.web.microphoneCaptureState != .active {
+            try await Task.sleep(for: .milliseconds(100))
+        }
         tab.endPermissionDocument(navigationStarted: true)
         try await compatibilityWait {
             (try await self.tab.web.evaluateJavaScript("window.result") as? String ?? "").hasSuffix(":ended")
