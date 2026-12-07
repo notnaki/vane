@@ -1744,9 +1744,11 @@ private struct SpaceSwipe: ViewModifier {
                 : (self.list.firstIndex { $0.id == store.currentSpaceID } ?? 0)
             let count = creating ? self.list.count + 1 : self.list.count
             let creatable = !store.isPrivate && !store.isLittle && !creating
+            let wasPastCommit = self.swipe.pastCommit
             let out = self.swipe.feed(dx: event.scrollingDeltaX, dt: dt, phase: phase,
                                       width: width, count: count, index: index,
                                       create: creatable)
+            if !wasPastCommit, self.swipe.pastCommit { TrackpadHaptics.perform(.levelChange) }
             if creating {
                 if let direction = out.commit, direction < 0 { store.cancelCreatingSpace() }
                 if phase == .ended || phase == .cancelled || event.momentumPhase.contains(.ended) { self.forget() }

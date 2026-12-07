@@ -3266,6 +3266,9 @@ struct TabDrop: DropDelegate {
             }
         }
         let offer = place(location, splitting: splitting)
+        // Gaps tap from the drawn line (`SidebarDropMarker`); a split offer has no line.
+        if offer == nil { TrackpadHaptics.snap(to: nil) }
+        if offer?.band == .onto { TrackpadHaptics.snap(to: "onto-\(target?.id.uuidString ?? "")-\(String(describing: offer?.half))") }
 
         side = offer?.band
         half.wrappedValue = offer?.half
@@ -4735,6 +4738,8 @@ private struct FolderDrop: DropDelegate {
 
     private func track(_ info: DropInfo) {
         zone = which(info)
+        // Before and after tap from the drawn line (`SidebarDropMarker`); inside has none.
+        if zone == .inside { TrackpadHaptics.snap(to: "folder-\(folder.id)") }
         marker?.offer(zone == .inside ? nil : folder.id.uuidString,
                       session: Dragging.shared.session)
     }

@@ -353,3 +353,36 @@ struct Feel09FeedbackHighlight: ViewModifier {
         }
     }
 }
+
+/// Force Touch taps for the moments the pointer snaps or crosses a threshold (HIG):
+/// a drop slot, a width stop, a Space swipe's commit point. Nothing else.
+@MainActor enum TrackpadHaptics {
+    static let preferenceKey = "trackpadHaptics"
+    /// A Force Touch click sends `.pressure` events between mouse-down and mouse-up; a
+    /// mouse never does, so a drag without them did not start from the trackpad.
+    /// ponytail: tap-to-click and three-finger drags send no pressure either and stay quiet.
+    private(set) static var pressFromTrackpad = false
+    private static var slot: AnyHashable?
+
+    static func note(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown: pressFromTrackpad = false; slot = nil
+        case .pressure: pressFromTrackpad = true
+        default: break
+        }
+    }
+
+    /// A trackpad drag reached `next`; taps once per new slot, never per frame. Nil leaves
+    /// every slot, so coming back to the same one taps again.
+    /// `quietly` records where a drag starts without calling that a crossing.
+    static func snap(to next: AnyHashable?, quietly: Bool = false) {
+        guard next != slot else { return }
+        slot = next
+        if next != nil, !quietly, pressFromTrackpad { perform(.alignment) }
+    }
+
+    static func perform(_ pattern: NSHapticFeedbackManager.FeedbackPattern) {
+        guard UserDefaults.vane.object(forKey: preferenceKey) as? Bool ?? true else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+    }
+}

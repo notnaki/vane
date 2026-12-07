@@ -601,7 +601,7 @@ final class VaneWindow: NSWindow {
     /// difference and moved the window from a drag on a tab row.
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseUp { MainActor.assumeIsolated { PictureInPicture.browserMouseUp = event.timestamp } }
-        MainActor.assumeIsolated { AutoDownloads.note(event) }
+        MainActor.assumeIsolated { AutoDownloads.note(event); TrackpadHaptics.note(event) }
         // Setup and the quit scrim own their input. In particular,
         // stale sidebar hover must never turn its buttons into window drags.
         if MainActor.assumeIsolated({ FirstLaunch.isPresenting || QuitDialog.isUp }) {

@@ -306,12 +306,18 @@ struct SidebarHandle: View {
                         // "the seam is wherever the pointer is", plus the grab offset taken
                         // on the first frame.
                         let grab = start ?? (presentedWidth - value.startLocation.x)
+                        let first = start == nil
                         if start == nil {
                             detent = SidebarResizeDetent()
                             start = grab
                             (store.window as? VaneWindow)?.beginSidebarResize(store)
                         }
                         let next = detent.width(for: value.location.x + grab)
+                        let ceiling = SidebarWidth.fitting(SidebarWidth.maximum,
+                            in: store.window?.contentView?.bounds.width ?? .infinity)
+                        TrackpadHaptics.snap(to: next >= ceiling ? "max"
+                            : next == SidebarWidth.standard ? "default"
+                            : next <= SidebarWidth.minimum ? "min" : nil, quietly: first)
                         if (store.window as? VaneWindow)?.updateSidebarResize(next) != true {
                             sidebar.setLiveWidth(next, available: store.window?.contentView?.bounds.width)
                         }
