@@ -440,6 +440,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         guard try saveSpaces(all, for: pid) else { throw CocoaError(.fileWriteUnknown) }
                 try profiles.markICloudPlaceholder(sid, category: "spaces", placeholder: false, profileID: pid)
             case .bookmarks, .history:
+                // Every sync applies every record; one this Mac already holds exactly would be
+                // a database transaction that changes nothing.
+                if ICloudApplyContext.baseline[item.key] == item { continue }
                 try await localStore(for: pid).applyICloud(item, deleting: false, namespace: accountNamespace ?? "")
             case .favourites:
                 try applyFavourite(item, deleting: false)
@@ -463,7 +466,12 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             guard let pid = item.profileID, pid != Profile.incognito.id,
                   profiles.profiles.contains(where: { $0.id == pid }) else { continue }
             switch item.category {
-            case .bookmarks, .history: try await localStore(for: pid).applyICloud(item, deleting: true, namespace: accountNamespace ?? "")
+            case .bookmarks, .history:
+                // Likewise a visit long gone here. Bookmark deletions still run: they also
+                // retire the identity's aliases.
+                if item.category == .history, ICloudApplyContext.baselineIsComplete,
+                   ICloudApplyContext.baseline[item.key] == nil { continue }
+                try await localStore(for: pid).applyICloud(item, deleting: true, namespace: accountNamespace ?? "")
             case .favourites: try applyFavourite(item, deleting: true)
             case .pinnedTabs, .sidebarFolders: try applySpaceChild(item, deleting: true)
             case .spaceTemplates:

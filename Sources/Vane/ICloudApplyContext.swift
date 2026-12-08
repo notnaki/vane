@@ -13,6 +13,9 @@ final class ICloudAdmission: @unchecked Sendable {
 enum ICloudApplyContext {
     @TaskLocal static var admission: ICloudAdmission?
     @TaskLocal static var baseline: [String: ICloudItem] = [:]
+    /// True when `baseline` is a complete capture of the applied categories, taken just
+    /// before apply: an entity absent from it is absent locally too.
+    @TaskLocal static var baselineIsComplete = false
 
     static func check() throws { try Task.checkCancellation(); try admission?.check() }
 

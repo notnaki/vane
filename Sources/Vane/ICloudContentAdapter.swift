@@ -15,6 +15,13 @@ import Darwin
     private let subscriptions: FilterSubscriptions
     private let blockerChanged: () -> Void
     private let boostChanged: (String, UUID) -> Void
+    /// Record keys of the local boards the last capture found too large to sync (`boardFits`),
+    /// which it reported as `ICloudItem.unsyncable`. Apply leaves them alone: no copy from
+    /// iCloud overwrites or deletes the only full version.
+    private var unsyncableBoards = Set<String>()
+    /// Set by any apply step that changed what the content blocker compiles; the blocker
+    /// rebuilds once, at the end of the apply, and not at all when nothing changed.
+    private var blockerDirty = false
 
     convenience init(manager: ProfileManager = .shared, defaults: UserDefaults = .vane) {
         self.init(directory: manager.directory, defaults: defaults,
@@ -115,6 +122,18 @@ import Darwin
         return ICloudItem(category: category, id: id, profileID: profile,
             parentID: profile?.uuidString.lowercased(), fields: fields)
     }
+    /// Whether a board's item fits one CloudKit record, as the transport judges it. The journal
+    /// also refuses more than 512 fields (one per image).
+    nonisolated static func boardFits(_ item: ICloudItem) -> Bool {
+        item.fields.count <= 512 && ICloudCloudRecordPayload.fits(item)
+    }
+    /// Nil for a board too large to sync, rather than failing every capture with it.
+    private nonisolated static func syncableBoardItem(_ board: EaselBoard, profile: UUID) throws -> ICloudItem? {
+        do {
+            let item = try boardItem(board, profile: profile)
+            return boardFits(item) ? item : nil
+        } catch ICloudFailure.limitExceeded { return nil }
+    }
     private nonisolated static func boardItem(_ board: EaselBoard, profile: UUID) throws -> ICloudItem {
         try EaselStore.validate(board)
         var fields: [String: Data] = [:], images: [String: String] = [:]
@@ -166,7 +185,7 @@ import Darwin
     func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
         let enabled = enabled.intersection(categories)
         guard !enabled.isEmpty else { return [] }
-        var result: [ICloudItem] = [], bytes = 0
+        var result: [ICloudItem] = [], bytes = 0, oversized = Set<String>()
         func append(_ items: [ICloudItem]) throws { try Self.append(items, to: &result, bytes: &bytes) }
         let profiles = Set(profileIDs().filter { $0 != Profile.incognito.id })
         if enabled.contains(.boosts), !(await boosts.flush()) { throw ICloudFailure.storage("Boosts could not be saved before iCloud capture.") }
@@ -174,7 +193,18 @@ import Darwin
             if enabled.contains(.easels) {
                 let store = easelStore(profile); try await store.flush()
                 let boards = store.boards
-                try append(try await Task.detached(priority: .utility) { try boards.map { try Self.boardItem($0, profile: profile) } }.value)
+                let (items, unsyncable) = try await Task.detached(priority: .utility) {
+                    var items: [ICloudItem] = [], unsyncable: [String] = []
+                    for board in boards {
+                        if let item = try Self.syncableBoardItem(board, profile: profile) { items.append(item); continue }
+                        // Present but too large: the journal records no change and no deletion.
+                        let placeholder = ICloudItem.unsyncable(category: .easels, id: Self.entityID(profile, board.id), profileID: profile)
+                        items.append(placeholder); unsyncable.append(placeholder.key)
+                    }
+                    return (items, unsyncable)
+                }.value
+                try append(items)
+                oversized.formUnion(unsyncable)
             }
             if !enabled.isDisjoint(with: [.readingQueue, .offlineArticles]) {
                 let candidates = try await readingStore(profile).iCloudSnapshot(includeOffline: enabled.contains(.offlineArticles))
@@ -221,6 +251,7 @@ import Darwin
         let snapshot = result
         try await Task.detached(priority: .utility) { try Self.validate(snapshot) }.value
         guard profiles == Set(profileIDs().filter { $0 != Profile.incognito.id }) else { throw ReadingQueueFailure.staleCapture }
+        if enabled.contains(.easels) { unsyncableBoards = oversized }
         return snapshot
     }
 
@@ -319,11 +350,13 @@ import Darwin
                 category: .contentBlocking, id: "list/" + id.uuidString.lowercased(), assets: assets)
         }.value
     }
-    private func removeLegacyReference(_ id: UUID) throws {
-        guard let raw = defaults.object(forKey: "blockerLists") else { return }
+    /// True when a reference went.
+    @discardableResult private func removeLegacyReference(_ id: UUID) throws -> Bool {
+        guard let raw = defaults.object(forKey: "blockerLists") else { return false }
         guard let references = raw as? [Any] else { throw ICloudFailure.invalid("Selected filter references need recovery.") }
         let kept = try references.filter { try legacyIdentity($0, create: false) != id }
-        if kept.count != references.count { defaults.set(kept, forKey: "blockerLists") }
+        guard kept.count != references.count else { return false }
+        defaults.set(kept, forKey: "blockerLists"); return true
     }
     private nonisolated static func validHost(_ host: String) -> Bool {
         guard !host.isEmpty, host.utf8.count <= 253, host == host.lowercased(),
@@ -475,6 +508,10 @@ import Darwin
     }
 
     private func applyAdmitted(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
+        blockerDirty = false
+        // Every apply carries every record, changed or not: rebuild the blocker only for a
+        // change, once, including after a step that failed partway.
+        defer { if blockerDirty { blockerDirty = false; blockerChanged() } }
         try ICloudApplyContext.check()
         let enabled = enabled.intersection(categories)
         let admitted = items.filter { enabled.contains($0.category) }
@@ -490,6 +527,8 @@ import Darwin
             try ICloudApplyContext.check()
             switch change {
             case .board(let profile, let board):
+                // This Mac's board is too large to sync; iCloud's smaller copy never replaces it.
+                if unsyncableBoards.contains(incoming.key) { continue }
                 let original = baseline[incoming.key]
                 let reconciliation = try await Task.detached(priority: .utility) {
                     var expected: EaselBoard?
@@ -539,15 +578,16 @@ import Darwin
                 let merged = Self.reconciled(incoming, current: local, baseline: baseline)
                 let settings = try Self.decoded(Blocking.self, item: merged)
                 try ICloudApplyContext.check()
-                defaults.set(settings.enabled, forKey: key); blockerChanged()
+                guard (defaults.object(forKey: key) as? Bool ?? true) != settings.enabled else { continue }
+                defaults.set(settings.enabled, forKey: key); blockerDirty = true
             case .exception(let profile, let host):
                 try ensureProfile(profile)
                 let key = ProfileManager.defaultsKey("blockerSiteExceptions", profile)
                 var hosts = Set(try stringList(key))
                 if baseline[incoming.key] != nil, !hosts.contains(host) { continue }
-                hosts.insert(host)
+                guard hosts.insert(host).inserted else { continue }
                 try ICloudApplyContext.check()
-                defaults.set(hosts.sorted(), forKey: key); blockerChanged()
+                defaults.set(hosts.sorted(), forKey: key); blockerDirty = true
             case .filter(let id, let filter, let text):
                 try await mergeFilter(incoming, id: id, title: filter.title, text: text, baseline: baseline)
             case .subscription(let id, let subscription, _):
@@ -684,14 +724,14 @@ import Darwin
         names[name] = title
         defaults.set(lists, forKey: "blockerImportedLists"); defaults.set(names, forKey: "blockerImportedNames")
         if remaining.count != references.count { defaults.set(remaining, forKey: "blockerLists") }
-        blockerChanged()
+        blockerDirty = true
     }
     private func remove(_ item: ICloudItem, enabled: Set<ICloudCategory>) async throws {
         try item.validate()
         switch item.category {
         case .easels:
             let (profile, id) = try Self.identity(item)
-            guard profileIDs().contains(profile) else { return }
+            guard profileIDs().contains(profile), !unsyncableBoards.contains(item.key) else { return }
             try await easelStore(profile).deleteICloudBoard(id)
         case .readingQueue, .offlineArticles:
             let (profile, id) = try Self.identity(item)
@@ -727,8 +767,9 @@ import Darwin
             let parts = item.id.split(separator: "/")
             if parts.count == 3, parts[0] == "exception", let profile = UUID(uuidString: String(parts[1])), item.profileID == profile {
                 let key = ProfileManager.defaultsKey("blockerSiteExceptions", profile)
-                defaults.set(try stringList(key).filter { ICloudIdentity.digest($0) != String(parts[2]) }, forKey: key)
-                blockerChanged(); return
+                let hosts = try stringList(key), kept = hosts.filter { ICloudIdentity.digest($0) != String(parts[2]) }
+                guard kept.count != hosts.count else { return }
+                defaults.set(kept, forKey: key); blockerDirty = true; return
             }
             guard parts.count == 2, let id = UUID(uuidString: String(parts[1])) else { throw ICloudFailure.invalid("Invalid filter deletion.") }
             if parts[0] == "subscription" { try await subscriptions.mergeICloudSubscription(nil, deleting: id) }
@@ -741,11 +782,13 @@ import Darwin
                     let file = folder.appendingPathComponent(name)
                     if ReadingQueueFiles.exists(file) { try ReadingQueueFiles.check(file, directory: false); try ICloudApplyContext.check(); try FileManager.default.removeItem(at: file) }
                 }
-                defaults.set(lists.filter { Self.ownedListID($0) != id }, forKey: "blockerImportedLists")
-                try removeLegacyReference(id)
-                blockerChanged()
+                let owned = lists.contains { Self.ownedListID($0) == id }
+                if owned { defaults.set(lists.filter { Self.ownedListID($0) != id }, forKey: "blockerImportedLists") }
+                if try removeLegacyReference(id) || owned { blockerDirty = true }
             } else if parts[0] == "settings", item.profileID == id {
-                defaults.removeObject(forKey: ProfileManager.defaultsKey("blockerEnabled", id)); blockerChanged()
+                let key = ProfileManager.defaultsKey("blockerEnabled", id)
+                guard defaults.object(forKey: key) != nil else { return }
+                defaults.removeObject(forKey: key); blockerDirty = true
             }
         default: break
         }

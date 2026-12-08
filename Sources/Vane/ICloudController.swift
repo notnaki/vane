@@ -56,6 +56,7 @@ import Foundation
     private var removalInProgress = false
     private var wake: NSObjectProtocol?
     private var accountChange: AnyCancellable?
+    private var historyCleared: AnyCancellable?
     private var completionWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(directory: URL = Store.directory, defaults: UserDefaults = .vane,
@@ -117,6 +118,10 @@ import Foundation
             }
         }
         accountChange = AnyCancellable { NotificationCenter.default.removeObserver(observer) }
+        let cleared = NotificationCenter.default.addObserver(forName: Store.visitsRemoved, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.forgetHistoryWhileOff() }
+        }
+        historyCleared = AnyCancellable { NotificationCenter.default.removeObserver(cleared) }
     }
 
     private func refreshSecretStatus() {
@@ -186,6 +191,21 @@ import Foundation
         if enabled && category.isSecret { secrets?.acknowledgeReset(enabled: [category]) }
         saveSwitches()
         if !enabled { status = "\(category.title) sync is off; existing copies are kept" }
+        if !enabled && category == .history { forgetHistoryWhileOff() }
+    }
+
+    /// With History off, the journal keeps no record of visits: no URL outlives a clear, and
+    /// no deletion is ever sent for it. Waits out a sync that began with History on.
+    private func forgetHistoryWhileOff() {
+        guard !enabledCategories.contains(.history), !Self.halted else { return }
+        Task { @MainActor in
+            if busy { await withCheckedContinuation { completionWaiters.append($0) } }
+            guard !enabledCategories.contains(.history), !Self.halted else { return }
+            do {
+                guard let journal = try await existingJournal() else { return }
+                try await journal.forget([.history])
+            } catch { lastError = error.localizedDescription }
+        }
     }
     func selectAll() {
         revoke()
@@ -217,11 +237,19 @@ import Foundation
     }
 
     private func prepareJournal() async throws -> ICloudJournal {
-        if let journal { return journal }
-        let directory = directory, deviceID = deviceID
-        let opened = try await Task.detached(priority: .utility) { try ICloudJournal(directory: directory, deviceID: deviceID) }.value
-        journal = opened
-        return opened
+        let journal: ICloudJournal
+        if let open = self.journal { journal = open } else {
+            let directory = directory, deviceID = deviceID
+            let opened = try await Task.detached(priority: .utility) { try ICloudJournal(directory: directory, deviceID: deviceID) }.value
+            // Another caller may have opened it meanwhile; one actor owns the file.
+            if let open = self.journal { journal = open } else { journal = opened; self.journal = opened }
+        }
+        return journal
+    }
+    /// The journal, if this Mac has one, without creating it.
+    private func existingJournal() async throws -> ICloudJournal? {
+        guard journal != nil || FileManager.default.fileExists(atPath: directory.appendingPathComponent("icloud-journal.json").path) else { return nil }
+        return try await prepareJournal()
     }
     private func checkPendingRemoval() async throws -> Bool {
         let pending = try await transport.hasPendingRemovals()
@@ -304,6 +332,8 @@ import Foundation
             if try await checkPendingRemoval() { return }
             guard admitted(token) else { return }
             let journal = try await prepareJournal()
+            // A journal from before History was turned off may still hold its visits.
+            if !enabled.contains(.history) { try await journal.forget([.history]) }
             let account = try await transport.account()
             guard admitted(token) else { return }
             try await journal.bindAccount(account, allowMerge: false)
@@ -354,13 +384,16 @@ import Foundation
             guard admitted(token) else { return }
             let items = await journal.items(enabled: enabled)
             let deleted = await journal.deleted(enabled: enabled)
+            let observed = Dictionary(beforeApply.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
             for adapter in adapters {
                 let categories = enabled.intersection(adapter.categories)
                 guard !categories.isEmpty else { continue }
                 try Task.checkCancellation()
-                try await ICloudApplyContext.$baseline.withValue(Dictionary(beforeApply.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })) {
-                    try await adapter.apply(items.filter { categories.contains($0.category) },
-                        deleted: deleted.filter { categories.contains($0.category) }, enabled: categories)
+                try await ICloudApplyContext.$baseline.withValue(observed) {
+                    try await ICloudApplyContext.$baselineIsComplete.withValue(true) {
+                        try await adapter.apply(items.filter { categories.contains($0.category) },
+                            deleted: deleted.filter { categories.contains($0.category) }, enabled: categories)
+                    }
                 }
                 guard admitted(token) else { return }
             }
@@ -526,7 +559,9 @@ import Foundation
         polling?.cancel(); polling = nil
         if let wake { NotificationCenter.default.removeObserver(wake); self.wake = nil }
         started = false
-        guard masterEnabled else { return true }
+        // After a partial Erase Everything the library is half gone: capturing it would record
+        // its losses as deletions for the next launch to upload. Nothing to flush is not a failure.
+        guard masterEnabled, !Self.halted else { return true }
         do {
             let journal = try await prepareJournal()
             var items: [ICloudItem] = []

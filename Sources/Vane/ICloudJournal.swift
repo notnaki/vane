@@ -77,7 +77,43 @@ actor ICloudJournal {
         guard self.refetches == refetches else { return }
         try setEngineState(data)
     }
-    func setEpochs(_ epochs: [ICloudCategory: String]) throws { var next = state; next.epochs = epochs; try save(next) }
+    /// An exchange reports epochs only for the categories it synced. A disabled category
+    /// keeps the one it last synced, so turning it back on still notices that another Mac
+    /// removed its iCloud data in the meantime.
+    func setEpochs(_ epochs: [ICloudCategory: String]) throws {
+        var next = state
+        next.epochs.merge(epochs) { _, new in new }
+        guard next.epochs != state.epochs else { return }
+        try save(next)
+    }
+
+    /// Drops the live copies of `categories` from the journal: their records, pending
+    /// uploads, baselines and observed absences. For a category that stopped syncing: no
+    /// visited URL lingers after History is turned off and cleared, and nothing is recorded
+    /// as deleted, so nothing new is sent. Tombstones stay, pending ones still pending, so a
+    /// clear made just before turning History off reaches other Macs once it is back on.
+    /// They keep no content: History's tombstones hold only their identity, a random sync id
+    /// (`deletionNeedsOnlyIdentity`), and any other category's lose their fields here.
+    func forget(_ categories: Set<ICloudCategory>) throws {
+        // Runs before every sync while History is off: a cheap scan when there is nothing to drop.
+        let records = state.records
+        guard records.values.contains(where: { categories.contains($0.category) && ($0.deletion == nil || !$0.fields.isEmpty) })
+            || state.baseline.values.contains(where: { categories.contains($0.category) })
+            || state.observedAbsences?.contains(where: { records[$0].map { categories.contains($0.category) } ?? false }) == true
+        else { return }
+        var next = state
+        next.records = next.records.compactMapValues { record in
+            guard categories.contains(record.category) else { return record }
+            guard record.deletion != nil else { return nil }
+            var tombstone = record
+            tombstone.fields = [:]
+            return tombstone
+        }
+        next.baseline = next.baseline.filter { !categories.contains($0.value.category) }
+        next.pending = next.pending.filter { next.records[$0] != nil }
+        next.observedAbsences = next.observedAbsences?.filter { records[$0].map { !categories.contains($0.category) } ?? true }
+        try save(next)
+    }
 
     /// Whether binding `account` would reset this journal for a different account.
     func resets(for account: String) -> Bool {
@@ -227,9 +263,13 @@ actor ICloudJournal {
                 if let record = next.records[item.key], record.deletion != nil {
                     // Deleted elsewhere while this Mac kept its large copy: no baseline, so a
                     // later small version is new presence that revives the record, and other
-                    // Macs reinstall it, disabled. Deliberate: the alternative uninstalls it here.
+                    // Macs get it back (an extension disabled). Deliberate: the alternative
+                    // deletes the only full copy here.
                     if next.observedAbsences == nil { next.observedAbsences = [] }
                     next.observedAbsences?.insert(item.key)
+                // The baseline from before apply, not the merged record: a later change here
+                // then writes only the fields this Mac changed, never reverting remote edits
+                // it could not apply to its large copy.
                 } else if let old = observedBeforeApply[item.key] { next.baseline[item.key] = old }
                 // With no baseline, the live record stands in for it, whatever its size, so
                 // removing the large copy here deletes the record rather than letting import
@@ -381,6 +421,9 @@ actor ICloudJournal {
         next.baseline = next.baseline.filter { !categories.contains($0.value.category) }
         next.pending = next.pending.filter { next.records[$0] != nil }
         next.observedAbsences = next.observedAbsences?.filter { next.records[$0] != nil }
+        // The data these epochs named is gone, by this Mac's hand or another's: turning the
+        // category back on starts from iCloud's current epoch, not a false removal notice.
+        next.epochs = next.epochs.filter { !categories.contains($0.key) }
         try save(next)
     }
 }
