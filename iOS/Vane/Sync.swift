@@ -78,10 +78,11 @@ import Foundation
             try await journal.capture(try await library.capture(enabled), enabled: enabled)
             try await journal.mergeFences(try await transport.exchangeFences(await journal.deletionFences()))
             status = "Syncing…"
+            let refetches = await journal.refetches
             let result = try await transport.exchange(
                 pending: await journal.pending(enabled: enabled), enabled: enabled,
                 state: await journal.engineState, epochs: await journal.epochs,
-                persistState: { data in try await journal.setEngineState(data, expectedAccount: account) })
+                persistState: { data in try await journal.setEngineState(data, expectedAccount: account, refetches: refetches) })
             guard try await transport.account() == account else { throw ICloudFailure.accountChanged }
             if !result.reset.isEmpty {
                 // Removed from iCloud on a Mac: drop the copies here rather than upload them again.
@@ -100,7 +101,7 @@ import Foundation
             }
             try await journal.markApplied(try await library.capture(enabled), enabled: enabled)
             try await journal.acknowledge(result.acknowledged)
-            if let state = result.state { try await journal.setEngineState(state, expectedAccount: account) }
+            if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
             lastSuccess = .now
             status = "Up to date"

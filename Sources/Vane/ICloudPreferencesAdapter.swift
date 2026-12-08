@@ -167,7 +167,7 @@ import WebKit
             for item in deleted where item.category == .extensions {
                 guard let profile = item.profileID, regularProfiles.contains(profile), profile != Profile.incognito.id else { continue }
                 try ICloudApplyContext.check()
-                try removePackage(item.id, profile: profile)
+                try await removePackage(item.id, profile: profile)
             }
         }
         // Extension parsing yields. Re-read preferences and reconcile at the actual
@@ -371,9 +371,26 @@ import WebKit
         private static func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
     }
 
+    /// The regular files' sizes under `folder`, the bytes `resources(in:)` would read.
+    nonisolated private static func resourceBytes(_ folder: URL) -> Int {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+        guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) else { return 0 }
+        var total = 0
+        for case let url as URL in files {
+            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            total += values.fileSize ?? 0
+        }
+        return total
+    }
+
     nonisolated private static func extensionItem(_ record: ExtensionCodeStore.Record, profile: UUID,
-                                                   store: ExtensionCodeStore) throws -> ICloudItem {
+                                                   store: ExtensionCodeStore) throws -> ICloudItem? {
+        // File sizes first: a package that cannot sync is never read in full, on every sync.
+        if record.safari == nil, resourceBytes(store.code(for: record)) > ICloudLimits.assetBytes / 16 * 9 { return nil }
         let resources = record.safari == nil ? try store.resources(in: store.code(for: record)) : [:]
+        // Resources are base64-encoded into the item and again into its record, 16/9 of
+        // their size at least. Past that they cannot sync; nil, before encoding them.
+        guard resources.values.reduce(0, { $0 + $1.count }) <= ICloudLimits.assetBytes / 16 * 9 else { return nil }
         let identity = cloudIdentity(record, profile: profile)
         let package = ExtensionPackage(identity: identity, resources: resources,
             digests: resources.mapValues(digest), safari: record.safari.map(SafariIdentity.init),
@@ -382,7 +399,7 @@ import WebKit
         let item = ICloudItem(category: .extensions, id: itemID(identity, profile: profile), profileID: profile,
             parentID: nil, fields: try ICloudItem.encodedFields(package))
         try item.validate()
-        return item
+        return ICloudCloudRecordPayload.fits(item) ? item : nil
     }
 
     /// Digests of built extension items, keyed by store, profile and every record field the item
@@ -417,14 +434,18 @@ import WebKit
                 let key = ([directory.standardizedFileURL.path, profile.uuidString, cloudIdentity(record, profile: profile),
                     record.revision, record.store?.id ?? record.iCloudStoreID ?? ""] + safari).joined(separator: "\n")
                 let item: ICloudItem
-                let recordKey = ICloudIdentity.recordKey(category: .extensions,
-                    id: itemID(cloudIdentity(record, profile: profile), profile: profile), profileID: profile)
-                if let hit = cached[key], Date().timeIntervalSince(hit.built) < 86_400,
+                let id = itemID(cloudIdentity(record, profile: profile), profile: profile)
+                let recordKey = ICloudIdentity.recordKey(category: .extensions, id: id, profileID: profile)
+                if let hit = cached[key], Date().timeIntervalSince(hit.built) < 86_400, hit.digest.isEmpty {
+                    item = .unsyncable(category: .extensions, id: id, profileID: profile); seen[key] = hit
+                } else if let hit = cached[key], Date().timeIntervalSince(hit.built) < 86_400,
                    let base = baseline[recordKey], base.parentID == nil, fieldsDigest(base.fields) == hit.digest {
                     item = base; seen[key] = hit
+                } else if let built = try extensionItem(record, profile: profile, store: store) {
+                    item = built; seen[key] = (fieldsDigest(item.fields), Date())
                 } else {
-                    item = try extensionItem(record, profile: profile, store: store)
-                    seen[key] = (fieldsDigest(item.fields), Date())
+                    // Too large for one CloudKit record: it stays installed and does not sync.
+                    item = .unsyncable(category: .extensions, id: id, profileID: profile); seen[key] = ("", Date())
                 }
                 bytes += item.fields.values.reduce(0) { $0 + $1.count }
                 guard bytes <= ICloudLimits.cycleBytes else { throw ICloudFailure.limitExceeded }
@@ -439,6 +460,7 @@ import WebKit
         var key: String?
         var record: ExtensionCodeStore.Record?
         var item: ICloudItem?
+        var unsyncable = false
     }
 
     nonisolated private static func readExtensionSnapshot(directory: URL, profile: UUID,
@@ -447,8 +469,35 @@ import WebKit
         guard let entry = try store.records().first(where: {
             Self.itemID(cloudIdentity($0.value, profile: profile), profile: profile) == itemID
         }) else { return ExtensionSnapshot() }
-        return ExtensionSnapshot(key: entry.key, record: entry.value,
-            item: try extensionItem(entry.value, profile: profile, store: store))
+        let item = try extensionItem(entry.value, profile: profile, store: store)
+        return ExtensionSnapshot(key: entry.key, record: entry.value, item: item, unsyncable: item == nil)
+    }
+
+    /// Offline: a local package too large to sync reads as unsyncable, which keeps
+    /// `removePackage` and `importPackage` from touching it.
+    nonisolated static func check() -> [(String, Bool)] {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vane-adapter-check-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let profile = UUID(), store = ExtensionCodeStore(profileID: profile, directory: directory)
+        func snapshot(bytes: Int) throws -> ExtensionSnapshot {
+            let none = ExtensionAccess(permissions: [], sites: [])
+            let record = ExtensionCodeStore.Record(identity: UUID().uuidString, revision: UUID().uuidString,
+                sourcePath: "/check", name: "Check", version: "1", summary: "", required: none, optional: none, compatibility: [])
+            let code = store.code(for: record)
+            try FileManager.default.createDirectory(at: code, withIntermediateDirectories: true)
+            let file = code.appendingPathComponent("manifest.json")
+            FileManager.default.createFile(atPath: file.path, contents: nil)
+            try FileHandle(forWritingTo: file).truncate(atOffset: UInt64(bytes))
+            try store.save(["/check-\(bytes)": record])
+            return try readExtensionSnapshot(directory: directory, profile: profile,
+                itemID: itemID(cloudIdentity(record, profile: profile), profile: profile))
+        }
+        // 18.6 MB raw is about 33.07 MB once encoded twice: just under the 32 MiB record limit.
+        let large = try? snapshot(bytes: 20 * 1024 * 1024), edge = try? snapshot(bytes: 18_600_000),
+            small = try? snapshot(bytes: 10)
+        return [("a local extension too large for iCloud is kept from sync removal", large?.unsyncable == true && large?.item == nil),
+                ("a local extension just under the record limit still syncs", edge?.unsyncable == false && edge?.item != nil),
+                ("a small local extension still syncs", small?.unsyncable == false && small?.item != nil)]
     }
 
     private func checkProfile(_ profile: UUID) throws {
@@ -466,7 +515,8 @@ import WebKit
             try Self.readExtensionSnapshot(directory: directory, profile: profile, itemID: incoming.id)
         }.value
         try checkProfile(profile)
-        if initial.item?.fields == incoming.fields { return }
+        // A local package too large to sync is never replaced by the copy in iCloud.
+        if initial.unsyncable || initial.item?.fields == incoming.fields { return }
         let stage: ExtensionCodeStore.Stage
         let manifestRoot: URL
         let safari: SafariExtensionSource?
@@ -510,6 +560,7 @@ import WebKit
             try Self.readExtensionSnapshot(directory: directory, profile: profile, itemID: incoming.id)
         }.value
         try checkProfile(profile)
+        guard !current.unsyncable else { return }
         let patch = ICloudApplyContext.reconcile(incoming, current: current.item?.fields ?? [:])
         // Package bytes and their digests are one safety boundary. A local package
         // edit during parsing wins as a whole, rather than mixing its code with a
@@ -554,11 +605,21 @@ import WebKit
         if updatesOwners { try ExtensionHost.reloadICloudInstallations(profileID: profile) }
     }
 
-    private func removePackage(_ itemID: String, profile: UUID) throws {
+    private func removePackage(_ itemID: String, profile: UUID) async throws {
         try checkProfile(profile)
+        let directory = directory
+        let local = try await Task.detached(priority: .utility) {
+            try Self.readExtensionSnapshot(directory: directory, profile: profile, itemID: itemID)
+        }.value
+        try checkProfile(profile)
+        // A package that fails `ICloudCloudRecordPayload.fits` was never in iCloud, so no deletion
+        // there is of this copy.
+        guard !local.unsyncable else { return }
         let store = ExtensionCodeStore(profileID: profile, directory: directory)
         var records = try store.records()
-        guard let existing = records.first(where: { Self.itemID(Self.cloudIdentity($0.value, profile: profile), profile: profile) == itemID }) else { return }
+        // Only the revision the snapshot read: a large install during the await stays.
+        guard let existing = records.first(where: { Self.itemID(Self.cloudIdentity($0.value, profile: profile), profile: profile) == itemID }),
+              existing.key == local.key, existing.value.revision == local.record?.revision else { return }
         if updatesOwners { try ExtensionHost.prepareICloudImport(profileID: profile, identity: existing.value.identity) }
         records.removeValue(forKey: existing.key)
         try checkProfile(profile)

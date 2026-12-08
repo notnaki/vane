@@ -747,9 +747,24 @@ enum ICloudFencePayload {
 
 /// Stateless record boundary, usable without constructing a CloudKit container.
 enum ICloudCloudRecordPayload {
+    /// Whether `encode` accepts `value`: its JSON fits one CloudKit asset.
+    static func fits(_ value: ICloudRecord) -> Bool { (try? JSONEncoder().encode(value)).map { fits($0) } ?? false }
+    private static func fits(_ data: Data) -> Bool { data.count <= ICloudLimits.assetBytes }
+    /// Whether a record holding `item` can pass `encode`, judged with the smallest version a
+    /// journal writes: false means no copy of it could ever have been in iCloud.
+    static func fits(_ item: ICloudItem) -> Bool {
+        // The record's JSON base64-encodes every field, exactly a third more. Well under the
+        // limit leaves room for any versions; over it nothing fits. Encode only in between.
+        let lower = item.fields.values.reduce(0) { $0 + ($1.count + 2) / 3 * 4 }
+        if lower <= ICloudLimits.assetBytes - 1024 * 1024 { return true }
+        if lower > ICloudLimits.assetBytes { return false }
+        let writer = String(repeating: "0", count: 36), version = ICloudVersion(vector: [writer: 1], writer: writer, counter: 1)
+        return fits(ICloudRecord(category: item.category, id: item.id, profileID: item.profileID, parentID: item.parentID,
+            fields: item.fields.mapValues { ICloudField(value: $0, version: version) }, deletion: nil))
+    }
     static func encode(_ value: ICloudRecord, id: CKRecord.ID, previous: CKRecord?, staging: URL?) throws -> CKRecord {
         let data = try JSONEncoder().encode(value)
-        guard data.count <= ICloudLimits.assetBytes else { throw ICloudFailure.limitExceeded }
+        guard fits(data) else { throw ICloudFailure.limitExceeded }
         let record = previous ?? CKRecord(recordType: "VaneEntity", recordID: id)
         // Schema 2 carries causal birth/incarnation semantics. Older clients must
         // stop instead of silently discarding those versions and re-deleting data.

@@ -1232,7 +1232,9 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("passwords pane", PasswordsPane.check),
             ("window.open popups", Popup.check),
             ("app icon", AppIcon.check),
-            ("live folders", GitHub.check)
+            ("live folders", GitHub.check),
+            ("icloud journal", ICloudJournal.check),
+            ("icloud extensions", ICloudPreferencesAdapter.check)
         ] {
             print(label)
             for (name, ok) in block() { check(name, ok) }

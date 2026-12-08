@@ -97,6 +97,16 @@ struct ICloudItem: Codable, Equatable, Sendable {
 }
 
 extension ICloudItem {
+    /// Stands in for a local entity too large for one CloudKit record. The journal treats it
+    /// as present and unchanged: it never uploads, and it never turns into a deletion.
+    static func unsyncable(category: ICloudCategory, id: String, profileID: UUID?) -> ICloudItem {
+        ICloudItem(category: category, id: id, profileID: profileID, parentID: nil, fields: [unsyncableField: Data()])
+    }
+    private static let unsyncableField = "vane.unsyncable"
+    var isUnsyncable: Bool { fields == [Self.unsyncableField: Data()] }
+}
+
+extension ICloudItem {
     /// `ProfileManager.spaceOrder`, as `ids`: one record that no profile owns. It syncs
     /// while both `spaceOrderCategories` are on.
     ///
