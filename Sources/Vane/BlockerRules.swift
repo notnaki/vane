@@ -168,8 +168,12 @@ extension Blocker {
         let patterns = Set(hosts.map { $0.lowercased() }).sorted().map {
             "^https?://" + NSRegularExpression.escapedPattern(for: $0) + "(:[0-9]+)?/"
         }
-        return [BlockRule(trigger: .init(urlFilter: ".*", ifTopURL: patterns),
-                          action: .init(type: "ignore-previous-rules"))]
+        return [topURLException(patterns)]
+    }
+
+    /// One rule that cancels every earlier rule on pages whose top URL matches `patterns`.
+    nonisolated static func topURLException(_ patterns: [String]) -> BlockRule {
+        BlockRule(trigger: .init(urlFilter: ".*", ifTopURL: patterns), action: .init(type: "ignore-previous-rules"))
     }
 
     /// WebKit caps each compiled list at 150,000 rules. Exceptions only cancel

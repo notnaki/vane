@@ -116,23 +116,32 @@ import WebKit
     /// `RegExp.prototype.test` or `String.prototype.split`, or shadow `RegExp` with a global
     /// `let`, and talk the guard into running the script on a site it was never granted. So
     /// `decide` runs at document start, before any page script, with untouched built-ins, and
-    /// leaves `token` on `window` under `key` (non-writable, non-configurable) only where the
-    /// script matches; `run` checks for it. `window` is unforgeable and cannot be shadowed,
-    /// and a page cannot guess `token`, so a fake property or a catch-all getter fails the
-    /// `===`. As in Chrome, the match is the URL the document started with.
-    // ponytail: a same-origin page could copy the token from a frame where the script matched
-    // into one where it did not (e.g. an about:blank child) before that frame's document end.
+    /// declares a top-level `const` named `name` holding `value` where the script matches and
+    /// `""` elsewhere; `run` compares it with `===`. A top-level `const` lives in the realm's
+    /// global lexical scope, not on `window`: no reflection lists it, a page cannot redeclare
+    /// it, and a `window` property of the same name is shadowed. `name` and `value` are random
+    /// per script and per install (`ExtensionUserScripts.apply`), so the page never sees
+    /// either, and one script's pair would say nothing about another's or a later install's.
+    /// Where `decide` did not run, `run` throws a `ReferenceError` and the script does not run.
+    /// What is not guaranteed: a page that learned a pair some other way could declare that
+    /// `const` itself on a page the script does not match, before the next install changes it.
+    /// As in Chrome, the match is the URL the document started with.
     nonisolated static func deferred(_ script: [String: Any], allowed: [String], denied: [String] = [],
-                                     key: String, token: String) -> (decide: String, run: String)? {
-        guard let guarded = guarded(script, allowed: allowed, denied: denied),
-              let names = try? JSONSerialization.data(withJSONObject: [key, token]) else { return nil }
+                                     name: String, value: String) -> (decide: String, run: String)? {
+        guard name.first.map({ $0.isLetter || $0 == "_" }) == true,
+              name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }),
+              let guarded = guarded(script, allowed: allowed, denied: denied),
+              let quoted = try? JSONSerialization.data(withJSONObject: [value]) else { return nil }
         let (test, code) = guarded
-        let pair = String(decoding: names, as: UTF8.self).dropFirst().dropLast() // `"key","token"`
-        let literals = pair.split(separator: ",", maxSplits: 1).map(String.init)
-        guard literals.count == 2 else { return nil }
-        // `run` uses no destructuring, call or prototype: only string literals, `window` and `===`.
-        return ("if (\(test)) try { Object.defineProperty(window, \(literals[0]), {value: \(literals[1])}); } catch {}",
-                "if (window[\(literals[0])] === \(literals[1])) {\n\(code)\n}")
+        let literal = String(decoding: quoted, as: UTF8.self).dropFirst().dropLast() // `"value"`
+        // `run` uses no call or prototype: only an identifier, a string literal and `===`.
+        return ("const \(name) = (\(test)) ? \(literal) : \"\";",
+                "if (\(name) === \(literal)) {\n\(code)\n}")
+    }
+
+    /// A fresh random `name` and `value` for `deferred`.
+    nonisolated static func secret() -> (name: String, value: String) {
+        ("__vane_" + UUID().uuidString.replacingOccurrences(of: "-", with: ""), UUID().uuidString)
     }
 
     /// The guard expression and the joined code, or nil when nothing should run.
@@ -217,9 +226,6 @@ import WebKit
     private let profileID: UUID
     private var installed: [WKUserScript] = []
     private var signature = ""
-    /// The secret `deferred` scripts check for; stable for the profile's session so an
-    /// unchanged set of scripts is not reinstalled.
-    private let token = UUID().uuidString
 
     init(profileID: UUID) { self.profileID = profileID }
 
@@ -254,34 +260,40 @@ import WebKit
     // ponytail: added after the blocker's scriptlets on an existing tab, before them on a new one.
     func apply() {
         let host = ExtensionHost.host(for: profileID)
-        var scripts: [WKUserScript] = [], keys: [String] = []
+        // Built only after the signature changes, so `deferred` secrets are fresh per install
+        // while an unchanged set of scripts is not reinstalled.
+        var makers: [() -> [WKUserScript]] = [], keys: [String] = []
         for (path, context) in host.loaded where ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID)
             && ExtensionUserScriptsAPI.declared(context.webExtension.manifest) && !host.isSafari(context) {
             let sites = ExtensionUserScriptsAPI.sites(of: context)
             for script in saved(path).scripts {
                 let start = script["runAt"] as? String == "document_start", all = script["allFrames"] as? Bool == true
                 let world = Self.world(runtimeID: context.uniqueIdentifier, script: script)
-                if script["world"] as? String == "MAIN", !start {
-                    let key = "vane.userScripts.\(token).\(scripts.count)"
-                    guard let pair = ExtensionUserScriptsAPI.deferred(script, allowed: sites.allowed, denied: sites.denied,
-                                                                       key: key, token: token)
-                    else { continue }
-                    let (decide, run) = pair
-                    scripts.append(WKUserScript(source: decide, injectionTime: .atDocumentStart, forMainFrameOnly: !all, in: world))
-                    scripts.append(WKUserScript(source: run, injectionTime: .atDocumentEnd, forMainFrameOnly: !all, in: world))
-                    keys.append("\(all)\(decide)\(run)")
-                    continue
-                }
                 guard let source = ExtensionUserScriptsAPI.source(script, allowed: sites.allowed, denied: sites.denied)
                 else { continue }
-                scripts.append(WKUserScript(source: source, injectionTime: start ? .atDocumentStart : .atDocumentEnd,
-                                            forMainFrameOnly: !all, in: world))
                 keys.append("\(start)\(all)\(world.name ?? "")\(source)")
+                if script["world"] as? String == "MAIN", !start {
+                    makers.append {
+                        let secret = ExtensionUserScriptsAPI.secret()
+                        guard let pair = ExtensionUserScriptsAPI.deferred(
+                            script, allowed: sites.allowed, denied: sites.denied, name: secret.name, value: secret.value)
+                        else { return [] }
+                        let (decide, run) = pair
+                        return [WKUserScript(source: decide, injectionTime: .atDocumentStart, forMainFrameOnly: !all, in: world),
+                                WKUserScript(source: run, injectionTime: .atDocumentEnd, forMainFrameOnly: !all, in: world)]
+                    }
+                    continue
+                }
+                makers.append {
+                    [WKUserScript(source: source, injectionTime: start ? .atDocumentStart : .atDocumentEnd,
+                                  forMainFrameOnly: !all, in: world)]
+                }
             }
         }
         let next = keys.joined(separator: "\u{0}")
         guard next != signature else { return }
         signature = next
+        let scripts = makers.flatMap { $0() }
         let old = Set(installed.map(ObjectIdentifier.init))
         for controller in controllers.allObjects {
             let others = controller.userScripts.filter { !old.contains(ObjectIdentifier($0)) }

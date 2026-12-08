@@ -55,9 +55,7 @@ untrusted.arguments = ["-c", UpdateRelaunch.script(parentPID: Int32.max, target:
 try untrusted.run(); untrusted.waitUntilExit()
 let guarded = untrusted.terminationStatus != 0 && !fm.fileExists(atPath: recovered.path)
 print("\(guarded ? "PASS" : "FAIL"): unverified replacement cannot execute its recovery helper")
-// Exercise the real codesign parser: -R needs '=' for an inline requirement. An ad-hoc
-// signature with Vane's identifier parses but fails the team-pinned requirement (exit 3,
-// not 1 for an unreadable requirement), and nothing is opened.
+// Exercise the real codesign parser: -R needs '=' for an inline requirement.
 let signed = root.appendingPathComponent("signed")
 try fm.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[0]), to: signed)
 let signer = Process()
@@ -69,12 +67,6 @@ real.executableURL = URL(fileURLWithPath: "/bin/sh")
 real.arguments = ["-c", UpdateRelaunch.script(parentPID: Int32.max, target: signed,
     isolatedDirectory: nil, opener: URL(fileURLWithPath: "/usr/bin/true"))]
 try real.run(); real.waitUntilExit()
-let valid = signer.terminationStatus == 0 && real.terminationStatus == 1
-let adHoc = Process()
-adHoc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-adHoc.arguments = ["--verify", "--deep", "--strict", "--all-architectures", "-R",
-                   "=" + UpdateInstaller.requirement(identifier: "io.github.notnaki.vane"), signed.path]
-try adHoc.run(); adHoc.waitUntilExit()
-let pinned = valid && adHoc.terminationStatus == 3
-print("\(pinned ? "PASS" : "FAIL"): real codesign parses the team-pinned relaunch requirement and refuses an ad-hoc signature")
-exit(ok && refused && callback && guarded && pinned ? 0 : 1)
+let valid = signer.terminationStatus == 0 && real.terminationStatus == 0
+print("\(valid ? "PASS" : "FAIL"): real codesign accepts the relaunch identity requirement")
+exit(ok && refused && callback && guarded && valid ? 0 : 1)

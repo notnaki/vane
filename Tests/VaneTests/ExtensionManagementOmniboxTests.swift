@@ -44,9 +44,16 @@ import XCTest
     func testAMainWorldDocumentEndScriptDecidesBeforeThePageCanTamperWithBuiltIns() throws {
         let script: [String: Any] = ["id": "a", "world": "MAIN", "matches": ["https://example.com/*"],
                                      "js": [["code": "globalThis.ran = true"]]]
-        let pair = try XCTUnwrap(ExtensionUserScriptsAPI.deferred(script, allowed: ["^https://example\\.com/"],
-                                                                  key: "vane.test.key", token: "secret"))
-        XCTAssertTrue(pair.run.contains("secret"))
+        let second: [String: Any] = ["id": "b", "world": "MAIN", "matches": ["https://example.com/*"],
+                                     "js": [["code": "globalThis.ranSecond = true"]]]
+        let secret = ExtensionUserScriptsAPI.secret(), other = ExtensionUserScriptsAPI.secret()
+        XCTAssertNotEqual(secret.name, other.name)
+        XCTAssertNotEqual(secret.value, other.value)
+        let allowed = ["^https://example\\.com/"]
+        let pair = try XCTUnwrap(ExtensionUserScriptsAPI.deferred(script, allowed: allowed, name: secret.name, value: secret.value))
+        let pairB = try XCTUnwrap(ExtensionUserScriptsAPI.deferred(second, allowed: allowed, name: other.name, value: other.value))
+        XCTAssertNil(ExtensionUserScriptsAPI.deferred(script, allowed: allowed, name: "a.b", value: "x"))
+        XCTAssertTrue(pair.run.contains(secret.value))
         XCTAssertFalse(pair.run.contains(".some(") || pair.run.contains(".test("), pair.run)
         // What a hostile page can do between document start and document end.
         let tamper = """
@@ -55,11 +62,15 @@ import XCTest
             """
         let more = """
             Array.prototype[Symbol.iterator] = function* () { yield 'x'; };
-            Object.defineProperty(Object.prototype, 'vane.test.other', {get: () => 'secret'});
+            Object.defineProperty(Object.prototype, '\(secret.name)', {get: () => '\(secret.value)'});
             """
-        func runs(on url: String, forge: String = "", inPlace: Bool = false) throws -> Bool {
+        func context(_ url: String) throws -> JSContext {
             let js = try XCTUnwrap(JSContext())
             js.evaluateScript("var window = globalThis; var location = { href: \(String(decoding: try JSONSerialization.data(withJSONObject: [url]), as: UTF8.self))[0] };")
+            return js
+        }
+        func runs(on url: String, forge: String = "", inPlace: Bool = false) throws -> Bool {
+            let js = try context(url)
             if !inPlace { js.evaluateScript(pair.decide) }
             js.evaluateScript(tamper + (inPlace ? "" : more) + forge)
             js.evaluateScript(inPlace ? try XCTUnwrap(ExtensionUserScriptsAPI.source(script, allowed: [".*"])) : pair.run)
@@ -69,8 +80,28 @@ import XCTest
         XCTAssertTrue(try runs(on: "https://other.example/", inPlace: true), "The tampering does fool an in-place guard")
         XCTAssertTrue(try runs(on: "https://example.com/page"))
         XCTAssertFalse(try runs(on: "https://other.example/"), "Overridden built-ins cannot widen the match")
-        XCTAssertFalse(try runs(on: "https://other.example/", forge: "window['vane.test.key'] = true;"),
-                       "A page cannot fake the decision without the token")
+        XCTAssertFalse(try runs(on: "https://other.example/", forge: "window['\(secret.name)'] = '\(secret.value)';"),
+                       "A window property cannot stand in for the decision")
+
+        // The decision is not on `window`: a page where the script matched cannot list it.
+        let matched = try context("https://example.com/page")
+        matched.evaluateScript(pair.decide)
+        XCTAssertFalse(matched.evaluateScript("Object.getOwnPropertyNames(window).concat(Object.keys(window))"
+            + ".some(name => name.startsWith('__vane'))").toBool())
+        // Even a page that knew the first script's name and value gets nothing for the second:
+        // declaring that pair (as a page may, since its decide never ran here) leaves the second
+        // script's own binding undeclared, and neither of them runs.
+        let elsewhere = try context("https://other.example/")
+        elsewhere.evaluateScript(pairB.decide)
+        elsewhere.evaluateScript("""
+            const \(secret.name) = '\(secret.value)';
+            window['\(other.name)'] = '\(secret.value)'; window['\(secret.value)'] = '\(secret.value)';
+            """)
+        XCTAssertNil(elsewhere.exception)
+        elsewhere.evaluateScript(pairB.run)
+        XCTAssertNil(elsewhere.exception)
+        XCTAssertFalse(elsewhere.evaluateScript("globalThis.ranSecond === true").toBool(),
+                       "One script's name and value cannot unlock another")
     }
 
     func testAUserScriptSkipsSitesTheUserTurnedTheExtensionOffFor() async throws {

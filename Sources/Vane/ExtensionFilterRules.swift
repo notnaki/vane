@@ -81,21 +81,19 @@ enum ExtensionFilterRules {
             + high.filter { !exception($0) }.map { ($0, true) }
         report.rules = normal.count + high.count
         guard report.rules > 0 else { return Compilation(chunks: [], report: report) }
-        let capacity = chunkLimit - tail.count - highTail.count
+        // Trusted sites: one trailing exception per chunk, after the important rules, as in
+        // `Blocker.siteExceptionRules`. `unless-top-url` on each rule would break the compile
+        // wherever a `$domain=` rule already carries if-domain or unless-domain.
+        let trusted: [[String: Any]] = try exclusions.isEmpty ? [] : [
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(Blocker.topURLException(exclusions))) as? [String: Any] ?? [:]]
+        let capacity = chunkLimit - tail.count - highTail.count - trusted.count
         guard capacity > 0, blocks.count <= capacity * 8 else {
             throw Failure("The selected filters exceed the bridge’s eight compiled-list limit. No partial policy was installed.")
         }
         var chunks: [String] = []
         for offset in stride(from: 0, to: max(1, blocks.count), by: capacity) {
             let part = blocks.isEmpty ? [] : Array(blocks[offset..<min(offset + capacity, blocks.count)])
-            var rules = part.filter { !$0.1 }.map(\.0) + tail + part.filter(\.1).map(\.0) + highTail
-            if !exclusions.isEmpty {
-                for index in rules.indices {
-                    var trigger = rules[index]["trigger"] as? [String: Any] ?? [:]
-                    trigger["unless-top-url"] = exclusions
-                    rules[index]["trigger"] = trigger
-                }
-            }
+            let rules = part.filter { !$0.1 }.map(\.0) + tail + part.filter(\.1).map(\.0) + highTail + trusted
             let data = try JSONSerialization.data(withJSONObject: rules, options: [.sortedKeys, .withoutEscapingSlashes])
             chunks.append(String(decoding: data, as: UTF8.self))
         }
