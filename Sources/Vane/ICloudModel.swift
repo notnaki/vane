@@ -104,13 +104,6 @@ extension ICloudItem {
     }
     private static let unsyncableField = "vane.unsyncable"
     var isUnsyncable: Bool { fields == [Self.unsyncableField: Data()] }
-    /// Whether a record holding these fields surely fits one CloudKit asset. The record's JSON
-    /// base64-encodes every field again, a third more, plus room for its versions. Only for
-    /// choosing a placeholder: the margin errs towards one. A record that already exists is
-    /// judged by `ICloudCloudRecordPayload.fits`, the upload's own limit.
-    var fitsRecord: Bool {
-        fields.values.reduce(0) { $0 + ($1.count + 2) / 3 * 4 } <= ICloudLimits.assetBytes - 1024 * 1024
-    }
 }
 
 extension ICloudItem {

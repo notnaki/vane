@@ -399,7 +399,7 @@ import WebKit
         let item = ICloudItem(category: .extensions, id: itemID(identity, profile: profile), profileID: profile,
             parentID: nil, fields: try ICloudItem.encodedFields(package))
         try item.validate()
-        return item.fitsRecord ? item : nil
+        return ICloudCloudRecordPayload.fits(item) ? item : nil
     }
 
     /// Digests of built extension items, keyed by store, profile and every record field the item
@@ -492,8 +492,11 @@ import WebKit
             return try readExtensionSnapshot(directory: directory, profile: profile,
                 itemID: itemID(cloudIdentity(record, profile: profile), profile: profile))
         }
-        let large = try? snapshot(bytes: 20 * 1024 * 1024), small = try? snapshot(bytes: 10)
+        // 18.6 MB raw is about 33.07 MB once encoded twice: just under the 32 MiB record limit.
+        let large = try? snapshot(bytes: 20 * 1024 * 1024), edge = try? snapshot(bytes: 18_600_000),
+            small = try? snapshot(bytes: 10)
         return [("a local extension too large for iCloud is kept from sync removal", large?.unsyncable == true && large?.item == nil),
+                ("a local extension just under the record limit still syncs", edge?.unsyncable == false && edge?.item != nil),
                 ("a small local extension still syncs", small?.unsyncable == false && small?.item != nil)]
     }
 
@@ -609,7 +612,8 @@ import WebKit
             try Self.readExtensionSnapshot(directory: directory, profile: profile, itemID: itemID)
         }.value
         try checkProfile(profile)
-        // A package too large to sync was never in iCloud, so no deletion there is of this copy.
+        // A package that fails `ICloudCloudRecordPayload.fits` was never in iCloud, so no deletion
+        // there is of this copy.
         guard !local.unsyncable else { return }
         let store = ExtensionCodeStore(profileID: profile, directory: directory)
         var records = try store.records()
