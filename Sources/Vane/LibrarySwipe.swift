@@ -240,7 +240,9 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
             gesture.paint = paint
             animator.settle = { settled = $0 }
         }
-        .onDisappear { if gesture.paint === paint { gesture.paint = nil } }
+        // No clearing on disappear: a reattached layout (a Space switch's host) can appear
+        // again before its old disappearance arrives, and clearing then left every later
+        // swipe without its paint, landing with a jump. The reference is weak.
     }
 }
 
@@ -551,7 +553,8 @@ private struct LibrarySwipe: ViewModifier {
         // published at once, without SwiftUI interpolating the window's layout too.
         let slideHome = { [weak self, weak store] () -> Bool in
             guard let self, self.settlement == token, let store,
-                  let released = store.libraryGesture.paint?.progress ?? self.presentedProgress,
+                  let released = store.libraryGesture.paint?.progress ?? self.presentedProgress
+                      ?? store.librarySwipeProgress,
                   self.slide.lead(to: target, released: released,
                                   timing: self.landing(from: released, to: target)) else { return false }
             finish()
