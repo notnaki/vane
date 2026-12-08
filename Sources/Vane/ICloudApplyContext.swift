@@ -16,6 +16,11 @@ enum ICloudApplyContext {
     /// True when `baseline` is a complete capture of the applied categories, taken just
     /// before apply: an entity absent from it is absent locally too.
     @TaskLocal static var baselineIsComplete = false
+    /// Capture reads identities and writes nothing: no save first, no layout or sync
+    /// identity given to what lacks one, no other Mac's rows, no network. Fields may come
+    /// back empty; only `ICloudItem.key` counts. For the read of a just-restored library
+    /// (`ICloudController.recordRestoredLibrary`).
+    @TaskLocal static var identitiesOnly = false
 
     static func check() throws { try Task.checkCancellation(); try admission?.check() }
 

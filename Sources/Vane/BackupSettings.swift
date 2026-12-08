@@ -101,6 +101,7 @@ struct BackupPreviewView: View {
                             .foregroundStyle(.orange).help(message)
                     }
                     Text("Passwords, cookies, website sign-ins, downloaded files, and extension code (including managed copies) and extension data are excluded.")
+                    Text("With iCloud sync, the backup also comes back on your other devices, except Spaces and profiles deleted in iCloud since it was made.")
                     if candidate.incoming.hasExternalFolders {
                         Text("On another Mac, you may need to select your external folders again.")
                     }

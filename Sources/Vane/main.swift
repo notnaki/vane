@@ -94,6 +94,11 @@ if args.first == "import" {
 
     BatterySaver.shared.begin()
 
+    // After a backup restore, the restored library's identities, for iCloud to compare
+    // against. Read before any window opens, so nothing the user does lands in between, and
+    // before filter subscriptions start downloading. Local only, and given a few seconds at most.
+    if backupLaunchResult == .restored { await ICloudController.shared.recordRestoredLibrary() }
+
     // Before any window: the refresh reattaches the compiled rules to every live web view, and
     // doing that to pages that are already loading is reconfiguring a load underneath itself.
     // Its work is a detached read-and-convert either way — see `Blocker.build`.
@@ -101,13 +106,6 @@ if args.first == "import" {
     Blocker.refresh()
     FilterSubscriptions.shared.start()
     LocalFilterSources.shared.start()
-
-    // After a backup restore, the restored library's identities, for iCloud's next capture of
-    // each category to compare against. Read from disk before any window opens, so nothing
-    // the user changes can land in between; a part it cannot read is tried again later.
-    if FileManager.default.fileExists(atPath: ICloudJournal.restoreMarker(in: Store.directory).path) {
-        _ = try? await ICloudController.shared.recordRestoredLibrary().value
-    }
 
     // `vane <url>` beats a restored session; otherwise pick up where the user left off. The url
     // is routed exactly as a link from any other app is, so `open -a Vane <url>` and a click in

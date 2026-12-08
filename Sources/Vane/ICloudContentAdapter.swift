@@ -188,9 +188,14 @@ import Darwin
         var result: [ICloudItem] = [], bytes = 0, oversized = Set<String>()
         func append(_ items: [ICloudItem]) throws { try Self.append(items, to: &result, bytes: &bytes) }
         let profiles = Set(profileIDs().filter { $0 != Profile.incognito.id })
-        if enabled.contains(.boosts), !(await boosts.flush()) { throw ICloudFailure.storage("Boosts could not be saved before iCloud capture.") }
+        let identitiesOnly = ICloudApplyContext.identitiesOnly
+        if enabled.contains(.boosts), !identitiesOnly, !(await boosts.flush()) { throw ICloudFailure.storage("Boosts could not be saved before iCloud capture.") }
         for profile in profiles.sorted(by: { $0.uuidString < $1.uuidString }) {
-            if enabled.contains(.easels) {
+            if enabled.contains(.easels), identitiesOnly {
+                try append(easelStore(profile).boards.map {
+                    ICloudItem(category: .easels, id: Self.entityID(profile, $0.id), profileID: profile, parentID: nil, fields: [:])
+                })
+            } else if enabled.contains(.easels) {
                 let store = easelStore(profile); try await store.flush()
                 let boards = store.boards
                 let (items, unsyncable) = try await Task.detached(priority: .utility) {
@@ -207,17 +212,19 @@ import Darwin
                 oversized.formUnion(unsyncable)
             }
             if !enabled.isDisjoint(with: [.readingQueue, .offlineArticles]) {
-                let candidates = try await readingStore(profile).iCloudSnapshot(includeOffline: enabled.contains(.offlineArticles))
+                // Identities alone need no article bodies.
+                let candidates = try await readingStore(profile).iCloudSnapshot(includeOffline: enabled.contains(.offlineArticles) && !identitiesOnly)
                 try append(try await Task.detached(priority: .utility) {
                     var items: [ICloudItem] = []
                     for candidate in candidates {
-                        let article = candidate.article
+                        let article = candidate.article, id = Self.entityID(profile, article.id)
                         if enabled.contains(.readingQueue), article.hasQueueMetadata != false {
-                            items.append(try Self.item(Metadata(article), category: .readingQueue,
-                                id: Self.entityID(profile, article.id), profile: profile))
+                            items.append(identitiesOnly ? ICloudItem(category: .readingQueue, id: id, profileID: profile, parentID: nil, fields: [:])
+                                : try Self.item(Metadata(article), category: .readingQueue, id: id, profile: profile))
                         }
                         if enabled.contains(.offlineArticles), article.hasOfflineContent != false {
-                            items.append(try Self.offlineItem(candidate))
+                            items.append(identitiesOnly ? ICloudItem(category: .offlineArticles, id: id, profileID: profile, parentID: nil, fields: [:])
+                                : try Self.offlineItem(candidate))
                         }
                     }
                     return items
@@ -247,11 +254,11 @@ import Darwin
                 }
             }
         }
-        if enabled.contains(.contentBlocking) { try append(try await captureFilters()) }
+        if enabled.contains(.contentBlocking) { try append(try await identitiesOnly ? filterIdentities() : captureFilters()) }
         let snapshot = result
         try await Task.detached(priority: .utility) { try Self.validate(snapshot) }.value
         guard profiles == Set(profileIDs().filter { $0 != Profile.incognito.id }) else { throw ReadingQueueFailure.staleCapture }
-        if enabled.contains(.easels) { unsyncableBoards = oversized }
+        if enabled.contains(.easels), !identitiesOnly { unsyncableBoards = oversized }
         return snapshot
     }
 
@@ -291,6 +298,18 @@ import Darwin
             try Self.append([captured], to: &result, bytes: &bytes)
         }
         return result
+    }
+
+    /// The filter lists a backup holds, by identity alone: no list text, no selected file
+    /// opened, no identity given to one that has none, and no subscription, which lives
+    /// outside the backup and waits on its downloads.
+    private func filterIdentities() throws -> [ICloudItem] {
+        var ids = try stringList("blockerImportedLists").map { name in
+            guard let uuid = Self.ownedListID(name) else { throw ICloudFailure.invalid("A saved filter-list identity needs recovery.") }
+            return uuid
+        }
+        for reference in try filterReferences() { if let id = try legacyIdentity(reference, create: false) { ids.append(id) } }
+        return Set(ids).map { ICloudItem(category: .contentBlocking, id: "list/" + $0.uuidString.lowercased(), profileID: nil, parentID: nil, fields: [:]) }
     }
 
     private func filterNames() throws -> [String: String] {

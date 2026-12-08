@@ -1524,16 +1524,16 @@ extension UserDefaults {
 }
 
 extension Store {
-    /// `assignIdentities` false reads only rows that already have a sync identity and
-    /// writes nothing (`ICloudLibraryAdapter.readOnly`).
+    /// `identitiesOnly` reads just the sync identities rows already have, with no fields,
+    /// and writes nothing (`ICloudApplyContext.identitiesOnly`).
     func captureICloud(_ enabled: Set<ICloudCategory>, profile: UUID, namespace: String = "",
-                       assignIdentities: Bool = true) async throws -> [ICloudItem] {
+                       identitiesOnly: Bool = false) async throws -> [ICloudItem] {
         await waitForImports()
         guard await flushPendingWrites(), !discarding else { throw CocoaError(.fileWriteUnknown) }
         imports += 1
         defer { finishICloudOperation() }
         do {
-            let result = try await writer.captureICloud(enabled, profile: profile, namespace: namespace, assignIdentities: assignIdentities)
+            let result = try await writer.captureICloud(enabled, profile: profile, namespace: namespace, identitiesOnly: identitiesOnly)
             guard await flushPendingWrites(), !discarding else { throw CocoaError(.fileWriteUnknown) }
             return result
         } catch {
@@ -1592,32 +1592,35 @@ private extension StoreConnection {
         return true
     }
 
-    func captureICloud(_ enabled: Set<ICloudCategory>, profile: UUID, namespace: String = "", assignIdentities: Bool = true) throws -> [ICloudItem] {
-        if assignIdentities { guard prepareICloudIdentities(namespace: namespace) else { throw CocoaError(.fileReadCorruptFile) } }
+    func captureICloud(_ enabled: Set<ICloudCategory>, profile: UUID, namespace: String = "", identitiesOnly: Bool = false) throws -> [ICloudItem] {
+        if !identitiesOnly { guard prepareICloudIdentities(namespace: namespace) else { throw CocoaError(.fileReadCorruptFile) } }
         var result: [ICloudItem] = []
         var serializationError: Error?
         guard transaction({
             for (category, table) in [(ICloudCategory.bookmarks, "bookmarks"), (.history, "visits")] where enabled.contains(category) {
-                if assignIdentities {
+                if identitiesOnly {
+                    // A library that never synced has no identities to read.
+                    var exists = false
+                    guard self.run("PRAGMA table_info(\(table))", [], { if self.text($0, 1) == "sync_id" { exists = true } }) else { return false }
+                    if !exists { continue }
+                    guard self.run("SELECT sync_id FROM \(table) WHERE sync_id IS NOT NULL", [], { row in
+                        result.append(ICloudItem(category: category, id: self.text(row, 0), profileID: profile, parentID: nil, fields: [:]))
+                    }) else { return false }
+                } else {
                     var missing: [Int64] = []
                     guard self.run("SELECT id FROM \(table) WHERE sync_id IS NULL", [], { missing.append(sqlite3_column_int64($0, 0)) }) else { return false }
                     for row in missing {
                         guard self.run("UPDATE \(table) SET sync_id = ? WHERE id = ?", [UUID().uuidString, row]) else { return false }
                     }
-                } else {
-                    // A library that never synced has no identities to read.
-                    var exists = false
-                    guard self.run("PRAGMA table_info(\(table))", [], { if self.text($0, 1) == "sync_id" { exists = true } }) else { return false }
-                    if !exists { continue }
+                    let folder = category == .bookmarks ? "folder_id" : "NULL"
+                    guard self.run("SELECT sync_id,url,title,at,\(folder) FROM \(table)", [], { row in
+                        do {
+                            let fields: [String: Any] = ["url": self.text(row, 1), "title": self.text(row, 2), "at": try self.iCloudTimestamp(row, 3), "kind": "page", "folderID": sqlite3_column_type(row, 4) == SQLITE_NULL ? NSNull() : self.text(row, 4)]
+                            let encoded = try fields.mapValues { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }
+                            result.append(ICloudItem(category: category, id: self.text(row, 0), profileID: profile, parentID: nil, fields: encoded))
+                        } catch { serializationError = error }
+                    }), serializationError == nil else { return false }
                 }
-                let folder = category == .bookmarks ? "folder_id" : "NULL"
-                guard self.run("SELECT sync_id,url,title,at,\(folder) FROM \(table) WHERE sync_id IS NOT NULL", [], { row in
-                    do {
-                        let fields: [String: Any] = ["url": self.text(row, 1), "title": self.text(row, 2), "at": try self.iCloudTimestamp(row, 3), "kind": "page", "folderID": sqlite3_column_type(row, 4) == SQLITE_NULL ? NSNull() : self.text(row, 4)]
-                        let encoded = try fields.mapValues { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }
-                        result.append(ICloudItem(category: category, id: self.text(row, 0), profileID: profile, parentID: nil, fields: encoded))
-                    } catch { serializationError = error }
-                }), serializationError == nil else { return false }
                 if category == .bookmarks {
                     guard self.run("SELECT id,name,position FROM bookmark_folders", [], { row in
                         let fields: [String: Any] = ["name": self.text(row, 1), "position": Int(sqlite3_column_int64(row, 2)), "kind": "folder"]
@@ -1807,7 +1810,7 @@ private extension StoreConnection {
         // A visit recorded while History sync was off: no identity yet.
         let prepared = db.prepareICloudIdentities(namespace: "")
             && db.run("INSERT INTO visits(url,title,at) VALUES(?,?,?)", [url, "Visited", at])
-        let unread = (try? db.captureICloud([.history], profile: profile, assignIdentities: false)) ?? [ICloudItem(category: .history, id: "x", profileID: nil, parentID: nil, fields: [:])]
+        let unread = (try? db.captureICloud([.history], profile: profile, identitiesOnly: true)) ?? [ICloudItem(category: .history, id: "x", profileID: nil, parentID: nil, fields: [:])]
         return [
             ("a read-only capture reads no visit without an identity, and gives it none", prepared && unread.isEmpty && rows() == [nil]),
             ("a synced visit matching one with no identity adopts it, not a second row", visit("m") && rows() == ["m"]),
@@ -1849,9 +1852,9 @@ private extension StoreConnection {
 }
 
 private extension StoreBulkWriter {
-    func captureICloud(_ enabled: Set<ICloudCategory>, profile: UUID, namespace: String = "", assignIdentities: Bool = true) throws -> [ICloudItem] {
+    func captureICloud(_ enabled: Set<ICloudCategory>, profile: UUID, namespace: String = "", identitiesOnly: Bool = false) throws -> [ICloudItem] {
         let db = StoreConnection(path: path, initialize: false)
-        return try db.captureICloud(enabled, profile: profile, namespace: namespace, assignIdentities: assignIdentities)
+        return try db.captureICloud(enabled, profile: profile, namespace: namespace, identitiesOnly: identitiesOnly)
     }
     func applyICloud(_ item: ICloudItem, deleting: Bool, namespace: String,
                      admission: ICloudAdmission?, baseline: [String: ICloudItem], lifetime: StoreImportCancellation) throws {
