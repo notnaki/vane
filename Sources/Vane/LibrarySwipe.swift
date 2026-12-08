@@ -489,15 +489,33 @@ private struct LibrarySwipe: ViewModifier {
                 store.librarySwipeProgress = nil
             }
         }
+        // The render server lands it from where the finger left it, so the destination is
+        // published at once, without SwiftUI interpolating the window's layout too.
+        let slideHome = { [weak self, weak store] () -> Bool in
+            guard let self, self.settlement == token, let store,
+                  let released = store.libraryGesture.paint?.progress ?? self.presentedProgress,
+                  self.slide.lead(to: target, released: released,
+                                  timing: self.landing(from: released, to: target)) else { return false }
+            finish()
+            return true
+        }
+        func preparesClose(in window: VaneWindow, _ store: TabStore) -> Bool {
+            // Hold the finger's phase at the open end meanwhile, so the gesture's own
+            // paint does not resume widening the page under the preparation.
+            Motion.instant { store.librarySwipeProgress = 1 }
+            return window.prepareLibraryClose(store) { [weak self] in
+                guard let self, self.settlement == token else { return }
+                if !slideHome() { finish() }
+            }
+        }
         if Motion.spaceReduced || presentationView?.window == nil
             || store.librarySwipeProgress == nil || store.librarySwipeProgress == target {
             finish()
-        } else if let released = store.libraryGesture.paint?.progress ?? presentedProgress,
-                  slide.lead(to: target, released: released,
-                             timing: landing(from: released, to: target)) {
-            // The render server lands it from where the finger left it, so the destination
-            // is published at once, without SwiftUI interpolating the window's layout too.
-            finish()
+        } else if target == 0, store.libraryOpen, store.libraryGesture.paint?.progress == 1,
+                  let window = store.window as? VaneWindow, preparesClose(in: window, store) {
+            // A quick close let go before the page's wider paint arrived: the page has not
+            // moved yet. Paint that width first, as ⇧⌘L's close does, then land.
+        } else if slideHome() {
         } else {
             withAnimation(Look.appear, completionCriteria: .removed) {
                 store.librarySwipeProgress = target
