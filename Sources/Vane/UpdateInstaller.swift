@@ -15,6 +15,9 @@ enum UpdateInstaller {
     // Stable XPC wire values, matching BundleReplacement.Launch.
     enum Launch: Int, Sendable { case unchanged = 0, waitingForHealth = 1, rolledBack = 2, needsAttention = 3 }
     static let serviceName = "io.github.notnaki.vane.UpdateInstaller"
+    /// Set (true) in an installer error's userInfo when retrying the same release would fail
+    /// the same way: a signature, Gatekeeper, version or architecture rejection.
+    static let permanentFailureKey = "VaneUpdatePermanentFailure"
     static let teamID = "T7X84HN3W3"
     static func requirement(identifier: String) -> String {
         "anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\" "

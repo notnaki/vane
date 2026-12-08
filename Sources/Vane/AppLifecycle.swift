@@ -188,6 +188,8 @@ enum QuitAsk {
     private var askingAboutUnsavedProfiles = false
     private var terminating = false
     private var waitingForBootstrap = false
+    /// A quit has been accepted and is still on its way — waiting out bootstrap, or saving.
+    var quitInProgress: Bool { terminating || waitingForBootstrap }
     /// main.swift installs its asynchronous recovery/bootstrap task before NSApp.run.
     private let bootstrapIngress = BootstrapIngressGate()
     var bootstrapTask: Task<Void, Never>? {
@@ -259,6 +261,7 @@ enum QuitAsk {
                 completeBootstrap()
                 waitingForBootstrap = false
                 let decision = applicationShouldTerminate(app)
+                if decision == .terminateCancel { Updater.shared.quitCancelled() }
                 if decision != .terminateLater { terminationReply(app, decision == .terminateNow) }
             }
             return .terminateLater
@@ -357,11 +360,23 @@ enum QuitAsk {
                 askingAboutUnsavedProfiles = false
                 if !discard {
                     terminating = false; confirmed = false
+                    Updater.shared.quitCancelled()
                     Crash.resumeAutosave()
                     endPersistenceExit()
                     terminationReply(app, false)
                     return
                 }
+            }
+            // Last, once nothing above can cancel the quit: a worker that reopens Vane
+            // must never outlive a quit that did not happen.
+            guard await Updater.shared.relaunchForQuit() else {
+                terminating = false; confirmed = false
+                // Running on, so a crash from here must still be recovered as one.
+                _ = await Crash.markDirtyAsync()
+                Crash.resumeAutosave()
+                endPersistenceExit()
+                terminationReply(app, false)
+                return
             }
             terminationReply(app, true)
         }

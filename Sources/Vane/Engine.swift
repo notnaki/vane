@@ -3784,6 +3784,8 @@ struct Stash {
         if !historyPending { historyPending = true }
         if !enginePending { enginePending = true }
         let history = history
+        // Each window's bar is its own "newest query"; see `SearchSuggestions.Latest`.
+        let owner = ObjectIdentifier(self)
         suggestTask = Task { [weak self] in
             await SearchSuggestions.stream(query, local: {
                 try? await Task.sleep(for: LocalSuggestionReader.debounce)
@@ -3792,7 +3794,7 @@ struct Stash {
             }, remote: {
                 // Scoped queries stay local; private windows never enter this task.
                 guard engine == nil else { return [] }
-                return await SearchSuggestions.fetch(query)
+                return await SearchSuggestions.fetch(query, owner: owner)
             }, arrived: { [weak self] local, remote in
                 guard let self else { return }
                 if self.historyPending == local { self.historyPending = !local }

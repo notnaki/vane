@@ -204,6 +204,31 @@ import CryptoKit
         XCTAssertEqual(stored.map(\.name), ["sid", "fresh"])
     }
 
+    func testPublicationReadsTheStoreOnceNotTwicePerCookie() async throws {
+        let rows = try (0..<200).map { try cookie("c\($0)") }
+        var stored: [HTTPCookie] = []
+        var reads = 0
+        let result = await ChromiumCookies.publish(rows, validate: { true },
+            fetch: { reads += 1; return stored }, set: { stored.append($0) })
+        XCTAssertEqual(result.imported, 200)
+        XCTAssertEqual(reads, 2, "One snapshot before the writes and one readback after them")
+    }
+
+    func testAgingSnapshotIsReadAgainSoALiveSiteCookieWins() async throws {
+        let rows = [try cookie("first"), try cookie("site")]
+        var stored: [HTTPCookie] = []
+        var clock = ContinuousClock.now
+        let result = await ChromiumCookies.publish(rows, validate: { true }, fetch: { stored }, set: { cookie in
+            stored.append(cookie)
+            // A page sets its own cookie while the import is writing.
+            if cookie.name == "first" { stored.append(try! self.cookie("site", value: "live")) }
+            clock += .seconds(2)
+        }, now: { clock })
+        XCTAssertEqual(result.imported, 1)
+        XCTAssertEqual(result.skipped, 1)
+        XCTAssertEqual(stored.filter { $0.name == "site" }.map(\.value), ["live"])
+    }
+
     func testDestinationAndCancellationAreRevalidatedAfterEveryAwait() async throws {
         var allowed = true
         var stored: [HTTPCookie] = []
