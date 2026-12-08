@@ -384,6 +384,20 @@ do {
     try fm.removeItem(at: lock)
     try fm.createSymbolicLink(at: lock, withDestinationURL: target)
     check("supervisor lease refuses a symlink", (try? BundleReplacement.acquireRelaunchLease(at: target)) == nil)
+    try fm.removeItem(at: lock)
+    func mode(_ url: URL) -> Int? { (try? fm.attributesOfItem(atPath: url.path)[.posixPermissions]) as? Int }
+    let created = try BundleReplacement.acquireRelaunchLease(at: target)
+    check("supervisor lease is created readable by another updating account", mode(lock) == 0o644)
+    close(created)
+    // An owner-only lease from an older build is widened the next time its owner takes it.
+    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: lock.path)
+    let widened = try BundleReplacement.acquireRelaunchLease(at: target)
+    check("an older owner-only supervisor lease is widened when taken", mode(lock) == 0o644)
+    check("a widened lease still excludes a second supervisor", (try? BundleReplacement.acquireRelaunchLease(at: target)) == nil)
+    close(widened)
+    let transaction = target.deletingLastPathComponent().appendingPathComponent(".Vane.app.vane-transaction.lock")
+    _ = BundleReplacement.launchWitness(at: target)    // takes the transaction lock
+    check("transaction lock is readable by another updating account", mode(transaction) == 0o644)
 }
 print("\(failures) failure(s)")
 exit(failures == 0 ? 0 : 1)

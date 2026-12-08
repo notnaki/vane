@@ -668,7 +668,7 @@ struct SiteControlPopover: View {
             if let boost = row(.boost) {
                 SiteTile(glyph: "paintbrush.pointed", label: boost.title, help: boost.title,
                          on: tab.currentURL.flatMap(SiteBoosts.origin).map { SiteBoosts.value(origin: $0, tab: tab) != SiteBoost() } ?? false,
-                         inert: false, dark: true) { afterDismiss(.boost) }
+                         inert: false, dark: true, toggles: true) { afterDismiss(.boost) }
             }
             if let capture = row(.capture) {
                 SiteTile(glyph: "camera", label: capture.title, help: capture.title,
@@ -676,7 +676,8 @@ struct SiteControlPopover: View {
             }
             if let reader = row(.reader) {
                 SiteTile(glyph: "text.viewfinder", label: reader.title, help: reader.note ?? reader.title,
-                         on: reader.control == .toggle(true), inert: reader.inert, dark: true) {
+                         on: reader.control == .toggle(true), inert: reader.inert, dark: true,
+                         toggles: true) {
                     SiteControl.act(.reader, on: tab)
                 }
             }
@@ -887,6 +888,9 @@ private struct SiteTile: View {
     let inert: Bool
     /// Arc's top row sits darker than the popover; its extension tiles sit lighter.
     var dark = false
+    /// A tile with a state says it, on or off. One that only does something (Share, Add
+    /// Extension) has no "off" to say.
+    var toggles = false
     let action: () -> Void
     @State private var hovering = false
 
@@ -912,7 +916,7 @@ private struct SiteTile: View {
         .animation(Motion.reduced ? nil : Look.quick, value: on)
         .help(help)
         .accessibilityLabel(label)
-        .accessibilityValue(on ? "On" : "")
+        .accessibilityValue(on ? "On" : toggles ? "Off" : "")
     }
 }
 

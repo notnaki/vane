@@ -29,6 +29,9 @@ struct LiveFolderSheet: View {
     /// sheet opened. Held here rather than read off `editing` so the row goes away the moment
     /// the button is pressed — `editing` is the copy the sheet was handed.
     @State private var hidden: [String] = []
+    /// "Show Hidden Again" was pressed. Applied by Save, like every other field here, so
+    /// Cancel leaves the folder exactly as it was.
+    @State private var showHidden = false
 
     private var repoIsWrong: Bool {
         !repo.trimmingCharacters(in: .whitespaces).isEmpty && GitHub.repository(repo) == nil
@@ -153,10 +156,10 @@ struct LiveFolderSheet: View {
             }
             // Only when there is something hidden to bring back. A row that says "Show 0
             // Hidden Again" is a row explaining a feature nobody has used yet.
-            if let editing, !hidden.isEmpty {
+            if editing != nil, !hidden.isEmpty {
                 SettingsRow("Hidden rows") {
                     Button("Show \(hidden.count) Hidden Again") {
-                        store.showHiddenAgain(editing.id)
+                        showHidden = true
                         hidden = []
                     }
                 }
@@ -212,6 +215,8 @@ struct LiveFolderSheet: View {
                                                    age: query.age))
         if let editing {
             store.editLiveFolder(editing.id, named: folderName, source: source)
+            // After the edit, so its refresh asks the folder's new search, not the old one.
+            if showHidden { store.showHiddenAgain(editing.id) }
         } else {
             store.newLiveFolder(named: folderName, source: source)
         }

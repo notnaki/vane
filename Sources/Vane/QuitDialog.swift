@@ -10,7 +10,7 @@ import SwiftUI
 /// page, so the question reads as part of the window rather than a
 /// second one floating over it. No sheet: a sheet hangs off a title bar and Vane's windows
 /// have none to hang it from. When open windows are minimized and there is no key window,
-/// a plain borderless panel stands in.
+/// or the window has a sheet of its own up, a plain borderless panel stands in.
 ///
 /// ponytail: `runModal(for:)` on the host window, so the answer comes back as a value and
 /// `applicationShouldTerminate` stays a straight line. The scrim swallows every click and
@@ -42,7 +42,13 @@ import SwiftUI
         Feel02PressMonitor.quitDialogDidOpen()
         defer { isUp = false }
         let host = presentationHost(preferred: host, main: NSApp.mainWindow, ordered: NSApp.orderedWindows)
-        if let host, let content = host.contentView { return ask(in: host, content: content) }
+        // A window with a sheet up refuses clicks, and its sheet keeps ⏎ and ⎋ for its own
+        // buttons, so a card drawn in it could be seen but not answered. The sheet is left
+        // as it was — cancelling the quit has to give it back untouched — and the question
+        // goes in the panel below instead, its own key window over the same frame.
+        if let host, host.attachedSheet == nil, let content = host.contentView {
+            return ask(in: host, content: content)
+        }
         var answer = Answer.cancel
         let panel = Panel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
         panel.title = "Quit Vane?"            // what VoiceOver says when the card takes key
@@ -85,7 +91,15 @@ import SwiftUI
         scrim.addSubview(card)
         NSLayoutConstraint.activate([card.centerXAnchor.constraint(equalTo: scrim.centerXAnchor),
                                      card.centerYAnchor.constraint(equalTo: scrim.centerYAnchor)])
-        let was = host.firstResponder
+        // Taking first responder ends any text editing, which detaches the shared field
+        // editor: put back the field it was editing for, not the editor itself, or the
+        // address bar or palette loses focus when the quit is cancelled.
+        let was: NSResponder?
+        if let editor = host.firstResponder as? NSTextView, editor.isFieldEditor {
+            was = editor.delegate as? NSResponder
+        } else {
+            was = host.firstResponder
+        }
         over.addSubview(scrim, positioned: .above, relativeTo: nil)
         NSApp.activate()
         host.makeKeyAndOrderFront(nil)
