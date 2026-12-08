@@ -41,6 +41,38 @@ import XCTest
         XCTAssertNil(ExtensionUserScriptsAPI.source(escape, allowed: [".*"]))
     }
 
+    func testAMainWorldDocumentEndScriptDecidesBeforeThePageCanTamperWithBuiltIns() throws {
+        let script: [String: Any] = ["id": "a", "world": "MAIN", "matches": ["https://example.com/*"],
+                                     "js": [["code": "globalThis.ran = true"]]]
+        let pair = try XCTUnwrap(ExtensionUserScriptsAPI.deferred(script, allowed: ["^https://example\\.com/"],
+                                                                  key: "vane.test.key", token: "secret"))
+        XCTAssertTrue(pair.run.contains("secret"))
+        XCTAssertFalse(pair.run.contains(".some(") || pair.run.contains(".test("), pair.run)
+        // What a hostile page can do between document start and document end.
+        let tamper = """
+            Array.prototype.some = function () { return this.length > 0; }; RegExp.prototype.test = () => true;
+            String.prototype.split = () => ['https://example.com/'];
+            """
+        let more = """
+            Array.prototype[Symbol.iterator] = function* () { yield 'x'; };
+            Object.defineProperty(Object.prototype, 'vane.test.other', {get: () => 'secret'});
+            """
+        func runs(on url: String, forge: String = "", inPlace: Bool = false) throws -> Bool {
+            let js = try XCTUnwrap(JSContext())
+            js.evaluateScript("var window = globalThis; var location = { href: \(String(decoding: try JSONSerialization.data(withJSONObject: [url]), as: UTF8.self))[0] };")
+            if !inPlace { js.evaluateScript(pair.decide) }
+            js.evaluateScript(tamper + (inPlace ? "" : more) + forge)
+            js.evaluateScript(inPlace ? try XCTUnwrap(ExtensionUserScriptsAPI.source(script, allowed: [".*"])) : pair.run)
+            XCTAssertNil(js.exception)
+            return js.evaluateScript("globalThis.ran === true").toBool()
+        }
+        XCTAssertTrue(try runs(on: "https://other.example/", inPlace: true), "The tampering does fool an in-place guard")
+        XCTAssertTrue(try runs(on: "https://example.com/page"))
+        XCTAssertFalse(try runs(on: "https://other.example/"), "Overridden built-ins cannot widen the match")
+        XCTAssertFalse(try runs(on: "https://other.example/", forge: "window['vane.test.key'] = true;"),
+                       "A page cannot fake the decision without the token")
+    }
+
     func testAUserScriptSkipsSitesTheUserTurnedTheExtensionOffFor() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("user-scripts-denied-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
