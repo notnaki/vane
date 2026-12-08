@@ -460,7 +460,10 @@ extension Notification.Name {
         }
         let raw = try await worker.read(configuration, kind: kind, epoch: epoch, permit: permit)
         try check(permit, current)
-        let versions = try decodeRevisions(raw, kind: kind).filter { $0.identity == identity }
+        let all = try decodeRevisions(raw, kind: kind)
+        // Resolving publishes a revision too: never past the cap, or every Mac refuses the category.
+        guard all.count < Self.maximumRevisions else { throw Failure.revisionLimit(kind.category) }
+        let versions = all.filter { $0.identity == identity }
         let heads = Self.heads(versions)
         // Extra concurrent heads are allowed. A reviewed head that has already been
         // superseded makes the old decision stale and must be reviewed again.

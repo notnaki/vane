@@ -102,8 +102,12 @@ enum PasswordImport {
     /// is no web origin (an Android app, say) is passed over rather than costing the row.
     static func origins(from cell: String, joined: Bool) -> [PasswordOrigin] {
         var seen = Set<PasswordOrigin>()
-        return (joined ? cell.split(separator: ",").map(String.init) : [cell])
-            .compactMap(origin(from:))
+        // A comma inside one URI's query splits off a piece like "email": keep a split-off
+        // piece only if it looks like a site of its own (a scheme or a dot).
+        let pieces = joined ? cell.split(separator: ",").map(String.init) : [cell]
+        return pieces.enumerated()
+            .filter { $0.offset == 0 || $0.element.contains("://") || $0.element.contains(".") }
+            .compactMap { origin(from: $0.element) }
             .filter { seen.insert($0).inserted }
     }
 
