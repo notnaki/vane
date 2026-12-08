@@ -270,61 +270,146 @@ import Foundation
         return try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) { try await adapter.capture(categories) }
     }
 
-    private var restoreSnapshot: Task<Void, Error>?
+    private var restoreSnapshot: Task<Set<ICloudCategory>, Error>?
 
     /// The journal is not part of a backup. After a restore its baseline describes the
     /// replaced library, so the restored library's identities go to the journal before any
-    /// capture compares against it (`ICloudJournal.noteRestore`). main.swift starts this at
-    /// the first launch after the restore, once the restored session is open, whether or
-    /// not iCloud is on; every capture waits for it, and retries it while the marker
-    /// `BackupRestore` wrote remains.
-    @discardableResult func recordRestoredLibrary() -> Task<Void, Error> {
+    /// capture compares against it (`ICloudJournal.noteRestore`). main.swift awaits this at
+    /// the first launch after the restore, before any window opens, so no change the user
+    /// makes can land in between, whether or not iCloud is on. Every capture waits for it,
+    /// and runs it again while the marker `BackupRestore` wrote remains. Returns the
+    /// categories it could not read yet; a capture of one of them fails until it can.
+    @discardableResult func recordRestoredLibrary() -> Task<Set<ICloudCategory>, Error> {
         if let restoreSnapshot { return restoreSnapshot }
         let task = Task { @MainActor in
-            do { try await snapshotRestoredLibrary() } catch { restoreSnapshot = nil; throw error }
+            defer { restoreSnapshot = nil }
+            // Not the admission of the sync that asked: turning a category off mid-snapshot
+            // must not make every read fail.
+            return try await ICloudApplyContext.$admission.withValue(nil) { try await snapshotRestoredLibrary() }
         }
         restoreSnapshot = task
         return task
     }
-    private func snapshotRestoredLibrary() async throws {
+    private func awaitRestoreSnapshot(_ enabled: Set<ICloudCategory>) async throws {
+        guard try await recordRestoredLibrary().value.isDisjoint(with: enabled) else {
+            throw ICloudFailure.storage("Part of the restored library could not be read yet. iCloud sync will try again.")
+        }
+    }
+
+    /// Records only this Mac writes and other Macs only display: their normal capture
+    /// deletes this Mac's rows the restore removed, rather than leave them on show elsewhere.
+    static let deviceOwned: Set<ICloudCategory> = [.openTabs, .recentlyClosedTabs, .downloadHistory]
+    /// Whether a backup restore replaces this Mac's copy of `category`, judged by the
+    /// backup's own rules: a file `BackupPaths.isOwned` accepts, or a preference it carries.
+    /// Extensions (Extensions/), their storage.sync data and download history live
+    /// elsewhere, so a restore leaves them as they were.
+    static func restoredByBackup(_ category: ICloudCategory) -> Bool {
+        let directory = URL(fileURLWithPath: "/"), profile = UUID()
+        enum Source { case file(String), preference(String), keychain }
+        func file(_ url: (UUID, URL) -> URL) -> Source { .file(url(profile, directory).lastPathComponent) }
+        let source: Source
+        switch category {
+        case .profiles: source = .file("profiles.json")
+        case .spaces, .pinnedTabs, .sidebarFolders: source = file(ProfileManager.spacesURL)
+        case .bookmarks, .history: source = file(ProfileManager.dbURL)
+        case .openTabs: source = file(ProfileManager.sessionURL)
+        case .spaceTemplates: source = file { WorkspaceTemplates.url(profile: $0, directory: $1) }
+        case .easels: source = file { EaselStore.file(profileID: $0, directory: $1) }
+        case .readingQueue, .offlineArticles:
+            source = .file("ReadingQueue/\(profile.uuidString.lowercased())/\(UUID().uuidString.lowercased())/article.json")
+        case .contentBlocking: source = .file("FilterLists/\(UUID().uuidString).txt")
+        case .extensions: source = .file("Extensions/\(profile.uuidString.lowercased())/installations.json")
+        case .extensionSyncData: source = .file("icloud-extension-storage.json")
+        case .downloadHistory: source = file(Downloads.listURL)
+        case .favourites: source = .preference(TabStore.defaultsKey(.favourite, profile))
+        case .recentlyClosedTabs: source = .preference(ProfileManager.defaultsKey("archivedTabs", profile))
+        case .boosts: source = .preference(SiteBoostStore.key(profile))
+        case .siteSettings: source = .preference(ProfileManager.defaultsKey("siteZoom", profile))
+        case .appearance: source = .preference("searchBarTop")
+        case .readerPreferences: source = .preference("readerFontSize")
+        case .search: source = .preference("searchEngine")
+        case .keyboardShortcuts: source = .preference("keybindings.v1")
+        case .portablePreferences: source = .preference("warnBeforeQuit")
+        case .passwords, .aiKeys: source = .keychain
+        }
+        switch source {
+        case .file(let name): return BackupPaths.isOwned(name)
+        case .preference(let key): return !BackupLibrary.isLocalPreference(key)
+        case .keychain: return false
+        }
+    }
+    /// Item by item: a category the restore replaces can hold items it does not. Filter
+    /// subscriptions live in FilterSubscriptions/, outside the backup.
+    static func restoredByBackup(_ item: ICloudItem) -> Bool {
+        guard restoredByBackup(item.category) else { return false }
+        if item.category == .contentBlocking, item.id.hasPrefix("subscription/") {
+            return BackupPaths.isOwned("FilterSubscriptions/subscriptions.json")
+        }
+        return true
+    }
+
+    private func snapshotRestoredLibrary() async throws -> Set<ICloudCategory> {
         let marker = ICloudJournal.restoreMarker(in: directory)
-        guard FileManager.default.fileExists(atPath: marker.path) else { return }
+        guard FileManager.default.fileExists(atPath: marker.path) else { return [] }
+        // Empty as `BackupRestore` writes it: every category. Otherwise the ones an earlier
+        // pass could not read.
+        let saved = try Data(contentsOf: marker)
+        let first = saved.isEmpty
+        let pending = first ? Set(ICloudCategory.allCases.filter { !$0.isSecret && !Self.deviceOwned.contains($0) })
+            : Set(try JSONDecoder().decode([String].self, from: saved).compactMap(ICloudCategory.init))
         // No journal, no baseline: nothing to correct.
-        if FileManager.default.fileExists(atPath: directory.appendingPathComponent("icloud-journal.json").path) {
-            let journal = try await prepareJournal()
-            // Every category, on or off: one turned on months later still compares against
-            // this baseline. Not credentials, which sync through the Keychain, nor extension
-            // data, which a backup does not hold.
-            let wanted = Set(ICloudCategory.allCases.filter { !$0.isSecret && $0 != .extensionSyncData })
-            let keys = await ICloudLibraryAdapter.$localOnly.withValue(true) {
-                var keys: [ICloudCategory: Set<String>] = [:]
-                for adapter in adapters {
-                    let categories = wanted.intersection(adapter.categories)
-                    guard !categories.isEmpty else { continue }
-                    // One unreadable category must not cost the others theirs. It records no
-                    // identities, so its first capture deletes and revives nothing.
-                    var groups: [(Set<ICloudCategory>, [ICloudItem])] = []
-                    if let items = try? await captureAdapter(adapter, categories, journal: journal) { groups = [(categories, items)] }
-                    else {
-                        for category in categories {
-                            groups.append(([category], (try? await captureAdapter(adapter, [category], journal: journal)) ?? []))
-                        }
-                    }
-                    for (group, items) in groups {
-                        for category in group { keys[category, default: []] = [] }
-                        for item in items where group.contains(item.category) { keys[item.category]?.insert(item.key) }
+        guard let journal = try await existingJournal() else {
+            try FileManager.default.removeItem(at: marker)
+            return []
+        }
+        if first {
+            let inventory = try await ICloudLibraryAdapter.$readOnly.withValue(true) { try await library?.ancestorInventory() }
+            try await journal.noteRestoredInventory(inventory)
+        }
+        // Every category, on or off: one turned on months later still compares against this
+        // baseline. Only those the journal holds have anything to correct.
+        let wanted = pending.intersection(await journal.heldCategories)
+        var restored: [ICloudCategory: Set<String>] = [:], failed = Set<ICloudCategory>()
+        // Nothing to read where the restore replaced nothing: their baseline stays, so a
+        // deletion made before the restore still uploads. Only what belonged to a profile
+        // the restore removed leaves it.
+        for category in wanted where !Self.restoredByBackup(category) { restored[category] = [] }
+        let read = wanted.filter(Self.restoredByBackup)
+        await ICloudLibraryAdapter.$readOnly.withValue(true) {
+            for adapter in adapters {
+                let categories = read.intersection(adapter.categories)
+                guard !categories.isEmpty else { continue }
+                // One unreadable category must not cost the others theirs; it is tried again.
+                var groups: [(Set<ICloudCategory>, [ICloudItem])] = []
+                if let items = try? await captureAdapter(adapter, categories, journal: journal) { groups = [(categories, items)] }
+                else {
+                    for category in categories {
+                        do { groups.append(([category], try await captureAdapter(adapter, [category], journal: journal))) }
+                        catch { failed.insert(category) }
                     }
                 }
-                return keys
+                for (group, items) in groups {
+                    for category in group { restored[category, default: []] = [] }
+                    for item in items where group.contains(item.category) { restored[item.category]?.insert(item.key) }
+                }
             }
-            let inventory = try? await library?.ancestorInventory()
-            try await journal.noteRestore(keys, inventory: inventory)
         }
-        try FileManager.default.removeItem(at: marker)
+        let profiles = library.map { Set($0.profiles.profiles.map(\.id)) }
+        var kept = Set<String>()
+        for category in restored.keys {
+            for (key, item) in await journal.baseline(category) where !Self.restoredByBackup(item) {
+                guard let profile = item.profileID, let profiles else { kept.insert(key); continue }
+                if profiles.contains(profile) { kept.insert(key) }
+            }
+        }
+        try await journal.noteRestore(restored, keeping: kept)
+        if failed.isEmpty { try FileManager.default.removeItem(at: marker) }
+        else { try BackupIO.write(JSONEncoder().encode(failed.map(\.rawValue).sorted()), marker) }
+        return failed
     }
 
     @discardableResult private func capture(_ enabled: Set<ICloudCategory>, into journal: ICloudJournal, admitted token: UInt64) async throws -> [ICloudItem] {
-        try await recordRestoredLibrary().value
+        try await awaitRestoreSnapshot(enabled)
         guard admitted(token) else { throw CancellationError() }
         if let library {
             let inventory = try await library.ancestorInventory()
@@ -626,7 +711,7 @@ import Foundation
         // its losses as deletions for the next launch to upload. Nothing to flush is not a failure.
         guard masterEnabled, !Self.halted else { return true }
         do {
-            try await recordRestoredLibrary().value
+            try await awaitRestoreSnapshot(enabledCategories)
             let journal = try await prepareJournal()
             var items: [ICloudItem] = []
             for adapter in adapters {

@@ -1190,6 +1190,7 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("import from arc replacements", IndieImport.check),
             ("bookmark manager", BookmarkManager.check),
             ("icloud bookmark folders", Store.iCloudFolderCheck),
+            ("icloud history twins", Store.iCloudVisitCheck),
             ("icloud sync bookkeeping", ICloudSyncChecks.check),
             ("url handling", URLHandling.check),
             ("site permissions", SitePermissions.check),

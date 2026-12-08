@@ -29,9 +29,11 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
 @MainActor final class ICloudLibraryAdapter: ObservableObject, ICloudAdapter {
     let categories: Set<ICloudCategory> = [.profiles, .spaces, .favourites, .pinnedTabs, .sidebarFolders,
         .bookmarks, .history, .openTabs, .recentlyClosedTabs, .spaceTemplates, .downloadHistory]
-    /// Capture only this Mac's library, without other Macs' device lists, which a backup
-    /// does not hold and which need the account's namespace. See `recordRestoredLibrary`.
-    @TaskLocal static var localOnly = false
+    /// Read this Mac's library as it is on disk, writing nothing: no session save first (no
+    /// window is open yet), no Space layout written back, no sync identity given to a row
+    /// that has none, and no other Mac's device lists, which need the account's namespace.
+    /// For `ICloudController.recordRestoredLibrary`, which needs only identities.
+    @TaskLocal static var readOnly = false
     @Published private(set) var remoteTabs: [ICloudRemoteTab] = []
     @Published private(set) var remoteRecentlyClosedTabs: [ICloudRemoteTab] = []
     @Published private(set) var remoteDownloads: [ICloudRemoteDownload] = []
@@ -213,6 +215,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         return true
     }
     private func captureBarrier() async throws {
+        guard !Self.readOnly else { return }
         if !profiles.sandboxed, !Session.enqueueSave() { throw CocoaError(.fileWriteUnknown) }
         await profiles.waitForTransactions()
         await PendingSessionTransactions.drain()
@@ -246,12 +249,14 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 var f = try fields(profile); f["position"] = try data(position)
                 out.append(ICloudItem(category: .profiles, id: pid.uuidString, profileID: pid, parentID: nil, fields: f))
             }
-            if !enabled.isDisjoint(with: [.bookmarks, .history]) { out += try await localStore(for: pid).captureICloud(enabled, profile: pid, namespace: accountNamespace ?? "") }
+            if !enabled.isDisjoint(with: [.bookmarks, .history]) {
+                out += try await localStore(for: pid).captureICloud(enabled, profile: pid, namespace: accountNamespace ?? "", assignIdentities: !Self.readOnly)
+            }
             let needsSpaces: Set<ICloudCategory> = [.spaces, .pinnedTabs, .sidebarFolders]
             if !enabled.isDisjoint(with: needsSpaces) {
                 let originals = try committedSpaces(for: pid)
                 let spaces = enabled.contains(.pinnedTabs) ? try originals.map(ensureLayout) : originals
-                if spaces != originals {
+                if spaces != originals, !Self.readOnly {
                     guard try saveSpaces(spaces, for: pid) else { throw CocoaError(.fileWriteUnknown) }
                 }
                 for (index, space) in spaces.enumerated() {
@@ -351,7 +356,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         }
         // Remote device-owned entries are retained in capture so baseline diffing cannot
         // interpret a device's local list as deletion of another Mac's observations.
-        guard !Self.localOnly else { return out }
+        guard !Self.readOnly else { return out }
         try loadRemote()
         out += remoteItems.filter { enabled.contains($0.category) }
         return out

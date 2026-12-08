@@ -102,6 +102,13 @@ if args.first == "import" {
     FilterSubscriptions.shared.start()
     LocalFilterSources.shared.start()
 
+    // After a backup restore, the restored library's identities, for iCloud's next capture of
+    // each category to compare against. Read from disk before any window opens, so nothing
+    // the user changes can land in between; a part it cannot read is tried again later.
+    if FileManager.default.fileExists(atPath: ICloudJournal.restoreMarker(in: Store.directory).path) {
+        _ = try? await ICloudController.shared.recordRestoredLibrary().value
+    }
+
     // `vane <url>` beats a restored session; otherwise pick up where the user left off. The url
     // is routed exactly as a link from any other app is, so `open -a Vane <url>` and a click in
     // Mail land in the same place — a Little Arc, or a window with the page in it.
@@ -114,11 +121,6 @@ if args.first == "import" {
         if !Session.restore() { Windows.open() }
     } else if !Prefs.restoreSession || !Crash.offerRestore() {
         Windows.open()
-    }
-    // As soon as the restored session is open, and before iCloud starts: the restored
-    // library's identities, for iCloud's next capture of each category to compare against.
-    if FileManager.default.fileExists(atPath: ICloudJournal.restoreMarker(in: Store.directory).path) {
-        ICloudController.shared.recordRestoredLibrary()
     }
 
     Inspector.configure()

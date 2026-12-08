@@ -11,7 +11,9 @@ enum ICloudSyncChecks {
         Task.detached {
             let found: [(String, Bool)]
             do { found = try await checks() } catch { found = [("icloud journal checks ran (\(error))", false)] }
-            results.withLock { $0 = found }
+            let restored: [(String, Bool)]
+            do { restored = try await restoreChecks() } catch { restored = [("backup restore snapshot checks ran (\(error))", false)] }
+            results.withLock { $0 = found + restored }
         }
         let deadline = Date.now.addingTimeInterval(60)
         while results.withLock({ $0 }) == nil, Date.now < deadline {
@@ -129,6 +131,75 @@ enum ICloudSyncChecks {
         return result
     }
 
+    /// The first launch after a backup restore, through the controller and a scratch
+    /// library: what the restored library holds keeps its baseline, what it lacks leaves it,
+    /// what the restore left alone is untouched, and the library itself is not written.
+    @MainActor private static func restoreChecks() async throws -> [(String, Bool)] {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vane-restore-controller-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suite = "vane.restore-check.\(UUID())"
+        defer { try? FileManager.default.removeItem(at: root); UserDefaults.dropScratchSuite(suite) }
+        guard let defaults = UserDefaults(suiteName: suite) else { return [("a scratch preferences suite opens", false)] }
+        let manager = ProfileManager(directory: root, sandboxed: true)
+        guard let profile = manager.profiles.first(where: { $0.id != Profile.incognito.id })?.id else { return [("a scratch profile exists", false)] }
+        let store = Store(path: ProfileManager.dbURL(for: profile, in: root).path, profileID: profile)
+        // In the backup: a visit synced before it, and one recorded while History sync was off.
+        store.record([(URL(string: "https://synced.example/")!, "Synced", Date(timeIntervalSince1970: 1_700_000_000))])
+        let synced = try await store.captureICloud([.history], profile: profile)
+        store.record([(URL(string: "https://unsynced.example/")!, "Unsynced", Date(timeIntervalSince1970: 1_700_000_100))])
+
+        // The journal's baseline, from the newer library the backup replaced: a visit made
+        // after the backup, an extension removed before the restore, one in a profile the
+        // backup lacks, this Mac's open tab, and an Easel.
+        func item(_ category: ICloudCategory, _ id: String, profile owner: UUID = profile) -> ICloudItem {
+            ICloudItem(category: category, id: id, profileID: owner, parentID: nil, fields: ["value": Data(id.utf8)])
+        }
+        let later = item(.history, "later"), removed = item(.extensions, "removed"), gone = item(.extensions, "gone", profile: UUID())
+        let tab = item(.openTabs, "local|tab"), board = item(.easels, "board")
+        let enabled: Set<ICloudCategory> = [.history, .extensions, .openTabs, .easels]
+        let seed = try ICloudJournal(directory: root, deviceID: "local")
+        try await seed.capture(synced + [later, removed, gone, tab, board], enabled: enabled)
+        try await seed.acknowledge(await seed.pending(enabled: enabled))
+        let marker = ICloudJournal.restoreMarker(in: root)
+        try BackupIO.write(Data(), marker)
+
+        let library = ICloudLibraryAdapter(directory: root, defaults: defaults, deviceID: "local", profiles: manager, storeProvider: { _ in store })
+        let easels = RestoreCheckAdapter()
+        let controller = ICloudController(directory: root, defaults: defaults, transport: RestoreCheckTransport(),
+                                          adapters: [library, easels], recovery: {})
+        func baseline() async throws -> Set<String> {
+            let journal = try ICloudJournal(directory: root, deviceID: "local")
+            var keys = Set<String>()
+            for category in enabled { keys.formUnion(await journal.baseline(category).keys) }
+            return keys
+        }
+        var result: [(String, Bool)] = []
+
+        // Asked by a sync whose admission was revoked, with the Easel unreadable for now.
+        let revoked = ICloudAdmission(); revoked.revoke()
+        easels.fails = true
+        let unread = try await ICloudApplyContext.$admission.withValue(revoked) { try await controller.recordRestoredLibrary().value }
+        let left = try? JSONDecoder().decode([String].self, from: Data(contentsOf: marker))
+        let first = try await baseline()
+        let identities = try await store.captureICloud([.history], profile: profile, assignIdentities: false)
+        result.append(("the restore snapshot reads through a revoked sync's admission", unread == [.easels]))
+        result.append(("…keeps the baseline of what the restored library holds, and drops what it lacks",
+            synced.allSatisfy { first.contains($0.key) } && !first.contains(later.key)))
+        result.append(("…leaves what the backup does not hold, but for a profile the restore removed",
+            first.contains(removed.key) && !first.contains(gone.key)))
+        result.append(("…leaves this Mac's own device rows, so their capture deletes them as usual", first.contains(tab.key)))
+        result.append(("…keeps the marker and the baseline of a category it could not read", left == ["easels"] && first.contains(board.key)))
+        result.append(("…and gives no visit a sync identity", identities.map(\.key) == synced.map(\.key)))
+
+        easels.fails = false
+        let retried = try await controller.recordRestoredLibrary().value
+        let second = try await baseline()
+        result.append(("an unreadable category is read on the next try, and the marker goes",
+            retried.isEmpty && !FileManager.default.fileExists(atPath: marker.path) && !second.contains(board.key)
+                && second.contains(removed.key)))
+        return result
+    }
+
     private static func boardChecks() -> [(String, Bool)] {
         func board(_ bytes: Int, fields: Int = 1) -> ICloudItem {
             var values: [String: Data] = [:]
@@ -141,4 +212,25 @@ enum ICloudSyncChecks {
             ("an Easel with more fields than a record allows is left out", !ICloudContentAdapter.boardFits(board(10, fields: 513))),
         ]
     }
+}
+
+/// Never reached: the restore snapshot reads only local state.
+@MainActor private final class RestoreCheckTransport: ICloudTransport {
+    func account() async throws -> String { throw ICloudFailure.unavailable("offline check") }
+    func exchange(pending: [ICloudRecord], enabled: Set<ICloudCategory>, state: Data?, epochs: [ICloudCategory: String],
+                  persistState: @escaping @Sendable (Data) async throws -> Void) async throws -> ICloudExchange {
+        throw ICloudFailure.unavailable("offline check")
+    }
+    func remove(_ categories: Set<ICloudCategory>) async throws { throw ICloudFailure.unavailable("offline check") }
+}
+
+/// Easels, unreadable while `fails`, then empty.
+@MainActor private final class RestoreCheckAdapter: ICloudAdapter {
+    let categories: Set<ICloudCategory> = [.easels]
+    var fails = false
+    func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
+        if fails { throw ICloudFailure.storage("unreadable for the check") }
+        return []
+    }
+    func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {}
 }

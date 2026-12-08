@@ -19,9 +19,10 @@ actor ICloudJournal {
         var observedAbsences: Set<String>?
         /// Bumped whenever the engine state is dropped to fetch every record again.
         var refetches: Int?
-        /// Set once by a Mac after a backup restore (`noteRestore`); each category's next
-        /// capture consumes its entry. iOS never sets it and reads it as absent.
-        var restoredKeys: [ICloudCategory: Set<String>]?
+        /// Set by a Mac after a backup restore (`noteRestore`): restored identities whose
+        /// record is a tombstone. Each category's next capture consumes its entry. iOS never
+        /// sets it and reads it as absent.
+        var revivals: [ICloudCategory: Set<String>]?
     }
     private let file: URL
     private var state: State
@@ -30,10 +31,16 @@ actor ICloudJournal {
     var engineState: Data? { state.engineState }
     var refetches: Int { state.refetches ?? 0 }
     var epochs: [ICloudCategory: String] { state.epochs }
-    var restoredKeys: [ICloudCategory: Set<String>]? { state.restoredKeys }
+    var revivals: [ICloudCategory: Set<String>]? { state.revivals }
+    /// Categories this journal holds a baseline or a record for: the only ones a restore
+    /// can have anything to correct in.
+    var heldCategories: Set<ICloudCategory> {
+        Set(state.baseline.values.map(\.category)).union(state.records.values.map(\.category))
+    }
 
     /// Written by a committed backup restore, removed once `noteRestore` has the restored
-    /// library's identities. See `ICloudController.recordRestoredLibrary`.
+    /// library's identities. Empty, or the categories still to record. See
+    /// `ICloudController.recordRestoredLibrary`.
     static func restoreMarker(in directory: URL) -> URL { directory.appendingPathComponent("icloud-restored") }
 
     init(directory: URL, deviceID: String = UUID().uuidString) throws {
@@ -148,17 +155,35 @@ actor ICloudJournal {
     }
 
     /// A backup restore replaced the library under this journal, whose baseline still
-    /// describes the newer one. `keys` holds every identity, per category, of the library
-    /// as restored. Categories this journal has never held have nothing to correct.
-    func noteRestore(_ keys: [ICloudCategory: Set<String>], inventory: [ICloudDeletionFence]? = nil) throws {
+    /// describes the newer one. `restored` holds, for each category the restore replaced,
+    /// every identity of the library as restored; `kept` the baseline identities in those
+    /// categories whose local copy the restore left as it was.
+    ///
+    /// Any other baseline entry in those categories was made after the backup, or deleted
+    /// by it, so it leaves the baseline now: its absence never uploads as a deletion, on or
+    /// off, however late the category is turned on. Restored identities keep theirs, so an
+    /// older restored version uploads as an edit, and edits and deletions made after the
+    /// restore upload normally. A restored identity iCloud deleted after the backup comes
+    /// back at its category's next capture (`revivals`): the backup wins.
+    func noteRestore(_ restored: [ICloudCategory: Set<String>], keeping kept: Set<String> = []) throws {
+        var next = state
+        var revivals = next.revivals ?? [:]
+        for (category, keys) in restored {
+            for (key, old) in next.baseline where old.category == category && !keys.contains(key) && !kept.contains(key) {
+                next.baseline.removeValue(forKey: key)
+            }
+            let tombstones = keys.filter { next.records[$0].map { $0.category == category && $0.deletion != nil } ?? false }
+            revivals[category] = tombstones.isEmpty ? nil : tombstones
+        }
+        next.revivals = revivals.isEmpty ? nil : revivals
+        try save(next)
+    }
+    /// The saved Space list is the newer library's too: a Space created after the backup
+    /// would read as deleted and fence everything inside it. The restored list takes its
+    /// place, so a restored Space deleted later is still fenced; with none, nothing is.
+    func noteRestoredInventory(_ inventory: [ICloudDeletionFence]?) throws {
         if let inventory { for item in inventory { try item.validate() } }
         var next = state
-        let known = Set(next.baseline.values.map(\.category)).union(next.records.values.map(\.category))
-        let restored = keys.filter { known.contains($0.key) }
-        next.restoredKeys = restored.isEmpty ? nil : restored
-        // The saved Space list is the newer library's too: a Space created after the backup
-        // would read as deleted and fence everything inside it. The restored list, when
-        // there is one, takes its place, so a restored Space deleted later is still fenced.
         next.ancestorInventory = inventory
         try save(next)
     }
@@ -171,24 +196,19 @@ actor ICloudJournal {
             guard captured.updateValue(item, forKey: item.key) == nil else { throw ICloudFailure.invalid("An iCloud category produced duplicate identities.") }
         }
         var next = state
-        // The first capture of a category after a restore: what the restored library lacks
-        // was made after the backup or deleted by it, so it leaves the baseline rather than
-        // upload as a deletion, unless it is here again. Restored identities keep their
-        // baseline, so an older restored version uploads as an edit and later edits and
-        // deletions still upload. One iCloud deleted after the backup is new presence and
-        // comes back: the backup wins.
-        for (category, keys) in next.restoredKeys ?? [:] where enabled.contains(category) {
-            for (key, old) in next.baseline where old.category == category && !keys.contains(key) && captured[key] == nil {
-                next.baseline.removeValue(forKey: key)
-            }
+        // The first capture of a category after a restore: a restored identity iCloud deleted
+        // after the backup is new presence and comes back, the backup winning. Done here, not
+        // in `noteRestore`, because forgetting History while it is off drops observed
+        // absences; still a tombstone, so not if another Mac revived it in the meantime.
+        for (category, keys) in next.revivals ?? [:] where enabled.contains(category) {
             for key in keys where next.records[key]?.deletion != nil {
                 next.baseline.removeValue(forKey: key)
                 if next.observedAbsences == nil { next.observedAbsences = [] }
                 next.observedAbsences?.insert(key)
             }
-            next.restoredKeys?[category] = nil
+            next.revivals?[category] = nil
         }
-        if next.restoredKeys?.isEmpty == true { next.restoredKeys = nil }
+        if next.revivals?.isEmpty == true { next.revivals = nil }
         for item in items {
             if item.isUnsyncable {
                 // Present but too large to sync: no change and, being captured, no deletion.
@@ -352,6 +372,24 @@ actor ICloudJournal {
                 $0.category == .bookmarks && $0.profileID == record.profileID && $0.fields["url"] == url
             }) else { continue }
             try retire(key, in: &next)
+        }
+        // Likewise a visit whose twin, the same visit (url and time) under another identity,
+        // took its place: the Mac's store keeps one row and settles on the lower identity, so
+        // the other is retired rather than show twice on every device.
+        let unread = !enabled.contains(.history) ? [:] : next.records.filter {
+            $0.value.category == .history && $0.value.deletion == nil && readback[$0.key] == nil
+        }
+        if !unread.isEmpty {
+            func visit(_ item: ICloudItem) -> String? {
+                guard let url = item.fields["url"].flatMap({ try? JSONDecoder().decode(String.self, from: $0) }),
+                      let at = item.fields["at"].flatMap({ try? JSONDecoder().decode(Double.self, from: $0) }) else { return nil }
+                return "\(item.profileID?.uuidString ?? "")|\(at)|\(url)"
+            }
+            let visits = Set(items.filter { $0.category == .history }.compactMap(visit))
+            for (key, record) in unread {
+                guard let twin = visit(record.item), visits.contains(twin) else { continue }
+                try retire(key, in: &next)
+            }
         }
         try retireDescendants(in: &next)
         if next.observedAbsences == nil { next.observedAbsences = [] }
@@ -694,7 +732,8 @@ extension ICloudJournal {
             try await journal.merge(await other.pending(enabled: [.bookmarks]))
             try await journal.markApplied(kept ? [a2, b, c, d] : [a2, b, d], enabled: [.bookmarks])
             // The restore, then its first launch.
-            try await journal.noteRestore([.bookmarks: [a1.key, c.key, d.key], .history: [h1.key]], inventory: [space])
+            try await journal.noteRestore([.bookmarks: [a1.key, c.key, d.key], .history: [h1.key]])
+            try await journal.noteRestoredInventory([space])
             return try ICloudJournal(directory: directory, deviceID: "local")
         }
         func live(_ journal: ICloudJournal, _ enabled: Set<ICloudCategory> = [.bookmarks]) async -> [String: ICloudItem] {
@@ -704,22 +743,24 @@ extension ICloudJournal {
 
         // Turned back on with d edited while iCloud was off.
         let edited = try await restored("edited")
-        let noted = await edited.restoredKeys
+        let notedBookmarks = Set(await edited.baseline(.bookmarks).keys), notedHistory = Set(await edited.baseline(.history).keys)
+        let noted = await edited.revivals
         let d2 = item("d", "d2")
         try await edited.observeAncestorInventory([space])
         try await edited.capture([a1, c, d2], enabled: [.bookmarks])
         var deleted = await edited.deleted(enabled: [.bookmarks])
         var items = await live(edited)
         var sent = Set(await edited.pending(enabled: [.bookmarks]).map(\.key))
-        result.append(("a restore is recorded in a journal reopened at launch", noted?[.bookmarks]?.count == 3 && noted?[.history] == [h1.key]))
+        result.append(("a restore is recorded in a journal reopened at launch, on or off",
+            notedBookmarks == [a1.key, d.key] && notedHistory == [h1.key] && noted == [.bookmarks: [c.key]]))
         result.append(("what was made after the backup is not deleted", deleted.isEmpty && items[b.key] == b && !sent.contains(b.key)))
         result.append(("an older restored version uploads as an edit", items[a1.key] == a1 && sent.contains(a1.key)))
         result.append(("an edit made after the restore with iCloud off uploads", items[d2.key] == d2 && sent.contains(d2.key)))
         result.append(("a restored item iCloud had deleted comes back", items[c.key] == c && sent.contains(c.key)))
         let fences = await edited.deletionFences()
         result.append(("a Space made after the backup is not fenced", fences.isEmpty))
-        let consumed = await edited.restoredKeys
-        result.append(("only the synced category's restore record is used up", consumed?[.bookmarks] == nil && consumed?[.history] == [h1.key]))
+        let consumed = await edited.revivals
+        result.append(("a revival is used up by its category's capture", consumed == nil))
         try await edited.acknowledge(await edited.pending(enabled: [.bookmarks]))
         try await edited.capture([a1, c, d2], enabled: [.bookmarks])
         sent = Set(await edited.pending(enabled: [.bookmarks]).map(\.key))
@@ -754,7 +795,7 @@ extension ICloudJournal {
         deleted = await later.deleted(enabled: [.history])
         items = await live(later, [.history])
         sent = Set(await later.pending(enabled: [.history]).map(\.key))
-        let finished = await later.restoredKeys
+        let finished = await later.revivals
         result.append(("a category turned on later deletes nothing made after the backup",
             deleted.isEmpty && items[h2.key] == h2 && !sent.contains(h2.key)))
         result.append(("a category turned on later uploads its edits", items[h1b.key] == h1b && sent == [h1b.key] && finished == nil))
@@ -775,6 +816,49 @@ extension ICloudJournal {
         let stuckSent = await stuck.pending(enabled: [.extensions]).map(\.key)
         result.append(("an oversized extension is still dropped, and refetched, after a restore",
             stuckState == nil && stuckRefetches == 1 && deleted.isEmpty && stuckSent == [other.key]))
+
+        // What the restore left alone keeps its baseline: x was removed before the restore,
+        // and its deletion still uploads; y's profile went with the restore, and stays.
+        let x = item("x", "x", .extensions), y = item("y", "y", .extensions)
+        let untouched = try ICloudJournal(directory: root.appendingPathComponent("untouched"), deviceID: "local")
+        _ = try await sync(untouched, [x, y], enabled: [.extensions])
+        try await untouched.noteRestore([.extensions: []], keeping: [x.key])
+        try await untouched.capture([], enabled: [.extensions])
+        deleted = await untouched.deleted(enabled: [.extensions])
+        result.append(("a deletion the restore left alone still uploads, and only that", deleted.map(\.key) == [x.key]))
+
+        // History off at the restore: forgetting it while off keeps the revival.
+        let forgotten = try ICloudJournal(directory: root.appendingPathComponent("forgotten"), deviceID: "local")
+        let first = try await sync(forgotten, [h1], enabled: [.history])
+        let remote = try ICloudJournal(directory: root.appendingPathComponent("forgotten-other"), deviceID: "other")
+        try await remote.merge(first); try await remote.markApplied([h1], enabled: [.history])
+        try await remote.capture([], enabled: [.history])
+        try await forgotten.merge(await remote.pending(enabled: [.history]))
+        try await forgotten.markApplied([], enabled: [.history])
+        try await forgotten.noteRestore([.history: [h1.key]])
+        try await forgotten.forget([.history])
+        try await forgotten.capture([h1], enabled: [.history])
+        items = await live(forgotten, [.history])
+        sent = Set(await forgotten.pending(enabled: [.history]).map(\.key))
+        result.append(("a restored visit deleted elsewhere comes back once History is on again", items[h1.key] == h1 && sent == [h1.key]))
+
+        // One visit under two identities, as a restore gives a visit that had none a new one:
+        // the Mac's store keeps the lower, and the journal retires the other either way.
+        let twinFields = ["url": try JSONEncoder().encode("https://twin.example/"), "at": try JSONEncoder().encode(1_700_000_000.5)]
+        func twin(_ id: String) -> ICloudItem { ICloudItem(category: .history, id: id, profileID: profile, parentID: nil, fields: twinFields) }
+        func settled(_ name: String, local: String, remote: String) async throws -> [String] {
+            let journal = try ICloudJournal(directory: root.appendingPathComponent(name), deviceID: "local")
+            let elsewhere = try ICloudJournal(directory: root.appendingPathComponent(name + "-other"), deviceID: "other")
+            _ = try await sync(journal, [twin(local)], enabled: [.history])
+            try await elsewhere.capture([twin(remote)], enabled: [.history])
+            try await journal.merge(await elsewhere.pending(enabled: [.history]))
+            try await journal.markApplied([twin(min(local, remote))], enabled: [.history])
+            return await journal.deleted(enabled: [.history]).map(\.key)
+        }
+        let lowerArrives = try await settled("twin-lower", local: "t2", remote: "t1")
+        let higherArrives = try await settled("twin-higher", local: "u1", remote: "u2")
+        result.append(("a visit's twin identity is retired, whichever side holds the lower",
+            lowerArrives == [twin("t2").key] && higherArrives == [twin("u2").key]))
         return result
     }
 }
