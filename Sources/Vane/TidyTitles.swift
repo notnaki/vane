@@ -291,6 +291,9 @@ import Foundation
     private static let cacheKey = "tidyTitleCacheV2"
     private static let overrideKey = "tidyTitleOverrides"
     private static let pinnedKey = "pinnedNames"
+    /// Urls whose name in `overrideKey` was typed on a row inside a locked folder. That
+    /// name never shows on a public row, whether or not the locked row's window is open.
+    private static let lockedRenameKey = "tidyTitleLockedRenames"
 
     /// A provider change discards generated names, preserving manual and pin-time names.
     static func invalidateGeneratedNames() {
@@ -364,6 +367,7 @@ import Foundation
         let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         put(overrideKey, profileID, url.absoluteString,
             (trimmedName?.isEmpty ?? true) ? nil : trimmedName)
+        if trimmedName?.isEmpty ?? true { put(lockedRenameKey, profileID, url.absoluteString, nil) }
     }
 
     static func rename(_ tab: Tab, to name: String?) {
@@ -380,10 +384,16 @@ import Foundation
         // written under the url the chip reads it back from, or it lands on the page the row
         // went to and the row goes on wearing its old name.
         guard let url = key(for: tab) else { return }
-        // The name under this url belongs to a locked row too; writing it would rename that
-        // row behind its lock while this one goes on showing the page's title.
-        guard !shadowsLockedRow(url, in: tab.profileID, besides: tab) else { return }
+        // The name under this url belongs to a live locked row too; writing it would rename
+        // that row behind its lock while this one goes on showing the page's title. A name
+        // merely typed on a locked row earlier does not block: renaming here replaces it,
+        // and the mark below goes with it.
+        // Protected, not merely locked: an unlocked folder's row owns its name all the same.
+        guard !protectedRowShares(url, in: tab.profileID, besides: tab) else { return }
         rename(url, in: tab.profileID, to: name)
+        if override(for: url, in: tab.profileID) != nil {
+            put(lockedRenameKey, tab.profileID, url.absoluteString, isProtectedRow(tab) ? "1" : nil)
+        }
         tab.objectWillChange.send()      // the chip re-reads `title(for:)`
     }
 
@@ -535,11 +545,35 @@ import Foundation
     /// no window has loaded this session does not shadow; reading every saved shape on each
     /// title is the upgrade if that matters. Stores with nothing locked cost one cached lookup.
     static func shadowsLockedRow(_ url: URL, in profileID: UUID, besides tab: Tab?) -> Bool {
+        if dict(lockedRenameKey, profileID)[url.absoluteString] != nil, !(tab.map(isProtectedRow) ?? false) { return true }
+        return liveLockedRowShares(url, in: profileID, besides: tab)
+    }
+
+    private static func liveLockedRowShares(_ url: URL, in profileID: UUID, besides tab: Tab?) -> Bool {
         TabStore.all.contains { store in
             guard store.profileID == profileID, store.hasLockedRows else { return false }
             return store.everyTab.contains {
                 $0 !== tab && store.isTabLocked($0.id) && key(for: $0) == url  // set lookup before URL work
             }
+        }
+    }
+
+    /// Renames only, so the per-row folder walk stays off the display path.
+    private static func protectedRowShares(_ url: URL, in profileID: UUID, besides tab: Tab) -> Bool {
+        TabStore.all.contains { store in
+            store.profileID == profileID && store.everyTab.contains { $0 !== tab && key(for: $0) == url && isProtectedRow($0) }
+        }
+    }
+
+    /// Whether the row sits in a folder that needs authentication, unlocked right now or
+    /// not: a locked row is renamed while it is unlocked.
+    private static func isProtectedRow(_ tab: Tab) -> Bool {
+        let row = tab.id.uuidString
+        return TabStore.all.contains { store in
+            store.profileID == tab.profileID
+                && ([store.pins, store.todayShape] + store.stashes.values.flatMap { [$0.pins, $0.todayShape] }).contains {
+                    $0.index(of: row) != nil && !$0.lockedFolders(for: row, unlocked: []).isEmpty
+                }
         }
     }
 
@@ -666,7 +700,7 @@ import Foundation
     /// toggle that should not leave stale names behind.
     static func forget(_ profileID: UUID) {
         regenerations = regenerations.filter { $0.key.profileID != profileID }
-        for base in [cacheKey, overrideKey, pinnedKey] { drop(base, profileID) }
+        for base in [cacheKey, overrideKey, pinnedKey, lockedRenameKey] { drop(base, profileID) }
     }
 
     // MARK: - check

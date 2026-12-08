@@ -385,4 +385,86 @@ final class ICloudJournalTests: XCTestCase {
             }
         }
     }
+
+    private func visit(_ id: String = "visit-1") -> ICloudItem {
+        ICloudItem(category: .history, id: id, profileID: UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF"), parentID: nil,
+                   fields: ["url": Data("\"https://private.example\"".utf8), "title": Data("\"Secret\"".utf8)])
+    }
+
+    func testHistoryTombstoneKeepsNoContent() async throws {
+        let directory = try root(), file = directory.appendingPathComponent("icloud-journal.json")
+        let journal = try ICloudJournal(directory: directory, deviceID: "local")
+        try await journal.capture([visit()], enabled: [.history])
+        try await journal.acknowledge(await journal.pending(enabled: [.history]))
+        try await journal.capture([], enabled: [.history])  // Clear History
+        let tombstonePending = await journal.pending(enabled: [.history])
+        let tombstone = try XCTUnwrap(tombstonePending.first)
+        XCTAssertNotNil(tombstone.deletion)
+        XCTAssertTrue(tombstone.fields.isEmpty)
+        let v1 = await journal.baseline(.history).isEmpty
+        XCTAssertTrue(v1)
+        XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("private.example"))
+        // Settled tombstones stay: a backup restore can bring the same sync id back.
+        try await journal.acknowledge([tombstone])
+        let v2 = await journal.deleted(enabled: [.history]).count
+        XCTAssertEqual(v2, 1)
+    }
+
+    func testRecreatedIdAfterSettledTombstoneGetsABirth() async throws {
+        // A backup restore brings rows back with their old sync ids after the deletion
+        // reached the server. The kept tombstone lets the revival outrank it.
+        let journal = try ICloudJournal(directory: root(), deviceID: "local")
+        try await journal.capture([visit()], enabled: [.history])
+        try await journal.acknowledge(await journal.pending(enabled: [.history]))
+        try await journal.capture([], enabled: [.history])
+        let tombstonePending = await journal.pending(enabled: [.history])
+        let tombstone = try XCTUnwrap(tombstonePending.first)
+        try await journal.acknowledge([tombstone])
+        try await journal.capture([visit()], enabled: [.history])
+        let revivedPending = await journal.pending(enabled: [.history])
+        let revived = try XCTUnwrap(revivedPending.first)
+        XCTAssertNil(revived.deletion)
+        let birth = try XCTUnwrap(revived.birthVersion)
+        XCTAssertTrue(birth.dominates(try XCTUnwrap(tombstone.deletion)))
+        // The server still holds the tombstone; the upload merged with it stays alive.
+        let resolved = try ICloudTransportConflict.resolve(local: revived, server: tombstone)
+        XCTAssertNil(resolved.publication.deletion)
+    }
+
+    func testContentKeepingCategoriesAndOldClientTombstones() async throws {
+        // A favourite's deletion is applied by url, so its tombstone keeps its fields.
+        var favourite = visit("fav"); favourite.category = .favourites
+        let journal = try ICloudJournal(directory: root(), deviceID: "local")
+        try await journal.capture([favourite], enabled: [.favourites])
+        try await journal.capture([], enabled: [.favourites])
+        let v10 = await journal.deleted(enabled: [.favourites]).first?.fields
+        XCTAssertEqual(v10, favourite.fields)
+        // A tombstone an older Vane uploaded with its content is stored without it, and
+        // that alone is not a change to upload back (it would ping-pong with that Mac).
+        let version = ICloudVersion(vector: ["old": 2], writer: "old", counter: 2)
+        let field = ICloudField(value: Data("\"https://private.example\"".utf8), version: ICloudVersion(vector: ["old": 1], writer: "old", counter: 1))
+        let old = ICloudRecord(category: .history, id: "remote-visit", profileID: visit().profileID, parentID: nil,
+                               fields: ["url": field], deletion: version)
+        _ = try await journal.merge([old])
+        let v11 = await journal.pending(enabled: [.history]).isEmpty
+        XCTAssertTrue(v11)
+        let v12 = await journal.deleted(enabled: [.history]).first?.fields
+        XCTAssertEqual(v12, [:])
+    }
+
+    func testRemoteClockWithoutLocalHeadroomIsRejected() async throws {
+        let journal = try ICloudJournal(directory: root(), deviceID: "local")
+        try await journal.capture([item("kept")], enabled: [.bookmarks])
+        let before = await journal.pending(enabled: [.bookmarks])
+        let counter = ICloudVersion.maximumCounter
+        let version = ICloudVersion(vector: ["remote": counter], writer: "remote", counter: counter)
+        XCTAssertTrue(version.isValid)
+        var record = before[0]
+        record.fields["title"] = ICloudField(value: Data("poison".utf8), version: version)
+        do { _ = try await journal.merge([record]); XCTFail("A clock with no room for local edits was accepted") }
+        catch is ICloudFailure { }
+        let v13 = await journal.pending(enabled: [.bookmarks])
+        XCTAssertEqual(v13, before)
+        try await journal.capture([item("next")], enabled: [.bookmarks])
+    }
 }

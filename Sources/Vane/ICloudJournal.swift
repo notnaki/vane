@@ -40,6 +40,8 @@ actor ICloudJournal {
             guard saved.schema == 3 else { throw ICloudFailure.unsupportedSchema }
             guard saved.counter <= ICloudVersion.maximumCounter else { throw ICloudFailure.clockExhausted }
             for record in saved.records.values { try record.validate() }
+            // Journals from before tombstones dropped their content shed it on open.
+            saved.records = saved.records.mapValues { $0.compacted() }
             state = saved
         } else { state = State(deviceID: deviceID) }
     }
@@ -146,7 +148,7 @@ actor ICloudJournal {
             try advance(&next)
             var vector = record.vector; vector[next.deviceID] = next.counter
             record.deletion = ICloudVersion(vector: vector, writer: next.deviceID, counter: next.counter)
-            next.records[key] = record; next.pending.insert(key)
+            next.records[key] = record.compacted(); next.pending.insert(key)
             next.baseline.removeValue(forKey: key)
             if next.observedAbsences == nil { next.observedAbsences = [] }
             next.observedAbsences?.insert(key)
@@ -160,6 +162,10 @@ actor ICloudJournal {
         var changed: [ICloudRecord] = []
         for remote in incoming {
             try remote.validate()
+            // Merging raises the local counter to the remote's; keep room for local edits.
+            guard remote.vector.values.allSatisfy({ $0 <= ICloudVersion.maximumRemoteCounter }) else {
+                throw ICloudFailure.invalid("An iCloud entity has an edit clock too close to exhaustion.")
+            }
             let merged: ICloudRecord
             if let old = next.records[remote.key] {
                 guard old.profileID == remote.profileID else { throw ICloudFailure.invalid("An iCloud entity changed profile ownership.") }
@@ -167,10 +173,13 @@ actor ICloudJournal {
                     next.records[copy.key] = copy; next.pending.insert(copy.key); changed.append(copy)
                 }
                 merged = ICloudRecord.merged(old, remote)
-            } else { merged = remote }
+            } else { merged = remote.compacted() }
             if next.records[remote.key] != merged { changed.append(merged) }
             next.records[remote.key] = merged
-            if merged != remote { next.pending.insert(remote.key) }
+            // Compared with the remote's compacted form: a tombstone that only lost its
+            // content here is not a change to upload. An older Vane keeps the fields it
+            // merges back in, and uploading the stripped copy would ping-pong with it.
+            if merged != remote.compacted() { next.pending.insert(remote.key) }
             next.counter = max(next.counter, merged.vector.values.max() ?? 0)
         }
         try retireDescendants(in: &next)
@@ -261,7 +270,7 @@ actor ICloudJournal {
         try advance(&next)
         var vector = record.vector; vector[next.deviceID] = next.counter
         record.deletion = ICloudVersion(vector: vector, writer: next.deviceID, counter: next.counter)
-        next.records[key] = record; next.baseline.removeValue(forKey: key)
+        next.records[key] = record.compacted(); next.baseline.removeValue(forKey: key)
     }
 
     private func retire(_ key: String, in next: inout State) throws {
@@ -269,7 +278,7 @@ actor ICloudJournal {
         try advance(&next)
         var vector = record.vector; vector[next.deviceID] = next.counter
         record.deletion = ICloudVersion(vector: vector, writer: next.deviceID, counter: next.counter)
-        next.records[key] = record; next.pending.insert(key); next.baseline.removeValue(forKey: key)
+        next.records[key] = record.compacted(); next.pending.insert(key); next.baseline.removeValue(forKey: key)
     }
     private func retireDescendants(in next: inout State) throws {
         let parents = next.records.values.filter { $0.deletion != nil && ($0.category == .profiles || $0.category == .spaces) }

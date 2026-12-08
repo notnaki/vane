@@ -224,6 +224,9 @@ struct BackupCandidate: Identifiable, Sendable {
         guard history.clearHistory(since: since), await history.flushPendingWrites() else {
             throw BackupError.storage(history.lastHistoryError ?? "Browsing history could not be cleared.")
         }
+        // With history sync on, the journal still holds the cleared visits' URLs until a
+        // capture turns them into tombstones, which keep no content. Capture now.
+        ICloudController.requestSyncIfRunning()
         // A partial clear keeps recovery points: they also hold other profiles' bookmarks
         // and Easels, and wiping every backup for "last hour" is a worse loss.
         // ponytail: scrub visits from points instead of keeping them, if partial clears must reach backups.

@@ -415,8 +415,9 @@ struct TitleReveal: Equatable, Sendable {
     @Published var presentationOwner: UUID?
     @Published var windowSnapshot: NSImage?
     /// The page as it last looked, for the sidebar's hover preview. Taken when the tab is
-    /// left, so an asleep tab still has one. ponytail: one card-sized image per tab in memory
-    /// (~0.5 MB); drop it on sleep if memory matters.
+    /// left while previews are on; dropped when the tab sleeps (`suspended`) and when
+    /// previews are turned off (`TabPreviewCard.settingWatch`), so no card-sized image
+    /// (~0.5 MB) outlives its page or the feature.
     var previewSnapshot: NSImage?
     var presentationGeneration = 0
     var permissionGeneration: UInt = 0
@@ -435,7 +436,8 @@ struct TitleReveal: Equatable, Sendable {
     /// Refreshes `previewSnapshot` from a page that is on screen; never wakes or loads one.
     /// Starts at once, so a tab being left is captured before its page leaves the window.
     func refreshPreviewSnapshot(then done: (@MainActor () -> Void)? = nil) {
-        guard !suspended, let web = existingWeb, web.window != nil, !web.isHiddenOrHasHiddenAncestor else { return }
+        TabPreviewCard.settingWatch.activate()
+        guard TabPreviewCard.enabled, !suspended, let web = existingWeb, web.window != nil, !web.isHiddenOrHasHiddenAncestor else { return }
         let configuration = WKSnapshotConfiguration()
         configuration.snapshotWidth = TabPreviewCard.width as NSNumber
         configuration.afterScreenUpdates = false
@@ -768,7 +770,9 @@ struct TitleReveal: Equatable, Sendable {
     var stays: Bool { kind != .today }
     /// True while this tab has no live page — see `suspend()`. Published so anything that
     /// wants to badge the strip can, but nothing does: suspension is meant to be invisible.
-    @Published private(set) var suspended = false
+    @Published private(set) var suspended = false {
+        didSet { if suspended { previewSnapshot = nil } }
+    }
     /// A crashed/restored page may only be opened by an explicit user action.
     @Published private(set) var needsRecovery = false
     /// Whether this tab has ever been given a page — one it loaded, or one it came up from
@@ -3539,6 +3543,8 @@ struct Stash {
             // The tab being left behind starts its idle clock now, not when it was opened.
             if let old = previousTab {
                 old.lastActive = .now
+                // Whatever the sidebar does now: a hidden sidebar can still be peeked open.
+                // `refreshPreviewSnapshot` itself stands down while previews are off.
                 if oldValue != current { old.refreshPreviewSnapshot() }
                 if oldValue != current {
                     old.easelSession?.liveItems.removeAll()

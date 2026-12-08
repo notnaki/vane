@@ -267,8 +267,12 @@ import Foundation
         await syncNow()
     }
 
+    /// Set by Erase Everything when the data folder was only partly deleted: no sync until
+    /// relaunch, or the half-erased library would upload its losses as deletions.
+    static var halted = false
+
     func syncNow() async {
-        guard activeSync == nil, masterEnabled, canEnable, !stopped, !removalInProgress else { return }
+        guard !Self.halted, activeSync == nil, masterEnabled, canEnable, !stopped, !removalInProgress else { return }
         let identity = UUID()
         let admission = ICloudAdmission()
         activeAdmission = admission
