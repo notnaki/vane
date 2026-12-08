@@ -114,12 +114,16 @@ actor ICloudJournal {
         for item in items {
             if item.isUnsyncable {
                 // Present but too large to sync: no change and, being captured, no deletion.
-                // A copy captured before the size check could never upload; drop it quietly.
-                if next.baseline[item.key]?.fitsRecord == false { next.baseline.removeValue(forKey: item.key) }
-                if next.records[item.key]?.item.fitsRecord == false {
+                // A copy captured before the size check and never sent cannot upload; drop it
+                // quietly. A copy iCloud already holds stays, and is not pending, so not resent.
+                if next.pending.contains(item.key), let record = next.records[item.key],
+                   !ICloudCloudRecordPayload.fits(record) {
                     next.records.removeValue(forKey: item.key); next.pending.remove(item.key)
+                    next.baseline.removeValue(forKey: item.key)
                     // The change token is past any smaller copy already in iCloud; fetch
                     // everything again so that copy merges back in.
+                    // ponytail: a full refetch over ICloudLimits.cycleBytes (256 MB) fails with
+                    // limitExceeded; batch it if libraries ever grow past that.
                     next.engineState = nil; next.refetches = (next.refetches ?? 0) + 1
                 }
                 continue
@@ -217,12 +221,11 @@ actor ICloudJournal {
                     // later small version is new presence that revives the record.
                     if next.observedAbsences == nil { next.observedAbsences = [] }
                     next.observedAbsences?.insert(item.key)
-                } else if let old = observedBeforeApply[item.key], old.fitsRecord { next.baseline[item.key] = old }
-                // With no baseline, the live record stands in for it, so removing the large
-                // copy here deletes the record rather than letting import reinstall it.
-                else if let record = next.records[item.key], record.item.fitsRecord {
-                    next.baseline[item.key] = record.item
-                }
+                } else if let old = observedBeforeApply[item.key] { next.baseline[item.key] = old }
+                // With no baseline, the live record stands in for it, whatever its size, so
+                // removing the large copy here deletes the record rather than letting import
+                // reinstall it.
+                else if let record = next.records[item.key] { next.baseline[item.key] = record.item }
                 continue
             }
             try item.validate()
@@ -448,6 +451,30 @@ extension ICloudJournal {
         let grownBaseline = await grown.baseline(.extensions)
         result.append(("an extension that grew too large is kept, not deleted",
             deleted.isEmpty && grownPending.isEmpty && grownItems == [small] && grownBaseline == [small.key: small]))
+
+        // A Mac whose older release uploaded a copy just under the record limit.
+        let acked = try ICloudJournal(directory: root.appendingPathComponent("acked"), deviceID: "local")
+        try await acked.bindAccount("account", allowMerge: false)
+        try await acked.setEngineState(Data([1]))
+        let large = item("big", bytes: 47 * 1024 * 1024 / 2)
+        try await acked.capture([large], enabled: enabled)
+        let ackedUploads = await uploads(acked)
+        try await acked.acknowledge(await acked.pending(enabled: enabled))
+        for _ in 0..<2 {
+            try await acked.capture([placeholder("big")], enabled: enabled)
+            try await acked.markApplied([placeholder("big")], enabled: enabled)
+        }
+        let ackedState = await acked.engineState, ackedRefetches = await acked.refetches
+        let ackedPending = await acked.pending(enabled: enabled), ackedBaseline = await acked.baseline(.extensions)
+        result.append(("an uploaded extension too large for a placeholder is kept, with no refetch",
+            !large.fitsRecord && ackedUploads && ackedState == Data([1]) && ackedRefetches == 0
+                && ackedPending.isEmpty && ackedBaseline == [large.key: large]))
+        try await acked.capture([], enabled: enabled)
+        deleted = await acked.deleted(enabled: enabled)
+        let ackedItems = await acked.items(enabled: enabled), ackedSent = await acked.pending(enabled: enabled)
+        result.append(("removing an uploaded large extension deletes it, not reinstalls it",
+            deleted.map(\.key) == [large.key] && ackedItems.isEmpty && ackedSent.map(\.key) == [large.key]
+                && ackedSent.allSatisfy { $0.deletion != nil }))
 
         // A Mac that kept its large copy after another Mac deleted the synced one, then shrank it.
         let kept = try ICloudJournal(directory: root.appendingPathComponent("kept"), deviceID: "local")

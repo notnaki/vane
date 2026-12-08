@@ -747,9 +747,12 @@ enum ICloudFencePayload {
 
 /// Stateless record boundary, usable without constructing a CloudKit container.
 enum ICloudCloudRecordPayload {
+    /// Whether `encode` accepts `value`: its JSON fits one CloudKit asset.
+    static func fits(_ value: ICloudRecord) -> Bool { (try? JSONEncoder().encode(value)).map { fits($0) } ?? false }
+    private static func fits(_ data: Data) -> Bool { data.count <= ICloudLimits.assetBytes }
     static func encode(_ value: ICloudRecord, id: CKRecord.ID, previous: CKRecord?, staging: URL?) throws -> CKRecord {
         let data = try JSONEncoder().encode(value)
-        guard data.count <= ICloudLimits.assetBytes else { throw ICloudFailure.limitExceeded }
+        guard fits(data) else { throw ICloudFailure.limitExceeded }
         let record = previous ?? CKRecord(recordType: "VaneEntity", recordID: id)
         // Schema 2 carries causal birth/incarnation semantics. Older clients must
         // stop instead of silently discarding those versions and re-deleting data.
