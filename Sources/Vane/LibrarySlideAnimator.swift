@@ -41,7 +41,7 @@ import SwiftUI
     /// What the driver last saw: whether a toggle now would slide here, and with what geometry.
     private var ready: (enabled: Bool, geometry: Geometry)?
     /// A slide started at the click, ahead of SwiftUI's layout of its destination.
-    private var lead: (target: CGFloat, begin: CFTimeInterval, duration: TimeInterval, layers: [CALayer], keys: [String])?
+    private var lead: (target: CGFloat, begin: CFTimeInterval, timing: LayerSlide.Timing, layers: [CALayer], keys: [String])?
     /// The slides playing now, to stop should a finger take the Library over.
     private var playing: [(layer: CALayer, key: String)] = []
     /// Bumped by `stop`, whose removed slides still report completion.
@@ -68,7 +68,7 @@ import SwiftUI
     /// so work that would hold its first frame may join that update.
     /// `released` is where a finger let go (`LibrarySwipeMonitor`): the layers are laid out
     /// there, under SwiftUI's gesture geometry, and the slide lands from that point.
-    func lead(to target: CGFloat, released: CGFloat? = nil, duration landing: TimeInterval? = nil) -> Bool {
+    func lead(to target: CGFloat, released: CGFloat? = nil, timing landing: LayerSlide.Timing? = nil) -> Bool {
         // Already leading there: a caller started it ahead of its own work.
         if lead?.target == target { return true }
         if let released, lead == nil { lastTarget = released }
@@ -77,8 +77,7 @@ import SwiftUI
               let layers = movingLayers() else { return false }
         let geometry = ready.geometry, begin = CACurrentMediaTime()
         // A swipe's landing travels the rest of the way more gently than a toggle.
-        let duration = landing ?? Look.appearDuration
-        let timing = LayerSlide.Timing.easeOut(duration)
+        let timing = landing ?? .easeOut(Look.appearDuration), duration = timing.duration
         var moved: [CALayer] = [], keys: [String] = []
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -106,7 +105,7 @@ import SwiftUI
         if released != nil { settle?(from); releasing = true }
         // To the render server now, ahead of the main thread's work on the state change.
         CATransaction.flush()
-        lead = (target, begin, duration, moved, keys)
+        lead = (target, begin, timing, moved, keys)
         // Should the state change never arrive, settle back rather than hold the layers.
         DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.25) { [weak self] in
             guard let self, let lead = self.lead, lead.begin == begin else { return }
@@ -150,7 +149,8 @@ import SwiftUI
             return
         }
         let led = lead?.target == target ? lead?.begin : nil
-        let duration = lead?.target == target ? lead?.duration ?? Look.appearDuration : Look.appearDuration
+        let timing = lead?.target == target ? lead?.timing ?? .easeOut(Look.appearDuration) : .easeOut(Look.appearDuration)
+        let duration = timing.duration
         // In the same transaction as the destination's layout, so no frame shows both.
         dropLead()
         // A lead is the slide asked for, even when its destination is published instantly
@@ -160,7 +160,6 @@ import SwiftUI
             return
         }
         let begin = led ?? CACurrentMediaTime()
-        let timing = LayerSlide.Timing.easeOut(duration)
         let generation = generation
         running += 1
         CATransaction.begin()

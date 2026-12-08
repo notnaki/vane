@@ -498,7 +498,7 @@ private struct LibrarySwipe: ViewModifier {
             finish()
         } else if let released = store.libraryGesture.paint?.progress ?? presentedProgress,
                   slide.lead(to: target, released: released,
-                             duration: landingDuration(from: released, to: target)) {
+                             timing: landing(from: released, to: target)) {
             // The render server lands it from where the finger left it, so the destination
             // is published at once, without SwiftUI interpolating the window's layout too.
             finish()
@@ -516,17 +516,25 @@ private struct LibrarySwipe: ViewModifier {
         }
     }
 
-    /// How long a released swipe takes the rest of the way: long enough that it leaves
-    /// at the finger's own speed rather than flung off at ease-out's (`LayerSlide`), whose
-    /// opening speed is 1.72× its average. A finger at rest or heading back gets the longest.
-    private func landingDuration(from released: CGFloat, to target: CGFloat) -> TimeInterval {
-        let longest = UIAnimation.surfaces.duration(0.4)
-        guard let first = recent.first, let last = recent.last, last.time - first.time > 0.008 else { return longest }
-        // Panel widths per second, toward the target.
-        let speed = (last.x - first.x) / CGFloat(last.time - first.time) / max(1, panelWidth)
-            * (target > released ? 1 : -1)
-        guard speed > 0 else { return longest }
-        return min(longest, max(Look.appearDuration, TimeInterval(1.72 * abs(target - released) / speed)))
+    /// A released swipe goes the rest of the way like a Space swipe (`Look.spaceSlide`):
+    /// a critically damped spring that leaves at the finger's speed and is at rest after
+    /// `Look.spaceSlideDuration`. Let go short of the other end, it returns on Space's
+    /// quicker cancel spring (`Look.spaceReturn`).
+    private func landing(from released: CGFloat, to target: CGFloat) -> LayerSlide.Timing {
+        var speed = 0.0
+        if let first = recent.first, let last = recent.last, last.time - first.time > 0.008 {
+            // Panel widths per second, toward the target.
+            speed = Double((last.x - first.x) / CGFloat(last.time - first.time) / max(1, panelWidth)
+                * (target > released ? 1 : -1))
+        }
+        // As a share of what is left, the unit a spring's initial velocity takes.
+        let velocity = max(0, speed / Double(max(0.001, abs(target - released))))
+        let returning = switch action { case .open: target == 0; case .close: target == 1; case nil: false }
+        if returning { return .physical(response: 0.16, damping: 0.9, velocity: velocity, duration: nil) }
+        let frequency = 2 * Double.pi / Look.spaceSlideResponse
+        // Critical damping stays monotonic up to this speed: a flick cannot overshoot.
+        return .physical(response: Look.spaceSlideResponse, damping: 1, velocity: min(frequency, velocity),
+                         duration: Look.spaceSlideDuration)
     }
 
     /// Both local monitors consult this shared owner. An undecided event can pass
