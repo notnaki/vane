@@ -175,6 +175,16 @@ final class ICloudTransportTests: XCTestCase {
         _ = try await transport.exchange(pending: [record()], enabled: [.bookmarks], state: nil, epochs: [:], persistState: { _ in })
         XCTAssertEqual(backend.sent.first?.fields["url"], remote.fields["url"])
     }
+    func testReceivedRecordsKeepWhenICloudLastChangedThem() async throws {
+        let backend = MemoryCloudBackend()
+        let fetched = Date(timeIntervalSince1970: 1_800_000_000), conflicted = fetched.addingTimeInterval(60)
+        backend.incoming = [record("a")]
+        backend.fetchedModified = [record("a").key: fetched]
+        backend.sentModified = [record("a").key: conflicted, record("b").key: fetched]
+        let transport = ICloudKitTransport(backend: backend)
+        let result = try await transport.exchange(pending: [record("b")], enabled: [.bookmarks], state: nil, epochs: [:], persistState: { _ in })
+        XCTAssertEqual(result.modified, [record("a").key: conflicted, record("b").key: fetched])
+    }
     func testInlinePayloadUsesEncryptedFieldsAndRejectsNewSchemaAndDamagedDigest() throws {
         let value = record()
         let zone = CKRecordZone.ID(zoneName: "test", ownerName: CKCurrentUserDefaultName)
@@ -448,6 +458,7 @@ private final class MemoryCloudBackend: ICloudTransportBackend {
     var saveLimit = 200
     var fetchError: ICloudFailure?
     var incoming: [ICloudRecord] = []
+    var fetchedModified: [String: Date] = [:], sentModified: [String: Date] = [:]
     var onFetch: (() -> Void)?
     var enforceBinding = false
     var boundIdentity: String?
@@ -470,10 +481,10 @@ private final class MemoryCloudBackend: ICloudTransportBackend {
         onFetch?()
         if let fetchError { throw fetchError }
         try await persist(Data("state".utf8))
-        return ICloudBackendExchange(received: incoming, acknowledged: [], state: Data("state".utf8))
+        return ICloudBackendExchange(received: incoming, acknowledged: [], state: Data("state".utf8), modified: fetchedModified)
     }
     func send(_ records: [ICloudRecord], enabled: Set<ICloudCategory>, epochs: [ICloudCategory: String]) async throws -> ICloudBackendExchange {
         events.append("send"); sent += records
-        return ICloudBackendExchange(received: [], acknowledged: Array(records.prefix(saveLimit)), state: Data("state".utf8))
+        return ICloudBackendExchange(received: [], acknowledged: Array(records.prefix(saveLimit)), state: Data("state".utf8), modified: sentModified)
     }
 }

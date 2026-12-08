@@ -144,6 +144,7 @@ enum ICloudSyncChecks {
         // Sync on, for History and Easels only.
         defaults.set(true, forKey: "icloud.enabled")
         for category in ICloudCategory.allCases { defaults.set([.history, .easels].contains(category), forKey: "icloud.category." + category.rawValue) }
+        var result: [(String, Bool)] = []
         let manager = ProfileManager(directory: root, sandboxed: true)
         guard let profile = manager.profiles.first(where: { $0.id != Profile.incognito.id })?.id else { return [("a scratch profile exists", false)] }
         let store = Store(path: ProfileManager.dbURL(for: profile, in: root).path, profileID: profile)
@@ -184,7 +185,14 @@ enum ICloudSyncChecks {
         let unheard = await other.pending(enabled: [.easels])
         try await other.acknowledge(unheard)
         let marker = ICloudJournal.restoreMarker(in: root)
-        try BackupIO.write(Data(), marker)
+        // The restore marks only a library with an iCloud journal.
+        let fresh = root.appendingPathComponent("fresh")
+        try FileManager.default.createDirectory(at: fresh, withIntermediateDirectories: true)
+        try BackupRestore.markICloudRestore(in: fresh)
+        try BackupRestore.markICloudRestore(in: root)
+        result.append(("a restore with no iCloud journal leaves no mark, and one with a journal does",
+            !FileManager.default.fileExists(atPath: ICloudJournal.restoreMarker(in: fresh).path)
+                && (try? Data(contentsOf: marker)) == Data()))
 
         let library = ICloudLibraryAdapter(directory: root, defaults: defaults, deviceID: "local", profiles: manager, storeProvider: { _ in store })
         let easels = RestoreCheckAdapter(categories: [.easels], items: [c, d, e])
@@ -206,7 +214,6 @@ enum ICloudSyncChecks {
             for category in seeded { keys.formUnion(await journal.baseline(category).keys) }
             return keys
         }
-        var result: [(String, Bool)] = []
 
         // The restore's launch, with a sync whose admission was revoked still around.
         _ = try await store.captureICloud([.history], profile: profile, identitiesOnly: true)
@@ -229,8 +236,10 @@ enum ICloudSyncChecks {
         let again = try? JSONDecoder().decode(ICloudController.RestoreSnapshot.self, from: Data(contentsOf: marker))
         result.append(("…and only once: asked again, it keeps its first answer", again != nil && again == snapshot))
 
-        // Then the first sync, which brings the other Mac's news.
+        // Then the first sync, which brings the other Mac's news: c's deletion, which iCloud
+        // had before the restore, and e's edit, which it received after.
         transport.incoming = unheard
+        transport.modified = [c.key: Date().addingTimeInterval(-3600), e.key: Date().addingTimeInterval(3600)]
         await controller.syncNow()
         let first = try await baseline()
         let journal = try ICloudJournal(directory: root, deviceID: "local")
@@ -243,24 +252,50 @@ enum ICloudSyncChecks {
         result.append(("…does not fence a Space made after the backup", !fences.contains { $0.id == laterSpace.id }))
         result.append(("…and brings back what was made after the backup", visits.contains(later.key) && easels.items[f.key] == f))
         result.append(("an Easel another Mac deleted after the backup comes back here", easels.items[c.key] == c))
-        result.append(("…one it edited keeps the backup's version", easels.items[e.key] == e))
+        result.append(("…while one it edited after the restore keeps that edit", easels.items[e.key] == e2))
         result.append(("…and one deleted after the restore stays deleted", easels.items[d.key] == nil))
 
         // The next sync sends what the first one put back; the other Mac takes it.
-        transport.incoming = []
+        transport.incoming = []; transport.modified = [:]
         await controller.syncNow()
         try await other.merge(transport.sent)
         let there = Dictionary(await other.items(enabled: [.easels]).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        result.append(("…and so do the other Macs", controller.lastError == nil && there[c.key] == c && there[e.key] == e
+        result.append(("…and so do the other Macs", controller.lastError == nil && there[c.key] == c && there[e.key] == e2
             && there[d.key] == nil && there[f.key] == f))
 
-        // A read that does not finish in time keeps what it had and opens the window.
+        // A marker this build cannot read, as after going back to an older Vane, counts as
+        // nothing restored rather than stop every sync.
+        let unusable = root.appendingPathComponent("unusable")
+        try FileManager.default.createDirectory(at: unusable, withIntermediateDirectories: true)
+        try await ICloudJournal(directory: unusable, deviceID: "local").checkpoint()
+        try BackupIO.write(Data(#"{"restored":["aCategoryFromLater",["x"]]}"#.utf8), ICloudJournal.restoreMarker(in: unusable))
+        let unusableController = ICloudController(directory: unusable, defaults: defaults, transport: RestoreCheckTransport(),
+            adapters: [RestoreCheckAdapter(categories: [.easels], items: [c])], recovery: {})
+        await unusableController.syncNow()
+        result.append(("an unreadable restore record is dropped and sync goes on",
+            unusableController.lastError == nil && !FileManager.default.fileExists(atPath: ICloudJournal.restoreMarker(in: unusable).path)))
+
+        // With no iCloud journal there is nothing to correct, and nothing is read.
+        let unsynced = root.appendingPathComponent("unsynced")
+        try FileManager.default.createDirectory(at: unsynced, withIntermediateDirectories: true)
+        try BackupIO.write(Data(), ICloudJournal.restoreMarker(in: unsynced))
+        let unsyncedAdapter = RestoreCheckAdapter(categories: [.readingQueue], items: [:]); unsyncedAdapter.hangs = true
+        let unsyncedStarted = ContinuousClock.now
+        await ICloudController(directory: unsynced, defaults: defaults, transport: RestoreCheckTransport(),
+            adapters: [unsyncedAdapter], recovery: {}).recordRestoredLibrary(within: .seconds(3))
+        result.append(("a library that never synced skips the restore read",
+            ContinuousClock.now - unsyncedStarted < .seconds(1)
+                && !FileManager.default.fileExists(atPath: ICloudJournal.restoreMarker(in: unsynced).path)))
+
+        // A read that does not finish in time keeps what it had and opens the window. History
+        // is read on its own, so a long one costs only itself.
         let slow = root.appendingPathComponent("slow")
         try FileManager.default.createDirectory(at: slow, withIntermediateDirectories: true)
+        try await ICloudJournal(directory: slow, deviceID: "local").checkpoint()
         try BackupIO.write(Data(), ICloudJournal.restoreMarker(in: slow))
-        let hanging = RestoreCheckAdapter(categories: [.readingQueue], items: [:]); hanging.hangs = true
+        let hanging = RestoreCheckAdapter(categories: [.easels, .history], items: [c]); hanging.hangsOn = .history
         let stuck = ICloudController(directory: slow, defaults: defaults, transport: RestoreCheckTransport(),
-            adapters: [RestoreCheckAdapter(categories: [.easels], items: [c]), hanging], recovery: {})
+            adapters: [hanging], recovery: {})
         let started = ContinuousClock.now
         await stuck.recordRestoredLibrary(within: .milliseconds(300))
         let waited = ContinuousClock.now - started
@@ -281,6 +316,20 @@ enum ICloudSyncChecks {
         let blocking = try? await ICloudApplyContext.$identitiesOnly.withValue(true) { try await content.capture([.contentBlocking]) }
         result.append(("the restore read does not wait on a filter subscription's download",
             !subscriptions.updating.isEmpty && blocking != nil && ContinuousClock.now - reading < .seconds(5)))
+
+        // With History off, the journal takes no restored visits; a category that is off
+        // for another reason keeps its own.
+        defaults.set(false, forKey: "icloud.category.history")
+        let historyOff = root.appendingPathComponent("history-off")
+        try FileManager.default.createDirectory(at: historyOff, withIntermediateDirectories: true)
+        try await ICloudJournal(directory: historyOff, deviceID: "local").checkpoint()
+        let offSnapshot = ICloudController.RestoreSnapshot(restored: [.history: Set(synced.map(\.key)), .bookmarks: ["b"]], at: Date())
+        try BackupIO.write(try JSONEncoder().encode(offSnapshot), ICloudJournal.restoreMarker(in: historyOff))
+        let offController = ICloudController(directory: historyOff, defaults: defaults, transport: RestoreCheckTransport(),
+            adapters: [RestoreCheckAdapter(categories: [.easels], items: [c])], recovery: {})
+        await offController.syncNow()
+        let offRestored = await (try ICloudJournal(directory: historyOff, deviceID: "local")).restored
+        result.append(("History off keeps no restored visits", offController.lastError == nil && offRestored == [.bookmarks: ["b"]]))
         return result
     }
 
@@ -301,21 +350,24 @@ enum ICloudSyncChecks {
 /// An offline iCloud: hands over `incoming` at each exchange and keeps what was sent.
 @MainActor private final class RestoreCheckTransport: ICloudTransport {
     var incoming: [ICloudRecord] = []
+    var modified: [String: Date] = [:]
     private(set) var sent: [ICloudRecord] = []
     func account() async throws -> String { "restore-check" }
     func exchange(pending: [ICloudRecord], enabled: Set<ICloudCategory>, state: Data?, epochs: [ICloudCategory: String],
                   persistState: @escaping @Sendable (Data) async throws -> Void) async throws -> ICloudExchange {
         sent += pending
-        return ICloudExchange(received: incoming, acknowledged: pending, state: Data([1]))
+        return ICloudExchange(received: incoming, acknowledged: pending, state: Data([1]), modified: modified)
     }
     func remove(_ categories: Set<ICloudCategory>) async throws { throw ICloudFailure.unavailable("offline check") }
 }
 
-/// A local owner holding `items` by key; one that `hangs` never finishes a capture.
+/// A local owner holding `items` by key; one that `hangs` never finishes a capture, nor
+/// one that includes `hangsOn`.
 @MainActor private final class RestoreCheckAdapter: ICloudAdapter {
     let categories: Set<ICloudCategory>
     var items: [String: ICloudItem]
     var hangs = false
+    var hangsOn: ICloudCategory?
     init(categories: Set<ICloudCategory>, items: [ICloudItem]) {
         self.categories = categories
         self.items = Dictionary(uniqueKeysWithValues: items.map { ($0.key, $0) })
@@ -324,7 +376,7 @@ enum ICloudSyncChecks {
         self.init(categories: categories, items: Array(items.values))
     }
     func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
-        if hangs { try await Task.sleep(for: .seconds(30)) }
+        if hangs || hangsOn.map(enabled.contains) == true { try await Task.sleep(for: .seconds(30)) }
         return items.values.filter { enabled.contains($0.category) }.sorted { $0.key < $1.key }
     }
     func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {

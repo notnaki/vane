@@ -142,9 +142,12 @@ final class BackupRestore {
     }
     /// The iCloud journal is not part of a backup, so its baseline still describes the
     /// replaced library. Written before Pending goes, so a crash cannot lose it; the next
-    /// launch records the restored library's identities and removes it.
-    private func markICloudRestore() throws {
-        try BackupIO.write(Data(), ICloudJournal.restoreMarker(in: library.directory))
+    /// launch records the restored library's identities and removes it. With no journal,
+    /// iCloud has never synced here and there is nothing to correct.
+    private func markICloudRestore() throws { try Self.markICloudRestore(in: library.directory) }
+    static func markICloudRestore(in directory: URL) throws {
+        guard FileManager.default.fileExists(atPath: ICloudJournal.file(in: directory).path) else { return }
+        try BackupIO.write(Data(), ICloudJournal.restoreMarker(in: directory))
     }
     private func preserveOriginals() throws -> Originals {
         var files: [BackupArchive.File] = [], remaining = BackupCodec.limit

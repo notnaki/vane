@@ -278,6 +278,8 @@ import Foundation
         var restored: [ICloudCategory: Set<String>] = [:]
         /// The restored profiles and Spaces; nil if not read.
         var inventory: [ICloudDeletionFence]?
+        /// When the read began: what iCloud received after it was changed since the restore.
+        var at: Date?
     }
     private var restoreRead: Task<Void, Never>?
 
@@ -288,12 +290,17 @@ import Foundation
     /// (`ICloudApplyContext.identitiesOnly`); a category it cannot read, or has not read
     /// within `limit`, counts as unread. main.swift calls it only in the launch that
     /// committed the restore, as a later launch could find the library changed; a marker
-    /// already read is left as it is, so the answer never changes.
+    /// already read is left as it is, so the answer never changes. With no iCloud journal
+    /// there is no baseline to correct, and nothing is read.
     func recordRestoredLibrary(within limit: Duration = .seconds(5)) async {
         let marker = ICloudJournal.restoreMarker(in: directory)
         guard (try? Data(contentsOf: marker))?.isEmpty == true else { return }
+        guard FileManager.default.fileExists(atPath: ICloudJournal.file(in: directory).path) else {
+            try? FileManager.default.removeItem(at: marker); return
+        }
         let task = Task { @MainActor in
             let read = RestoreRead()
+            read.snapshot.at = Date()
             let reading = Task { @MainActor in await self.readRestoredLibrary(into: read) }
             await read.wait(for: reading, upTo: limit)
             reading.cancel()
@@ -312,22 +319,28 @@ import Foundation
                     guard !read.closed else { return }
                     read.snapshot.inventory = inventory
                 }
-                let wanted = Self.restoreCorrected.filter(Self.restoredByBackup)
-                for adapter in adapters {
-                    let categories = wanted.intersection(adapter.categories)
-                    guard !categories.isEmpty else { continue }
-                    // One unreadable category must not cost the others theirs.
-                    var groups: [(Set<ICloudCategory>, [ICloudItem])] = []
-                    if let items = try? await adapter.capture(categories) { groups = [(categories, items)] }
-                    else {
-                        for category in categories {
-                            if let items = try? await adapter.capture([category]) { groups.append(([category], items)) }
+                // History off keeps no restored visits (`applyRestoreSnapshot`).
+                var wanted = Self.restoreCorrected.filter(Self.restoredByBackup)
+                if !enabledCategories.contains(.history) { wanted.remove(.history) }
+                // History last and on its own: a long one must not cost the rest their read.
+                let passes = [wanted.subtracting([.history]), wanted.intersection([.history])]
+                for pass in passes {
+                    for adapter in adapters {
+                        let categories = pass.intersection(adapter.categories)
+                        guard !categories.isEmpty else { continue }
+                        // One unreadable category must not cost the others theirs.
+                        var groups: [(Set<ICloudCategory>, [ICloudItem])] = []
+                        if let items = try? await adapter.capture(categories) { groups = [(categories, items)] }
+                        else {
+                            for category in categories {
+                                if let items = try? await adapter.capture([category]) { groups.append(([category], items)) }
+                            }
                         }
-                    }
-                    guard !read.closed else { return }
-                    for (group, items) in groups {
-                        for category in group { read.snapshot.restored[category] = [] }
-                        for item in items where group.contains(item.category) { read.snapshot.restored[item.category]?.insert(item.key) }
+                        guard !read.closed else { return }
+                        for (group, items) in groups {
+                            for category in group { read.snapshot.restored[category] = [] }
+                            for item in items where group.contains(item.category) { read.snapshot.restored[item.category]?.insert(item.key) }
+                        }
                     }
                 }
             }
@@ -336,13 +349,23 @@ import Foundation
 
     /// Gives the journal a restore's snapshot before any capture compares against its
     /// baseline, then removes the marker. Every capture, and the flush at quit, does this
-    /// first; it reads only the marker. An empty one, never read, counts as nothing read.
+    /// first; it reads only the marker. An empty one, never read, counts as nothing read,
+    /// and so does one this build cannot use, rather than stop every sync.
     private func applyRestoreSnapshot() async throws {
         await restoreRead?.value
         let marker = ICloudJournal.restoreMarker(in: directory)
         guard FileManager.default.fileExists(atPath: marker.path) else { return }
-        let data = try Data(contentsOf: marker)
-        let snapshot = data.isEmpty ? RestoreSnapshot() : try JSONDecoder().decode(RestoreSnapshot.self, from: data)
+        var snapshot = RestoreSnapshot()
+        do {
+            let data = try Data(contentsOf: marker)
+            if !data.isEmpty { snapshot = try JSONDecoder().decode(RestoreSnapshot.self, from: data) }
+            for fence in snapshot.inventory ?? [] { try fence.validate() }
+        } catch {
+            NSLog("[vane] iCloud restore record unusable, counting nothing as restored: %@", String(describing: error))
+            snapshot = RestoreSnapshot()
+        }
+        // With History off the journal keeps no visits, restored ones included.
+        if !enabledCategories.contains(.history) { snapshot.restored[.history] = nil }
         let journal = try await prepareJournal()
         // What the restore left alone keeps its baseline, so a deletion made before the
         // restore still uploads. Only what belonged to a profile it removed leaves.
@@ -354,7 +377,8 @@ import Foundation
                 kept.insert(key)
             }
         }
-        try await journal.noteRestore(Self.restoreCorrected, restored: snapshot.restored, keeping: kept, inventory: snapshot.inventory)
+        try await journal.noteRestore(Self.restoreCorrected, restored: snapshot.restored, keeping: kept,
+                                      inventory: snapshot.inventory, at: snapshot.at ?? Date())
         try FileManager.default.removeItem(at: marker)
     }
 
@@ -527,7 +551,7 @@ import Foundation
             // Include edits made while the network was awaiting its response before
             // applying remote fields over the live local owners.
             let beforeApply = try await capture(enabled, into: journal, admitted: token)
-            _ = try await journal.merge(result.received)
+            _ = try await journal.merge(result.received, modified: result.modified)
             // After a backup restore, what it brought back wins over what was just merged.
             try await journal.reassertRestored(beforeApply, enabled: enabled)
             guard admitted(token) else { return }
