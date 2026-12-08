@@ -4,8 +4,8 @@ import SwiftUI
 extension Look {
     static let librarySlideDuration: TimeInterval = 0.24
     static let librarySlide = Animation.easeInOut(duration: librarySlideDuration)
-    /// The Library's render-server slide (`LibrarySlideAnimator`), at the user's
-    /// Surfaces speed. The shorter `appearDuration` read as a jump once every frame landed.
+    /// A swipe's landing on the render server (`LibrarySlideAnimator`), at the user's
+    /// Surfaces speed: at a toggle's `appearDuration` the rest of the way read as a snap.
     static var librarySlideSeconds: TimeInterval { UIAnimation.surfaces.duration(librarySlideDuration) }
 }
 

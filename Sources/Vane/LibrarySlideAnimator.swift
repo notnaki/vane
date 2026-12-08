@@ -41,14 +41,14 @@ import SwiftUI
     /// What the driver last saw: whether a toggle now would slide here, and with what geometry.
     private var ready: (enabled: Bool, geometry: Geometry)?
     /// A slide started at the click, ahead of SwiftUI's layout of its destination.
-    private var lead: (target: CGFloat, begin: CFTimeInterval, layers: [CALayer], keys: [String])?
+    private var lead: (target: CGFloat, begin: CFTimeInterval, duration: TimeInterval, layers: [CALayer], keys: [String])?
     /// The slides playing now, to stop should a finger take the Library over.
     private var playing: [(layer: CALayer, key: String)] = []
     /// Bumped by `stop`, whose removed slides still report completion.
     private var generation = 0
     /// Glides the window's traffic lights to a Library share on the slide's clock
     /// (`TrafficLightPlacementView`), so they leave with the click, not with SwiftUI's update.
-    var lights: ((_ library: CGFloat, _ begin: CFTimeInterval) -> Void)?
+    var lights: ((_ library: CGFloat, _ begin: CFTimeInterval, _ duration: TimeInterval) -> Void)?
 
     func register(_ view: NSView, as role: Role) {
         markers[role] = { [weak view] in view }
@@ -73,7 +73,9 @@ import SwiftUI
               lead == nil, let ready, ready.enabled || released != nil, let from = lastTarget, from != target,
               let layers = movingLayers() else { return false }
         let geometry = ready.geometry, begin = CACurrentMediaTime()
-        let timing = LayerSlide.Timing.easeOut(Look.librarySlideSeconds)
+        // A swipe's landing travels the rest of the way more gently than a toggle.
+        let duration = released != nil ? Look.librarySlideSeconds : Look.appearDuration
+        let timing = LayerSlide.Timing.easeOut(duration)
         var moved: [CALayer] = [], keys: [String] = []
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -93,7 +95,7 @@ import SwiftUI
             reveal.reveal(sidebar, origin: markers[.sidebar]?()?.layer, from: geometry.sidebarShown(from),
                           to: geometry.sidebarShown(target), begin: begin, timing: timing)
         }
-        lights?(target, begin)
+        lights?(target, begin, duration)
         CATransaction.commit()
         // A finger never lands, so the view still thinks it rests at the endpoint it left;
         // a swipe let go short of the other one leads back there. Mark it off its rest,
@@ -101,13 +103,13 @@ import SwiftUI
         if released != nil { settle?(from) }
         // To the render server now, ahead of the main thread's work on the state change.
         CATransaction.flush()
-        lead = (target, begin, moved, keys)
+        lead = (target, begin, duration, moved, keys)
         // Should the state change never arrive, settle back rather than hold the layers.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Look.librarySlideSeconds + 0.25) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.25) { [weak self] in
             guard let self, let lead = self.lead, lead.begin == begin else { return }
             self.dropLead()
             self.restore()
-            self.lights?(from, CACurrentMediaTime())
+            self.lights?(from, CACurrentMediaTime(), Look.appearDuration)
         }
         return true
     }
@@ -142,6 +144,7 @@ import SwiftUI
             return
         }
         let led = lead?.target == target ? lead?.begin : nil
+        let duration = lead?.target == target ? lead?.duration ?? Look.appearDuration : Look.appearDuration
         // In the same transaction as the destination's layout, so no frame shows both.
         dropLead()
         // A lead is the slide asked for, even when its destination is published instantly
@@ -151,7 +154,7 @@ import SwiftUI
             return
         }
         let begin = led ?? CACurrentMediaTime()
-        let timing = LayerSlide.Timing.easeOut(Look.librarySlideSeconds)
+        let timing = LayerSlide.Timing.easeOut(duration)
         let generation = generation
         running += 1
         CATransaction.begin()
@@ -172,7 +175,7 @@ import SwiftUI
         translate(.panel, by: geometry.panelWidth * (from - target))
         CATransaction.commit()
         // A window ordered out mid slide may never report completion: land anyway.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Look.librarySlideSeconds + 0.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.5) { [weak self] in
             guard let self, self.generation == generation, self.running > 0 else { return }
             self.running = 0
             self.generation &+= 1

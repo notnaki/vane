@@ -105,12 +105,12 @@ final class TrafficLightPlacementView: NSView {
         didSet {
             guard store !== oldValue else { return }
             // The Library's slide leads at the click; the lights leave on the same clock.
-            store?.librarySwipeMonitor.slide.lights = { [weak self] library, begin in
+            store?.librarySwipeMonitor.slide.lights = { [weak self] library, begin, duration in
                 guard let self else { return }
                 // A swipe's landing leads from under the finger the lights were following.
                 self.following = false
                 self.library = library
-                self.place(begin: begin)
+                self.place(begin: begin, duration: duration)
             }
         }
     }
@@ -152,7 +152,7 @@ final class TrafficLightPlacementView: NSView {
     }
 
     /// `begin` is when a glide starts (`CACurrentMediaTime()` clock); 0 starts it at commit.
-    func place(begin: CFTimeInterval = 0) {
+    func place(begin: CFTimeInterval = 0, duration: TimeInterval = Look.appearDuration) {
         // Parked profile graphs can still update. Only the mounted owner may
         // position this window's controls.
         guard let store, store.profileVisible, let window = window as? VaneWindow,
@@ -172,7 +172,7 @@ final class TrafficLightPlacementView: NSView {
             window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
             return
         }
-        window.glideTrafficLights(begin: begin) {
+        window.glideTrafficLights(begin: begin, duration: duration) {
             window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
         }
     }
