@@ -272,6 +272,8 @@ struct ICloudExchange: Sendable {
     var state: Data?
     var reset: Set<ICloudCategory> = []
     var epochs: [ICloudCategory: String] = [:]
+    /// When iCloud last received each record in `received`, by key, where known.
+    var modified: [String: Date] = [:]
 }
 
 @MainActor protocol ICloudTransport {

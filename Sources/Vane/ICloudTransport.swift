@@ -49,6 +49,14 @@ struct ICloudBackendExchange: Sendable {
     var received: [ICloudRecord]
     var acknowledged: [ICloudRecord]
     var state: Data?
+    /// When iCloud last received each record in `received`, by key, where known.
+    var modified: [String: Date] = [:]
+    /// Notes `date` for `key`: a record can arrive more than once in an exchange, in any
+    /// order, and the latest date stands.
+    static func noteModified(_ date: Date?, for key: String, in modified: inout [String: Date]) {
+        guard let date else { return }
+        modified[key] = max(modified[key] ?? date, date)
+    }
 }
 
 @MainActor protocol ICloudTransportBackend: ICloudRemovalService {
@@ -299,7 +307,8 @@ enum ICloudAccountChangeAdmission {
         var finalEpochs = current
         for (category, epoch) in checked { finalEpochs[category] = epoch }
         return ICloudExchange(received: (fetched.received + sent.received).filter { active.contains($0.category) },
-                              acknowledged: sent.acknowledged, state: finalState, reset: reset.union(changed), epochs: finalEpochs)
+                              acknowledged: sent.acknowledged, state: finalState, reset: reset.union(changed), epochs: finalEpochs,
+                              modified: fetched.modified.merging(sent.modified, uniquingKeysWith: max))
     }
     private func check(_ ticket: UInt64) throws {
         guard ticket == generation else { throw ICloudFailure.unavailable("iCloud choices changed. Pending work has been kept.") }
@@ -338,6 +347,7 @@ enum ICloudAccountChangeAdmission {
     private var database: CKDatabase { container.privateCloudDatabase }
     private var engine: CKSyncEngine?
     private var received: [ICloudRecord] = []
+    private var modified: [String: Date] = [:]
     private var acknowledged: [ICloudRecord] = []
     private var queued: [CKRecord.ID: CKRecord] = [:]
     private var originals: [CKRecord.ID: ICloudRecord] = [:]
@@ -369,7 +379,7 @@ enum ICloudAccountChangeAdmission {
         revoke()
         if let engine { await engine.cancelOperations() }
         engine = nil; engineState = nil; activeAccount = nil
-        received = []; acknowledged = []; queued = [:]; originals = [:]; serverRecords = [:]
+        received = []; modified = [:]; acknowledged = []; queued = [:]; originals = [:]; serverRecords = [:]
         admittedZones = []; categoryZones = [:]; expectedEpochs = [:]; failure = nil
     }
     func account() async throws -> String {
@@ -439,7 +449,7 @@ enum ICloudAccountChangeAdmission {
         let ticket = generation
         if let engine { await engine.cancelOperations() }
         try check(ticket)
-        received = []; acknowledged = []; queued = [:]; originals = [:]; serverRecords = [:]
+        received = []; modified = [:]; acknowledged = []; queued = [:]; originals = [:]; serverRecords = [:]
         failure = nil; transferredBytes = 0; revoked = false; engineState = state
         categoryZones = Dictionary(uniqueKeysWithValues: enabled.compactMap { category in epochs[category].map { (category, Self.zone(category, epoch: $0)) } })
         admittedZones = Set(categoryZones.values)
@@ -502,7 +512,7 @@ enum ICloudAccountChangeAdmission {
                 try check(ticket)
                 let conflict = try await worker.perform { try ICloudTransportConflict.resolve(local: record, server: remote) }
                 try check(ticket)
-                received += conflict.received
+                received += conflict.received; noteModified(previous, remote)
                 publication = conflict.publication
             }
             originals[id] = publication
@@ -515,7 +525,10 @@ enum ICloudAccountChangeAdmission {
         try throwFailure()
         return result()
     }
-    private func result() -> ICloudBackendExchange { .init(received: received, acknowledged: acknowledged, state: engineState) }
+    private func result() -> ICloudBackendExchange { .init(received: received, acknowledged: acknowledged, state: engineState, modified: modified) }
+    private func noteModified(_ record: CKRecord, _ value: ICloudRecord) {
+        ICloudBackendExchange.noteModified(record.modificationDate, for: value.key, in: &modified)
+    }
     private func throwFailure() throws {
         if let failure { throw failure }
         guard !revoked else { throw ICloudFailure.unavailable("iCloud work was cancelled.") }
@@ -565,6 +578,7 @@ enum ICloudAccountChangeAdmission {
                     let value = try await decode(modification.record)
                     try check(ticket)
                     received.append(value); serverRecords[modification.record.recordID] = modification.record
+                    noteModified(modification.record, value)
                 }
                 // Entity deletions are tombstones. Physical deletions are only legal
                 // after an epoch reset; active-zone deletion cannot erase local data.
@@ -581,7 +595,7 @@ enum ICloudAccountChangeAdmission {
                         try check(ticket)
                         let conflict = try await worker.perform { try ICloudTransportConflict.resolve(local: local, server: remote) }
                         try check(ticket)
-                        received += conflict.received
+                        received += conflict.received; noteModified(server, remote)
                         originals[failed.record.recordID] = conflict.publication
                         queued[failed.record.recordID] = try await encode(conflict.publication, id: failed.record.recordID, previous: server)
                         try check(ticket)
@@ -702,7 +716,7 @@ enum ICloudAccountChangeAdmission {
         if let engine { await engine.cancelOperations() }
         try check(ticket)
         engine = nil; engineState = nil
-        queued = [:]; originals = [:]; serverRecords = [:]; received = []; acknowledged = []
+        queued = [:]; originals = [:]; serverRecords = [:]; received = []; modified = [:]; acknowledged = []
     }
     func advanceRemoval(_ receipt: ICloudRemovalReceipt) async throws {
         let ticket = generation

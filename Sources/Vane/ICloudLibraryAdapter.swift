@@ -210,6 +210,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         return true
     }
     private func captureBarrier() async throws {
+        guard !ICloudApplyContext.identitiesOnly else { return }
         if !profiles.sandboxed, !Session.enqueueSave() { throw CocoaError(.fileWriteUnknown) }
         await profiles.waitForTransactions()
         await PendingSessionTransactions.drain()
@@ -243,11 +244,16 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 var f = try fields(profile); f["position"] = try data(position)
                 out.append(ICloudItem(category: .profiles, id: pid.uuidString, profileID: pid, parentID: nil, fields: f))
             }
-            if !enabled.isDisjoint(with: [.bookmarks, .history]) { out += try await localStore(for: pid).captureICloud(enabled, profile: pid, namespace: accountNamespace ?? "") }
+            if !enabled.isDisjoint(with: [.bookmarks, .history]) {
+                out += try await localStore(for: pid).captureICloud(enabled, profile: pid, namespace: accountNamespace ?? "",
+                                                                     identitiesOnly: ICloudApplyContext.identitiesOnly)
+            }
             let needsSpaces: Set<ICloudCategory> = [.spaces, .pinnedTabs, .sidebarFolders]
             if !enabled.isDisjoint(with: needsSpaces) {
                 let originals = try committedSpaces(for: pid)
-                let spaces = enabled.contains(.pinnedTabs) ? try originals.map(ensureLayout) : originals
+                // Identities alone take no layout: one made here would be new, never saved,
+                // and its pinned tabs' identities would match nothing.
+                let spaces = enabled.contains(.pinnedTabs) && !ICloudApplyContext.identitiesOnly ? try originals.map(ensureLayout) : originals
                 if spaces != originals {
                     guard try saveSpaces(spaces, for: pid) else { throw CocoaError(.fileWriteUnknown) }
                 }
@@ -348,6 +354,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         }
         // Remote device-owned entries are retained in capture so baseline diffing cannot
         // interpret a device's local list as deletion of another Mac's observations.
+        guard !ICloudApplyContext.identitiesOnly else { return out }
         try loadRemote()
         out += remoteItems.filter { enabled.contains($0.category) }
         return out
