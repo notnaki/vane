@@ -116,12 +116,15 @@ final class VaneWindow: NSWindow {
         libraryResizePreparation?.cancel()
         libraryResizePreparation = nil
         let slide = store.librarySwipeMonitor.slide
-        libraryDiag.notice("prepareClose open=\(store.libraryOpen, privacy: .public) sliding=\(slide.isSliding, privacy: .public) sidebarSliding=\(self.sidebarPageSliding, privacy: .public) preparing=\(self.isPreparingPageResize, privacy: .public) live=\(self.inLiveResize, privacy: .public) exp=\(slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : Look.cardGap) ?? -1, privacy: .public) pages=\(self.contentView.map { WindowResizePreparation.targets(in: $0, nextSize: $0.bounds.size, leadingExpansion: 164).count } ?? -1, privacy: .public)")
         guard store.libraryOpen, !slide.isSliding, !sidebarPageSliding, isVisible, !isPreparingPageResize,
               !inLiveResize, let root = contentView,
               let expansion = slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : Look.cardGap),
               expansion > 0.5 else { return false }
-        let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size, leadingExpansion: expansion)
+        // From the open Library at rest; a swipe that just let go leaves the hosts' layout
+        // flagged disabled until the window next lays it out.
+        let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size, leadingExpansion: expansion,
+                                                    admitDisabled: true)
+        libraryDiag.notice("prepareClose pages=\(pages.count, privacy: .public)")
         guard !pages.isEmpty else { return false }
         let preparation = SidebarPageResizePreparation(window: self, pages: pages,
             isCurrent: { [weak self, weak store] in

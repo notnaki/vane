@@ -412,8 +412,10 @@ extension EnvironmentValues {
 
     private static let presentation = NSSelectorFromString("_doAfterNextPresentationUpdate:")
 
+    /// `admitDisabled`: the caller knows the pages are at rest although a gesture just
+    /// left their `resizeLayout` disabled (a Library close let go off a swipe).
     static func targets(in root: NSView, nextSize: NSSize, leadingExpansion: CGFloat = 0,
-                        heightExpansion: CGFloat = 0) -> [PreparedPageResize] {
+                        heightExpansion: CGFloat = 0, admitDisabled: Bool = false) -> [PreparedPageResize] {
         let delta = NSSize(width: nextSize.width - root.bounds.width,
                            height: nextSize.height - root.bounds.height + heightExpansion)
         var result: [PreparedPageResize] = []
@@ -422,7 +424,7 @@ extension EnvironmentValues {
             guard !view.isHiddenOrHasHiddenAncestor else { return }
             if let host = view as? WebHost {
                 guard !host.offscreen else { return }
-                guard host.resizeLayout.enabled else { admitted = false; return }
+                guard host.resizeLayout.enabled || admitDisabled else { admitted = false; return }
                 let layout = host.resizeLayout
                 let dx = delta.width + leadingExpansion - layout.leadingWidth(at: nextSize.width)
                     + layout.leadingWidth(at: root.bounds.width)
