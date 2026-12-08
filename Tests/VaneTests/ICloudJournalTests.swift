@@ -391,7 +391,7 @@ final class ICloudJournalTests: XCTestCase {
                    fields: ["url": Data("\"https://private.example\"".utf8), "title": Data("\"Secret\"".utf8)])
     }
 
-    func testHistoryTombstoneKeepsNoContentAndExpiresOnceSettled() async throws {
+    func testHistoryTombstoneKeepsNoContent() async throws {
         let directory = try root(), file = directory.appendingPathComponent("icloud-journal.json")
         let journal = try ICloudJournal(directory: directory, deviceID: "local")
         try await journal.capture([visit()], enabled: [.history])
@@ -404,50 +404,31 @@ final class ICloudJournalTests: XCTestCase {
         let v1 = await journal.baseline(.history).isEmpty
         XCTAssertTrue(v1)
         XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("private.example"))
-        // Not settled while pending, however old.
-        let t0 = Date(timeIntervalSince1970: 1_000_000)
-        try await journal.acknowledge([], now: t0.addingTimeInterval(400 * 86_400))
+        // Settled tombstones stay: a backup restore can bring the same sync id back.
+        try await journal.acknowledge([tombstone])
         let v2 = await journal.deleted(enabled: [.history]).count
         XCTAssertEqual(v2, 1)
-        try await journal.acknowledge([tombstone], now: t0)
-        try await journal.acknowledge([], now: t0.addingTimeInterval(ICloudJournal.tombstoneRetention - 1))
-        let v3 = await journal.deleted(enabled: [.history]).count
-        XCTAssertEqual(v3, 1)
-        try await journal.acknowledge([], now: t0.addingTimeInterval(ICloudJournal.tombstoneRetention))
-        let v4 = await journal.deleted(enabled: [.history]).isEmpty
-        XCTAssertTrue(v4)
-        let v5 = await journal.pending(enabled: [.history]).isEmpty
-        XCTAssertTrue(v5)
     }
 
-    func testPrunedTombstoneStillWinsOverAStaleLiveCopy() async throws {
-        // The server keeps the tombstone; a stale Mac's upload merges with it first.
-        let a = try ICloudJournal(directory: root(), deviceID: "a")
-        try await a.capture([visit()], enabled: [.history])
-        let livePending = await a.pending(enabled: [.history])
-        let live = try XCTUnwrap(livePending.first)
-        try await a.acknowledge([live])
-        try await a.capture([], enabled: [.history])
-        let tombstonePending = await a.pending(enabled: [.history])
+    func testRecreatedIdAfterSettledTombstoneGetsABirth() async throws {
+        // A backup restore brings rows back with their old sync ids after the deletion
+        // reached the server. The kept tombstone lets the revival outrank it.
+        let journal = try ICloudJournal(directory: root(), deviceID: "local")
+        try await journal.capture([visit()], enabled: [.history])
+        try await journal.acknowledge(await journal.pending(enabled: [.history]))
+        try await journal.capture([], enabled: [.history])
+        let tombstonePending = await journal.pending(enabled: [.history])
         let tombstone = try XCTUnwrap(tombstonePending.first)
-        let resolved = try ICloudTransportConflict.resolve(local: live, server: tombstone)
-        XCTAssertNotNil(resolved.publication.deletion)
-        XCTAssertTrue(resolved.publication.fields.isEmpty)
-        // Pruned here, then the server's tombstone arrives again: still deleted.
-        let t0 = Date(timeIntervalSince1970: 1_000_000)
-        try await a.acknowledge([tombstone], now: t0)
-        try await a.acknowledge([], now: t0.addingTimeInterval(ICloudJournal.tombstoneRetention))
-        let v6 = await a.deleted(enabled: [.history]).isEmpty
-        XCTAssertTrue(v6)
-        _ = try await a.merge([resolved.publication])
-        let v7 = await a.items(enabled: [.history]).isEmpty
-        XCTAssertTrue(v7)
-        let v8 = await a.deleted(enabled: [.history]).count
-        XCTAssertEqual(v8, 1)
-        // A row the local store still has does not revive it.
-        try await a.capture([visit()], enabled: [.history])
-        let v9 = await a.items(enabled: [.history]).isEmpty
-        XCTAssertTrue(v9)
+        try await journal.acknowledge([tombstone])
+        try await journal.capture([visit()], enabled: [.history])
+        let revivedPending = await journal.pending(enabled: [.history])
+        let revived = try XCTUnwrap(revivedPending.first)
+        XCTAssertNil(revived.deletion)
+        let birth = try XCTUnwrap(revived.birthVersion)
+        XCTAssertTrue(birth.dominates(try XCTUnwrap(tombstone.deletion)))
+        // The server still holds the tombstone; the upload merged with it stays alive.
+        let resolved = try ICloudTransportConflict.resolve(local: revived, server: tombstone)
+        XCTAssertNil(resolved.publication.deletion)
     }
 
     func testContentKeepingCategoriesAndOldClientTombstones() async throws {

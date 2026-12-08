@@ -20,13 +20,6 @@ enum ICloudCategory: String, Codable, CaseIterable, Sendable {
         default: false
         }
     }
-    /// Identities here are random UUIDs minted once (history and bookmark `sync_id`s,
-    /// bookmark folder ids, download ids) and never handed out again, so the journal may
-    /// forget a tombstone once the server holds it (`ICloudJournal.pruneTombstones`).
-    /// Categories whose ids derive from content (favourites from their url, closed tabs
-    /// from theirs) keep theirs: a later re-add at the same id needs the local tombstone
-    /// to write a birth that outranks the deletion, or the server's copy deletes it again.
-    var tombstonesExpire: Bool { self == .history || self == .bookmarks || self == .downloadHistory }
     var defaultEnabled: Bool { !isSecret && self != .history && self != .extensionSyncData }
     var title: String {
         switch self {

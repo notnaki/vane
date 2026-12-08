@@ -15,9 +15,6 @@ actor ICloudJournal {
         var epochs: [ICloudCategory: String] = [:]
         var ancestorInventory: [ICloudDeletionFence]?
         var observedAbsences: Set<String>?
-        /// When each expiring tombstone was first seen settled: deleted, applied here and
-        /// held by the server. See `pruneTombstones`.
-        var tombstoneSince: [String: Date]?
     }
     private let file: URL
     private var state: State
@@ -328,43 +325,10 @@ actor ICloudJournal {
     func deleted(enabled: Set<ICloudCategory>) -> [ICloudItem] {
         state.records.values.filter { enabled.contains($0.category) && $0.deletion != nil }.map(\.item).sorted { $0.key < $1.key }
     }
-    func acknowledge(_ sent: [ICloudRecord], now: Date = .now) throws {
+    func acknowledge(_ sent: [ICloudRecord]) throws {
         var next = state
         for record in sent where next.records[record.key] == record { next.pending.remove(record.key) }
-        Self.pruneTombstones(in: &next, now: now)
         try save(next)
-    }
-
-    static let tombstoneRetention: TimeInterval = 30 * 24 * 60 * 60
-
-    /// Forgets settled tombstones of `tombstonesExpire` categories after
-    /// `tombstoneRetention`, so deleted history does not keep the journal growing until it
-    /// hits its size limit.
-    ///
-    /// Why this cannot resurrect anything: the server never forgets a tombstone. Physical
-    /// deletion in an active zone is refused (`CloudKitSyncBackend` throws on one), and
-    /// every upload is first merged with the server's copy
-    /// (`ICloudTransportConflict.resolve`), where a deletion holds until a birth that
-    /// dominates it. A stale Mac that uploads the live record gets the tombstone back,
-    /// and so does this one if its own store still has the row. Only a birth from a
-    /// local tombstone outranks the server's, and these categories never re-create an
-    /// id, so none is needed. An epoch reset wipes the zone and every journal with it.
-    ///
-    /// A tombstone counts as settled at the first acknowledgement (the end of a sync
-    /// cycle, after apply) where it is not pending: either this Mac's upload was saved or
-    /// it arrived from the server. The window then leaves room for slow appliers and
-    /// clock skew; correctness does not depend on its length.
-    private static func pruneTombstones(in next: inout State, now: Date) {
-        var since = (next.tombstoneSince ?? [:]).filter { next.records[$0.key]?.deletion != nil }
-        for (key, record) in Array(next.records) where record.deletion != nil
-            && record.category.tombstonesExpire && !next.pending.contains(key) {
-            guard let stamp = since[key] else { since[key] = now; continue }
-            guard now.timeIntervalSince(stamp) >= tombstoneRetention else { continue }
-            next.records.removeValue(forKey: key)
-            next.observedAbsences?.remove(key)
-            since.removeValue(forKey: key)
-        }
-        next.tombstoneSince = since.isEmpty ? nil : since
     }
     func reset(_ categories: Set<ICloudCategory>) throws {
         var next = state
@@ -372,7 +336,6 @@ actor ICloudJournal {
         next.baseline = next.baseline.filter { !categories.contains($0.value.category) }
         next.pending = next.pending.filter { next.records[$0] != nil }
         next.observedAbsences = next.observedAbsences?.filter { next.records[$0] != nil }
-        next.tombstoneSince = next.tombstoneSince?.filter { next.records[$0.key] != nil }
         try save(next)
     }
 }

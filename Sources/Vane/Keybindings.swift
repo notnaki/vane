@@ -803,15 +803,22 @@ enum Command: String, CaseIterable, Codable, Sendable {
     }
 
     /// ⌘D in a focused Easel is Duplicate, the Easel's own key (`EaselEditor.handleKey`),
-    /// not Arc's Pin Tab. The Easel is focused when the key window's tab is an Easel and
-    /// neither a text field nor a live web item holds the keyboard. Its item selection is
-    /// private to the editor, so with nothing selected ⌘D there simply does nothing.
+    /// not Arc's Pin Tab — but only while the canvas holds the keyboard and has an item
+    /// selected (`EaselSession.canvasCanDuplicate`). Anywhere else, the sidebar included,
+    /// ⌘D stays the bound command. Only the key monitor stands aside; the menu item is
+    /// never disabled for this.
     static let easelDuplicate = Keybinding("d", .command)
     static func easelOwns(_ binding: Keybinding, in window: NSWindow?) -> Bool {
         guard binding == easelDuplicate, let window,
-              TabStore.all.first(where: { $0.window === window })?.active?.easelSession != nil else { return false }
-        let responder = window.firstResponder
-        return !(responder is NSText) && !webContentHasFocus(in: window)
+              let session = TabStore.all.first(where: { $0.window === window })?.active?.easelSession,
+              session.canvasCanDuplicate else { return false }
+        var view = window.firstResponder as? NSView
+        while let v = view {
+            if v is NSText || v is WKWebView { return false }  // a text field or live web item
+            if let host = v as? EaselHostingView { return host.session === session }
+            view = v.superview
+        }
+        return false
     }
 
     /// Install with:

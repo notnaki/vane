@@ -384,9 +384,11 @@ import Foundation
         // written under the url the chip reads it back from, or it lands on the page the row
         // went to and the row goes on wearing its old name.
         guard let url = key(for: tab) else { return }
-        // The name under this url belongs to a locked row too; writing it would rename that
-        // row behind its lock while this one goes on showing the page's title.
-        guard !shadowsLockedRow(url, in: tab.profileID, besides: tab) else { return }
+        // The name under this url belongs to a live locked row too; writing it would rename
+        // that row behind its lock while this one goes on showing the page's title. A name
+        // merely typed on a locked row earlier does not block: renaming here replaces it,
+        // and the mark below goes with it.
+        guard !liveLockedRowShares(url, in: tab.profileID, besides: tab) else { return }
         rename(url, in: tab.profileID, to: name)
         if override(for: url, in: tab.profileID) != nil {
             put(lockedRenameKey, tab.profileID, url.absoluteString, isProtectedRow(tab) ? "1" : nil)
@@ -543,7 +545,11 @@ import Foundation
     /// title is the upgrade if that matters. Stores with nothing locked cost one cached lookup.
     static func shadowsLockedRow(_ url: URL, in profileID: UUID, besides tab: Tab?) -> Bool {
         if dict(lockedRenameKey, profileID)[url.absoluteString] != nil, !(tab.map(isProtectedRow) ?? false) { return true }
-        return TabStore.all.contains { store in
+        return liveLockedRowShares(url, in: profileID, besides: tab)
+    }
+
+    private static func liveLockedRowShares(_ url: URL, in profileID: UUID, besides tab: Tab?) -> Bool {
+        TabStore.all.contains { store in
             guard store.profileID == profileID, store.hasLockedRows else { return false }
             return store.everyTab.contains {
                 $0 !== tab && store.isTabLocked($0.id) && key(for: $0) == url  // set lookup before URL work

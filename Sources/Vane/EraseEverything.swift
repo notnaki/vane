@@ -41,8 +41,18 @@ import WebKit
                 relaunch()
                 // `exit`, not `terminate`: termination saves would recreate erased files.
                 exit(0)
+            } catch let failure as LibraryPartlyErased {
+                // The data folder is half gone: autosave and iCloud would write a broken
+                // library back (and sync its losses), so they stay stopped until relaunch.
+                let alert = StyledAlert()
+                alert.alertStyle = .critical
+                alert.messageText = "Vane could not erase everything"
+                alert.informativeText = failure.localizedDescription
+                    + " Saving and iCloud sync are paused. Quit and reopen Vane, then try again."
+                alert.runModal()
             } catch {
-                // Nothing was relaunched: the writers stopped for the wipe start again.
+                // Failed before the data folder was touched (web data or Keychain): the
+                // library is intact, so the writers stopped for the wipe start again.
                 Crash.resumeAutosave()
                 ICloudController.resumeIfRunning()
                 let failure = StyledAlert()
@@ -53,6 +63,12 @@ import WebKit
                 failure.runModal()
             }
         }
+    }
+
+    /// The data folder's removal failed partway; the library is no longer whole.
+    struct LibraryPartlyErased: LocalizedError {
+        let detail: String
+        var errorDescription: String? { "Vane's data folder could not be deleted: \(detail)" }
     }
 
     /// Web data first — its removal is asynchronous and has to finish before the process
@@ -84,7 +100,7 @@ import WebKit
         do { try FileManager.default.removeItem(at: Store.directory) }
         catch CocoaError.fileNoSuchFile {}
         catch {
-            throw BackupError.storage("Vane's data folder could not be deleted: \(error.localizedDescription)")
+            throw LibraryPartlyErased(detail: error.localizedDescription)
         }
         if let dir = Store.overrideDirectory {
             let suite = UserDefaults.suiteName(forDataDir: dir)

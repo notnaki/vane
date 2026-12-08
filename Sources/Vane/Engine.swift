@@ -415,9 +415,9 @@ struct TitleReveal: Equatable, Sendable {
     @Published var presentationOwner: UUID?
     @Published var windowSnapshot: NSImage?
     /// The page as it last looked, for the sidebar's hover preview. Taken when the tab is
-    /// left while previews are on and the sidebar is showing; dropped when the tab sleeps
-    /// (`suspended`) and when previews are turned off (`TabPreviewCard.settingWatch`), so
-    /// no card-sized image (~0.5 MB) outlives its page or the feature.
+    /// left while previews are on; dropped when the tab sleeps (`suspended`) and when
+    /// previews are turned off (`TabPreviewCard.settingWatch`), so no card-sized image
+    /// (~0.5 MB) outlives its page or the feature.
     var previewSnapshot: NSImage?
     var presentationGeneration = 0
     var permissionGeneration: UInt = 0
@@ -3543,8 +3543,9 @@ struct Stash {
             // The tab being left behind starts its idle clock now, not when it was opened.
             if let old = previousTab {
                 old.lastActive = .now
-                // Only for a card someone can hover: previews on, sidebar showing.
-                if oldValue != current, sidebarShown { old.refreshPreviewSnapshot() }
+                // Whatever the sidebar does now: a hidden sidebar can still be peeked open.
+                // `refreshPreviewSnapshot` itself stands down while previews are off.
+                if oldValue != current { old.refreshPreviewSnapshot() }
                 if oldValue != current {
                     old.easelSession?.liveItems.removeAll()
                     if let web = old.existingWeb { FullscreenNotice.hide(over: web, immediately: true) }
