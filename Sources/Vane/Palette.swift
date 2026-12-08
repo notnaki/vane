@@ -281,11 +281,15 @@ enum Palette {
         commandHeld || mode == .newTab || !hasActiveTab
     }
 
-    /// Selection after a result refresh. Query changes reset; later results retain selection.
-    static func selectedIndex(previous: Int, selectedID: String?, rowIDs: [String], reset: Bool) -> Int {
+    /// Selection after a result refresh. Query changes reset; later results retain the
+    /// selected row wherever it moved. A row that is gone resets to the top rather than
+    /// leaving Return on whichever different result now sits at the same index — unless the
+    /// user forgot that row (⌥⌘⌫), where, like Chrome, the selection stays in its slot.
+    static func selectedIndex(selectedID: String?, rowIDs: [String], reset: Bool,
+                              forgottenAt: Int? = nil) -> Int {
         if reset { return 0 }
         if let selectedID, let kept = rowIDs.firstIndex(of: selectedID) { return kept }
-        return min(previous, max(0, rowIDs.count - 1))
+        return forgottenAt.map { min($0, max(0, rowIDs.count - 1)) } ?? 0
     }
 
     /// ⌘T at rest (#683): the tab in front leads the list, but Return on it does nothing, so
@@ -324,6 +328,15 @@ enum Palette {
              restingIndex(rowIDs: ["cur", "r"], currentID: "cur", previousIsTab: false) == 0),
             ("…and nothing moves when no tab is in front",
              restingIndex(rowIDs: ["prev", "r"], currentID: nil, previousIsTab: true) == 0),
+            ("a refresh keeps the selected row wherever it moved",
+             selectedIndex(selectedID: "url:b", rowIDs: ["typed", "url:new", "url:b"], reset: false) == 2),
+            ("…and a vanished row goes back to the top, never to whatever took its index",
+             selectedIndex(selectedID: "url:gone", rowIDs: ["typed", "url:a", "url:b"], reset: false) == 0),
+            ("…but a forgotten row hands its slot to the next one, like Chrome",
+             selectedIndex(selectedID: "url:gone", rowIDs: ["typed", "url:a", "url:b"], reset: false,
+                           forgottenAt: 1) == 1
+             && selectedIndex(selectedID: "url:gone", rowIDs: ["typed", "url:a"], reset: false,
+                              forgottenAt: 2) == 1),
             ("a shorter list is not padded", empty(tabs: ["t1"], report: "r") == ["t1", "r"]),
             ("…and a window with no tabs is that one row alone",
              empty(tabs: none, report: "r") == ["r"]),
@@ -1113,6 +1126,11 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// selected under it (a pop-up closing itself, or opening a tab).
     @State private var openedOn: (tab: Tab.ID?, space: UUID?) = (nil, nil)
     @State private var index = 0
+    /// The row ⌥⌘⌫ just forgot and its slot: when it leaves the list (now, or when the
+    /// store's new results arrive) the selection stays in that slot instead of going to the top.
+    @State private var forgotten: (id: String, index: Int)?
+    /// The row ⌘T at rest picked: if it closes while still selected, pick again.
+    @State private var restingID: String?
     /// In-memory rows refresh immediately; database suggestions arrive separately.
     @State private var rows: [PaletteRow] = []
     @State private var layout = Feel03PaletteLayout<PaletteRow>()
@@ -1657,9 +1675,11 @@ private struct PaletteSuggestionWatch: View, Equatable {
     private func forget() -> Bool {
         if keyword != nil {
             // A suggestion the extension marked deletable: it hears which one.
-            guard rows.indices.contains(index), rows[index].forget != nil, let at = Int(rows[index].id.dropFirst("omnibox.".count)),
-                  omnibox.suggestions.indices.contains(at) else { return false }
-            omnibox.delete(omnibox.suggestions[at])
+            guard rows.indices.contains(index), rows[index].forget != nil,
+                  let suggestion = omnibox.suggestions.first(where: { Self.omniboxRowID($0) == rows[index].id })
+            else { return false }
+            forgotten = (rows[index].id, index)
+            omnibox.delete(suggestion)
             return true
         }
         guard rows.indices.contains(index), let url = rows[index].forget else { return false }
@@ -1668,6 +1688,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             return true
         }
         axAnnounce("Removed from history.")
+        forgotten = (rows[index].id, index)
         // The suggestion list is the store's, and it is what has just changed underneath.
         store.suggest(typed, scopedTo: activeBang)
         refresh(reset: false)
@@ -1703,8 +1724,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         let row = rows[index]
         if keyword != nil {
             // The extension opens what it likes, where the bar would have: this tab or a new one.
-            let at = Int(row.id.dropFirst("omnibox.".count))
-            let text = at.flatMap { omnibox.suggestions.indices.contains($0) ? omnibox.suggestions[$0].content : nil } ?? typed
+            let text = row.id.hasPrefix("omnibox.") ? row.matchURL : typed
             omnibox.enter(text, newTab: Palette.opensInNewTab(mode: mode, commandHeld: inNewTab, hasActiveTab: store.active != nil))
             keyword = nil
             close()
@@ -1839,14 +1859,21 @@ private struct PaletteSuggestionWatch: View, Equatable {
             fallback: !reset && selectedRow?.kind == "Search suggestion"
                 ? selectedRow : nil, id: \.id)
         rows = visible
-        index = Palette.selectedIndex(previous: index, selectedID: selectedID,
-                                      rowIDs: rows.map(\.id), reset: reset)
-        if reset, mode == .newTab, layout.leading.last?.id == "report" {
+        let rowIDs = rows.map(\.id)
+        let vanished = selectedID.map { !rowIDs.contains($0) } ?? false
+        let forgottenAt = reset ? nil : forgotten.flatMap { $0.id == selectedID ? $0.index : nil }
+        index = Palette.selectedIndex(selectedID: selectedID, rowIDs: rowIDs, reset: reset,
+                                      forgottenAt: forgottenAt)
+        // Kept only while the forgotten row is still listed, awaiting the store's new results.
+        if forgottenAt == nil || vanished { forgotten = nil }
+        if mode == .newTab, layout.leading.last?.id == "report",
+           reset || (vanished && selectedID == restingID) {
             index = Palette.restingIndex(
-                rowIDs: rows.map(\.id),
+                rowIDs: rowIDs,
                 currentID: store.current.map { Feel03TabContent.rowID($0, owner: store) },
                 previousIsTab: rows.count > 1 && rows[1].kind == "Open tab")
-        }
+            restingID = rows.indices.contains(index) ? rows[index].id : nil
+        } else if reset { restingID = nil }
         guard reset else { return }
         scrollRequest += 1
         axAnnounce(rows.isEmpty ? "No results" : "\(rows.count) result\(rows.count == 1 ? "" : "s")")
@@ -1887,11 +1914,19 @@ private struct PaletteSuggestionWatch: View, Equatable {
         let first = PaletteRow(id: "typed", icon: "puzzlepiece.extension", image: keyword.icon,
                                title: omnibox.defaultDescription(keyword, text: typed) ?? (typed.isEmpty ? keyword.name : typed),
                                trailing: keyword.name, kind: "Send to \(keyword.name)") { _ in }
-        return [first] + omnibox.suggestions.enumerated().map { at, suggestion in
-            PaletteRow(id: "omnibox.\(at)", icon: "puzzlepiece.extension", image: keyword.icon, title: suggestion.description,
+        var seen = Set<String>()
+        return [first] + omnibox.suggestions.filter { seen.insert(Self.omniboxRowID($0)).inserted }.map { suggestion in
+            PaletteRow(id: Self.omniboxRowID(suggestion), icon: "puzzlepiece.extension", image: keyword.icon,
+                       title: suggestion.description, matchURL: suggestion.content,
                        subtitle: suggestion.content == suggestion.description ? "" : suggestion.content,
                        forget: suggestion.deletable ? suggestion.content : nil, kind: "\(keyword.name) suggestion") { _ in }
         }
+    }
+
+    /// An extension suggestion's row is named by what it is, not where it sat: newer
+    /// suggestions can arrive between the list being drawn and Return or ⌥⌘⌫.
+    private static func omniboxRowID(_ suggestion: ExtensionOmnibox.Suggestion) -> String {
+        "omnibox.\(suggestion.content)\u{0}\(suggestion.description)"
     }
 
     /// Row one: what Return does with exactly what is in the field. Which of the three it is

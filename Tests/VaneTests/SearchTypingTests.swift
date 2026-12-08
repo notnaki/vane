@@ -25,13 +25,16 @@ import XCTest
     }
 
     func testLateSuggestionsKeepTheKeyboardDestinationSelected() {
-        XCTAssertEqual(Palette.selectedIndex(previous: 1, selectedID: "tab:weak",
+        XCTAssertEqual(Palette.selectedIndex(selectedID: "tab:weak",
             rowIDs: ["typed", "url:history", "tab:weak"], reset: false), 2)
-        XCTAssertEqual(Palette.selectedIndex(previous: 3, selectedID: "cmd:reload",
+        XCTAssertEqual(Palette.selectedIndex(selectedID: "cmd:reload",
             rowIDs: ["typed", "cmd:reload"], reset: false), 1)
-        XCTAssertEqual(Palette.selectedIndex(previous: 2, selectedID: "url:deleted",
-            rowIDs: ["typed", "tab:weak"], reset: false), 1)
-        XCTAssertEqual(Palette.selectedIndex(previous: 2, selectedID: "tab:weak",
+        XCTAssertEqual(Palette.selectedIndex(selectedID: "url:deleted",
+            rowIDs: ["typed", "tab:weak"], reset: false), 0)
+        XCTAssertEqual(Palette.selectedIndex(selectedID: "url:deleted",
+            rowIDs: ["typed", "tab:weak"], reset: false, forgottenAt: 2), 1,
+            "A forgotten row's slot passes to the next row, clamped to the list")
+        XCTAssertEqual(Palette.selectedIndex(selectedID: "tab:weak",
             rowIDs: ["typed", "url:history", "tab:weak"], reset: true), 0)
     }
 

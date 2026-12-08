@@ -664,7 +664,7 @@ struct BookmarkImportResult: Equatable, Sendable {
                 && !deletedProjectedURLs.contains($0.url) && projectedURLIDs[$0.url] == nil
         }
         rows += bookmarkOverrides.values
-        let askedQuery: String = query.trimmingCharacters(in: .whitespaces)
+        let askedQuery: String = SearchMatch.fold(query.trimmingCharacters(in: .whitespaces))
         var matching: [Bookmark] = []
         matching.reserveCapacity(rows.count)
         for original in rows {
@@ -680,8 +680,8 @@ struct BookmarkImportResult: Equatable, Sendable {
             let matchesUnfiled: Bool = !unfiledOnly || row.folderID == nil
             guard matchesUnfiled else { continue }
             if !askedQuery.isEmpty {
-                let matchesURL: Bool = row.url.range(of: askedQuery, options: [.caseInsensitive]) != nil
-                let matchesQuery: Bool = matchesURL || row.title.range(of: askedQuery, options: [.caseInsensitive]) != nil
+                let matchesURL: Bool = SearchMatch.fold(row.url).contains(askedQuery)
+                let matchesQuery: Bool = matchesURL || SearchMatch.fold(row.title).contains(askedQuery)
                 guard matchesQuery else { continue }
             }
             matching.append(row)

@@ -23,7 +23,7 @@ import XCTest
         let local = (0..<24).map { "tab:\($0)" }
         let updated = ["typed", "history", "completion"] + local
         let visible = Feel03PaletteLayout.visible(updated, limit: 24, retaining: "tab:23", id: { $0 })
-        let index = Palette.selectedIndex(previous: 23, selectedID: "tab:23", rowIDs: visible, reset: false)
+        let index = Palette.selectedIndex(selectedID: "tab:23", rowIDs: visible, reset: false)
         XCTAssertEqual(visible[index], "tab:23")
         XCTAssertEqual(Feel03PaletteLayout.visible(updated, limit: 24, retaining: nil, id: { $0 }).count, 24)
     }
@@ -41,13 +41,13 @@ import XCTest
             XCTAssertFalse(merged.contains { $0.id == completion.id })
             let visible = Feel03PaletteLayout.visible(merged, limit: 24,
                 retaining: completion.id, fallback: completion, id: \.id)
-            let index = Palette.selectedIndex(previous: 0, selectedID: completion.id,
+            let index = Palette.selectedIndex(selectedID: completion.id,
                 rowIDs: visible.map(\.id), reset: false)
             XCTAssertEqual(visible[index].url, completion.url,
                            "Return must still open the completion selected before history arrived")
             let refreshed = Feel03PaletteLayout.visible(merged, limit: 24,
                 retaining: visible[index].id, fallback: visible[index], id: \.id)
-            let refreshedIndex = Palette.selectedIndex(previous: index, selectedID: completion.id,
+            let refreshedIndex = Palette.selectedIndex(selectedID: completion.id,
                 rowIDs: refreshed.map(\.id), reset: false)
             XCTAssertEqual(refreshed[refreshedIndex].url, completion.url,
                            "Later tab-title or favicon refreshes must preserve the same destination")
@@ -65,7 +65,7 @@ import XCTest
         XCTAssertNotEqual(first, second)
         XCTAssertEqual(first, Feel03TabContent.rowID(tab, owner: firstWindow))
         let rows = ["typed", "local", first, second]
-        let kept = Palette.selectedIndex(previous: 1, selectedID: second, rowIDs: rows, reset: false)
+        let kept = Palette.selectedIndex(selectedID: second, rowIDs: rows, reset: false)
         XCTAssertEqual(rows[kept], second)
     }
 

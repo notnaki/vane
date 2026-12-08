@@ -681,7 +681,9 @@ enum BrowserImport {
             }
             let containers: Set<String> = ["root________", "menu________", "toolbar_____", "unfiled_____", "mobile______"]
             var marks: [Int64: NativeBookmark] = [:]
-            for id in ordered {
+            // Tags are stored as untitled copies of real bookmarks under `tags________`;
+            // they are labels, not places, so nothing below that root is imported.
+            ordered: for id in ordered {
                 guard let node = nodes[id], node.type == 1 else { continue }
                 var parent = node.parent, seen: Set<Int64> = [id], path: [String] = []
                 while parent != 0 {
@@ -689,6 +691,7 @@ enum BrowserImport {
                           let folder = nodes[parent], folder.type == 2 else {
                         throw Failure("The Firefox bookmark folder tree is damaged.")
                     }
+                    if folder.guid == "tags________" { continue ordered }
                     let name = folder.title.trimmingCharacters(in: .whitespacesAndNewlines)
                     if folder.parent != 0 && !containers.contains(folder.guid) && !name.isEmpty { path.append(name) }
                     parent = folder.parent
@@ -783,7 +786,11 @@ enum BrowserImport {
             guard let children = raw as? [Any] else { throw Failure("A bookmark folder has malformed children.") }
             if let title = n["Title"], !(title is String) { throw Failure("A bookmark folder has a malformed title.") }
             let title = (n["Title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let next = depth > 0 && !title.isEmpty ? path + [title] : path
+            // Safari's top-level lists are its bar, menu and Reading List, named by id: the
+            // bar and menu are roots like Chrome's and Firefox's, the Reading List a folder.
+            let name = depth != 1 ? title : ["BookmarksBar": "", "BookmarksMenu": "",
+                                             "com.apple.ReadingList": "Reading List"][title] ?? title
+            let next = depth > 0 && !name.isEmpty ? path + [name] : path
             return try children.flatMap { try checkedSafariBookmarks($0, path: next, depth: depth + 1) }
         default: throw Failure("The bookmarks plist contains an unsupported node type.")
         }
@@ -1249,6 +1256,38 @@ enum BrowserImport {
                     !safari.contains { $0.title == "History" }))
         out.append(("safari plist: a non-dictionary root yields nothing, no crash",
                     safariBookmarks("nope").isEmpty))
+        func list(_ title: String, _ url: String) -> [String: Any] {
+            ["WebBookmarkType": "WebBookmarkTypeList", "Title": title, "Children": [
+                ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": url]]]
+        }
+        let roots: [String: Any] = ["WebBookmarkType": "WebBookmarkTypeList", "Title": "", "Children": [
+            list("BookmarksBar", "https://bar.example"), list("BookmarksMenu", "https://menu.example"),
+            list("com.apple.ReadingList", "https://later.example")]]
+        out.append(("safari plist: bar and menu are roots, the Reading List a named folder",
+                    (try? checkedSafariBookmarks(roots).map(\.folder)) == [nil, nil, "Reading List"]))
+
+        // Firefox tags: untitled copies of real bookmarks under `tags________`, visited
+        // before Other Bookmarks. Only the real bookmark is imported.
+        let places = support.appendingPathComponent("places.sqlite")
+        var db: OpaquePointer?
+        if sqlite3_open(places.path, &db) == SQLITE_OK {
+            sqlite3_exec(db, """
+                CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT);
+                CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, fk INTEGER, type INTEGER, parent INTEGER,
+                                           position INTEGER, title TEXT, dateAdded INTEGER, guid TEXT);
+                INSERT INTO moz_places VALUES (1, 'https://tagged.example/');
+                INSERT INTO moz_bookmarks VALUES (1, NULL, 2, 0, 0, '', 0, 'root________'),
+                    (2, NULL, 2, 1, 2, 'tags', 0, 'tags________'),
+                    (3, NULL, 2, 2, 0, 'reading', 0, 'tagfolder'),
+                    (4, 1, 1, 3, 0, NULL, 0, 'tagentry'),
+                    (5, NULL, 2, 1, 3, 'Other Bookmarks', 0, 'unfiled_____'),
+                    (6, 1, 1, 5, 0, 'Tagged page', 0, 'bookmark');
+                """, nil, nil, nil)
+        }
+        sqlite3_close(db)
+        let tagged = (try? firefoxBookmarks(places)) ?? []
+        out.append(("firefox: tag entries are not bookmarks; the real one keeps its title",
+                    tagged.map(\.title) == ["Tagged page"] && tagged.first?.folder == nil))
 
         return out
     }
