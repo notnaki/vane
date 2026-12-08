@@ -116,6 +116,7 @@ final class VaneWindow: NSWindow {
         libraryResizePreparation?.cancel()
         libraryResizePreparation = nil
         let slide = store.librarySwipeMonitor.slide
+        libraryDiag.notice("prepareClose open=\(store.libraryOpen, privacy: .public) sliding=\(slide.isSliding, privacy: .public) sidebarSliding=\(self.sidebarPageSliding, privacy: .public) preparing=\(self.isPreparingPageResize, privacy: .public) live=\(self.inLiveResize, privacy: .public) exp=\(slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : Look.cardGap) ?? -1, privacy: .public) pages=\(self.contentView.map { WindowResizePreparation.targets(in: $0, nextSize: $0.bounds.size, leadingExpansion: 164).count } ?? -1, privacy: .public)")
         guard store.libraryOpen, !slide.isSliding, !sidebarPageSliding, isVisible, !isPreparingPageResize,
               !inLiveResize, let root = contentView,
               let expansion = slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : Look.cardGap),

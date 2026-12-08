@@ -500,9 +500,11 @@ private struct LibrarySwipe: ViewModifier {
             return true
         }
         func preparesClose(in window: VaneWindow, _ store: TabStore) -> Bool {
-            // Hold the finger's phase at the open end meanwhile, so the gesture's own
-            // paint does not resume widening the page under the preparation.
-            Motion.instant { store.librarySwipeProgress = 1 }
+            // The page is still where the open Library rests: give it back that layout, so
+            // the gesture's own paint stops and its hosts take prepared resizes again
+            // (they refuse them under a finger), and lay that out before preparing.
+            Motion.instant { store.librarySwipeProgress = nil }
+            window.contentView?.layoutSubtreeIfNeeded()
             return window.prepareLibraryClose(store) { [weak self] in
                 guard let self, self.settlement == token else { return }
                 if !slideHome() { finish() }
