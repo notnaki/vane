@@ -232,7 +232,7 @@ enum Spaces {
         // A favourite is global, so moving one to a Space would take it out of every other
         // Space's grid — send it down to Today first, then close it like any other tab.
         if tab.kind != .today { store.move(id, to: .today) }
-        store.close(id)
+        store.close(id, moving: true)       // moved, not closed: nothing for ⇧⌘T
         SharedTabs.receiveSavedTab(url, parked: parked[url.absoluteString] ?? Parked(),
                                    kind: kind, in: spaceID, profileID: store.profileID)
         store.spacesChanged()
@@ -276,7 +276,7 @@ enum Spaces {
         // A favourite is global, so moving one to a Space would take it out of every other
         // Space's grid — send it down to Today first, then close it like any other tab.
         if tab.kind != .today { store.move(id, to: .today) }
-        store.close(id)
+        store.close(id, moving: true)       // moved, not closed: nothing for ⇧⌘T
         SharedTabs.receiveSavedTab(url, parked: parked[url.absoluteString] ?? Parked(),
                                    kind: kind, in: spaceID, profileID: store.profileID)
         store.spacesChanged()

@@ -1244,6 +1244,8 @@ struct TitleReveal: Equatable, Sendable {
     /// provisional destination for the document already on screen.
     private var initialRequestedURL: URL?
     private var provisional = false
+    /// What armed `provisional`: the url Vane asked for, or the main-frame action allowed.
+    private var provisionalTarget: URL?
     /// The last load Vane started, and Act as Chrome's header retries for it; see
     /// `ActAsChrome.apply`.
     weak var actAsChromeOwn: WKNavigation?
@@ -1277,7 +1279,19 @@ struct TitleReveal: Equatable, Sendable {
             initialRequestedURL = url
             if !editing { address = url.absoluteString }
         }
-        if reload || !Self.sameDocument(url, from: committedURL) { provisional = true }
+        if reload || !Self.sameDocument(url, from: committedURL) { provisional = true; provisionalTarget = url }
+    }
+
+    /// A load Vane armed that policy then refused — a link out to another app, a refused
+    /// form resubmission, an https upgrade about to be re-issued — never starts, so no
+    /// commit or failure will come to release the guard, and password fill would stay
+    /// blocked on the page that never left. Only when nothing else is in flight: a load
+    /// already under way still owns the guard and releases it itself.
+    private func refusedBeforeStart(_ action: WKNavigationAction) {
+        guard provisional, !loading, action.targetFrame?.isMainFrame == true,
+              let url = action.request.url, url == provisionalTarget else { return }
+        provisional = false
+        provisionalTarget = nil
     }
 
     /// An allowed navigation may never start (beforeunload's Stay, for example).
@@ -2569,12 +2583,15 @@ struct TitleReveal: Equatable, Sendable {
             if policy == .allow, navigationAction.targetFrame?.isMainFrame == true,
                !Tab.sameDocument(navigationAction, from: self?.committedURL) {
                 self?.provisional = true
+                self?.provisionalTarget = navigationAction.request.url
+            } else if policy == .cancel {
+                self?.refusedBeforeStart(navigationAction)
             }
             decided(policy)
         }
         #if compiler(>=6.4)
         if #available(macOS 27.0, *), let navigation = navigationAction.mainFrameNavigation,
-           navigationState.isRetired(navigation) { decisionHandler(.cancel); return }
+           navigationState.isRetired(navigation) { decided(.cancel); return }   // its successor owns `provisional`
         #endif
         if NavigationState.needsResubmissionConsent(navigationAction) {
             let requestGeneration = navigationState.policyGeneration
@@ -2689,18 +2706,34 @@ struct TitleReveal: Equatable, Sendable {
                 break
             }
         }
-        switch HTTPSOnly.decide(navigationAction, profileID: profileID) {
-        case .allow:
-            // A link with the download attribute becomes a download here, so it meets the
-            // per-page download limit; WebKit sends it to navigationAction:didBecome:,
-            // and the response policy never sees it.
-            // A local file is never copied into Downloads; a new window's link goes the pop-up path first.
-            if navigationAction.shouldPerformDownload, navigationAction.targetFrame != nil {
-                guard let url = navigationAction.request.url, !url.isFileURL,
-                      !HTTPSOnly.blocksDownload(url, profileID: profileID) else { decisionHandler(.cancel); return }
+        // A link with the download attribute becomes a download here, so it meets the
+        // per-page download limit; WebKit sends it to navigationAction:didBecome:,
+        // and the response policy never sees it.
+        // A local file is never copied into Downloads; a new window's link goes the pop-up path first.
+        // Before HTTPS-Only's navigation policy: an upgrade re-issued as a load would turn
+        // the download into a navigation, so a cleartext one is fetched over https instead.
+        if navigationAction.shouldPerformDownload, navigationAction.targetFrame != nil {
+            guard let url = navigationAction.request.url, !url.isFileURL else { decisionHandler(.cancel); return }
+            guard HTTPSOnly.blocksDownload(url, profileID: profileID) else {
                 AutoDownloads.gate(self, web: w) { decisionHandler($0 ? .download : .cancel) }
                 return
             }
+            decisionHandler(.cancel)
+            let secure = HTTPSOnly.downloadRequest(url, profileID: profileID)
+            AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
+                guard allowed, let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else { return }
+                w.startDownload(using: secure) { [weak self, weak w] download in
+                    guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else {
+                        download.cancel { _ in }; return
+                    }
+                    TidyDownloads.remember(download, pageTitle: w.title)
+                    Downloads.manager(for: self.profileID).attach(download, from: w)
+                }
+            }
+            return
+        }
+        switch HTTPSOnly.decide(navigationAction, profileID: profileID) {
+        case .allow:
             if navigationAction.targetFrame?.isMainFrame == true {
                 if navigationAction.request.url != httpsOnlyContinuation?.target { httpsOnlyContinuation = nil }
                 #if compiler(>=6.4)
@@ -2712,8 +2745,15 @@ struct TitleReveal: Equatable, Sendable {
             decisionHandler(.allow)
         case .upgrade(let to):
             decisionHandler(.cancel)
+            // The page's own request — a form's method and body included — at the https url.
+            guard let request = HTTPSOnly.request(upgrading: navigationAction.request, to: to) else {
+                if let from = navigationAction.request.url {
+                    show(HTTPSOnly.refuseUnsendable(from, profileID: profileID), in: w)
+                }
+                return
+            }
             let downloads = autoDownloads   // the page's own navigation, re-issued
-            expectNavigation(w.load(HTTPSOnly.request(to)))          // a shorter leash than the 60s default
+            expectNavigation(w.load(request))          // a shorter leash than the 60s default
             autoDownloads = downloads
         case .block(let at):
             decisionHandler(.cancel)
@@ -3531,7 +3571,7 @@ struct Stash {
                 Habits.selected(self, tab: current)
                 cancelFolderUnlock()
                 // Ask on Page answers about the tab that asked; the bar follows the new one.
-                if findOpen { findSession.ask.reset() }
+                if findOpen { findSession.ask.reset(); findFollowsSelection(from: oldValue) }
             }
             // All selection paths enforce the same boundary, before resume or auto PiP.
             if let id = current, isTabLocked(id) {
@@ -3668,6 +3708,21 @@ struct Stash {
                 session.asking = false
                 session.ask.reset()
             }
+        }
+    }
+
+    /// The find bar follows the selection: the page left behind loses its highlight and the
+    /// count that went with it, and the same query runs again on the page now showing. A
+    /// page that cannot be searched (an Easel, a Vane page, a locked tab) closes the bar.
+    private func findFollowsSelection(from old: Tab.ID?) {
+        let session = findSession
+        session.clearHighlight(in: everyTab.first { $0.id == old })
+        guard let tab = active, Find.searchable(tab) else { findOpen = false; return }
+        guard !session.asking else { return }
+        let query = session.query
+        Task { [weak self, weak tab] in
+            guard let self, let tab, findOpen, active === tab else { return }
+            await session.run(query, in: tab, fresh: true)
         }
     }
     /// The search bar's suggestion state publishes on its own object. Every keystroke
@@ -3930,13 +3985,18 @@ struct Stash {
         }
         restore(favourites, as: .favourite, parked: parked)
         if let space, restoreWorkspaceLayout(space, parked: parked) {
-            for url in urls where !space.tabURLs.contains(url) {
+            // As below: a url that a favourite or a pinned row already stands for selects
+            // that row rather than opening a second copy of it in Today.
+            for url in urls where !space.tabURLs.contains(url)
+                && !tabs.contains(where: { $0.stays && $0.pinnedURL == url }) {
                 if recoveringSession {
                     let tab = newBlankTab(focus: false)
                     tab.open(url, parked: parked[url.absoluteString])
                 } else { newTab(url) }
             }
-            if let requestedURL { current = tabs.first { $0.currentURL == requestedURL }?.id ?? current }
+            if let requestedURL {
+                current = tabs.first { $0.currentURL == requestedURL || $0.homeURL == requestedURL }?.id ?? current
+            }
             if current == nil { openPalette(.newTab) }
             rememberSpace()
             return
@@ -4085,15 +4145,23 @@ struct Stash {
 
     /// Shift-Return in the address bar: skip the results page. The first target replaces
     /// the current tab and the rest open beside it, with focus staying where the user was.
+    /// The lookup is a network round trip, so the tab is found again by id afterwards: it
+    /// may have closed, moved to another window or locked in the meantime. Then everything
+    /// opens in new tabs instead, and the selection is whatever it was when the answer came.
     func goInstant(_ input: String, from tab: Tab) {
+        let id = tab.id
         Task { [isPrivate] in
             let urls = await InstantLinks.targets(for: input, isPrivate: isPrivate)
             guard let first = urls.first else { return }
+            guard let tab = tabs.first(where: { $0.id == id && !$0.tornDown }), !isTabLocked(id) else {
+                for u in urls { newTab(u) }
+                return
+            }
             tab.editing = false
             tab.go(first)
-            let keep = tab.id
+            let keep = current
             for u in urls.dropFirst() { newTab(u) }
-            current = keep          // newTab focuses what it opens; undo that
+            if let keep { current = keep }          // newTab focuses what it opens; undo that
         }
     }
 
@@ -4375,8 +4443,9 @@ struct Stash {
     /// `window.close()` on itself is the last frame of an OAuth flow: offering the user
     /// Reopen Closed Tab on a sign-in window they never chose to open would hand them back
     /// a dead redirect url. Pure, so `selfcheck --pure` can prove all three.
-    nonisolated static func remembersClosed(keep: Bool, byScript: Bool, isPrivate: Bool) -> Bool {
-        !keep && !byScript && !isPrivate
+    nonisolated static func remembersClosed(keep: Bool, byScript: Bool, isPrivate: Bool,
+                                            moving: Bool = false) -> Bool {
+        !keep && !byScript && !isPrivate && !moving
     }
 
     /// Put a row back on the page it stands for, and say whether it moved. The page it
@@ -4427,15 +4496,17 @@ struct Stash {
     ///
     /// `asPane` is the caller insisting this is a pane close whatever `splits` currently says
     /// — see `closeSplit` and `TabRowGlyph.isPane`.
-    func close(_ id: Tab.ID, byScript: Bool = false, asPane: Bool = false) {
+    /// `moving`: the page is not closing but leaving for somewhere else (another Space),
+    /// so there is nothing for Reopen Closed Tab to bring back.
+    func close(_ id: Tab.ID, byScript: Bool = false, asPane: Bool = false, moving: Bool = false) {
         Motion.animate(Look.tabClose) {
             sidebarObservation.withCompletedChanges {
-                closeNow(id, byScript: byScript, asPane: asPane)
+                closeNow(id, byScript: byScript, asPane: asPane, moving: moving)
             }
         }
     }
 
-    private func closeNow(_ id: Tab.ID, byScript: Bool, asPane: Bool) {
+    private func closeNow(_ id: Tab.ID, byScript: Bool, asPane: Bool, moving: Bool) {
         SharedTabs.flush()
         guard !isTabLocked(id), let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = tabs[i]
@@ -4506,7 +4577,7 @@ struct Stash {
         if !outcome.keep {
             if isPrivate { SitePermissions.forgetPrivate(tabID: id); ExternalApps.forgetPrivate(tabID: id); DeviceAccess.forgetPrivate(tabID: id); FileSystemAccess.forgetPrivate(tabID: id) }
             if TabStore.remembersClosed(keep: outcome.keep, byScript: byScript,
-                                        isPrivate: isPrivate) { ClosedTabs.push(tab) }
+                                        isPrivate: isPrivate, moving: moving) { ClosedTabs.push(tab) }
             SharedTabs.remove(id, from: self)
             tab.tearDown()
             _ = tabs.remove(at: i)

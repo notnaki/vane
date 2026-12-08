@@ -150,7 +150,14 @@ import WebKit
             clearHighlight(in: tab)
             return
         }
-        let web = tab.web, document = tab.readingDocumentGeneration
+        // Only a web page is searched: an Easel or a Vane page has no WKWebView, and asking
+        // `tab.web` for one would build a page nothing shows.
+        guard Self.searchable(tab), let web = tab.existingWeb else {
+            count = 0
+            index = 0
+            return
+        }
+        let document = tab.readingDocumentGeneration
         // Let a burst of typing supersede obsolete searches before entering WebKit.
         // Stepping remains immediate, with no debounce timer or retained page task.
         if fresh { await Task.yield() }
@@ -179,6 +186,11 @@ import WebKit
         }
         count = measured.count
         index = max(1, measured.index)
+    }
+
+    static func searchable(_ tab: Tab?) -> Bool {
+        guard let tab else { return false }
+        return tab.easelID == nil && tab.vanePage == nil
     }
 
     /// `[total, position]` off the page, or nil when the page cannot answer.
@@ -394,7 +406,7 @@ extension TabStore {
             Library.focusSearch()
             return
         }
-        guard active?.easelID == nil else { return }
+        guard Find.searchable(active) else { return }
         findOpen = true
         let session = Find.session(for: self)
         session.asking = false

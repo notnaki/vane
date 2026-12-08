@@ -119,14 +119,10 @@ import WebKit
         return c.url
     }
 
-    /// Hosts where https is not a reasonable thing to ask for. This deliberately mirrors the
-    /// locality test in `Search.scheme(for:)` — that function sends `localhost`, `127.0.0.1`
-    /// and `192.168.1.1` to http on purpose, and it would be absurd for the address bar to
-    /// choose http and this to immediately overrule it.
-    ///
-    /// ponytail: the logic is copied, not shared, because `Search`'s version is private and
-    /// this file owns nothing over there. Ceiling: two copies of "is this a LAN address" that
-    /// have to be changed together.
+    /// Hosts where https is not a reasonable thing to ask for. `Search.scheme(for:)` asks
+    /// this same test — the address bar sends `localhost`, `printer.local` and
+    /// `192.168.1.1` to http on purpose, and it would be absurd for it to choose http and
+    /// this to immediately overrule it.
     /// A public page can't point Vane's own fetches (icons, offline images) at a LAN or
     /// loopback host; a page that is itself local can.
     nonisolated static func reachesLocal(_ target: URL?, from pageHost: String?) -> Bool {
@@ -208,6 +204,33 @@ import WebKit
         var r = URLRequest(url: url)
         r.timeoutInterval = upgradeTimeout
         return r
+    }
+
+    /// The page's own request, sent again at the https url: method, body and headers kept,
+    /// so a form posted to an http address is posted over https rather than turned into a
+    /// GET of the same url. nil when the body did not survive to here — WebKit hands a file
+    /// upload over as a stream, or not at all — because sending it again would post
+    /// different data from what the user submitted.
+    static func request(upgrading original: URLRequest, to url: URL) -> URLRequest? {
+        var r = original
+        r.url = url
+        if original.mainDocumentURL == original.url { r.mainDocumentURL = url }
+        r.timeoutInterval = upgradeTimeout
+        switch (original.httpMethod ?? "GET").uppercased() {
+        case "GET", "HEAD": return r
+        default: return original.httpBodyStream == nil && original.httpBody != nil ? r : nil
+        }
+    }
+
+    /// A form that cannot be sent again over https: nothing is sent, the attempt is
+    /// forgotten (a later visit is an ordinary upgrade, not a bounce), and the error page
+    /// that says so is allowed to load at the http url it names.
+    static func refuseUnsendable(_ url: URL, profileID: UUID = ProfileManager.activeProfileID) -> NSError {
+        if let host = url.host { attempts[profileID]?[canonical(host)] = nil }
+        showing[profileID] = url.absoluteString
+        return NSError(domain: NSURLErrorDomain, code: NSURLErrorAppTransportSecurityRequiresSecureConnection,
+                       userInfo: [NSURLErrorFailingURLErrorKey: url,
+                                  NSLocalizedDescriptionKey: "This form was going to be sent without encryption. HTTPS-Only mode stopped it, and Vane could not send it again securely. Nothing was sent."])
     }
 
     /// Explicit downloads bypass navigation policy. Upgrade before WebKit sends either
@@ -743,6 +766,40 @@ import WebKit
         out.append(("nothing hostile survives into the link attribute",
                     !page.contains("href=\"\(insecureScheme):http://")))
         out.append(("the interstitial has no script block of its own", !page.contains("<script")))
+
+        // The upgrade re-issues the page's own request, not a bare GET of its url.
+        let secure = URL(string: "https://form.example/submit")!
+        var post = URLRequest(url: URL(string: "http://form.example/submit")!)
+        post.httpMethod = "POST"
+        post.httpBody = Data("q=1".utf8)
+        post.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        let resent = request(upgrading: post, to: secure)
+        out.append(("an upgraded form post stays a POST, at the https url",
+                    resent?.httpMethod == "POST" && resent?.url == secure))
+        out.append(("…with the same body and headers",
+                    resent?.httpBody == post.httpBody
+                        && resent?.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded"))
+        out.append(("…and the upgrade's shorter timeout", resent?.timeoutInterval == upgradeTimeout))
+        var lost = post
+        lost.httpBody = nil
+        out.append(("a post whose body did not survive is not re-sent as something else",
+                    request(upgrading: lost, to: secure) == nil))
+        var streamed = post
+        streamed.httpBodyStream = InputStream(data: Data("q=1".utf8))
+        out.append(("…nor one whose body is a one-shot stream", request(upgrading: streamed, to: secure) == nil))
+        out.append(("a plain link stays a GET", request(upgrading: URLRequest(url: post.url!), to: secure)?.httpMethod == "GET"))
+        enabled = true
+        let refusedProfile = UUID()
+        let refused = URL(string: "http://form.example/submit")!
+        _ = decide(url: refused, isMainFrame: true, profileID: refusedProfile, now: t0)
+        let refusal = refuseUnsendable(refused, profileID: refusedProfile)
+        out.append(("a refused form's error page names the http url it was going to",
+                    refusal.userInfo[NSURLErrorFailingURLErrorKey] as? URL == refused))
+        out.append(("…and is allowed to load there, once",
+                    decide(url: refused, isMainFrame: true, profileID: refusedProfile, now: t0) == .allow))
+        out.append(("…and the attempt is forgotten, so the next visit upgrades rather than blocks",
+                    decide(url: refused, isMainFrame: true, profileID: refusedProfile, now: t0) == .upgrade(secure)))
+        forgetLoopState(profileID: refusedProfile)
         return out
     }
 }

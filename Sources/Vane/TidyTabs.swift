@@ -1077,6 +1077,22 @@ import Foundation
         assert("singleton groups are folded into Other",
                clean?.last?.name == "Other" && clean?.last?.tabIDs == [id(7), id(8)])
 
+        // Bulk Unpin / Pin / Favourite: `move` takes a row to the head of Today and to the
+        // end of every other section, and the run still has to land in its drawn order.
+        func landed(_ run: [Int], in kind: TabKind) -> [Int] {
+            var section = [100, 101]
+            for row in TabStore.bulkMoveOrder(run, to: kind) {
+                if kind == .today { section.insert(row, at: 0) } else { section.append(row) }
+            }
+            return section
+        }
+        assert("a bulk unpin lands in Today in the order it was drawn",
+               landed([1, 2, 3], in: .today) == [1, 2, 3, 100, 101])
+        assert("a bulk pin lands in Pinned in the order it was drawn",
+               landed([1, 2, 3], in: .pinned) == [100, 101, 1, 2, 3])
+        assert("…and so does a bulk favourite",
+               landed([1, 2, 3], in: .favourite) == [100, 101, 1, 2, 3])
+
         return out
     }
 }

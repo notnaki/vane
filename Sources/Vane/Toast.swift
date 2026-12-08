@@ -732,14 +732,19 @@ extension TabStore {
     func archiveWithToast() {
         guard let tab = active else { return }
         let title = TidyTitles.title(for: tab), url = tab.currentURL, leaving = tab.kind == .today
+        let before = ClosedTabs.stack.last?.id
         archive(tab.id)
         guard leaving else { return }
+        // The close behind the archive also left a ⇧⌘T entry. Undo brings the page back,
+        // so that entry goes too, or ⇧⌘T would open the same page a second time.
+        let reopenEntry = ClosedTabs.stack.last.flatMap { $0.id != before ? $0.id : nil }
         // Only what `archiveNow` actually wrote down can be brought back from the archive.
         let restorable = !isPrivate && TabAddress.restorable(url)
         var undo: (title: String, run: @MainActor () -> Void)?
         if restorable {
             undo = ("Undo", { [weak self] in
                 guard let self, let url else { return }
+                if let reopenEntry { _ = ClosedTabs.take(reopenEntry) }
                 if let entry = Archive.shared(for: profileID).entries
                     .first(where: { $0.url == url.absoluteString }) {
                     unarchive(entry)

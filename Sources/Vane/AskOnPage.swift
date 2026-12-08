@@ -215,7 +215,7 @@ struct AskPanel: View {
 extension TabStore {
     /// The command bar's "Ask on Page": the find bar, opened straight into Ask mode.
     func openAsk() {
-        guard active?.easelID == nil else { return }
+        guard Find.searchable(active) else { return }
         let session = Find.session(for: self)
         session.askDraft = ""
         session.asking = true
