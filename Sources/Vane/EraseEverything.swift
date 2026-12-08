@@ -42,6 +42,7 @@ import WebKit
                 // `exit`, not `terminate`: termination saves would recreate erased files.
                 exit(0)
             } catch let failure as LibraryPartlyErased {
+                ICloudController.halted = true  // holds even if the user turns iCloud back on
                 // The data folder is half gone: autosave and iCloud would write a broken
                 // library back (and sync its losses), so they stay stopped until relaunch.
                 let alert = StyledAlert()

@@ -388,7 +388,8 @@ import Foundation
         // that row behind its lock while this one goes on showing the page's title. A name
         // merely typed on a locked row earlier does not block: renaming here replaces it,
         // and the mark below goes with it.
-        guard !liveLockedRowShares(url, in: tab.profileID, besides: tab) else { return }
+        // Protected, not merely locked: an unlocked folder's row owns its name all the same.
+        guard !protectedRowShares(url, in: tab.profileID, besides: tab) else { return }
         rename(url, in: tab.profileID, to: name)
         if override(for: url, in: tab.profileID) != nil {
             put(lockedRenameKey, tab.profileID, url.absoluteString, isProtectedRow(tab) ? "1" : nil)
@@ -554,6 +555,13 @@ import Foundation
             return store.everyTab.contains {
                 $0 !== tab && store.isTabLocked($0.id) && key(for: $0) == url  // set lookup before URL work
             }
+        }
+    }
+
+    /// Renames only, so the per-row folder walk stays off the display path.
+    private static func protectedRowShares(_ url: URL, in profileID: UUID, besides tab: Tab) -> Bool {
+        TabStore.all.contains { store in
+            store.profileID == profileID && store.everyTab.contains { $0 !== tab && key(for: $0) == url && isProtectedRow($0) }
         }
     }
 
