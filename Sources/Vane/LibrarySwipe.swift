@@ -322,13 +322,11 @@ private struct LibrarySwipe: ViewModifier {
     /// claimed sample: widened under the finger instead, the page showed its old, narrower
     /// paint for a few frames. The finger's phases wait for it, and so does a release.
     private var holdingForPaint = false
-    private var closePrepared = false
     private var afterPaint: (() -> Void)?
 
     private func dropClosePreparation(in store: TabStore?) {
         if holdingForPaint { (store?.window as? VaneWindow)?.cancelLibraryClosePreparation() }
         holdingForPaint = false
-        closePrepared = false
         afterPaint = nil
     }
     private var finished = false
@@ -543,24 +541,9 @@ private struct LibrarySwipe: ViewModifier {
             finish()
             return true
         }
-        func preparesClose(in window: VaneWindow, _ store: TabStore) -> Bool {
-            // The page is still where the open Library rests: give it back that layout, so
-            // the gesture's own paint stops and its hosts take prepared resizes again
-            // (they refuse them under a finger), and lay that out before preparing.
-            Motion.instant { store.librarySwipeProgress = nil }
-            window.contentView?.layoutSubtreeIfNeeded()
-            return window.prepareLibraryClose(store) { [weak self] in
-                guard let self, self.settlement == token else { return }
-                if !slideHome() { finish() }
-            }
-        }
         if Motion.spaceReduced || presentationView?.window == nil
             || store.librarySwipeProgress == nil || store.librarySwipeProgress == target {
             finish()
-        } else if target == 0, !closePrepared, store.libraryOpen, store.libraryGesture.paint?.progress == 1,
-                  let window = store.window as? VaneWindow, preparesClose(in: window, store) {
-            // A quick close let go before the page's wider paint arrived: the page has not
-            // moved yet. Paint that width first, as ⇧⌘L's close does, then land.
         } else if slideHome() {
         } else {
             withAnimation(Look.appear, completionCriteria: .removed) {
@@ -723,11 +706,9 @@ private struct LibrarySwipe: ViewModifier {
                 }
                 if case .close = action, !sliding, store.libraryOpen, store.libraryGesture.paint?.progress == 1,
                    let window = store.window as? VaneWindow {
-                    closePrepared = false
                     holdingForPaint = window.prepareLibraryClose(store) { [weak self, weak store] in
                         guard let self, let store, self.holdingForPaint else { return }
                         self.holdingForPaint = false
-                        self.closePrepared = true
                         if let landing = self.afterPaint {
                             self.afterPaint = nil
                             landing()
