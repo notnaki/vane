@@ -19,9 +19,6 @@ actor ICloudJournal {
         var observedAbsences: Set<String>?
         /// Bumped whenever the engine state is dropped to fetch every record again.
         var refetches: Int?
-        /// Categories whose baseline still describes the library a backup restore replaced;
-        /// each is re-baselined by its next capture. See `markRestored`.
-        var rebaselinePending: Set<ICloudCategory>?
     }
     private let file: URL
     private var state: State
@@ -30,7 +27,6 @@ actor ICloudJournal {
     var engineState: Data? { state.engineState }
     var refetches: Int { state.refetches ?? 0 }
     var epochs: [ICloudCategory: String] { state.epochs }
-    var rebaselinePending: Set<ICloudCategory> { state.rebaselinePending ?? [] }
 
     init(directory: URL, deviceID: String = UUID().uuidString) throws {
         file = directory.appendingPathComponent("icloud-journal.json")
@@ -119,37 +115,6 @@ actor ICloudJournal {
         try save(next)
     }
 
-    /// A backup restore replaced the library under this journal, whose baseline describes the
-    /// library before it: compared with that, everything the backup lacks would read as deleted
-    /// here and everything it holds in an older version as edited here. Each category is
-    /// re-baselined instead by its next capture (`rebaseline`), once; a category that is off
-    /// waits until it is turned on. The Space inventory goes now, so no Space or profile the
-    /// backup lacks is fenced as deleted. Records and pending work stay.
-    func markRestored() throws {
-        var next = state
-        next.ancestorInventory = nil
-        next.rebaselinePending = Set(ICloudCategory.allCases.filter { !$0.isSecret })
-        try save(next)
-    }
-
-    /// Takes the restored library, as `captured`, as the baseline of `categories`: an entity it
-    /// shares with a live record is unchanged, so iCloud's version merges in on apply; one the
-    /// journal has no live record of is not in the baseline, so it uploads as new (or, deleted
-    /// in iCloud, comes back only where this Mac had observed it gone, as any re-creation
-    /// does); one it lacks has no baseline, so it is never read as a local deletion. Records,
-    /// pending work and observed absences are untouched; later edits and deletions are
-    /// captured against this baseline as usual.
-    private static func rebaseline(_ next: inout State, captured: [String: ICloudItem], categories: Set<ICloudCategory>) {
-        next.baseline = next.baseline.filter { !categories.contains($0.value.category) }
-        for (key, item) in captured where categories.contains(item.category) {
-            guard let record = next.records[key], record.deletion == nil else { continue }
-            // An entity too large to sync stands on its live record, as in `markApplied`.
-            next.baseline[key] = item.isUnsyncable ? record.item : item
-        }
-        next.rebaselinePending?.subtract(categories)
-        if next.rebaselinePending?.isEmpty == true { next.rebaselinePending = nil }
-    }
-
     /// Whether binding `account` would reset this journal for a different account.
     func resets(for account: String) -> Bool {
         state.accountID != nil && state.accountID != ICloudIdentity.digest(account)
@@ -182,9 +147,6 @@ actor ICloudJournal {
             guard captured.updateValue(item, forKey: item.key) == nil else { throw ICloudFailure.invalid("An iCloud category produced duplicate identities.") }
         }
         var next = state
-        // After a backup restore: once per category, before the restored library is compared.
-        let restored = (state.rebaselinePending ?? []).intersection(enabled)
-        if !restored.isEmpty { Self.rebaseline(&next, captured: captured, categories: restored) }
         for item in items {
             if item.isUnsyncable {
                 // Present but too large to sync: no change and, being captured, no deletion.

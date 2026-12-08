@@ -1275,6 +1275,9 @@ struct TitleReveal: Equatable, Sendable {
     }
 
     fileprivate func prepareNavigation(to url: URL?, reload: Bool = false) {
+        // Vane started this load (address bar, reload, history, an extension), not the page:
+        // it is never a generated password submission's own navigation.
+        generatedSubmission = nil
         guard !tornDown, !suspended, let url else { return }
         httpsOnlyContinuation = nil
         if committedURL == nil {
@@ -2551,8 +2554,10 @@ struct TitleReveal: Equatable, Sendable {
             #endif
             let n = self.actAsChromeRetries + 1
             let downloads = self.autoDownloads   // the page's own navigation, re-issued
+            let follow = self.generatedSubmission   // still the page's, though Vane re-loads it
             self.expectNavigation(w.load(retry))   // requested() marks it ours and resets the count
             self.autoDownloads = downloads
+            self.generatedSubmission = follow
             self.actAsChromeRetries = n
         }
     }

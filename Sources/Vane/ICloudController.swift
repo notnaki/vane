@@ -244,13 +244,6 @@ import Foundation
             // Another caller may have opened it meanwhile; one actor owns the file.
             if let open = self.journal { journal = open } else { journal = opened; self.journal = opened }
         }
-        // After a backup restore, before any capture can compare the restored library with
-        // the old baseline: each category's next capture re-baselines it, once. Repeating
-        // this after a crash before the flag clears is harmless.
-        if defaults.bool(forKey: Self.restoredKey) {
-            try await journal.markRestored()
-            defaults.removeObject(forKey: Self.restoredKey)
-        }
         return journal
     }
     /// The journal, if this Mac has one, without creating it.
@@ -557,12 +550,7 @@ import Foundation
         if let wake { NotificationCenter.default.removeObserver(wake); self.wake = nil }
         started = false
     }
-    /// Set when a backup restore replaces the library; `prepareJournal` marks the journal
-    /// (`ICloudJournal.markRestored`) before anything else reads it. A local preference, so
-    /// no backup carries it.
-    nonisolated static let restoredKey = "icloud.rebaselineAfterRestore"
     func pauseAfterRestore() {
-        defaults.set(true, forKey: Self.restoredKey)
         revoke(); masterEnabled = false; saveSwitches()
         status = "Your backup was restored. Review your iCloud categories before merging this library."
     }

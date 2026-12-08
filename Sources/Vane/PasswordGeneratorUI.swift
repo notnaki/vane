@@ -26,8 +26,10 @@ struct GeneratedPasswordMemory {
 /// A submission of a password the tab generated, while the main-frame navigation it started
 /// runs. A signup often ends in a redirect to another origin (accounts → app). An ordinary
 /// save offer ends at the first cross-origin load; this one follows its own navigation to the
-/// page it lands on, because losing it loses the only copy of the password. Any other
-/// navigation ends the following, and the ordinary rules apply again.
+/// page it lands on, because losing it loses the only copy of the password. Only a navigation
+/// the page starts can be its own: a load Vane starts (address bar, reload, history) ends the
+/// following before it begins (`Tab.prepareNavigation`). Any other navigation ends it too, and
+/// the ordinary rules apply again.
 struct GeneratedSubmission {
     /// `Tab.passwordSubmission`'s request, and the offer it became once the Keychain answered.
     let request: UUID
@@ -37,8 +39,8 @@ struct GeneratedSubmission {
 
     init(request: UUID) { self.request = request }
 
-    /// A main-frame navigation started. The first after the submission is its own; false for
-    /// any other, which ends following.
+    /// A main-frame navigation the page started. The first after the submission is its own;
+    /// false for any other, which ends following.
     mutating func started(_ navigation: AnyObject) -> Bool {
         guard bound else { bound = true; self.navigation = navigation; return true }
         return self.navigation === navigation

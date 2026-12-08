@@ -3,8 +3,7 @@ import Foundation
 import Synchronization
 
 /// Offline checks for the sync journal's bookkeeping: epochs of categories that are off,
-/// forgetting History while it is off, re-baselining after a backup restore, Easels too
-/// large to sync, and batched server lookups. No CloudKit account, network or window.
+/// forgetting History while it is off, Easels too large to sync, and batched server lookups. No CloudKit account, network or window.
 enum ICloudSyncChecks {
     /// Spins the run loop rather than blocking: the lookup hops to the main actor.
     static func check() -> [(String, Bool)] {
@@ -73,103 +72,6 @@ enum ICloudSyncChecks {
         result.append(("turning History back on sends the kept clear",
             resumed.map(\.key).sorted() == [cleared.key, visit.key].sorted()
                 && resumed.first { $0.key == cleared.key }?.deletion != nil && resumed.first { $0.key == visit.key }?.deletion == nil))
-
-        // Restore: the library goes back to a backup older than the journal's baseline.
-        let enabled: Set<ICloudCategory> = [.bookmarks]
-        let local = try ICloudJournal(directory: root.appendingPathComponent("restore"), deviceID: "local")
-        let other = try ICloudJournal(directory: root.appendingPathComponent("other"), deviceID: "other")
-        let old = item(.bookmarks, "old", "v1"), newer = item(.bookmarks, "newer", "v1"), gone = item(.bookmarks, "gone", "v1")
-        let fresh = item(.bookmarks, "fresh", "v1")
-        let space = ICloudDeletionFence(kind: .space, profileID: profile, id: UUID().uuidString)
-        try await local.observeAncestorInventory([space])
-        try await local.capture([old, gone], enabled: enabled)
-        let first = await local.pending(enabled: enabled)
-        try await local.acknowledge(first)
-        // The backup is taken here. Afterwards: `old` edited, `newer` added, `gone` deleted.
-        let edited = item(.bookmarks, "old", "v2")
-        try await local.capture([edited, newer], enabled: enabled)
-        let second = await local.pending(enabled: enabled)
-        try await local.acknowledge(second)
-        try await other.merge(first + second)
-        // Restored: the backup's `old` (v1) and `gone`, no `newer`, and `fresh`, never synced.
-        try await local.markRestored()
-        try await local.observeAncestorInventory([])
-        let fences = await local.deletionFences()
-        result.append(("a Space the restored backup lacks is not fenced", fences.isEmpty))
-        try await local.capture([old, gone, fresh], enabled: enabled)
-        let restoredSent = await local.pending(enabled: enabled), restoredDeleted = await local.deleted(enabled: enabled)
-        let restorePending = await local.rebaselinePending
-        result.append(("restoring an older library records no deletion or edit",
-            restoredDeleted.isEmpty && restoredSent.allSatisfy { $0.deletion == nil }
-                && !restoredSent.contains { $0.key == old.key || $0.key == newer.key }))
-        result.append(("…uploads what the backup has and iCloud lacks",
-            restoredSent.map(\.key).sorted() == [fresh.key, gone.key].sorted()))
-        result.append(("…and re-baselines once, at that capture",
-            !restorePending.contains(.bookmarks) && restorePending.contains(.history)))
-        // The apply brings iCloud's state in: `old` v2 and `newer`.
-        try await local.markApplied([edited, newer, gone, fresh], enabled: enabled)
-        let merged = await local.items(enabled: enabled), stillSent = await local.pending(enabled: enabled)
-        result.append(("iCloud's newer versions merge in and are not reverted",
-            merged.map(\.key).sorted() == [edited, newer, gone, fresh].map(\.key).sorted() && merged.contains(edited)
-                && stillSent.map(\.key).sorted() == [fresh.key, gone.key].sorted()))
-        try await local.acknowledge(stillSent)
-        try await other.merge(stillSent)
-        let elsewhere = await other.items(enabled: enabled).map(\.key).sorted(), lost = await other.deleted(enabled: enabled)
-        result.append(("another Mac gets the restored entities and loses nothing",
-            elsewhere == [edited, newer, gone, fresh].map(\.key).sorted() && lost.isEmpty))
-        let edit = item(.bookmarks, "old", "v3")
-        try await local.capture([edit, newer, gone, fresh], enabled: enabled)
-        let editSent = await local.pending(enabled: enabled)
-        result.append(("an edit after the restore is sent",
-            editSent.map(\.key) == [old.key] && editSent.first?.deletion == nil && editSent.first?.item == edit))
-        try await local.acknowledge(editSent)
-        try await local.capture([edit, gone, fresh], enabled: enabled)
-        let deleteSent = await local.pending(enabled: enabled)
-        result.append(("a deletion after the restore is sent", deleteSent.map(\.key) == [newer.key] && deleteSent.first?.deletion != nil))
-        try await local.acknowledge(deleteSent)
-        try await other.merge(editSent + deleteSent)
-        try await other.markApplied(await other.items(enabled: enabled), enabled: enabled)
-        try await other.capture([edit, gone], enabled: enabled)
-        try await local.merge(await other.pending(enabled: enabled))
-        let remoteDeleted = await local.deleted(enabled: enabled).map(\.key)
-        try await local.markApplied([edit, gone], enabled: enabled)   // the adapter removed `fresh`
-        try await local.capture([edit, gone], enabled: enabled)
-        let afterRemote = await local.items(enabled: enabled).map(\.key).sorted(), remoteSent = await local.pending(enabled: enabled)
-        result.append(("a deletion from another Mac after the restore applies",
-            remoteDeleted.contains(fresh.key) && afterRemote == [edit, gone].map(\.key).sorted()
-                && !remoteSent.contains { $0.key == fresh.key && $0.deletion == nil }))
-
-        // A category that was off during the restore is re-baselined when it is turned on.
-        let off = try ICloudJournal(directory: root.appendingPathComponent("off"), deviceID: "local")
-        let saved = item(.readingQueue, "article", "v1")
-        try await off.capture([saved], enabled: [.readingQueue])
-        try await off.acknowledge(await off.pending(enabled: [.readingQueue]))
-        try await off.markRestored()
-        try await off.capture([], enabled: [.bookmarks])
-        let waiting = await off.rebaselinePending
-        try await off.capture([], enabled: [.readingQueue])
-        let offPending = await off.pending(enabled: [.readingQueue]), offRestore = await off.rebaselinePending
-        result.append(("a category off during the restore is re-baselined when turned on",
-            waiting.contains(.readingQueue) && !waiting.contains(.bookmarks) && offPending.isEmpty && !offRestore.contains(.readingQueue)))
-        try await off.markApplied([saved], enabled: [.readingQueue])   // iCloud's copy came back
-        try await off.capture([], enabled: [.readingQueue])
-        let offDeletion = await off.pending(enabled: [.readingQueue])
-        result.append(("…once: a later deletion there is sent", offDeletion.map(\.key) == [saved.key] && offDeletion.first?.deletion != nil))
-
-        // A restore over an oversized extension captured before the size check: it still drops.
-        let stuck = try ICloudJournal(directory: root.appendingPathComponent("stuck"), deviceID: "local")
-        let extensionID = profile.uuidString.lowercased() + "/big"
-        let big = ICloudItem(category: .extensions, id: extensionID, profileID: profile, parentID: nil,
-                             fields: ["resources": Data(count: 25 * 1024 * 1024)])
-        try await stuck.bindAccount("account", allowMerge: false)
-        try await stuck.setEngineState(Data([1]))
-        try await stuck.capture([big], enabled: [.extensions])
-        try await stuck.markRestored()
-        try await stuck.capture([.unsyncable(category: .extensions, id: extensionID, profileID: profile)], enabled: [.extensions])
-        let stuckPending = await stuck.pending(enabled: [.extensions]), stuckDeleted = await stuck.deleted(enabled: [.extensions])
-        let stuckState = await stuck.engineState, stuckRefetches = await stuck.refetches
-        result.append(("after a restore, an oversized pending extension still drops",
-            stuckPending.isEmpty && stuckDeleted.isEmpty && stuckState == nil && stuckRefetches == 1))
 
         // An Easel too large to sync, edited on another Mac, then shrunk here.
         let easels = try ICloudJournal(directory: root.appendingPathComponent("easels"), deviceID: "local")
