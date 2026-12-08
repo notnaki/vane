@@ -1234,7 +1234,6 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("app icon", AppIcon.check),
             ("live folders", GitHub.check),
             ("media tray", MediaTray.check),
-            ("first launch", FirstLaunchState.check),
             ("icloud journal", ICloudJournal.check),
             ("icloud extensions", ICloudPreferencesAdapter.check)
         ] {

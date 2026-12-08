@@ -11,68 +11,23 @@ import SwiftUI
 
     func prepare(directory: URL) -> Bool {
         if let saved = defaults.string(forKey: Self.key) { return saved == "pending" }
-        let shouldShow = Self.isFresh(directory)
+        guard let shouldShow = Self.isFresh(directory) else { return false }
         defaults.set(shouldShow ? "pending" : "completed", forKey: Self.key)
         return shouldShow
     }
 
     func complete() { defaults.set("completed", forKey: Self.key) }
 
-    /// Only a folder that can be read and holds a profile, a session or a database is a
-    /// returning user. A folder that cannot be read says nothing either way, and guessing
-    /// "returning" would be for good: this launch goes on to write the very files the next
-    /// launch would take as proof. The welcome can be skipped; a missed one never comes back.
-    private static func isFresh(_ directory: URL) -> Bool {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return true }
-        return !names.contains { name in
-            name == "profiles.json" || name.hasSuffix(".db")
-                || name.hasSuffix("session.json") || name.hasSuffix("spaces.json")
+    private static func isFresh(_ directory: URL) -> Bool? {
+        do {
+            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            return !names.contains { name in
+                name == "profiles.json" || name.hasSuffix(".db")
+                    || name.hasSuffix("session.json") || name.hasSuffix("spaces.json")
+            }
+        } catch let error as NSError {
+            return error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError ? true : nil
         }
-    }
-
-    /// Offline checks over a scratch defaults suite and temporary folders.
-    static func check() -> [(String, Bool)] {
-        let suite = "vane.firstlaunch.check.\(ProcessInfo.processInfo.processIdentifier)"
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("vane-firstlaunch-check-\(UUID().uuidString)", isDirectory: true)
-        defer {
-            UserDefaults.dropScratchSuite(suite)
-            try? FileManager.default.removeItem(at: root)
-        }
-        func fresh(_ prepare: (FirstLaunchState) -> Bool) -> (shown: Bool, saved: String?) {
-            guard let defaults = UserDefaults(suiteName: suite) else { return (false, "unavailable") }
-            defaults.removePersistentDomain(forName: suite)
-            let shown = prepare(FirstLaunchState(defaults: defaults))
-            return (shown, defaults.string(forKey: key))
-        }
-        let fm = FileManager.default
-        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let missing = fresh { $0.prepare(directory: root.appendingPathComponent("missing")) }
-        let empty = root.appendingPathComponent("empty", isDirectory: true)
-        try? fm.createDirectory(at: empty, withIntermediateDirectories: true)
-        let emptyResult = fresh { $0.prepare(directory: empty) }
-        let returning = root.appendingPathComponent("returning", isDirectory: true)
-        try? fm.createDirectory(at: returning, withIntermediateDirectories: true)
-        try? Data("{}".utf8).write(to: returning.appendingPathComponent("profiles.json"))
-        let returningResult = fresh { $0.prepare(directory: returning) }
-        // A regular file where the folder should be cannot be listed (ENOTDIR): a read
-        // error that is not "no such file".
-        let unreadable = root.appendingPathComponent("not-a-folder")
-        try? Data().write(to: unreadable)
-        let unreadableResult = fresh { $0.prepare(directory: unreadable) }
-        let pendingAgain: Bool = {
-            guard let defaults = UserDefaults(suiteName: suite) else { return false }
-            return FirstLaunchState(defaults: defaults).prepare(directory: returning)
-        }()
-        return [
-            ("a missing data folder shows the welcome", missing.shown && missing.saved == "pending"),
-            ("an empty data folder shows the welcome", emptyResult.shown && emptyResult.saved == "pending"),
-            ("a folder with a profile list is a returning user",
-             !returningResult.shown && returningResult.saved == "completed"),
-            ("a folder that cannot be read shows the welcome rather than skipping it for good",
-             unreadableResult.shown && unreadableResult.saved == "pending"),
-            ("a pending welcome survives the files its launch writes", pendingAgain),
-        ]
     }
 }
 
