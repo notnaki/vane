@@ -143,6 +143,13 @@ final class VaneWindow: NSWindow {
         return true
     }
 
+    /// A swipe that prepared a close and then went back: drop that paint, keep the Library.
+    func cancelLibraryClosePreparation() {
+        libraryResizePreparation?.commitsOnCancel = false
+        libraryResizePreparation?.cancel()
+        libraryResizePreparation = nil
+    }
+
     private func restoreKeyViewLoop() {
         guard !liveResizeHoldsKeyViewLoop, motionKeyViewLoopEnd == nil,
               let previous = keyViewLoopBeforeLiveResize else { return }

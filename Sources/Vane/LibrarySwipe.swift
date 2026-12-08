@@ -318,6 +318,19 @@ private struct LibrarySwipe: ViewModifier {
     private var recent: [(time: TimeInterval, x: CGFloat)] = []
     /// A released close waiting on the page's paint (`settle`).
     private var heldRelease: AnyCancellable?
+    /// A close swipe paints the page's wider viewport first, as ⇧⌘L does, from its first
+    /// claimed sample: widened under the finger instead, the page showed its old, narrower
+    /// paint for a few frames. The finger's phases wait for it, and so does a release.
+    private var holdingForPaint = false
+    private var closePrepared = false
+    private var afterPaint: (() -> Void)?
+
+    private func dropClosePreparation(in store: TabStore?) {
+        if holdingForPaint { (store?.window as? VaneWindow)?.cancelLibraryClosePreparation() }
+        holdingForPaint = false
+        closePrepared = false
+        afterPaint = nil
+    }
     private var finished = false
     @MainActor private struct KeyboardOwner {
         weak var responder: NSResponder?
@@ -453,6 +466,7 @@ private struct LibrarySwipe: ViewModifier {
         travel = (0, 0, 0)
         recent = []
         heldRelease = nil
+        dropClosePreparation(in: store)
         finished = false
         lastEvent = nil
         lastWasConsumed = false
@@ -479,6 +493,17 @@ private struct LibrarySwipe: ViewModifier {
             open = switch action { case .open: true; case .close: false }
         }
         let target: CGFloat = open ? 1 : 0
+        if holdingForPaint {
+            if target == 0 {
+                // Lands once the wider paint is in (or its deadline passes).
+                afterPaint = { [weak self, weak store] in
+                    guard let self, let store else { return }
+                    self.settle(in: store, commit: commit, waited: true)
+                }
+                return
+            }
+            dropClosePreparation(in: store)
+        }
         // A close let go before the page's wider paint, which the finger's first samples
         // asked for, has arrived: nothing has moved yet. Land once that paint is in rather
         // than restarting it, so the wait is only what WebKit still needs.
@@ -532,7 +557,7 @@ private struct LibrarySwipe: ViewModifier {
         if Motion.spaceReduced || presentationView?.window == nil
             || store.librarySwipeProgress == nil || store.librarySwipeProgress == target {
             finish()
-        } else if target == 0, store.libraryOpen, store.libraryGesture.paint?.progress == 1,
+        } else if target == 0, !closePrepared, store.libraryOpen, store.libraryGesture.paint?.progress == 1,
                   let window = store.window as? VaneWindow, preparesClose(in: window, store) {
             // A quick close let go before the page's wider paint arrived: the page has not
             // moved yet. Paint that width first, as ⇧⌘L's close does, then land.
@@ -696,10 +721,29 @@ private struct LibrarySwipe: ViewModifier {
                 if store.libraryGesture.pageLeadingInset == nil {
                     store.libraryGesture.pageLeadingInset = store.sidebarShown || store.libraryOpen ? 0 : Look.cardGap
                 }
+                if case .close = action, !sliding, store.libraryOpen, store.libraryGesture.paint?.progress == 1,
+                   let window = store.window as? VaneWindow {
+                    closePrepared = false
+                    holdingForPaint = window.prepareLibraryClose(store) { [weak self, weak store] in
+                        guard let self, let store, self.holdingForPaint else { return }
+                        self.holdingForPaint = false
+                        self.closePrepared = true
+                        if let landing = self.afterPaint {
+                            self.afterPaint = nil
+                            landing()
+                        } else if let origin = self.dragOrigin {
+                            Motion.instant {
+                                store.librarySwipeProgress = min(1, max(0, origin + self.travel.x / max(1, self.panelWidth)))
+                            }
+                        }
+                    }
+                }
             }
-            Motion.instant {
-                store.librarySwipeProgress = min(1, max(0, (dragOrigin ?? 0)
-                    + travel.x / max(1, panelWidth)))
+            if !holdingForPaint {
+                Motion.instant {
+                    store.librarySwipeProgress = min(1, max(0, (dragOrigin ?? 0)
+                        + travel.x / max(1, panelWidth)))
+                }
             }
         }
         return claim == .mine ? nil : event
