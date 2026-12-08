@@ -51,6 +51,12 @@ struct ICloudBackendExchange: Sendable {
     var state: Data?
     /// When iCloud last received each record in `received`, by key, where known.
     var modified: [String: Date] = [:]
+    /// Notes `date` for `key`: a record can arrive more than once in an exchange, in any
+    /// order, and the latest date stands.
+    static func noteModified(_ date: Date?, for key: String, in modified: inout [String: Date]) {
+        guard let date else { return }
+        modified[key] = max(modified[key] ?? date, date)
+    }
 }
 
 @MainActor protocol ICloudTransportBackend: ICloudRemovalService {
@@ -521,8 +527,7 @@ enum ICloudAccountChangeAdmission {
     }
     private func result() -> ICloudBackendExchange { .init(received: received, acknowledged: acknowledged, state: engineState, modified: modified) }
     private func noteModified(_ record: CKRecord, _ value: ICloudRecord) {
-        guard let date = record.modificationDate else { return }
-        modified[value.key] = max(modified[value.key] ?? date, date)
+        ICloudBackendExchange.noteModified(record.modificationDate, for: value.key, in: &modified)
     }
     private func throwFailure() throws {
         if let failure { throw failure }

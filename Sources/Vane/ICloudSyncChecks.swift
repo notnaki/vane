@@ -241,6 +241,7 @@ enum ICloudSyncChecks {
         transport.incoming = unheard
         transport.modified = [c.key: Date().addingTimeInterval(-3600), e.key: Date().addingTimeInterval(3600)]
         await controller.syncNow()
+        let firstSent = Set(transport.sent.map(\.key))
         let first = try await baseline()
         let journal = try ICloudJournal(directory: root, deviceID: "local")
         let fences = await journal.deletionFences()
@@ -254,6 +255,7 @@ enum ICloudSyncChecks {
         result.append(("an Easel another Mac deleted after the backup comes back here", easels.items[c.key] == c))
         result.append(("…while one it edited after the restore keeps that edit", easels.items[e.key] == e2))
         result.append(("…and one deleted after the restore stays deleted", easels.items[d.key] == nil))
+        result.append(("…and nothing restored is sent before the exchange puts it back", firstSent.isDisjoint(with: [c.key, d.key, e.key])))
 
         // The next sync sends what the first one put back; the other Mac takes it.
         transport.incoming = []; transport.modified = [:]
@@ -317,19 +319,20 @@ enum ICloudSyncChecks {
         result.append(("the restore read does not wait on a filter subscription's download",
             !subscriptions.updating.isEmpty && blocking != nil && ContinuousClock.now - reading < .seconds(5)))
 
-        // With History off, the journal takes no restored visits; a category that is off
-        // for another reason keeps its own.
+        // With History off, the restore still reads its visits' identities, and the journal
+        // keeps them until History's first exchange.
         defaults.set(false, forKey: "icloud.category.history")
         let historyOff = root.appendingPathComponent("history-off")
         try FileManager.default.createDirectory(at: historyOff, withIntermediateDirectories: true)
         try await ICloudJournal(directory: historyOff, deviceID: "local").checkpoint()
-        let offSnapshot = ICloudController.RestoreSnapshot(restored: [.history: Set(synced.map(\.key)), .bookmarks: ["b"]], at: Date())
-        try BackupIO.write(try JSONEncoder().encode(offSnapshot), ICloudJournal.restoreMarker(in: historyOff))
+        try BackupIO.write(Data(), ICloudJournal.restoreMarker(in: historyOff))
+        let visit = item(.history, "visit")
         let offController = ICloudController(directory: historyOff, defaults: defaults, transport: RestoreCheckTransport(),
-            adapters: [RestoreCheckAdapter(categories: [.easels], items: [c])], recovery: {})
+            adapters: [RestoreCheckAdapter(categories: [.easels, .history], items: [c, visit])], recovery: {})
+        await offController.recordRestoredLibrary()
         await offController.syncNow()
         let offRestored = await (try ICloudJournal(directory: historyOff, deviceID: "local")).restored
-        result.append(("History off keeps no restored visits", offController.lastError == nil && offRestored == [.bookmarks: ["b"]]))
+        result.append(("History off keeps the restored visits", offController.lastError == nil && offRestored == [.history: [visit.key]]))
         return result
     }
 

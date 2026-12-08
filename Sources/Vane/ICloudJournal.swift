@@ -111,13 +111,15 @@ actor ICloudJournal {
     /// clear made just before turning History off reaches other Macs once it is back on.
     /// They keep no content: History's tombstones hold only their identity, a random sync id
     /// (`deletionNeedsOnlyIdentity`), and any other category's lose their fields here.
+    /// A restore's claim on them (`restored`) stays: it holds only identities, for History
+    /// random sync ids, and once the category is back on its first exchange puts the backup
+    /// back over deletions made before the restore, while one made after it still wins.
     func forget(_ categories: Set<ICloudCategory>) throws {
         // Runs before every sync while History is off: a cheap scan when there is nothing to drop.
         let records = state.records
         guard records.values.contains(where: { categories.contains($0.category) && ($0.deletion == nil || !$0.fields.isEmpty) })
             || state.baseline.values.contains(where: { categories.contains($0.category) })
             || state.observedAbsences?.contains(where: { records[$0].map { categories.contains($0.category) } ?? false }) == true
-            || state.restored?.keys.contains(where: categories.contains) == true
         else { return }
         var next = state
         next.records = next.records.compactMapValues { record in
@@ -130,9 +132,6 @@ actor ICloudJournal {
         next.baseline = next.baseline.filter { !categories.contains($0.value.category) }
         next.pending = next.pending.filter { next.records[$0] != nil }
         next.observedAbsences = next.observedAbsences?.filter { records[$0].map { !categories.contains($0.category) } ?? true }
-        // Nor does a restore's claim on them: visits cleared elsewhere while History was off
-        // must not come back once it is on.
-        Self.dropRestored(categories, in: &next)
         try save(next)
     }
 
@@ -309,8 +308,10 @@ actor ICloudJournal {
         // A pinned tab can change identity: a Space with no layout, as in a backup from
         // before layouts, gets one and new tab identities the first time pinned tabs sync.
         // A live record no longer here, in a Space and at a url a pin here has, is that pin,
-        // and is retired rather than show twice on every device.
-        if enabled.contains(.pinnedTabs) {
+        // and is retired rather than show twice on every device. Only before pinned tabs'
+        // first exchange after a restore, which dropped their baseline: otherwise the baseline
+        // tells an identity change from a duplicate pin merged here but not yet applied.
+        if enabled.contains(.pinnedTabs), next.restored?[.pinnedTabs] != nil {
             func pin(_ item: ICloudItem) -> String? {
                 guard let url = item.fields["url"].flatMap({ try? JSONDecoder().decode(String.self, from: $0) }) else { return nil }
                 return "\(item.profileID?.uuidString ?? "")|\(item.parentID?.lowercased() ?? "")|\(url)"
@@ -541,6 +542,16 @@ actor ICloudJournal {
     }
     func pending(enabled: Set<ICloudCategory>) -> [ICloudRecord] {
         state.pending.compactMap { state.records[$0] }.filter { enabled.contains($0.category) }.sorted { $0.key < $1.key }
+    }
+    /// What an exchange sends: `pending`, less what a restore brought back until its
+    /// category's first exchange has put it back (`reassertRestored`). Sent sooner, its
+    /// merge with a deletion made elsewhere before the restore would save a copy iCloud
+    /// dates after the restore; if the exchange then failed, the retry would take that
+    /// copy for a change made since, and the restored item would be deleted everywhere.
+    /// Held back, it stays pending and goes with the next exchange.
+    func outgoing(enabled: Set<ICloudCategory>) -> [ICloudRecord] {
+        let held = state.restored.map { $0.values.reduce(into: Set<String>()) { $0.formUnion($1) } } ?? []
+        return pending(enabled: enabled).filter { !held.contains($0.key) }
     }
     func baseline(_ category: ICloudCategory) -> [String: ICloudItem] { state.baseline.filter { $0.value.category == category } }
     func items(enabled: Set<ICloudCategory>) -> [ICloudItem] {
@@ -929,8 +940,9 @@ extension ICloudJournal {
             Set(gone) == [restoredSpace.key, pin.key]))
 
         // History synced, a visit deleted on another Mac, History turned off (which clears
-        // its baseline), then the restore; History turned on later, with h3 made since. With
-        // History off the journal keeps no restored visits: what was cleared stays cleared.
+        // its baseline), then the restore; History turned on later, with h3 made since. The
+        // journal keeps the restored visits' identities while History is off, and the backup
+        // wins over the clear made before the restore.
         let h3 = item("h3", "h3", .history)
         let off = try journal("off"), elsewhere = try journal("off-other", "other")
         try await elsewhere.merge(try await sync(off, [h1, h2], enabled: [.history]))
@@ -946,9 +958,52 @@ extension ICloudJournal {
         items = await live(off, [.history])
         deleted = await off.deleted(enabled: [.history])
         uploads = await sent(off, [.history])
-        result.append(("History off forgets the restored visits", waiting == nil))
-        result.append(("…and once on, a restored visit cleared elsewhere stays cleared, and only the new visit uploads",
-            items[h1.key] == nil && uploads == [h3.key] && deleted.map(\.key) == [h1.key]))
+        result.append(("History off keeps the restored visits", waiting == [.history: [h1.key]]))
+        result.append(("…and once on, a restored visit cleared elsewhere before the restore comes back, with the new visit",
+            items[h1.key] == h1 && uploads == [h1.key, h3.key] && deleted.isEmpty))
+        // The same, but the other Mac clears the visit after the restore: that clear wins.
+        let cleared = try journal("cleared"), clearer = try journal("cleared-other", "other")
+        try await clearer.merge(try await sync(cleared, [h1, h2], enabled: [.history]))
+        try await clearer.markApplied([h1, h2], enabled: [.history])
+        try await cleared.forget([.history])
+        try await cleared.noteRestore(corrected, restored: [.history: [h1.key]], inventory: nil, at: restoredAt)
+        try await clearer.capture([h2], enabled: [.history])
+        try await exchange(cleared, local: [h1], incoming: await clearer.pending(enabled: [.history]), enabled: [.history],
+                           modified: restoredAt.addingTimeInterval(86_400))
+        items = await live(cleared, [.history])
+        result.append(("…while a visit cleared elsewhere after the restore stays cleared", items[h1.key] == nil))
+
+        // Another Mac deleted x an hour before the restore, and this Mac had not heard. Its
+        // first exchange after the restore stops after sending, before merging, and the retry
+        // gets back what iCloud then holds, dated when iCloud saved it. Had the restored x
+        // gone out, merged with that deletion, iCloud would date the deletion after the restore.
+        let x1 = item("x", "x1"), x2 = item("x", "x2")
+        var cloud: [String: (record: ICloudRecord, at: Date)] = [:]
+        func upload(_ records: [ICloudRecord], at date: Date) throws {
+            for record in records {
+                let saved = try cloud[record.key].map { try ICloudTransportConflict.resolve(local: record, server: $0.record).publication }
+                cloud[record.key] = (saved ?? record, date)
+            }
+        }
+        let interrupted = try journal("interrupted"), deleter = try journal("interrupted-other", "other")
+        try upload(try await sync(interrupted, [x1], enabled: [.bookmarks]), at: restoredAt.addingTimeInterval(-7200))
+        try upload(try await sync(interrupted, [x2], enabled: [.bookmarks]), at: restoredAt.addingTimeInterval(-7200))
+        try await deleter.merge(cloud.values.map(\.record))
+        try await deleter.markApplied([x2], enabled: [.bookmarks])
+        try await deleter.capture([], enabled: [.bookmarks])
+        try upload(await deleter.pending(enabled: [.bookmarks]), at: restoredAt.addingTimeInterval(-3600))
+        try await interrupted.noteRestore(corrected, restored: [.bookmarks: [x1.key]], inventory: nil, at: restoredAt)
+        try await interrupted.capture([x1], enabled: [.bookmarks])
+        let held = await interrupted.outgoing(enabled: [.bookmarks]).map(\.key)
+        try upload(await interrupted.outgoing(enabled: [.bookmarks]), at: restoredAt.addingTimeInterval(60))
+        try await interrupted.capture([x1], enabled: [.bookmarks])
+        try await interrupted.merge(cloud.values.map(\.record), modified: cloud.mapValues(\.at))
+        try await interrupted.reassertRestored([x1], enabled: [.bookmarks])
+        items = await live(interrupted)
+        let released = await interrupted.outgoing(enabled: [.bookmarks]).map(\.key)
+        result.append(("a restored item is not sent before its category's first exchange puts it back", held.isEmpty))
+        result.append(("…so a first exchange that stops after sending still undoes a deletion made before the restore",
+            items[x1.key] == x1 && released == [x1.key]))
 
 
         // A backup from before Space layouts: its Space's pinned tab reads under a stand-in
@@ -970,6 +1025,17 @@ extension ICloudJournal {
         deleted = await layoutless.deleted(enabled: [.pinnedTabs])
         result.append(("a pinned tab given a new identity after a restore shows once",
             Set(pins) == [relaid.key, otherPin.key] && deleted.map(\.key) == [laterPin.key]))
+        // Outside a restore, a second pin at the same Space and url from another Mac, merged
+        // here but not applied when the sync stopped, is a deliberate duplicate, and stays.
+        let duplicated = try journal("duplicated"), duplicator = try journal("duplicated-other", "other")
+        _ = try await sync(duplicated, [laterPin], enabled: [.pinnedTabs])
+        try await duplicator.capture([relaid], enabled: [.pinnedTabs])
+        try await duplicated.merge(await duplicator.pending(enabled: [.pinnedTabs]))
+        try await duplicated.capture([laterPin], enabled: [.pinnedTabs])
+        let duplicates = await duplicated.items(enabled: [.pinnedTabs]).map(\.key)
+        deleted = await duplicated.deleted(enabled: [.pinnedTabs])
+        result.append(("…while a duplicate pin merged in a normal sync is not retired",
+            Set(duplicates) == [laterPin.key, relaid.key] && deleted.isEmpty))
 
         // An oversized extension captured before the size check, then a restore.
         let profileID = profile.uuidString.lowercased() + "/"

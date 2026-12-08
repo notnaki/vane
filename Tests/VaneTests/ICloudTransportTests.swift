@@ -177,13 +177,26 @@ final class ICloudTransportTests: XCTestCase {
     }
     func testReceivedRecordsKeepWhenICloudLastChangedThem() async throws {
         let backend = MemoryCloudBackend()
-        let fetched = Date(timeIntervalSince1970: 1_800_000_000), conflicted = fetched.addingTimeInterval(60)
+        // The later date arrives first, with the fetch; the send's earlier one must not replace it.
+        let conflicted = Date(timeIntervalSince1970: 1_800_000_000), fetched = conflicted.addingTimeInterval(60)
         backend.incoming = [record("a")]
         backend.fetchedModified = [record("a").key: fetched]
-        backend.sentModified = [record("a").key: conflicted, record("b").key: fetched]
+        backend.sentModified = [record("a").key: conflicted, record("b").key: conflicted]
         let transport = ICloudKitTransport(backend: backend)
         let result = try await transport.exchange(pending: [record("b")], enabled: [.bookmarks], state: nil, epochs: [:], persistState: { _ in })
-        XCTAssertEqual(result.modified, [record("a").key: conflicted, record("b").key: fetched])
+        XCTAssertEqual(result.modified, [record("a").key: fetched, record("b").key: conflicted])
+    }
+    /// CloudKit's own backend notes each record's date as its sync engine reports it: a
+    /// fetched copy, a server copy looked up before sending, a conflict's server copy.
+    func testEachRecordKeepsTheLatestDateItArrivedWith() {
+        let early = Date(timeIntervalSince1970: 1_800_000_000), late = early.addingTimeInterval(60)
+        var modified: [String: Date] = [:]
+        ICloudBackendExchange.noteModified(late, for: "a", in: &modified)
+        ICloudBackendExchange.noteModified(early, for: "a", in: &modified)
+        ICloudBackendExchange.noteModified(early, for: "b", in: &modified)
+        ICloudBackendExchange.noteModified(late, for: "b", in: &modified)
+        ICloudBackendExchange.noteModified(nil, for: "c", in: &modified)
+        XCTAssertEqual(modified, ["a": late, "b": late])
     }
     func testInlinePayloadUsesEncryptedFieldsAndRejectsNewSchemaAndDamagedDigest() throws {
         let value = record()

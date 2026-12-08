@@ -319,9 +319,10 @@ import Foundation
                     guard !read.closed else { return }
                     read.snapshot.inventory = inventory
                 }
-                // History off keeps no restored visits (`applyRestoreSnapshot`).
-                var wanted = Self.restoreCorrected.filter(Self.restoredByBackup)
-                if !enabledCategories.contains(.history) { wanted.remove(.history) }
+                // History too while its sync is off: once on, its first exchange puts restored
+                // visits back over clears made before the restore. Only identities, random
+                // sync ids, are kept (`ICloudJournal.forget`).
+                let wanted = Self.restoreCorrected.filter(Self.restoredByBackup)
                 // History last and on its own: a long one must not cost the rest their read.
                 let passes = [wanted.subtracting([.history]), wanted.intersection([.history])]
                 for pass in passes {
@@ -364,8 +365,6 @@ import Foundation
             NSLog("[vane] iCloud restore record unusable, counting nothing as restored: %@", String(describing: error))
             snapshot = RestoreSnapshot()
         }
-        // With History off the journal keeps no visits, restored ones included.
-        if !enabledCategories.contains(.history) { snapshot.restored[.history] = nil }
         let journal = try await prepareJournal()
         // What the restore left alone keeps its baseline, so a deletion made before the
         // restore still uploads. Only what belonged to a profile it removed leaves.
@@ -521,7 +520,7 @@ import Foundation
                 try library?.applyAncestorFences(fences, enabled: enabled)
                 guard admitted(token) else { return }
             }
-            let pending = await journal.pending(enabled: enabled), refetches = await journal.refetches
+            let pending = await journal.outgoing(enabled: enabled), refetches = await journal.refetches
             status = "Syncing your selected data…"
             let result = try await transport.exchange(pending: pending, enabled: enabled.filter { !$0.isSecret },
                 state: await journal.engineState, epochs: await journal.epochs,
