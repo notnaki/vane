@@ -22,9 +22,13 @@ import SwiftUI
         let panelWidth: CGFloat
         /// The page card's leading edge at a progress.
         let pageLeading: (CGFloat) -> CGFloat
+        /// The floating sidebar's width with its shadow rim, when floating. It sits over
+        /// the page and its cut shrinks with the slide rather than tracking the card's edge.
+        var floatingWidth: CGFloat? = nil
         /// How much of the sidebar shows at a progress, from its own leading edge.
         func sidebarShown(_ progress: CGFloat) -> CGFloat {
-            max(0, pageLeading(progress) - panelWidth * progress)
+            if let floatingWidth { return max(0, floatingWidth * (1 - progress)) }
+            return max(0, pageLeading(progress) - panelWidth * progress)
         }
     }
 
@@ -59,11 +63,14 @@ import SwiftUI
     /// Starts the slide toward `target` now, before the state change that asks for it
     /// is published. True when it did: the slide no longer waits on the main thread,
     /// so work that would hold its first frame may join that update.
-    func lead(to target: CGFloat) -> Bool {
+    /// `released` is where a finger let go (`LibrarySwipeMonitor`): the layers are laid out
+    /// there, under SwiftUI's gesture geometry, and the slide lands from that point.
+    func lead(to target: CGFloat, released: CGFloat? = nil) -> Bool {
         // Already leading there: a caller started it ahead of its own work.
         if lead?.target == target { return true }
+        if let released, lead == nil { lastTarget = released }
         guard !Motion.reduced, !Motion.isInstant, !BatterySaver.shared.isActive,
-              lead == nil, let ready, ready.enabled, let from = lastTarget, from != target,
+              lead == nil, let ready, ready.enabled || released != nil, let from = lastTarget, from != target,
               let layers = movingLayers() else { return false }
         let geometry = ready.geometry, begin = CACurrentMediaTime()
         let timing = LayerSlide.Timing.easeOut(Look.appearDuration)
@@ -124,7 +131,9 @@ import SwiftUI
         let led = lead?.target == target ? lead?.begin : nil
         // In the same transaction as the destination's layout, so no frame shows both.
         dropLead()
-        guard animated, let layers = movingLayers() else {
+        // A lead is the slide asked for, even when its destination is published instantly
+        // (a swipe's landing, under `Motion.instant`).
+        guard animated || led != nil, let layers = movingLayers() else {
             DispatchQueue.main.async { [weak self] in self?.land(target) }
             return
         }

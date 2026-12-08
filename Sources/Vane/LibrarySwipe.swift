@@ -78,11 +78,9 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     /// while `LibrarySlideAnimator` is playing a slide toward it.
     @State private var settled: CGFloat
 
-    /// Animated toggles slide on the render server. Fingers, and the floating
-    /// sidebar's padded rim, still interpolate through SwiftUI.
-    private var renderServerSlide: Bool {
-        !floating && gesture.progress == nil
-    }
+    /// Animated toggles, and a swipe's landing, slide on the render server. Only a
+    /// finger still interpolates through SwiftUI.
+    private var renderServerSlide: Bool { gesture.progress == nil }
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(renderServerSlide ? 0 : targetProgress, sidebarLeading) }
@@ -201,7 +199,8 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                     Rectangle().padding(sliding ? -10_000
                         : floating ? -2 * Look.barShadowRadius * (1 - progress) : 0)
                 }
-                .zIndex(sliding ? -1 : 1)
+                // The floating sidebar stays over the card, as at rest; its cut shrinks it.
+                .zIndex(sliding && !floating ? -1 : 1)
             // Keep the panel laid out offscreen. Mounting its search field and list
             // during the first directional sample otherwise stalls that frame.
             panel
@@ -231,7 +230,9 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .background {
             LibrarySlideDriver(animator: animator, target: targetProgress, settled: settled, enabled: serverSlide,
-                geometry: .init(panelWidth: panelWidth) { pageLeading(at: $0, sidebar: sidebarLeading) })
+                geometry: .init(panelWidth: panelWidth,
+                                pageLeading: { pageLeading(at: $0, sidebar: sidebarLeading) },
+                                floatingWidth: floating ? sidebarRest + 2 * Look.barShadowRadius : nil))
                 .frame(width: 0, height: 0)
         }
         .onAppear {
@@ -488,6 +489,11 @@ private struct LibrarySwipe: ViewModifier {
         }
         if Motion.reduced || presentationView?.window == nil
             || store.librarySwipeProgress == nil || store.librarySwipeProgress == target {
+            finish()
+        } else if let released = store.libraryGesture.paint?.progress ?? presentedProgress,
+                  slide.lead(to: target, released: released) {
+            // The render server lands it from where the finger left it, so the destination
+            // is published at once, without SwiftUI interpolating the window's layout too.
             finish()
         } else {
             withAnimation(Look.appear, completionCriteria: .removed) {
