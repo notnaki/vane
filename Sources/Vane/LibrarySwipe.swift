@@ -323,15 +323,23 @@ private struct LibrarySwipe: ViewModifier {
     /// paint for a few frames. The finger's phases wait for it, and so does a release.
     private var holdingForPaint = false
     private var afterPaint: (() -> Void)?
+    /// The swipe's own paint wait, so it never cancels another close's.
+    private weak var closePreparation: AnyObject?
 
+    /// Also after the paint is in: a swipe backed out to open must not leave the page
+    /// frozen at the wider width.
     private func dropClosePreparation(in store: TabStore?) {
-        if holdingForPaint { (store?.window as? VaneWindow)?.cancelLibraryClosePreparation() }
+        if let closePreparation {
+            (store?.window as? VaneWindow)?.cancelLibraryClosePreparation(only: closePreparation)
+        }
+        closePreparation = nil
         holdingForPaint = false
         afterPaint = nil
     }
     /// Another close (⇧⌘L, Escape…) or an open can take the paint wait from under the swipe.
     private func stillHolding(in store: TabStore) -> Bool {
-        if holdingForPaint, (store.window as? VaneWindow)?.libraryClosePending != true {
+        let window = store.window as? VaneWindow
+        if holdingForPaint, !(closePreparation.map { window?.libraryClosePending(by: $0) == true } ?? false) {
             holdingForPaint = false
             afterPaint = nil
         }
@@ -508,8 +516,8 @@ private struct LibrarySwipe: ViewModifier {
                 }
                 return
             }
-            dropClosePreparation(in: store)
         }
+        if target == 1 { dropClosePreparation(in: store) }
         // A close let go before the page's wider paint, which the finger's first samples
         // asked for, has arrived: nothing has moved yet. Land once that paint is in rather
         // than restarting it, so the wait is only what WebKit still needs.
@@ -646,7 +654,8 @@ private struct LibrarySwipe: ViewModifier {
             // A new scroll is not necessarily navigation. Let an existing landing
             // continue until this gesture actually earns ownership.
             // A released close still waiting on its paint lands first; this touch passes.
-            if heldRelease != nil || (afterPaint != nil && stillHolding(in: store)) {
+            // So does any close still waiting on its paint: a swipe would replace it.
+            if heldRelease != nil || (store.window as? VaneWindow)?.libraryClosePending == true {
                 claim = .theirs
                 return event
             }
@@ -722,7 +731,7 @@ private struct LibrarySwipe: ViewModifier {
                 }
                 if case .close = action, !sliding, store.libraryOpen, store.libraryGesture.paint?.progress == 1,
                    let window = store.window as? VaneWindow {
-                    holdingForPaint = window.prepareLibraryClose(store) { [weak self, weak store] in
+                    closePreparation = window.prepareLibraryClose(store) { [weak self, weak store] in
                         guard let self, let store, self.holdingForPaint else { return }
                         self.holdingForPaint = false
                         if let landing = self.afterPaint {
@@ -734,6 +743,7 @@ private struct LibrarySwipe: ViewModifier {
                             }
                         }
                     }
+                    holdingForPaint = closePreparation != nil
                 }
             }
             if !stillHolding(in: store) {

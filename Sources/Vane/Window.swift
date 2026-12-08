@@ -103,20 +103,23 @@ final class VaneWindow: NSWindow {
     /// A Library close widens the page by moving its leading edge left, as a sidebar close
     /// does. Paint that width under the card's clip first, then close: resized as the slide
     /// left, the page showed its old, narrower paint for a few frames. True when the close
-    /// waits for that paint and runs `commit` after it. Replaces any close still waiting.
-    func prepareLibraryClose(_ store: TabStore, commit: @escaping @MainActor () -> Void) -> Bool {
-        guard !committingLibraryClose else { return false }
+    /// waits for that paint and runs `commit` after it; the result names that wait.
+    /// Replaces any close still waiting.
+    func prepareLibraryClose(_ store: TabStore, commit: @escaping @MainActor () -> Void) -> AnyObject? {
+        guard !committingLibraryClose else { return nil }
         cancelLibraryClosePreparation()
         let slide = store.librarySwipeMonitor.slide
-        guard store.libraryOpen, !Motion.isInstant, !slide.isSliding, !sidebarPageSliding, isVisible, !isPreparingPageResize,
+        // Not under a finger: the page is already laid out at the slide's edge there.
+        guard store.libraryOpen, store.libraryGesture.progress == nil, !store.spaceSwiping,
+              !Motion.isInstant, !slide.isSliding, !sidebarPageSliding, isVisible, !isPreparingPageResize,
               !inLiveResize, let root = contentView,
               let expansion = slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : Look.cardGap),
-              expansion > 0.5 else { return false }
+              expansion > 0.5 else { return nil }
         // From the open Library at rest; a swipe that just let go leaves the hosts' layout
         // flagged disabled until the window next lays it out.
         let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size, leadingExpansion: expansion,
                                                     admitDisabled: true)
-        guard !pages.isEmpty else { return false }
+        guard !pages.isEmpty else { return nil }
         let preparation = SidebarPageResizePreparation(window: self, pages: pages,
             isCurrent: { [weak self, weak store] in
                 guard let self, let store else { return false }
@@ -131,16 +134,21 @@ final class VaneWindow: NSWindow {
         preparation.commitsOnCancel = true
         libraryResizePreparation = preparation
         preparation.start()
-        return true
+        return preparation
     }
 
     /// A close is waiting for the page's wider paint (`prepareLibraryClose`).
     var libraryClosePending: Bool { libraryResizePreparation?.awaitingPaint == true }
+    func libraryClosePending(by preparation: AnyObject) -> Bool {
+        libraryResizePreparation === preparation && libraryClosePending
+    }
     /// Running the close a preparation waited for.
     var isCommittingLibraryClose: Bool { committingLibraryClose }
 
     /// Drops a waiting close's paint and keeps the Library (it does not commit).
-    func cancelLibraryClosePreparation() {
+    /// `only`: leave a wait other than that one alone.
+    func cancelLibraryClosePreparation(only preparation: AnyObject? = nil) {
+        guard preparation == nil || preparation === libraryResizePreparation else { return }
         libraryResizePreparation?.commitsOnCancel = false
         libraryResizePreparation?.cancel()
         libraryResizePreparation = nil

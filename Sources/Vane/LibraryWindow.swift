@@ -212,7 +212,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
             if window.libraryClosePending {
                 window.cancelLibraryClosePreparation()
                 if toggled { return }
-            } else if paintFirst, window.prepareLibraryClose(store, commit: { close(store) }) {
+            } else if paintFirst, window.prepareLibraryClose(store, commit: { [weak store] in store.map { close($0) } }) != nil {
                 return
             }
         }
