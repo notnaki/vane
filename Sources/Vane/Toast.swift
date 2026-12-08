@@ -229,7 +229,7 @@ struct ToastPresentation: ViewModifier {
 
 /// Its own view, so a swipe's start and end re-render the pill alone.
 private struct ToastSlot: View {
-    let store: TabStore
+    @ChromeObserved var store: TabStore
     @ObservedObject var gesture: LibraryGesture
     let bounds: [ToastBounds.Target: Anchor<CGRect>]
     let sidebarWidth: CGFloat
