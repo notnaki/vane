@@ -79,12 +79,13 @@ What each browser brings with **Import History & Bookmarks…**:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Zen | ✓ every profile | ✓ | ✓ | ✓ each Zen Space becomes a Vane Space (name, emoji icon, theme colour) with its pinned tabs and folders, and open tabs | ✓ from Essentials | — | CSV |
 | Chrome, Edge, Brave, Vivaldi, Opera, Chromium | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | ✓ optional | CSV |
-| Opera GX, Dia, Comet, Thorium, Helium | ✓ every profile | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
+| Dia, Thorium, Helium | ✓ every profile | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
 | Firefox, Floorp, LibreWolf, Waterfox | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | — | CSV |
+| Opera GX, Comet | Only with **Choose Profile Folder…** in release builds | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
 | Arc | ✓ every profile | ✓ | ✓ | use **Import from Arc…** | use **Import from Arc…** | ✓ optional | use **Import from Arc…** |
 | Safari | ✓ | ✓ | ✓ | — | — | — | CSV from the Passwords app |
 | Orion | ✓ every profile | ✓ | ✓ | — | — | — | CSV |
-| Any other Chromium or Firefox-based browser | ✓ when it keeps a normal profile in Application Support; otherwise **Choose Profile Folder…** | ✓ | ✓ | ✓ | — | ✓ optional, when you name a supported Chromium browser | CSV |
+| Any other Chromium or Firefox-based browser | Development builds only, when it keeps a normal profile in Application Support. In release builds the sandbox keeps Vane out of folders it doesn't name, so use **Choose Profile Folder…** | ✓ | ✓ | ✓ | — | ✓ optional, when you name a supported Chromium browser | CSV |
 
 Tabs come across with **Also bring open and pinned tabs as a Space**, on by default. The
 Space is named after the browser, plus the profile name for any profile other than the
@@ -110,11 +111,10 @@ keeps its sidebar in its own files, read directly from its folder in
 | Crest | Chromium + WebKit | ✓ | ✓ | ✓ | ✓ | ✓ Chromium profile |
 | Yalqen | Electron | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Compass | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ Chromium profile |
-| ilo | Chromium | ✓ pinned tabs only | — | ✓ | ✓ Chromium profile | ✓ Chromium profile |
+| woven (formerly ilo) | Chromium | ✓ pinned tabs only | — | ✓ | ✓ Chromium profile | ✓ Chromium profile |
 | Circa | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ Chromium profile |
 | Bay | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ Chromium profile |
 | Airc | WebKit (Chromium optional) | ✓ | ✓ | ✓ | ✓ | — |
-| Art | Arc's own build | — | ✓ as one Space | — | ✓ Chromium profile | ✓ Chromium profile |
 
 Colours come across where the browser stores a real colour; named palette colours (Zigzag,
 Crest) don't. Split views come across as ordinary tabs and live folders are skipped. Private
@@ -126,12 +126,16 @@ added once, with its first profile, and skipped if the browser is still writing 
 Spaces keep their names, icons and colours where the browser stores them. Pinned rows land in
 each Space's Pinned section with their folders, open tabs in Today, and favourite tiles in
 Favourites. Browsers built on Chromium also bring the history and bookmarks from their
-Chromium profile. Facet and Orbit have no public source, so their formats aren't known.
+Chromium profile. Facet and Orbit have no public source, so their formats aren't known. Art
+keeps its profiles as Electron partitions, which Vane doesn't read yet.
 
 Other Chromium and Firefox forks are found by shape: a folder in Application Support with a
 Chromium `Local State` and a profile holding both `History` and a `Sessions` folder, or a
 Firefox-style `profiles.ini`. Apps that only embed a web view (VS Code, Slack, Notion) keep no
 `Sessions` folder and aren't listed.
+Release builds are sandboxed and may read only the folders named in `Vane.entitlements`, so
+there the scan finds nothing outside them; pick the profile with **Choose Profile Folder…**
+instead.
 
 "CSV" means export passwords from that browser and use **Vane → Passwords → Import
 Passwords…**. Vane reads the column names Chrome, Edge, Firefox, Safari, Bitwarden and
