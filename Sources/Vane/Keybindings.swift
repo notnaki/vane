@@ -804,21 +804,21 @@ enum Command: String, CaseIterable, Codable, Sendable {
 
     /// ⌘D in a focused Easel is Duplicate, the Easel's own key (`EaselEditor.handleKey`),
     /// not Arc's Pin Tab — but only while the canvas holds the keyboard and has an item
-    /// selected (`EaselSession.canvasCanDuplicate`). Anywhere else, the sidebar included,
-    /// ⌘D stays the bound command. Only the key monitor stands aside; the menu item is
-    /// never disabled for this.
+    /// selected (`EaselSession.duplicate`). The monitor runs the Easel's duplicate itself
+    /// rather than passing the key on, so the main menu's ⌘D item can't take it first.
+    /// Anywhere else, the sidebar included, ⌘D stays the bound command.
     static let easelDuplicate = Keybinding("d", .command)
-    static func easelOwns(_ binding: Keybinding, in window: NSWindow?) -> Bool {
+    static func easelDuplicate(_ binding: Keybinding, in window: NSWindow?) -> (() -> Void)? {
         guard binding == easelDuplicate, let window,
               let session = TabStore.all.first(where: { $0.window === window })?.active?.easelSession,
-              session.canvasCanDuplicate else { return false }
+              let duplicate = session.duplicate else { return nil }
         var view = window.firstResponder as? NSView
         while let v = view {
-            if v is NSText || v is WKWebView { return false }  // a text field or live web item
-            if let host = v as? EaselHostingView { return host.session === session }
+            if v is NSText || v is WKWebView { return nil }  // a text field or live web item
+            if let host = v as? EaselHostingView { return host.session === session ? duplicate : nil }
             view = v.superview
         }
-        return false
+        return nil
     }
 
     /// Install with:
@@ -827,7 +827,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
     static func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, let b = Keybinding(event: event) else { return false }
         guard runs(modal: NSApp.modalWindow != nil, sheet: sheetIsUp) else { return false }
-        if easelOwns(b, in: event.window ?? NSApp.keyWindow) { return false }
+        if let duplicate = easelDuplicate(b, in: event.window ?? NSApp.keyWindow) { duplicate(); return true }
         guard let cmd = command(for: b), let action = actions[cmd] else {
             return alias(b, in: event.window ?? NSApp.keyWindow)
         }

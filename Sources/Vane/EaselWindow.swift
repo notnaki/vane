@@ -9,9 +9,9 @@ import UniformTypeIdentifiers
     @Published var message: String?
     @Published var requestedImage: UUID?
     @Published var liveItems: Set<UUID> = []
-    /// The canvas has keyboard focus and an item selected, so ⌘D duplicates it
-    /// (`Keybindings.easelOwns`). Written by the editor.
-    var canvasCanDuplicate = false
+    /// Set while the canvas has keyboard focus and an item selected: the key monitor calls it
+    /// for ⌘D (`Keybindings.easelDuplicate`), so the bound menu command never sees the key.
+    var duplicate: (() -> Void)?
     var insertionPoint = CGPoint(x: 120, y: 140)
     init(_ repository: EaselStore) { self.repository = repository; selected = repository.boards.first?.id }
     var board: EaselBoard? { selected.flatMap(repository.board) }
@@ -331,10 +331,10 @@ private struct EaselEditor: View {
                 .frame(width: EaselStore.canvasWidth * zoom, height: EaselStore.canvasHeight * zoom, alignment: .topLeading)
                 .focusable().focusEffectDisabled().focused($canvasFocused)
                 .onKeyPress(phases: [.down, .repeat]) { press in handleKey(press) }
-                .onChange(of: canvasFocused && selected != nil && inlineEditing == nil, initial: true) {
-                    session.canvasCanDuplicate = $1
+                .onChange(of: canvasFocused && selected != nil && inlineEditing == nil, initial: true) { _, canDuplicate in
+                    if canDuplicate { session.duplicate = { duplicateItem() } } else { session.duplicate = nil }
                 }
-                .onDisappear { session.canvasCanDuplicate = false }
+                .onDisappear { session.duplicate = nil }
             }
             .onScrollGeometryChange(for: CGPoint.self) { geometry in geometry.contentOffset } action: { _, offset in
                 viewport = offset
