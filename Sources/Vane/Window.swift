@@ -524,14 +524,13 @@ final class VaneWindow: NSWindow {
 
     /// Runs `move`, which places the lights, and slides them there from where they were
     /// on the render server (`LayerSlide`): the buttons and the face painted over them.
-    func glideTrafficLights(begin: CFTimeInterval, duration: TimeInterval = Look.appearDuration, _ move: () -> Void) {
+    func glideTrafficLights(begin: CFTimeInterval, timing: LayerSlide.Timing, _ move: () -> Void) {
         var views: [NSView] = Self.lightKinds.compactMap { standardWindowButton($0) }
         if let lightsAtRest { views.append(lightsAtRest) }
         let before = views.map { ($0.frame.origin, $0.superview) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         move()
-        let timing = LayerSlide.Timing.easeOut(duration)
         for (view, (origin, host)) in zip(views, before) {
             // Frames are in the superview's space, which is also the layer's translation
             // space (AppKit flips the host layer to match a flipped view).

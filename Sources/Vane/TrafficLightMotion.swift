@@ -68,7 +68,10 @@ private struct LibraryLightsPlacement: View {
     var body: some View {
         TrafficLightPlacement(store: store, offset: offset, visibility: visibility, stay: stay,
                               stayingOffset: stayingOffset, peeking: peeking,
-                              library: gesture.progress ?? (libraryOpen ? 1 : 0), swiping: gesture.progress != nil)
+                              // Under a finger, the phase the page has accepted: the panel waits on
+                              // the page's paint, and the lights must not leave without it.
+                              library: gesture.progress.map { gesture.paint?.progress ?? $0 } ?? (libraryOpen ? 1 : 0),
+                              swiping: gesture.progress != nil)
     }
 }
 
@@ -105,12 +108,12 @@ final class TrafficLightPlacementView: NSView {
         didSet {
             guard store !== oldValue else { return }
             // The Library's slide leads at the click; the lights leave on the same clock.
-            store?.librarySwipeMonitor.slide.lights = { [weak self] library, begin, duration in
+            store?.librarySwipeMonitor.slide.lights = { [weak self] library, begin, timing in
                 guard let self else { return }
                 // A swipe's landing leads from under the finger the lights were following.
                 self.following = false
                 self.library = library
-                self.place(begin: begin, duration: duration)
+                self.place(begin: begin, timing: timing)
             }
         }
     }
@@ -152,7 +155,7 @@ final class TrafficLightPlacementView: NSView {
     }
 
     /// `begin` is when a glide starts (`CACurrentMediaTime()` clock); 0 starts it at commit.
-    func place(begin: CFTimeInterval = 0, duration: TimeInterval = Look.appearDuration) {
+    func place(begin: CFTimeInterval = 0, timing: LayerSlide.Timing = .easeOut(Look.appearDuration)) {
         // Parked profile graphs can still update. Only the mounted owner may
         // position this window's controls.
         guard let store, store.profileVisible, let window = window as? VaneWindow,
@@ -174,7 +177,7 @@ final class TrafficLightPlacementView: NSView {
             window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
             return
         }
-        window.glideTrafficLights(begin: begin, duration: duration) {
+        window.glideTrafficLights(begin: begin, timing: timing) {
             window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
         }
     }

@@ -51,7 +51,8 @@ import SwiftUI
     private var releasing = false
     /// Glides the window's traffic lights to a Library share on the slide's clock
     /// (`TrafficLightPlacementView`), so they leave with the click, not with SwiftUI's update.
-    var lights: ((_ library: CGFloat, _ begin: CFTimeInterval, _ duration: TimeInterval) -> Void)?
+    /// On the slide's own timing, so the lights land with the panel.
+    var lights: ((_ library: CGFloat, _ begin: CFTimeInterval, _ timing: LayerSlide.Timing) -> Void)?
 
     func register(_ view: NSView, as role: Role) {
         markers[role] = { [weak view] in view }
@@ -98,7 +99,7 @@ import SwiftUI
             reveal.reveal(sidebar, origin: markers[.sidebar]?()?.layer, from: geometry.sidebarShown(from),
                           to: geometry.sidebarShown(target), begin: begin, timing: timing)
         }
-        lights?(target, begin, duration)
+        lights?(target, begin, timing)
         CATransaction.commit()
         // A finger never lands, so the view still thinks it rests at the endpoint it left;
         // a swipe let go short of the other one leads back there. Mark it off its rest,
@@ -113,7 +114,7 @@ import SwiftUI
             self.releasing = false
             self.dropLead()
             self.restore()
-            self.lights?(from, CACurrentMediaTime(), Look.appearDuration)
+            self.lights?(from, CACurrentMediaTime(), .easeOut(Look.appearDuration))
         }
         return true
     }

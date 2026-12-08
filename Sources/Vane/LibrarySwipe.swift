@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 extension Look {
@@ -315,6 +316,8 @@ private struct LibrarySwipe: ViewModifier {
     private var travel = (x: CGFloat(0), horizontal: CGFloat(0), vertical: CGFloat(0))
     /// The finger's last ~0.1 s of travel, for its speed at release.
     private var recent: [(time: TimeInterval, x: CGFloat)] = []
+    /// A released close waiting on the page's paint (`settle`).
+    private var heldRelease: AnyCancellable?
     private var finished = false
     @MainActor private struct KeyboardOwner {
         weak var responder: NSResponder?
@@ -449,6 +452,7 @@ private struct LibrarySwipe: ViewModifier {
         action = nil
         travel = (0, 0, 0)
         recent = []
+        heldRelease = nil
         finished = false
         lastEvent = nil
         lastWasConsumed = false
@@ -468,14 +472,29 @@ private struct LibrarySwipe: ViewModifier {
     /// Finish the small navigation layout before publishing the destination to
     /// the browser. Publishing at fingers-up invalidates the controls and lists
     /// in the first animation frame, holding a quick swipe at its release point.
-    private func settle(in store: TabStore, commit: Bool) {
-        let token = UUID()
-        settlement = token
+    private func settle(in store: TabStore, commit: Bool, waited: Bool = false) {
+        heldRelease = nil
         var open = intendsOpen(in: store)
         if commit, let action {
             open = switch action { case .open: true; case .close: false }
         }
         let target: CGFloat = open ? 1 : 0
+        // A close let go before the page's wider paint, which the finger's first samples
+        // asked for, has arrived: nothing has moved yet. Land once that paint is in rather
+        // than restarting it, so the wait is only what WebKit still needs.
+        if !waited, target == 0, store.libraryOpen, !Motion.spaceReduced,
+           let paint = store.libraryGesture.paint, paint.progress == 1, paint.isPreparing {
+            let resume = { [weak self, weak store] in
+                guard let self, let store, self.heldRelease != nil else { return }
+                self.settle(in: store, commit: commit, waited: true)
+            }
+            heldRelease = paint.$progress.dropFirst().first { $0 < 1 }
+                .sink { _ in DispatchQueue.main.async(execute: resume) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: resume)
+            return
+        }
+        let token = UUID()
+        settlement = token
         let keyboard = !open && destination?.open == false
             ? destination!.keyboard : KeyboardOwner(window: store.window)
         let space = open && destination?.open == true ? destination?.space : store.currentSpaceID
