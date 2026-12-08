@@ -130,7 +130,7 @@ actor LocalSuggestionReader {
         var out: [Bookmark] = []
         rows(db, sql: "SELECT id, url, title, at, folder_id FROM bookmarks\(whereSQL) ORDER BY at DESC LIMIT ?2",
              pattern: like, limit: q.isEmpty ? limit : -1, folderID: folderID,
-             until: { out.count >= limit }) {
+             until: { limit >= 0 && out.count >= limit }) {
             let url = text($0, 1), title = text($0, 2)
             guard q.isEmpty || SearchMatch.fold(url).contains(q) || SearchMatch.fold(title).contains(q) else { return }
             let folder = sqlite3_column_type($0, 4) == SQLITE_NULL ? nil : text($0, 4)
