@@ -14,12 +14,13 @@ import WebKit
     /// read. The marker tells it from WebKit's own errors.
     nonisolated static let marker = "[vane-identity] "
 
-    // ponytail: like `sidePanel`, a `tabs.create` the host intercepts. Callbacks get the
-    // result but no `runtime.lastError`, which only WebKit can set; promises reject.
+    // ponytail: like `sidePanel`, a `tabs.create` the host intercepts. A failed callback
+    // sees `runtime.lastError` through `ExtensionChromiumGaps.withLastError`; promises reject.
     nonisolated static let script = #"""
         ;(() => {
           // Chrome's API: Safari app extensions get Safari's (`ExtensionChromiumGaps.safariFlag`).
           if (globalThis[Symbol.for('vane.safari.extension')] === true) return;
+          \#(ExtensionChromiumGaps.withLastError)
           for (const api of new Set([globalThis.chrome, globalThis.browser])) {
             try {
               if (!api?.tabs?.create || !api.runtime?.getManifest || api.identity !== undefined) continue;
@@ -62,7 +63,7 @@ import WebKit
               const event = Object.freeze({addListener() {}, removeListener() {}, hasListener: () => false, hasListeners: () => false});
               const settle = (promise, callback) => {
                 if (typeof callback !== 'function') return promise;
-                promise.then(callback, error => { console.error(error); callback(); });
+                promise.then(callback, error => withLastError(error, callback));
               };
               Object.defineProperty(api, 'identity', {configurable: true, value: Object.freeze({
                 AccountStatus: Object.freeze({ANY: 'ANY', SYNC: 'SYNC'}),
@@ -81,7 +82,7 @@ import WebKit
                       throw new Error(answer.replace(/^reject /, ''));
                     });
                   if (typeof callback !== 'function') return promise;
-                  promise.then(callback, error => { console.error(error); callback(); });
+                  promise.then(callback, error => withLastError(error, callback));
                 },
                 // Signed out: no profile, no token, and no cached token to forget.
                 getProfileUserInfo(details, callback) {

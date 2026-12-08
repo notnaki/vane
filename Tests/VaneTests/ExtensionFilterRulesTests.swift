@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import WebKit
 @testable import vane
 
 final class ExtensionFilterRulesTests: XCTestCase {
@@ -22,14 +23,39 @@ final class ExtensionFilterRulesTests: XCTestCase {
     func testTrustedHostsAndExactURLsDoNotExpandToUnrelatedPages() throws {
         let result = try ExtensionFilterRules.compile(texts: ["/ads\n/critical$important"], trustedSites: ["example.com", "https://other.test/page", "about-scheme", "# comment"])
         let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.chunks[0].utf8)) as? [[String: Any]])
-        for rule in rules {
-            let trigger = try XCTUnwrap(rule["trigger"] as? [String: Any])
-            let patterns = try XCTUnwrap(trigger["unless-top-url"] as? [String])
-            func matches(_ url: String) -> Bool { patterns.contains { url.range(of: $0, options: .regularExpression) != nil } }
-            XCTAssertTrue(matches("https://sub.example.com/path"))
-            XCTAssertFalse(matches("https://badexample.com/path"))
-            XCTAssertTrue(matches("https://other.test/page"))
-            XCTAssertFalse(matches("https://other.test/page2"))
+        let last = try XCTUnwrap(rules.last)
+        XCTAssertEqual((last["action"] as? [String: Any])?["type"] as? String, "ignore-previous-rules")
+        let trigger = try XCTUnwrap(last["trigger"] as? [String: Any])
+        let patterns = try XCTUnwrap(trigger["if-top-url"] as? [String])
+        func matches(_ url: String) -> Bool { patterns.contains { url.range(of: $0, options: .regularExpression) != nil } }
+        XCTAssertTrue(matches("https://sub.example.com/path"))
+        XCTAssertFalse(matches("https://badexample.com/path"))
+        XCTAssertTrue(matches("https://other.test/page"))
+        XCTAssertFalse(matches("https://other.test/page2"))
+    }
+
+    @MainActor func testTrustedSitesKeepDomainRulesCompilingInEveryChunk() async throws {
+        // `$domain=` rules already carry if-domain or unless-domain; a second condition
+        // on the same trigger makes WebKit reject the whole list.
+        let source = "/ads\n||track.example^$domain=a.com\n||track.example^$domain=~b.com\n@@/allowed\n/critical$important,domain=c.com"
+        let result = try ExtensionFilterRules.compile(texts: [source], trustedSites: ["example.com", "https://other.test/page"], chunkLimit: 4)
+        XCTAssertGreaterThan(result.chunks.count, 1)
+        let conditions = ["if-domain", "unless-domain", "if-top-url", "unless-top-url"]
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try XCTUnwrap(WKContentRuleListStore(url: directory))
+        for chunk in result.chunks {
+            let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(chunk.utf8)) as? [[String: Any]])
+            XCTAssertLessThanOrEqual(rules.count, 4)
+            for rule in rules {
+                let trigger = try XCTUnwrap(rule["trigger"] as? [String: Any])
+                XCTAssertLessThanOrEqual(conditions.filter { trigger[$0] != nil }.count, 1, "\(rule)")
+            }
+            let last = try XCTUnwrap(rules.last)
+            XCTAssertEqual((last["action"] as? [String: Any])?["type"] as? String, "ignore-previous-rules")
+            XCTAssertNotNil((last["trigger"] as? [String: Any])?["if-top-url"], "Trusted sites cancel every rule, important ones too")
+            _ = try await store.compileContentRuleList(forIdentifier: "vane-test-\(UUID())", encodedContentRuleList: chunk)
         }
     }
 
@@ -128,8 +154,8 @@ final class ExtensionFilterRulesTests: XCTestCase {
     func testTrustedWildcardHostsCannotMatchAHostEmbeddedInAnotherSitesPath() throws {
         let result = try ExtensionFilterRules.compile(texts: ["/ads"], trustedSites: ["https://*.trusted.test/*"])
         let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.chunks[0].utf8)) as? [[String: Any]])
-        let trigger = try XCTUnwrap(rules.first?["trigger"] as? [String: Any])
-        let pattern = try XCTUnwrap((trigger["unless-top-url"] as? [String])?.first)
+        let trigger = try XCTUnwrap(rules.last?["trigger"] as? [String: Any])
+        let pattern = try XCTUnwrap((trigger["if-top-url"] as? [String])?.first)
         XCTAssertNotNil("https://sub.trusted.test/path".range(of: pattern, options: .regularExpression))
         XCTAssertNil("https://evil.test/https://sub.trusted.test/path".range(of: pattern, options: .regularExpression))
     }

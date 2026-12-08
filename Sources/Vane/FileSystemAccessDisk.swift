@@ -453,7 +453,7 @@ enum FileAccessDisk {
             defer { close(fd) }
             var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
             guard fcntl(fd, F_GETPATH, &buffer) == 0 else { throw .errno() }
-            let opened = String(cString: buffer)
+            let opened = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
             guard !isBlocked(opened, rules: rules) else { throw .blocked }
             guard !isWriteBlocked(opened, file: true) else { throw .writeBlocked }
             guard ftruncate(fd, 0) == 0 else { throw .errno() }

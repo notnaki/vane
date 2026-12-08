@@ -73,8 +73,35 @@ import WebKit
         })();
         """#
 
+    /// JS `withLastError(error, callback)`: a failed callback-style call, as Chrome makes it.
+    /// `runtime.lastError` reads `{message}` while the callback runs, then goes back to what
+    /// it was; an unread one is logged as "Unchecked runtime.lastError". If WebKit ever makes
+    /// its own `lastError` non-configurable, the define fails and the callback still runs,
+    /// with the error only logged. Promise-style calls keep rejecting instead.
+    nonisolated static let withLastError = #"""
+        const withLastError = (error, callback) => {
+          const message = String(error?.message ?? error ?? 'Unknown error'), lastError = Object.freeze({message});
+          let checked = false;
+          const restore = [];
+          for (const runtime of new Set([globalThis.chrome?.runtime, globalThis.browser?.runtime])) {
+            if (!runtime) continue;
+            try {
+              const previous = Object.getOwnPropertyDescriptor(runtime, 'lastError');
+              Object.defineProperty(runtime, 'lastError', {configurable: true, get: () => { checked = true; return lastError; }});
+              restore.push([runtime, previous]);
+            } catch {}
+          }
+          try { callback(); } finally {
+            for (const [runtime, previous] of restore)
+              try { if (previous) Object.defineProperty(runtime, 'lastError', previous); else delete runtime.lastError; } catch {}
+            if (!checked) console.error('Unchecked runtime.lastError: ' + message);
+          }
+        };
+        """#
+
     nonisolated static let script = #"""
         ;(() => {
+          \#(withLastError)
           // A Safari app extension gets Safari's APIs: only the WebKit repairs below apply.
           const safari = globalThis[Symbol.for('vane.safari.extension')] === true;
           if (!safari) {
@@ -95,7 +122,7 @@ import WebKit
           };
           const answer = (promise, callback) => {
             if (typeof callback !== 'function') return promise;
-            promise.then(callback, error => { console.error(error); callback(); });
+            promise.then(callback, error => withLastError(error, callback));
           };
           const constants = (owner, key, value) => {
             // Not `define`: the stand-in answers every capitalised key with an empty enum.

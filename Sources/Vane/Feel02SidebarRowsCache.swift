@@ -104,7 +104,7 @@ import Foundation
         }
         let folders = store.pins.entries.filter { $0.folder != nil }.count
             + store.todayShape.entries.filter { $0.folder != nil }.count
-        var result = Snapshot(rows: rows, todayCount: accessible.filter { $0.kind == .today }.count,
+        let result = Snapshot(rows: rows, todayCount: accessible.filter { $0.kind == .today }.count,
             retainedRows: retainedRows,
             eagerlyMountsVisibleRows: Self.usesBoundedEagerRows(tabCount: store.tabs.count, folderCount: folders),
             structuralRowIDs: Set(shape.entries.map(\.id)))

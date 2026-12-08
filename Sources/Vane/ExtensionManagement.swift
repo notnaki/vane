@@ -327,8 +327,7 @@ struct ExtensionManagementView: View {
     private var installLine: some View {
         HStack(spacing: Look.inset * 2) {
             Button { if let openStore { openStore() } else { host.chooseStoreInstall() } } label: {
-                (Text("Discover more extensions on the ").foregroundStyle(Look.inkSecondary)
-                    + Text("Chrome Web Store").foregroundStyle(Color.accentColor).underline())
+                Text("\(Text("Discover more extensions on the ").foregroundStyle(Look.inkSecondary))\(Text("Chrome Web Store").foregroundStyle(Color.accentColor).underline())")
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Open the Chrome Web Store")

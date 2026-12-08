@@ -76,12 +76,6 @@ enum WelcomeImportSource: String, CaseIterable, Identifiable {
     }
     func skip() { finish() }
 
-    func chooseColor(_ hex: String) {
-        guard let chosen = Look.themePresetColors[hex], var space = store.currentSpace else { return }
-        Spaces.setPalette([chosen], on: &space)
-        store.update(space: space)
-        color = hex
-    }
     func applySpace(_ space: Space) {
         guard space.id == store.currentSpaceID else { return }
         store.update(space: space)

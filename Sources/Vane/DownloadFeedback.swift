@@ -284,7 +284,7 @@ private struct FlightPosition: AnimatableModifier {
 
 extension DownloadFlight {
     /// How high the throw rises above the higher of its two ends.
-    static let rise: CGFloat = 230
+    nonisolated static let rise: CGFloat = 230
 
     /// Where the arrow falls: through the bucket to just under it, toward its trailing side.
     static func landing(on target: CGRect) -> CGPoint {

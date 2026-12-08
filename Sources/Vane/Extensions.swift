@@ -2473,7 +2473,7 @@ import WebKit
         for presentation in Array(actionWindows.values) { presentation.close() }
         // An auto-hidden Little Vane or Peek bar stays up while its popup is in use (key):
         // a popup left behind the page must not hold the bar forever.
-        weak var heldStore = parent
+        weak let heldStore = parent
         var holding = false
         func hold(_ on: Bool) {
             guard on != holding else { return }

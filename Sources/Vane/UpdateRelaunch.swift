@@ -9,6 +9,8 @@ enum UpdateRelaunch {
             "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
         }
         let environment = isolatedDirectory.map { "--env " + quoted("VANE_DATA_DIR=" + $0) + " " } ?? ""
+        // Identifier only: the fallback may relaunch a rolled-back bundle, which
+        // UpdateInstallation.recoverablePrevious accepts with any signature (pinned: false).
         let check = quoted(verifier.path) + " --verify --deep --strict --all-architectures -R "
             + quoted("=identifier \"io.github.notnaki.vane\"") + " " + quoted(target.path)
         let wait = "while kill -0 \(parentPID) 2>/dev/null; do sleep 0.1; done; "

@@ -540,7 +540,7 @@ import WebKit
             let source = try? ChromeWebStore(input: parts[0])
             let fixture = !parts[0].contains("/") && !parts[0].hasPrefix(".")
                 && FileManager.default.fileExists(atPath: directory.appendingPathComponent("fixtures/" + parts[0] + "/manifest.json").path)
-            guard let profileID, let store = self.store, source != nil || fixture else {
+            guard profileID != nil, let store = self.store, source != nil || fixture else {
                 record("package " + item, .failed, "Expected --store <32-letter ID or fixtures/ folder>[,URL[,CSS selector]]."); return
             }
             let label = "package " + (source?.id ?? parts[0])

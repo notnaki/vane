@@ -530,9 +530,7 @@ import Combine
     }
 
     private nonisolated static func excluding(_ hosts: [String], from json: String) throws -> String {
-        var rules = try JSONDecoder().decode([BlockRule].self, from: Data(json.utf8))
-        let patterns = hosts.sorted().map { "^https?://" + NSRegularExpression.escapedPattern(for: $0.lowercased()) + "(:[0-9]+)?/" }
-        for index in rules.indices where !rules[index].isException { rules[index].trigger.unlessTopURL = patterns }
+        let rules = try JSONDecoder().decode([BlockRule].self, from: Data(json.utf8)) + siteExceptionRules(hosts)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         return String(decoding: try encoder.encode(rules), as: UTF8.self)
@@ -628,6 +626,32 @@ import Combine
                good != nil && more != nil && good! > more!)
         assert("the output is valid JSON",
                (try? JSONSerialization.jsonObject(with: Data(converted.json.utf8))) != nil)
+
+        // A site exception must never add a second condition to a trigger: WebKit
+        // rejects the whole list, so the exception and every filter update fail.
+        func conditionCounts(_ json: String) -> [Int] {
+            let rules = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [[String: Any]] ?? []
+            return rules.map { rule in
+                let trigger = rule["trigger"] as? [String: Any] ?? [:]
+                return ["if-domain", "unless-domain", "if-top-url", "unless-top-url"].filter { trigger[$0] != nil }.count
+            }
+        }
+        let scopedSource = "||track.example^$domain=a.com\n||track.example^$domain=~b.com\nsite.example##.ad\n||ads.example^\n@@||ok.example^"
+        let excepted = convert(scopedSource, excludingHosts: ["Allowed.example", "other.example"])
+        let exceptedRules = (try? JSONDecoder().decode([BlockRule].self, from: Data(excepted.json.utf8))) ?? []
+        assert("site exceptions never give a trigger two conditions",
+               !conditionCounts(excepted.json).isEmpty && conditionCounts(excepted.json).allSatisfy { $0 <= 1 })
+        assert("site exceptions end the list with one ignore-previous-rules for those top URLs",
+               exceptedRules.last?.isException == true && exceptedRules.last?.trigger.urlFilter == ".*"
+               && exceptedRules.last?.trigger.ifTopURL?.count == 2
+               && exceptedRules.dropLast().allSatisfy { $0.trigger.ifTopURL == nil })
+        let variant = (try? excluding(["allowed.example"], from: convert(scopedSource).json)) ?? ""
+        assert("per-profile exception variants never give a trigger two conditions",
+               !conditionCounts(variant).isEmpty && conditionCounts(variant).allSatisfy { $0 <= 1 }
+               && conditionCounts(variant).count == conditionCounts(convert(scopedSource).json).count + 1)
+        let chunks = (try? ruleChunks(excepted.json, ruleLimit: 3)) ?? []
+        assert("every compiled chunk ends with the site exception",
+               chunks.count > 1 && chunks.allSatisfy { $0.contains("if-top-url") && conditionCounts($0).allSatisfy { $0 <= 1 } })
 
         let shipped = convert(builtin)
         assert("the built-in list converts whole", shipped.skipped == 0 && shipped.rules > 30)
