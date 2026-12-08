@@ -107,6 +107,8 @@ final class TrafficLightPlacementView: NSView {
             // The Library's slide leads at the click; the lights leave on the same clock.
             store?.librarySwipeMonitor.slide.lights = { [weak self] library, begin in
                 guard let self else { return }
+                // A swipe's landing leads from under the finger the lights were following.
+                self.following = false
                 self.library = library
                 self.place(begin: begin)
             }

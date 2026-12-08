@@ -95,6 +95,10 @@ import SwiftUI
         }
         lights?(target, begin)
         CATransaction.commit()
+        // A finger never lands, so the view still thinks it rests at the endpoint it left;
+        // a swipe let go short of the other one leads back there. Mark it off its rest,
+        // so it keeps the sliding layout until this slide lands.
+        if released != nil { settle?(from) }
         // To the render server now, ahead of the main thread's work on the state change.
         CATransaction.flush()
         lead = (target, begin, moved, keys)
@@ -107,6 +111,9 @@ import SwiftUI
         }
         return true
     }
+
+    /// A slide is moving the layers now: a finger taking over reads where they are.
+    var isSliding: Bool { lead != nil || running > 0 }
 
     private func dropLead() {
         guard let lead else { return }

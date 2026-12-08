@@ -622,7 +622,7 @@ private struct LibrarySwipe: ViewModifier {
         if claim == .mine, valid(action, in: store), !Motion.reduced {
             if dragOrigin == nil {
                 let endpoint: CGFloat = switch action { case .close: 1; case .open: 0 }
-                dragOrigin = store.librarySwipeProgress == nil ? endpoint
+                dragOrigin = store.librarySwipeProgress == nil && !slide.isSliding ? endpoint
                     : (presentedProgress ?? store.librarySwipeProgress ?? endpoint)
                 settlement = UUID()
                 if store.libraryGesture.pageLeadingInset == nil {
