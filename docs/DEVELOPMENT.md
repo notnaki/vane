@@ -268,13 +268,13 @@ for the precise boundaries and remaining real-site/device validation.
 ### Website popup fixtures
 
 ```sh
-swift test --filter 'WebsitePopup|SignInCompatibility|NavigationWebKit|LinkInteraction|LittleArcSpaceMenu|KeyboardAccessibility|PasswordChooser'
+swift test --filter 'WebsitePopup|NavigationWebKit|LinkInteraction|LittleArcSpaceMenu|PasswordChooser'
 ```
 
 These local WebKit fixtures cover temporary dialog windows, opener messaging, blank
-popups written by their opener, cross-origin redirects, private cookies, manual cancel
-and retry, script close, nested lifetimes, ordinary blank-target tabs, password UI and
-text-entry shortcuts. They do not establish Google or Reddit service acceptance.
+popups written by their opener, private cookies, script close, nested lifetimes,
+ordinary blank-target tabs and password UI. The sign-in redirect/cancel/retry and
+keyboard-shortcut suites were removed in #913. They do not establish Google or Reddit service acceptance.
 
 ### Specialist reliability fixtures
 

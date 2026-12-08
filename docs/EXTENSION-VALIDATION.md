@@ -75,7 +75,7 @@ The gain is Chrome's enums, scalar constants and events, filled into every names
 | uBlock 25.5.1 | No context errors; `/88/tag.min.js` not requested on `/ad-check` (120-second settle). |
 | AdBlock 6.55.0 | Popup works; `/88/tag.min.js` not requested (120-second settle); only the known “No remote configuration” message. |
 
-Automated coverage: the `ExtensionNativeMessagingModeTests` default and approval tests; `SafariAppExtensionTests.testSafariAppExtensionGetsNoChromiumStandInsOrChromeNativeMessagingDefault`. Logs and the probe's results are kept locally under `~/.cache/vane-bw-check-2026-11-26/`.
+Automated coverage: `SafariAppExtensionTests.testSafariAppExtensionGetsNoChromiumStandInsOrChromeNativeMessagingDefault`. Logs and the probe's results are kept locally under `~/.cache/vane-bw-check-2026-11-26/`.
 
 ## Tab groups as Today folders (`chrome.tabGroups`) — 2026-11-23
 

@@ -115,6 +115,9 @@ unchanged notarized release still need verification.
 
 ### Expanded matrix
 
+The XCTest cases named in this table were removed in #913 (2026-12-06); the rows record
+what they showed when they ran, and nothing in the suite checks these flows now.
+
 | Area and flow | Result | Exact evidence | Remaining limit |
 | --- | --- | --- | --- |
 | Native multiple-file picker → complete multipart submission | Pass | Signed Vane selected `alpha.txt` and `beta.txt`; the server received both files, respectively 23 and 22 bytes. SHA-256: `c65464e9f08c01c4959174ae651c54110ffad7dfb50f9f9fd261b4eaa7c6ac80` and `3691bb552d693c673f660cfe7033fdcd10f5dea8b9fa77793e250dccaea3f23f`. `testMultipleFilesSubmitExactTextAndBinaryBytes` additionally checks complete text/binary multipart payloads and filenames. | Drag/drop, very large files, interrupted/retried transfers and real account upload services are unverified. |
@@ -226,6 +229,9 @@ No personal credentials, new accounts, paid subscriptions, external participants
 camera/microphone recordings or saved screen captures were used.
 
 ### Independent fixtures
+
+`SignInCompatibilityTests` and `CallCompatibilityTests`, named below, were removed in #913
+(2026-12-06); the rows record their results when they ran.
 
 The initial implementation source is `a5e699985afba63ea8f4e69baedfaa1009358f07`
 (based on `1fe9513c98f82b58d32e9617f7507b6c5b9c00b4`). Host: macOS **27.0.1 (26A434)**, arm64, Xcode **27.0
