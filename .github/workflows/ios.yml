@@ -1,6 +1,7 @@
 name: ios
 
-# Only the iOS app, the Mac sync files it compiles, and its icon. Mac-only changes never
+# Only the iOS app, the Mac source files it compiles (every ../Sources/Vane path in
+# iOS/project.yml), and its icon. Mac-only changes never
 # start this; iOS-only changes skip the Mac app jobs (scripts/ci-change-scope.py).
 # PR runs only: they already test the merge with main, and a main re-run would
 # hold one of the few hosted macOS runners for a duplicate result.
@@ -15,6 +16,10 @@ on:
       - 'Sources/Vane/ICloudApplyContext.swift'
       - 'Sources/Vane/BackupArchive.swift'
       - 'Sources/Vane/BackupEncryption.swift'
+      - 'Sources/Vane/BlockerRules.swift'
+      - 'Sources/Vane/BlockerReport.swift'
+      - 'Sources/Vane/Scriptlets.swift'
+      - 'Sources/Vane/PageTranslationScripts.swift'
       - 'AppIcons/**'
       - '.github/workflows/ios.yml'
 
