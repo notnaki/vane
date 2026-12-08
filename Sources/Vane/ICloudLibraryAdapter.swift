@@ -307,6 +307,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 let file = ProfileManager.sessionURL(for: pid, in: directory)
                 if FileManager.default.fileExists(atPath: file.path) {
                     guard let loaded = Session.load(file), !loaded.recoveringFile else { throw CocoaError(.fileReadCorruptFile) }
+                    // Favourites (and a Space shown in two windows) are one tab listed in
+                    // every window that shows it. It is one record, from the first window.
+                    var published = Set<String>()
                     for (window, rows) in loaded.snapshot.windows.enumerated() {
                         let spaceID = loaded.snapshot.spaces.indices.contains(window) ? loaded.snapshot.spaces[window] : nil
                         let candidates = spaceID.flatMap { id in spaces.first { $0.id == id } }.map { [$0] } ?? spaces
@@ -315,6 +318,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                             let tab = ICloudRemoteTab(id: "\(deviceID)|\(pid)|\(row.id ?? stable("\(window)|\(index)|\(row.url)"))", deviceID: deviceID, deviceName: deviceName, profileID: pid,
                                 spaceID: spaceID,
                                 url: URL(string: row.url)!, title: row.title ?? "", position: index, at: nil)
+                            guard published.insert(tab.id).inserted else { continue }
                             out.append(ICloudItem(category: .openTabs, id: tab.id, profileID: pid, parentID: tab.spaceID?.uuidString, fields: try fields(tab)))
                         }
                     }
@@ -388,8 +392,11 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         for item in deleted where enabled.contains(item.category) && item.category == .spaces {
             try ICloudApplyContext.check()
             guard let pid = item.profileID, let sid = UUID(uuidString: item.id) else { throw CocoaError(.fileReadCorruptFile) }
-            let all = try committedSpaces(for: pid)
-            guard try saveSpaces(all.filter { $0.id != sid }, for: pid) else { throw CocoaError(.fileWriteUnknown) }
+            // A deleted profile's Spaces went with it, and its Spaces file refuses writes.
+            if profiles.profiles.contains(where: { $0.id == pid }) {
+                let all = try committedSpaces(for: pid)
+                guard try saveSpaces(all.filter { $0.id != sid }, for: pid) else { throw CocoaError(.fileWriteUnknown) }
+            }
             deletedSpaces.insert(spaceFenceKey(pid, sid)); remoteItems.removeAll { $0.profileID == pid && $0.parentID.flatMap(UUID.init(uuidString:)) == sid }
         }
         let admitted = items.filter { enabled.contains($0.category) && $0.profileID != Profile.incognito.id }
@@ -401,7 +408,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         }
         for item in ordered {
             try ICloudApplyContext.check()
-            guard let pid = item.profileID, !deletedProfiles.contains(pid) else { continue }
+            guard let pid = item.profileID, !deletedProfiles.contains(pid), !profiles.wasDeleted(pid) else { continue }
             if let parent = item.parentID.flatMap(UUID.init(uuidString:)), deletedSpaces.contains(spaceFenceKey(pid, parent)) { continue }
             if !profiles.profiles.contains(where: { $0.id == pid }),
                ICloudApplyContext.baseline.values.contains(where: { $0.profileID == pid }) { continue }

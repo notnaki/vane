@@ -99,6 +99,30 @@ import SQLite3
         XCTAssertEqual(local.remoteTabs.first?.deviceID, "other")
     }
 
+    func testFavouriteSharedAcrossWindowsIsOneOpenTabRecord() async throws {
+        let (dir, _, manager, adapter) = try fixture()
+        let favourite = Session.Entry(id: UUID().uuidString, url: "https://favourite.example", title: "Favourite", kind: .favourite)
+        let bytes = try XCTUnwrap(Session.encode([[favourite, .init(id: UUID().uuidString, url: "https://one.example")],
+                                                  [favourite, .init(id: UUID().uuidString, url: "https://two.example")]]))
+        try bytes.write(to: ProfileManager.sessionURL(for: manager.profiles[0].id, in: dir))
+        let tabs = try await adapter.capture([.openTabs]).filter { $0.category == .openTabs }
+        XCTAssertEqual(tabs.count, 3)
+        XCTAssertEqual(Set(tabs.map(\.key)).count, tabs.count)
+    }
+
+    func testDeletingProfileWithItsSpacesInOneBatchDoesNotFail() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let profile = manager.create(name: "Remote deleted")
+        _ = manager.createSpace(name: "Its Space", in: profile.id)
+        let enabled: Set<ICloudCategory> = [.profiles, .spaces]
+        let deleted = try await adapter.capture(enabled).filter { $0.profileID == profile.id }
+        XCTAssertTrue(deleted.contains { $0.category == .spaces })
+        try await adapter.apply([], deleted: deleted, enabled: enabled)
+        XCTAssertFalse(manager.profiles.contains { $0.id == profile.id })
+        // Its Spaces arriving again later are skipped, not written for a profile that is gone.
+        try await adapter.apply([], deleted: deleted, enabled: enabled)
+    }
+
     func testCompletedDownloadMetadataOmitsLocalCapabilities() async throws {
         let (dir, _, manager, adapter) = try fixture("other")
         var record = Downloads.Record(name: "example.zip", destination: URL(fileURLWithPath: "/secret/path/example.zip"), source: URL(string: "https://example.com/file"), total: 30, received: 30, state: "done")
