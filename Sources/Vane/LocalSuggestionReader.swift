@@ -88,6 +88,7 @@ actor LocalSuggestionReader {
     private nonisolated static func rows(_ db: OpaquePointer, sql: String, pattern: String,
                                         limit: Int, interval: DateInterval? = nil,
                                         folderID: String? = nil,
+                                        until done: () -> Bool = { false },
                                         _ row: (OpaquePointer) -> Void) {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return }
@@ -101,7 +102,7 @@ actor LocalSuggestionReader {
         } else if let folderID {
             sqlite3_bind_text(statement, 3, folderID, -1, transient)
         }
-        while sqlite3_step(statement) == SQLITE_ROW {
+        while !done(), sqlite3_step(statement) == SQLITE_ROW {
             guard !Task.isCancelled else { return }
             row(statement)
         }
@@ -128,8 +129,8 @@ actor LocalSuggestionReader {
         let whereSQL = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
         var out: [Bookmark] = []
         rows(db, sql: "SELECT id, url, title, at, folder_id FROM bookmarks\(whereSQL) ORDER BY at DESC LIMIT ?2",
-             pattern: like, limit: q.isEmpty ? limit : -1, folderID: folderID) {
-            guard out.count < limit else { return }
+             pattern: like, limit: q.isEmpty ? limit : -1, folderID: folderID,
+             until: { out.count >= limit }) {
             let url = text($0, 1), title = text($0, 2)
             guard q.isEmpty || SearchMatch.fold(url).contains(q) || SearchMatch.fold(title).contains(q) else { return }
             let folder = sqlite3_column_type($0, 4) == SQLITE_NULL ? nil : text($0, 4)

@@ -31,6 +31,9 @@ import XCTest
             rowIDs: ["typed", "cmd:reload"], reset: false), 1)
         XCTAssertEqual(Palette.selectedIndex(selectedID: "url:deleted",
             rowIDs: ["typed", "tab:weak"], reset: false), 0)
+        XCTAssertEqual(Palette.selectedIndex(selectedID: "url:deleted",
+            rowIDs: ["typed", "tab:weak"], reset: false, forgottenAt: 2), 1,
+            "A forgotten row's slot passes to the next row, clamped to the list")
         XCTAssertEqual(Palette.selectedIndex(selectedID: "tab:weak",
             rowIDs: ["typed", "url:history", "tab:weak"], reset: true), 0)
     }

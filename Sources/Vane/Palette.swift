@@ -283,11 +283,13 @@ enum Palette {
 
     /// Selection after a result refresh. Query changes reset; later results retain the
     /// selected row wherever it moved. A row that is gone resets to the top rather than
-    /// leaving Return on whichever different result now sits at the same index.
-    static func selectedIndex(selectedID: String?, rowIDs: [String], reset: Bool) -> Int {
+    /// leaving Return on whichever different result now sits at the same index — unless the
+    /// user forgot that row (⌥⌘⌫), where, like Chrome, the selection stays in its slot.
+    static func selectedIndex(selectedID: String?, rowIDs: [String], reset: Bool,
+                              forgottenAt: Int? = nil) -> Int {
         if reset { return 0 }
         if let selectedID, let kept = rowIDs.firstIndex(of: selectedID) { return kept }
-        return 0
+        return forgottenAt.map { min($0, max(0, rowIDs.count - 1)) } ?? 0
     }
 
     /// ⌘T at rest (#683): the tab in front leads the list, but Return on it does nothing, so
@@ -330,6 +332,11 @@ enum Palette {
              selectedIndex(selectedID: "url:b", rowIDs: ["typed", "url:new", "url:b"], reset: false) == 2),
             ("…and a vanished row goes back to the top, never to whatever took its index",
              selectedIndex(selectedID: "url:gone", rowIDs: ["typed", "url:a", "url:b"], reset: false) == 0),
+            ("…but a forgotten row hands its slot to the next one, like Chrome",
+             selectedIndex(selectedID: "url:gone", rowIDs: ["typed", "url:a", "url:b"], reset: false,
+                           forgottenAt: 1) == 1
+             && selectedIndex(selectedID: "url:gone", rowIDs: ["typed", "url:a"], reset: false,
+                              forgottenAt: 2) == 1),
             ("a shorter list is not padded", empty(tabs: ["t1"], report: "r") == ["t1", "r"]),
             ("…and a window with no tabs is that one row alone",
              empty(tabs: none, report: "r") == ["r"]),
@@ -1119,6 +1126,11 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// selected under it (a pop-up closing itself, or opening a tab).
     @State private var openedOn: (tab: Tab.ID?, space: UUID?) = (nil, nil)
     @State private var index = 0
+    /// The row ⌥⌘⌫ just forgot and its slot: when it leaves the list (now, or when the
+    /// store's new results arrive) the selection stays in that slot instead of going to the top.
+    @State private var forgotten: (id: String, index: Int)?
+    /// The row ⌘T at rest picked: if it closes while still selected, pick again.
+    @State private var restingID: String?
     /// In-memory rows refresh immediately; database suggestions arrive separately.
     @State private var rows: [PaletteRow] = []
     @State private var layout = Feel03PaletteLayout<PaletteRow>()
@@ -1666,6 +1678,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             guard rows.indices.contains(index), rows[index].forget != nil,
                   let suggestion = omnibox.suggestions.first(where: { Self.omniboxRowID($0) == rows[index].id })
             else { return false }
+            forgotten = (rows[index].id, index)
             omnibox.delete(suggestion)
             return true
         }
@@ -1675,6 +1688,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             return true
         }
         axAnnounce("Removed from history.")
+        forgotten = (rows[index].id, index)
         // The suggestion list is the store's, and it is what has just changed underneath.
         store.suggest(typed, scopedTo: activeBang)
         refresh(reset: false)
@@ -1845,14 +1859,21 @@ private struct PaletteSuggestionWatch: View, Equatable {
             fallback: !reset && selectedRow?.kind == "Search suggestion"
                 ? selectedRow : nil, id: \.id)
         rows = visible
-        index = Palette.selectedIndex(selectedID: selectedID,
-                                      rowIDs: rows.map(\.id), reset: reset)
-        if reset, mode == .newTab, layout.leading.last?.id == "report" {
+        let rowIDs = rows.map(\.id)
+        let vanished = selectedID.map { !rowIDs.contains($0) } ?? false
+        let forgottenAt = reset ? nil : forgotten.flatMap { $0.id == selectedID ? $0.index : nil }
+        index = Palette.selectedIndex(selectedID: selectedID, rowIDs: rowIDs, reset: reset,
+                                      forgottenAt: forgottenAt)
+        // Kept only while the forgotten row is still listed, awaiting the store's new results.
+        if forgottenAt == nil || vanished { forgotten = nil }
+        if mode == .newTab, layout.leading.last?.id == "report",
+           reset || (vanished && selectedID == restingID) {
             index = Palette.restingIndex(
-                rowIDs: rows.map(\.id),
+                rowIDs: rowIDs,
                 currentID: store.current.map { Feel03TabContent.rowID($0, owner: store) },
                 previousIsTab: rows.count > 1 && rows[1].kind == "Open tab")
-        }
+            restingID = rows.indices.contains(index) ? rows[index].id : nil
+        } else if reset { restingID = nil }
         guard reset else { return }
         scrollRequest += 1
         axAnnounce(rows.isEmpty ? "No results" : "\(rows.count) result\(rows.count == 1 ? "" : "s")")
