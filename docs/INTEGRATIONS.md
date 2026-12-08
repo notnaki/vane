@@ -301,7 +301,7 @@ requests, since they have no team ID, so try them in a build signed with your te
 A Live Folder is a pinned folder of GitHub pull requests. Choose **New Live Folder…** from
 a Space's menu, then pick pull requests you're involved in or one repository, optionally
 only recent ones. It refreshes every five minutes, when you unfold it, or with
-**Refresh Now**. A row you take out stays out.
+**Refresh Now**. A row you take out stays out. A folder shows up to 200 pull requests.
 
 Release builds sign in to GitHub in your browser; builds from source use a personal
 access token. The token lives in the Keychain for that profile, separate from website

@@ -73,6 +73,7 @@ extension Notification.Name {
 
     enum Failure: LocalizedError, Equatable {
         case unavailable, accountRequired, revoked, keychain(OSStatus), verification, invalidData, resetRequired(ICloudCategory), staleReview, authenticationDenied
+        case revisionLimit(ICloudCategory)
         var errorDescription: String? {
             switch self {
             case .unavailable: "iCloud Keychain sync needs a signed Vane build with its provisioned Keychain access group."
@@ -84,6 +85,8 @@ extension Notification.Name {
             case .resetRequired(let category): "\(category.title) were removed from iCloud Keychain on another Mac. Sync is paused; deliberately enable this category again to merge local copies."
             case .staleReview: "This credential changed after it was reviewed. Sync again and review the current versions before choosing one."
             case .authenticationDenied: "Authentication was not completed. Try again and use your Mac login password if Touch ID is unavailable."
+            // Remove-and-re-enable starts a fresh namespace holding one revision per credential.
+            case .revisionLimit(let category): "\(category.title) have too many saved versions in iCloud Keychain to sync. Your local copies were kept. Remove \(category.title) in Settings → iCloud → Remove iCloud Data…, then turn it back on to start a compact copy."
             }
         }
     }
@@ -259,7 +262,6 @@ extension Notification.Name {
                 }
                 let raw = try await worker.read(configuration, kind: kind, epoch: epoch, permit: permit)
                 try check(permit, generationIsCurrent)
-                guard raw.count <= 20_000 else { throw Failure.invalidData }
                 var versions = try decodeRevisions(raw, kind: kind)
                 let snapshot = try await local.snapshot(kind: kind, admission: { try permit.check() })
                 try check(permit, generationIsCurrent)
@@ -275,6 +277,9 @@ extension Notification.Name {
                     // Publish only a real local edit, or a first local-only credential.
                     // Parenting the last acknowledged heads preserves unseen remote edits.
                     if (baseline != nil && baseline?.digest != localDigest) || (baseline == nil && heads.isEmpty && localValue != nil) {
+                        // Never publish past the cap: every Mac, this one included, would then
+                        // refuse the whole category on its next read.
+                        guard versions.count < Self.maximumRevisions else { throw Failure.revisionLimit(kind.category) }
                         let revision = Revision(id: UUID(), identity: identity, parents: baseline?.heads ?? [], value: localValue)
                         try await publish(revision, configuration: configuration, epoch: epoch, permit: permit, current: generationIsCurrent)
                         versions.append(revision)
@@ -531,8 +536,13 @@ extension Notification.Name {
         return .invalidData
     }
 
+    /// Revisions are immutable and never pruned: deleting one could revive its parent as a
+    /// head on a Mac that has not seen the deletion's order. So the cap is final for an epoch,
+    /// and only removing the category's iCloud copy (a new epoch) starts the count again.
+    static let maximumRevisions = 20_000
+
     private func decodeRevisions(_ raw: [Data], kind: Kind) throws -> [Revision] {
-        guard raw.count <= 20_000 else { throw Failure.invalidData }
+        guard raw.count <= Self.maximumRevisions else { throw Failure.revisionLimit(kind.category) }
         let versions = try raw.map { data -> Revision in
             guard data.count <= 128 * 1024 else { throw Failure.invalidData }
             let revision = try JSONDecoder().decode(Revision.self, from: data)

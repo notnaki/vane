@@ -135,7 +135,8 @@ Firefox-style `profiles.ini`. Apps that only embed a web view (VS Code, Slack, N
 
 "CSV" means export passwords from that browser and use **Vane → Passwords → Import
 Passwords…**. Vane reads the column names Chrome, Edge, Firefox, Safari, Bitwarden and
-1Password write (`url`/`login_uri`, `username`, `password`).
+1Password write (`url`/`login_uri`, `username`, `password`). A Bitwarden login with several
+URIs is saved once for each web site among them.
 
 **Choose Profile Folder…** is in the import window and in the "nothing found" alert. Pick the
 folder that holds `History` and `Bookmarks` (Chromium) or `places.sqlite` (Firefox family).

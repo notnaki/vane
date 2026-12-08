@@ -371,7 +371,10 @@ import Foundation
                 try await journal.reset(result.reset)
                 try await journal.setEpochs(result.epochs)
                 saveSwitches()
-                status = "iCloud data was removed on another Mac. Review your choices to resume."
+                // This Mac's own removals forget their epochs (`journal.reset`), so what is left
+                // is another Mac's removal or iCloud's data deleted in System Settings.
+                let removed = ICloudCategory.allCases.filter(result.reset.contains).map(\.title).joined(separator: ", ")
+                status = "iCloud data for \(removed) was removed on another Mac or in iCloud settings. Local copies are kept; review your choices to resume."
                 return
             }
             guard result.received.allSatisfy({ enabled.contains($0.category) && !$0.category.isSecret }) else {
@@ -499,9 +502,12 @@ import Foundation
             for waiter in waiters { waiter.resume() }
         }
         do {
+            let resumed = try await transport.pendingRemovalCategories()
             try await transport.resumeRemovals()
             pendingRemoval = try await transport.hasPendingRemovals()
             guard !pendingRemoval else { throw ICloudFailure.storage("Some iCloud removals remain pending. Retry with the original Apple Account.") }
+            // What the interrupted removal would have done had it finished then.
+            if !resumed.isEmpty { try await prepareJournal().reset(resumed) }
             status = "Previously confirmed removal finished. Local copies are kept; sync remains off."
         } catch {
             pendingRemoval = (try? await transport.hasPendingRemovals()) ?? true
@@ -527,10 +533,12 @@ import Foundation
             let account = try await transport.account()
             try await journal.bindAccount(account, allowMerge: false)
             let ordinary = categories.filter { !$0.isSecret }
+            // Either call below also finishes an earlier confirmed removal that was cut short.
+            let earlier = try await transport.pendingRemovalCategories()
             if !ordinary.isEmpty { try await transport.remove(ordinary) }
             else { try await transport.resumeRemovals() }
             if !categories.filter(\.isSecret).isEmpty { try await secrets?.removeCloudData(enabled: categories.filter(\.isSecret)) }
-            try await journal.reset(categories)
+            try await journal.reset(categories.union(earlier))
             pendingRemoval = try await transport.hasPendingRemovals()
             guard !pendingRemoval else { throw ICloudFailure.storage("Earlier iCloud removals are still pending. Finish removal with the original Apple Account.") }
             status = "Selected iCloud data removed. Local copies are kept."

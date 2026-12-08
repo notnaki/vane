@@ -112,9 +112,12 @@ enum GitHub {
     }
 
     static let api = "https://api.github.com"
-    /// One page. A folder holding more than fifty open pull requests about you is not a
-    /// folder any more, and paging would mean holding a cursor per folder to save nothing.
-    static let perPage = 50
+    /// GitHub's largest page, followed by its `Link` header up to `maximumPages`. A search
+    /// cut short is not harmless: a row past the cut reads as gone and the folder drops it.
+    static let perPage = 100
+    /// Two hundred pull requests is past what a folder is for, and each page is one more
+    /// call against the search quota every folder on every refresh shares.
+    static let maximumPages = 2
 
     /// One pull request, as much of it as a row needs.
     struct PR: Equatable, Sendable {
@@ -274,6 +277,15 @@ enum GitHub {
         c?.queryItems = [URLQueryItem(name: "q", value: terms(q, now: .now)),
                          URLQueryItem(name: "per_page", value: String(perPage))]
         return c?.url
+    }
+
+    /// The `rel="next"` page of a `Link` header, and only while it stays on the search
+    /// endpoint: the token goes with it.
+    static func nextPage(_ link: String?) -> URL? {
+        guard let link, let match = link.firstMatch(of: /<([^>]+)>\s*;\s*rel="next"/),
+              let url = URL(string: String(match.1)), url.scheme == "https",
+              url.host == "api.github.com", url.path == "/search/issues" else { return nil }
+        return url
     }
 
     /// The headers every call carries. `X-GitHub-Api-Version` is what stops a future
@@ -1184,8 +1196,14 @@ enum GitHubOAuth {
     /// token is the credential, and a cookie jar shared with github.com is not wanted.
     private static func ask<T>(_ url: URL, token: String,
                                shape: @Sendable (Data) -> [T]?) async -> Result<[T], GitHub.Trouble> {
+        await send(url, token: token, shape: shape).answer
+    }
+
+    /// `ask`, plus the next page the reply links to.
+    private static func send<T>(_ url: URL, token: String,
+                                shape: @Sendable (Data) -> [T]?) async -> (answer: Result<[T], GitHub.Trouble>, next: URL?) {
         // Until the time GitHub named, asking again only spends the next allowance.
-        if rateLimited(token, at: .now) { return .failure(.rateLimited) }
+        if rateLimited(token, at: .now) { return (.failure(.rateLimited), nil) }
         let session = URLSession(configuration: .ephemeral, delegate: GitHub.Redirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         do {
@@ -1209,12 +1227,12 @@ enum GitHubOAuth {
                         remaining: remaining, now: .now)
                     rateLimitedUntil[token] = max(rateLimitedUntil[token] ?? resume, resume)
                 }
-                return .failure(trouble)
+                return (.failure(trouble), nil)
             }
-            guard let out = shape(data) else { return .failure(.refused(status)) }
-            return .success(out)
+            guard let out = shape(data) else { return (.failure(.refused(status)), nil) }
+            return (.success(out), GitHub.nextPage(http?.value(forHTTPHeaderField: "Link")))
         } catch {
-            return .failure(.offline)
+            return (.failure(.offline), nil)
         }
     }
 
@@ -1226,8 +1244,19 @@ enum GitHubOAuth {
     static func rateLimited(_ token: String, at now: Date) -> Bool { rateLimitedUntil[token].map { $0 > now } ?? false }
 
     static func fetch(_ q: GitHubQuery, token: String) async -> Result<[GitHub.PR], GitHub.Trouble> {
-        guard let url = GitHub.search(q) else { return .failure(.offline) }
-        return await ask(url, token: token, shape: GitHub.decode)
+        guard var url = GitHub.search(q) else { return .failure(.offline) }
+        var prs: [GitHub.PR] = [], seen = Set<String>()
+        for page in 1...GitHub.maximumPages {
+            let reply = await send(url, token: token, shape: GitHub.decode)
+            // Any page failing fails the answer, rate limit included: half a folder would
+            // read as the other half merged.
+            guard case .success(let found) = reply.answer else { return reply.answer }
+            // Results can shift between pages; a pull request is one row however often it comes.
+            prs += found.filter { seen.insert($0.url).inserted }
+            guard page < GitHub.maximumPages, let next = reply.next else { break }
+            url = next
+        }
+        return .success(prs)
     }
 
     // MARK: The clock
@@ -1930,9 +1959,23 @@ extension GitHub {
                terms(GitHubQuery(repo: "apple/swift")) == "is:pr is:open involves:@me repo:apple/swift")
         assert("the search url escapes the spaces rather than sending them",
                search(GitHubQuery())?.absoluteString
-                   == "https://api.github.com/search/issues?q=is:pr%20is:open%20involves:@me&per_page=50")
-        assert("…and per_page is the cap, not a guess",
+                   == "https://api.github.com/search/issues?q=is:pr%20is:open%20involves:@me&per_page=100")
+        assert("…and per_page is the page size, not a guess",
                search(GitHubQuery())?.absoluteString.hasSuffix("per_page=\(perPage)") == true)
+        assert("a folder holds up to two hundred pull requests", perPage * maximumPages == 200)
+
+        // Paging.
+        let pageTwo = "https://api.github.com/search/issues?q=is%3Apr&per_page=100&page=2"
+        assert("the next page comes from the Link header",
+               nextPage("<\(pageTwo)>; rel=\"next\", <https://api.github.com/search/issues?q=is%3Apr&per_page=100&page=5>; rel=\"last\"")?.absoluteString == pageTwo)
+        assert("…in any position",
+               nextPage("<https://api.github.com/search/issues?page=1>; rel=\"prev\", <\(pageTwo)>; rel=\"next\"")?.absoluteString == pageTwo)
+        assert("the last page links to no next one",
+               nextPage("<https://api.github.com/search/issues?page=1>; rel=\"first\"") == nil && nextPage(nil) == nil)
+        assert("a next page off the search endpoint is not followed with the token",
+               nextPage("<https://evil.example/search/issues?page=2>; rel=\"next\"") == nil
+                   && nextPage("<http://api.github.com/search/issues?page=2>; rel=\"next\"") == nil
+                   && nextPage("<https://api.github.com/user?page=2>; rel=\"next\"") == nil)
 
         // A repo name goes into that query, so it is checked before it does.
         assert("owner/name is a repository", repository("apple/swift") == "apple/swift")

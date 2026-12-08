@@ -132,6 +132,44 @@ import XCTest
         XCTAssertNotNil(controller.lastError)
         XCTAssertFalse(controller.masterEnabled)
     }
+    func testRemovingDataHereIsNotReportedAsRemovedElsewhere() async throws {
+        let (directory, defaults) = try fixture()
+        let transport = ControllerCloud(); transport.controls = [:]
+        let controller = ICloudController(directory: directory, defaults: defaults, transport: transport, adapters: [], recovery: {})
+        await controller.setMasterEnabled(true)
+        let synced = await (try ICloudJournal(directory: directory)).epochs
+        XCTAssertNotNil(synced[.bookmarks])
+        await controller.removeCloudData([.bookmarks])
+        XCTAssertNil(controller.lastError)
+        let removed = await (try ICloudJournal(directory: directory)).epochs
+        XCTAssertNil(removed[.bookmarks], "This Mac's removal forgets the epoch it replaced")
+        await controller.setMasterEnabled(true)
+        XCTAssertTrue(controller.enabledCategories.contains(.bookmarks))
+        XCTAssertEqual(controller.status, "Your selected data is up to date")
+    }
+    func testRemovalElsewhereNamesWhatWasRemoved() async throws {
+        let (directory, defaults) = try fixture()
+        let transport = ControllerCloud(); transport.controls = [:]
+        let controller = ICloudController(directory: directory, defaults: defaults, transport: transport, adapters: [], recovery: {})
+        await controller.setMasterEnabled(true)
+        transport.controls?[.bookmarks] = UUID().uuidString
+        await controller.syncNow()
+        XCTAssertFalse(controller.enabledCategories.contains(.bookmarks))
+        XCTAssertEqual(controller.status, "iCloud data for Bookmarks was removed on another Mac or in iCloud settings. Local copies are kept; review your choices to resume.")
+    }
+    func testFinishingAnInterruptedRemovalForgetsItsCategory() async throws {
+        let (directory, defaults) = try fixture()
+        let transport = ControllerCloud(); transport.controls = [:]
+        let controller = ICloudController(directory: directory, defaults: defaults, transport: transport, adapters: [], recovery: {})
+        await controller.setMasterEnabled(true)
+        transport.pendingRemoval = true; transport.pendingCategories = [.bookmarks]
+        await controller.resumeCloudRemoval()
+        XCTAssertNil(controller.lastError)
+        let epochs = await (try ICloudJournal(directory: directory)).epochs
+        XCTAssertNil(epochs[.bookmarks])
+        await controller.setMasterEnabled(true)
+        XCTAssertEqual(controller.status, "Your selected data is up to date")
+    }
     func testCategoryDisabledDuringFetchCannotApplyLateResponse() async throws {
         let (directory, defaults) = try fixture()
         let transport = ControllerCloud()
@@ -190,21 +228,45 @@ import XCTest
     var onExchange: (() -> Void)?
     var onRemove: (() async -> Void)?
     var pendingRemoval = false
+    var pendingCategories: Set<ICloudCategory> = []
     var resumes = 0
     var failResume = false
+    /// Each category's namespace marker, as CloudKit's control records hold it. Nil leaves
+    /// epochs out of the exchange altogether.
+    var controls: [ICloudCategory: String]?
     func hasPendingRemovals() async throws -> Bool { pendingRemoval }
+    func pendingRemovalCategories() async throws -> Set<ICloudCategory> { pendingCategories }
     func resumeRemovals() async throws {
         resumes += 1
         if failResume { throw ICloudFailure.storage("Earlier library removal is still pending") }
-        pendingRemoval = false
+        replaceControls(pendingCategories)
+        pendingRemoval = false; pendingCategories = []
     }
     func account() async throws -> String { calls += 1; return accountName }
     func exchange(pending: [ICloudRecord], enabled: Set<ICloudCategory>, state: Data?, epochs: [ICloudCategory: String],
                   persistState: @escaping @Sendable (Data) async throws -> Void) async throws -> ICloudExchange {
-        calls += 1; self.enabled = enabled; sent += pending; onExchange?()
-        return ICloudExchange(received: received, acknowledged: pending, state: Data("saved".utf8))
+        calls += 1; self.enabled = enabled
+        guard var controls else {
+            sent += pending; onExchange?()
+            return ICloudExchange(received: received, acknowledged: pending, state: Data("saved".utf8))
+        }
+        for category in enabled where controls[category] == nil { controls[category] = UUID().uuidString }
+        self.controls = controls
+        let current = controls.filter { enabled.contains($0.key) }
+        let reset = Set(enabled.filter { epochs[$0] != nil && epochs[$0] != controls[$0] })
+        if !reset.isEmpty { return ICloudExchange(state: Data("saved".utf8), reset: reset, epochs: current) }
+        sent += pending; onExchange?()
+        return ICloudExchange(received: received, acknowledged: pending, state: Data("saved".utf8), epochs: current)
     }
-    func remove(_ categories: Set<ICloudCategory>) async throws { calls += 1; await onRemove?() }
+    func remove(_ categories: Set<ICloudCategory>) async throws {
+        calls += 1; await onRemove?()
+        replaceControls(categories.union(pendingCategories))
+        pendingRemoval = false; pendingCategories = []
+    }
+    private func replaceControls(_ categories: Set<ICloudCategory>) {
+        guard controls != nil else { return }
+        for category in categories { controls?[category] = UUID().uuidString }
+    }
 }
 
 @MainActor private final class ControllerAdapter: ICloudAdapter {

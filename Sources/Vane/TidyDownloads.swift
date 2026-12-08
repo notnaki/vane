@@ -235,8 +235,27 @@ import WebKit
     private static var undoLog: [UUID: (now: URL, was: URL)] = [:]
 
     /// Page titles, parked between "this navigation became a download" (the only place the
-    /// title exists) and the download finishing.
-    private static var pageTitles: [ObjectIdentifier: String] = [:]
+    /// title exists) and the download finishing. There is no row id yet when a title is
+    /// parked: `Downloads` makes the row later, once it has a destination.
+    private static var pageTitles = ParkedTitles()
+
+    /// Keyed by the download object itself. An `ObjectIdentifier` alone outlives its object:
+    /// a download that failed never collects its title, and the next one allocated at the
+    /// same address would. Each entry keeps its owner weakly, and only that owner matches.
+    struct ParkedTitles {
+        private struct Entry { weak var owner: AnyObject?; let title: String }
+        private var entries: [ObjectIdentifier: Entry] = [:]
+
+        mutating func park(_ title: String, for owner: AnyObject) {
+            // Downloads that never finish leave entries behind; they go once their owner does.
+            entries = entries.filter { $0.value.owner != nil }
+            entries[ObjectIdentifier(owner)] = Entry(owner: owner, title: title)
+        }
+        mutating func take(for owner: AnyObject) -> String? {
+            guard let entry = entries.removeValue(forKey: ObjectIdentifier(owner)), entry.owner === owner else { return nil }
+            return entry.title
+        }
+    }
     private static var itemTitles: [UUID: String] = [:]
 
     static func canUndo(_ item: Downloads.Item) -> Bool {
@@ -321,10 +340,7 @@ import WebKit
     static func remember(_ download: WKDownload, pageTitle: String?) {
         guard enabled, let t = pageTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
               !t.isEmpty else { return }
-        // A download that never finishes never collects its title. Rather than a reaper, an
-        // occasional forget: the cost of losing one is a nil we already handle everywhere.
-        if pageTitles.count > 32 { pageTitles.removeAll() }
-        pageTitles[ObjectIdentifier(download)] = t
+        pageTitles.park(t, for: download)
     }
 
     /// Downloads, as the **first** line of `downloadDidFinish` — before `unwatch()`, which is
@@ -335,7 +351,7 @@ import WebKit
     static func tidy(_ download: WKDownload, in downloads: Downloads) {
         guard enabled,
               let item = downloads.items.first(where: { $0.download === download }) else { return }
-        if let t = pageTitles.removeValue(forKey: ObjectIdentifier(download)) {
+        if let t = pageTitles.take(for: download) {
             if itemTitles.count > 32 { itemTitles.removeAll() }
             itemTitles[item.id] = t
         }
@@ -559,6 +575,26 @@ import WebKit
         enabled = false
         assert("tidying is off until asked for", byDefault == false)
         assert("the switch round-trips", on == true && enabled == false)
+
+        // --- Parked titles ---
+        var parked = ParkedTitles()
+        let owner = NSObject(), stranger = NSObject()
+        parked.park("First", for: owner)
+        assert("a parked title goes to its own download", parked.take(for: owner) == "First")
+        assert("…once", parked.take(for: owner) == nil)
+        // A download that never finished: its address comes back as a new download's.
+        var reused = 0, inherited = 0
+        for _ in 0..<20 {
+            var gone: NSObject? = NSObject()
+            parked.park("Stale", for: gone!)
+            let staleKey = ObjectIdentifier(gone!)
+            gone = nil
+            let next = NSObject()
+            if ObjectIdentifier(next) == staleKey { reused += 1 }
+            if parked.take(for: next) != nil { inherited += 1 }
+        }
+        assert("a new download never inherits a freed one's title", inherited == 0 && parked.take(for: stranger) == nil)
+        assert("…even at the same address, which the allocator does reuse", reused > 0)
 
         return out
     }
