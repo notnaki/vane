@@ -329,6 +329,14 @@ private struct LibrarySwipe: ViewModifier {
         holdingForPaint = false
         afterPaint = nil
     }
+    /// Another close (⇧⌘L, Escape…) or an open can take the paint wait from under the swipe.
+    private func stillHolding(in store: TabStore) -> Bool {
+        if holdingForPaint, (store.window as? VaneWindow)?.libraryClosePending != true {
+            holdingForPaint = false
+            afterPaint = nil
+        }
+        return holdingForPaint
+    }
     private var finished = false
     @MainActor private struct KeyboardOwner {
         weak var responder: NSResponder?
@@ -491,7 +499,7 @@ private struct LibrarySwipe: ViewModifier {
             open = switch action { case .open: true; case .close: false }
         }
         let target: CGFloat = open ? 1 : 0
-        if holdingForPaint {
+        if stillHolding(in: store) {
             if target == 0 {
                 // Lands once the wider paint is in (or its deadline passes).
                 afterPaint = { [weak self, weak store] in
@@ -541,7 +549,10 @@ private struct LibrarySwipe: ViewModifier {
             finish()
             return true
         }
-        if Motion.spaceReduced || presentationView?.window == nil
+        // After the paint wait nothing has been published under the finger: land it from
+        // its release point rather than resting the slide at the end before the close.
+        if waited, !Motion.spaceReduced, presentationView?.window != nil, slideHome() {
+        } else if Motion.spaceReduced || presentationView?.window == nil
             || store.librarySwipeProgress == nil || store.librarySwipeProgress == target {
             finish()
         } else if slideHome() {
@@ -634,6 +645,11 @@ private struct LibrarySwipe: ViewModifier {
         if event.phase.contains(.began) {
             // A new scroll is not necessarily navigation. Let an existing landing
             // continue until this gesture actually earns ownership.
+            // A released close still waiting on its paint lands first; this touch passes.
+            if heldRelease != nil || (afterPaint != nil && stillHolding(in: store)) {
+                claim = .theirs
+                return event
+            }
             reset(clearPresentation: false)
             if startsInNavigationArea(event, window: window, store: store) {
                 let bounds = window.contentView?.bounds ?? NSRect(origin: .zero, size: window.frame.size)
@@ -720,7 +736,7 @@ private struct LibrarySwipe: ViewModifier {
                     }
                 }
             }
-            if !holdingForPaint {
+            if !stillHolding(in: store) {
                 Motion.instant {
                     store.librarySwipeProgress = min(1, max(0, (dragOrigin ?? 0)
                         + travel.x / max(1, panelWidth)))

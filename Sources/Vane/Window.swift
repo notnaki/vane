@@ -103,20 +103,12 @@ final class VaneWindow: NSWindow {
     /// A Library close widens the page by moving its leading edge left, as a sidebar close
     /// does. Paint that width under the card's clip first, then close: resized as the slide
     /// left, the page showed its old, narrower paint for a few frames. True when the close
-    /// waits for that paint (and runs `commit` after it), or when this close cancels a
-    /// close still waiting, as a second sidebar toggle does.
+    /// waits for that paint and runs `commit` after it. Replaces any close still waiting.
     func prepareLibraryClose(_ store: TabStore, commit: @escaping @MainActor () -> Void) -> Bool {
         guard !committingLibraryClose else { return false }
-        if libraryResizePreparation?.awaitingPaint == true {
-            libraryResizePreparation?.commitsOnCancel = false
-            libraryResizePreparation?.cancel()
-            libraryResizePreparation = nil
-            return true
-        }
-        libraryResizePreparation?.cancel()
-        libraryResizePreparation = nil
+        cancelLibraryClosePreparation()
         let slide = store.librarySwipeMonitor.slide
-        guard store.libraryOpen, !slide.isSliding, !sidebarPageSliding, isVisible, !isPreparingPageResize,
+        guard store.libraryOpen, !Motion.isInstant, !slide.isSliding, !sidebarPageSliding, isVisible, !isPreparingPageResize,
               !inLiveResize, let root = contentView,
               let expansion = slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : Look.cardGap),
               expansion > 0.5 else { return false }
@@ -142,7 +134,12 @@ final class VaneWindow: NSWindow {
         return true
     }
 
-    /// A swipe that prepared a close and then went back: drop that paint, keep the Library.
+    /// A close is waiting for the page's wider paint (`prepareLibraryClose`).
+    var libraryClosePending: Bool { libraryResizePreparation?.awaitingPaint == true }
+    /// Running the close a preparation waited for.
+    var isCommittingLibraryClose: Bool { committingLibraryClose }
+
+    /// Drops a waiting close's paint and keeps the Library (it does not commit).
     func cancelLibraryClosePreparation() {
         libraryResizePreparation?.commitsOnCancel = false
         libraryResizePreparation?.cancel()

@@ -601,7 +601,8 @@ extension EnvironmentValues {
         guard active, deadlineToken == token else { return }
         let shouldCommit = !published && ownsLayout && isCurrent()
         cancel()
-        // A stalled WebContent process must not disable the sidebar command.
-        if shouldCommit { commit() }
+        // A stalled WebContent process must not disable the sidebar command. `cancel`
+        // already ran it when it commits on cancel.
+        if shouldCommit && !commitsOnCancel { commit() }
     }
 }
