@@ -68,9 +68,8 @@ private struct LibraryLightsPlacement: View {
     var body: some View {
         TrafficLightPlacement(store: store, offset: offset, visibility: visibility, stay: stay,
                               stayingOffset: stayingOffset, peeking: peeking,
-                              // Under a finger, the phase the page has accepted: the panel waits on
-                              // the page's paint, and the lights must not leave without it.
-                              library: gesture.progress.map { gesture.paint?.progress ?? $0 } ?? (libraryOpen ? 1 : 0),
+                              // Under a finger, the finger's phase, as the panel follows it.
+                              library: gesture.progress ?? (libraryOpen ? 1 : 0),
                               swiping: gesture.progress != nil)
     }
 }
