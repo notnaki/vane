@@ -115,6 +115,11 @@ if args.first == "import" {
     } else if !Prefs.restoreSession || !Crash.offerRestore() {
         Windows.open()
     }
+    // As soon as the restored session is open, and before iCloud starts: the restored
+    // library's identities, for iCloud's next capture of each category to compare against.
+    if FileManager.default.fileExists(atPath: ICloudJournal.restoreMarker(in: Store.directory).path) {
+        ICloudController.shared.recordRestoredLibrary()
+    }
 
     Inspector.configure()
     do {

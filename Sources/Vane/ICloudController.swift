@@ -270,7 +270,62 @@ import Foundation
         return try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) { try await adapter.capture(categories) }
     }
 
+    private var restoreSnapshot: Task<Void, Error>?
+
+    /// The journal is not part of a backup. After a restore its baseline describes the
+    /// replaced library, so the restored library's identities go to the journal before any
+    /// capture compares against it (`ICloudJournal.noteRestore`). main.swift starts this at
+    /// the first launch after the restore, once the restored session is open, whether or
+    /// not iCloud is on; every capture waits for it, and retries it while the marker
+    /// `BackupRestore` wrote remains.
+    @discardableResult func recordRestoredLibrary() -> Task<Void, Error> {
+        if let restoreSnapshot { return restoreSnapshot }
+        let task = Task { @MainActor in
+            do { try await snapshotRestoredLibrary() } catch { restoreSnapshot = nil; throw error }
+        }
+        restoreSnapshot = task
+        return task
+    }
+    private func snapshotRestoredLibrary() async throws {
+        let marker = ICloudJournal.restoreMarker(in: directory)
+        guard FileManager.default.fileExists(atPath: marker.path) else { return }
+        // No journal, no baseline: nothing to correct.
+        if FileManager.default.fileExists(atPath: directory.appendingPathComponent("icloud-journal.json").path) {
+            let journal = try await prepareJournal()
+            // Every category, on or off: one turned on months later still compares against
+            // this baseline. Not credentials, which sync through the Keychain, nor extension
+            // data, which a backup does not hold.
+            let wanted = Set(ICloudCategory.allCases.filter { !$0.isSecret && $0 != .extensionSyncData })
+            let keys = await ICloudLibraryAdapter.$localOnly.withValue(true) {
+                var keys: [ICloudCategory: Set<String>] = [:]
+                for adapter in adapters {
+                    let categories = wanted.intersection(adapter.categories)
+                    guard !categories.isEmpty else { continue }
+                    // One unreadable category must not cost the others theirs. It records no
+                    // identities, so its first capture deletes and revives nothing.
+                    var groups: [(Set<ICloudCategory>, [ICloudItem])] = []
+                    if let items = try? await captureAdapter(adapter, categories, journal: journal) { groups = [(categories, items)] }
+                    else {
+                        for category in categories {
+                            groups.append(([category], (try? await captureAdapter(adapter, [category], journal: journal)) ?? []))
+                        }
+                    }
+                    for (group, items) in groups {
+                        for category in group { keys[category, default: []] = [] }
+                        for item in items where group.contains(item.category) { keys[item.category]?.insert(item.key) }
+                    }
+                }
+                return keys
+            }
+            let inventory = try? await library?.ancestorInventory()
+            try await journal.noteRestore(keys, inventory: inventory)
+        }
+        try FileManager.default.removeItem(at: marker)
+    }
+
     @discardableResult private func capture(_ enabled: Set<ICloudCategory>, into journal: ICloudJournal, admitted token: UInt64) async throws -> [ICloudItem] {
+        try await recordRestoredLibrary().value
+        guard admitted(token) else { throw CancellationError() }
         if let library {
             let inventory = try await library.ancestorInventory()
             guard admitted(token) else { throw CancellationError() }
@@ -571,6 +626,7 @@ import Foundation
         // its losses as deletions for the next launch to upload. Nothing to flush is not a failure.
         guard masterEnabled, !Self.halted else { return true }
         do {
+            try await recordRestoredLibrary().value
             let journal = try await prepareJournal()
             var items: [ICloudItem] = []
             for adapter in adapters {

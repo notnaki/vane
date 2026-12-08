@@ -29,6 +29,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
 @MainActor final class ICloudLibraryAdapter: ObservableObject, ICloudAdapter {
     let categories: Set<ICloudCategory> = [.profiles, .spaces, .favourites, .pinnedTabs, .sidebarFolders,
         .bookmarks, .history, .openTabs, .recentlyClosedTabs, .spaceTemplates, .downloadHistory]
+    /// Capture only this Mac's library, without other Macs' device lists, which a backup
+    /// does not hold and which need the account's namespace. See `recordRestoredLibrary`.
+    @TaskLocal static var localOnly = false
     @Published private(set) var remoteTabs: [ICloudRemoteTab] = []
     @Published private(set) var remoteRecentlyClosedTabs: [ICloudRemoteTab] = []
     @Published private(set) var remoteDownloads: [ICloudRemoteDownload] = []
@@ -348,6 +351,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         }
         // Remote device-owned entries are retained in capture so baseline diffing cannot
         // interpret a device's local list as deletion of another Mac's observations.
+        guard !Self.localOnly else { return out }
         try loadRemote()
         out += remoteItems.filter { enabled.contains($0.category) }
         return out

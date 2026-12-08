@@ -113,6 +113,7 @@ final class BackupRestore {
             journal.phase = .committed
             try writeJournal(journal)
             try checkpoint("committed")
+            try markICloudRestore()
             try cleanPending()
             return .restored
         case .applying:
@@ -134,9 +135,16 @@ final class BackupRestore {
         case .committed:
             // Commit is the durable point of no return. Cleanup can be retried without
             // ever replacing a successfully restored library with its old bytes.
+            try markICloudRestore()
             try cleanPending()
             return .restored
         }
+    }
+    /// The iCloud journal is not part of a backup, so its baseline still describes the
+    /// replaced library. Written before Pending goes, so a crash cannot lose it; the next
+    /// launch records the restored library's identities and removes it.
+    private func markICloudRestore() throws {
+        try BackupIO.write(Data(), ICloudJournal.restoreMarker(in: library.directory))
     }
     private func preserveOriginals() throws -> Originals {
         var files: [BackupArchive.File] = [], remaining = BackupCodec.limit
