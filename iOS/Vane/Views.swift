@@ -504,7 +504,11 @@ struct PageMenu: View {
                     }
                 }
                 item(tab.reading == nil ? "Reader" : "Close Reader", tab.reading == nil ? "doc.plaintext" : "doc.plaintext.fill") {
-                    if tab.reading != nil { tab.reading = nil } else { Task { tab.reading = await tab.article(); noArticle = tab.reading == nil } }
+                    if tab.reading != nil { tab.reading = nil } else {
+                        let url = tab.url
+                        // Left for another page while the article was read: that page's Reader isn't this one.
+                        Task { let article = await tab.article(); guard tab.url == url else { return }; tab.reading = article; noArticle = article == nil }
+                    }
                 }
                 item(tab.translation == nil ? "Translate Page" : "Show Original", "translate") { PageTranslator.shared.toggle(tab) }
                 textSize
@@ -668,7 +672,7 @@ struct TabSwitcher: View {
                         Button("Edit Theme and Icon", systemImage: "paintpalette") { theming = true }
                         Button("Rename", systemImage: "pencil") { name = space.name; renaming = true }
                         Button("New Space", systemImage: "plus") { name = ""; creating = true }
-                        Button("Delete Space", systemImage: "trash", role: .destructive) { deleting = true }
+                        if library.spaces.count > 1 { Button("Delete Space", systemImage: "trash", role: .destructive) { deleting = true } }
                     } label: { pill } primaryAction: { switching = true }
                 } else {
                     Button { switching = true } label: { pill }
@@ -681,7 +685,7 @@ struct TabSwitcher: View {
                     Button("Edit Theme and Icon") { theming = true }
                     Button("Rename") { name = space.name; renaming = true }
                     Button("New Space") { name = ""; creating = true }
-                    Button("Delete Space") { deleting = true }
+                    if library.spaces.count > 1 { Button("Delete Space") { deleting = true } }
                 }
             }
             HStack(spacing: 0) {

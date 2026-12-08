@@ -57,7 +57,10 @@ import AVFoundation
         library.deviceName = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         sync = Sync(library: library)
         let (library, browser, sync) = (library, browser, sync)
-        if !library.spaces.contains(where: { $0.id == browser.spaceID }), let first = library.spaces.first { browser.switchSpace(first.id) }
+        library.onSpacesChanged = {
+            if let first = library.spaces.first { browser.adoptTabs(keeping: Set(library.spaces.map(\.id)), fallback: first.id) }
+        }
+        library.onSpacesChanged()
         library.onEdit = { sync.soon() }
         browser.onVisit = { tab in
             if let profile = library.publishingProfile(for: tab.spaceID) { library.addVisit(tab.url, title: tab.title, profile: profile) }

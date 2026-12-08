@@ -294,9 +294,11 @@ import WebKit
 
     /// Keeps a picture of the page for its card; called as the tab goes out of view.
     func takeSnapshot() {
-        guard let view, view.window != nil else { return }
+        guard let view, let window = view.window else { return }
         let config = WKSnapshotConfiguration()
-        config.snapshotWidth = 360
+        // About 600 pixels wide whatever the screen's scale (the width is in points): enough for a
+        // card at most 300 points wide, a third of the memory of a full-scale one on a 3x screen.
+        config.snapshotWidth = NSNumber(value: 600 / window.screen.scale)
         view.takeSnapshot(with: config) { [weak self] image, _ in
             MainActor.assumeIsolated { if let image { self?.snapshot = image } }
         }
@@ -520,6 +522,16 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         archived.removeAll { $0.spaceID == space }; saveArchive()
         if selected == nil { select(nil) }
         save()
+    }
+    /// Tabs left in a Space that's gone (deleted on another device, or dropped with an Apple
+    /// Account change) move to `fallback`, as does the Space on screen, so none are unreachable.
+    func adoptTabs(keeping spaces: Set<UUID>, fallback: UUID) {
+        let live = spaces.union([SpaceRow.incognito.id])
+        var moved = false
+        for tab in tabs where !live.contains(tab.spaceID) { tab.spaceID = fallback; moved = true }
+        for index in archived.indices where !live.contains(archived[index].spaceID) { archived[index].spaceID = fallback; moved = true }
+        if moved { save(); saveArchive() }
+        if !live.contains(spaceID) { switchSpace(fallback) }
     }
     /// On the Spaces home you stay on the home; on a page you land on that Space's last tab.
     func switchSpace(_ id: UUID) {
