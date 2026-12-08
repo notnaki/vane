@@ -536,10 +536,18 @@ struct UpdateReadyPill: View {
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
         .contentShape(.rect(cornerRadius: radius))
         // Arc waits for the pointer to settle before opening, so passing over it on the
-        // way to the footer does not throw a card up; leaving closes it at once.
+        // way to the footer does not throw a card up. Once open it stays up for a minute after
+        // the pointer leaves: the next press is most likely Update.
         .onHover { inside in
             dwell?.cancel()
-            guard inside else { return setExpanded(false) }
+            guard inside else {
+                guard expanded else { return }
+                dwell = Task {
+                    try? await Task.sleep(for: .seconds(60))
+                    if !Task.isCancelled { setExpanded(false) }
+                }
+                return
+            }
             dwell = Task {
                 try? await Task.sleep(for: .milliseconds(350))
                 if !Task.isCancelled { setExpanded(true) }
