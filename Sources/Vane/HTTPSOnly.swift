@@ -211,15 +211,38 @@ import WebKit
     /// GET of the same url. nil when the body did not survive to here — WebKit hands a file
     /// upload over as a stream, or not at all — because sending it again would post
     /// different data from what the user submitted.
-    static func request(upgrading original: URLRequest, to url: URL) -> URLRequest? {
+    ///
+    /// Also nil for a body sent from another site, or from a frame with no host at all.
+    /// Vane re-issues the request as its own load, which has no initiating page, so WebKit
+    /// may attach SameSite=Lax/Strict cookies a cross-site post would never have carried —
+    /// a CSRF defence undone by the upgrade. `sourceHost` is the posting frame's origin host.
+    static func request(upgrading original: URLRequest, to url: URL, from sourceHost: String?) -> URLRequest? {
         var r = original
         r.url = url
         if original.mainDocumentURL == original.url { r.mainDocumentURL = url }
         r.timeoutInterval = upgradeTimeout
         switch (original.httpMethod ?? "GET").uppercased() {
         case "GET", "HEAD": return r
-        default: return original.httpBodyStream == nil && original.httpBody != nil ? r : nil
+        default:
+            guard sameSite(sourceHost, url) else { return nil }
+            return original.httpBodyStream == nil && original.httpBody != nil ? r : nil
         }
+    }
+
+    /// Whether a frame on `sourceHost` posting to `target` is same-site, so may be re-sent
+    /// with the cookies it would have carried. Scheme and port ignored, as WebKit's SameSite
+    /// test does. Both approximations of the registrable domain must agree, so either one's
+    /// blind spot (`a.co.uk`/`b.co.uk` for `Peek`, address literals for `TidyTabs`) reads
+    /// as cross-site — a false "cross-site" only costs a refused resend.
+    nonisolated static func sameSite(_ sourceHost: String?, _ target: URL) -> Bool {
+        guard let host = sourceHost?.lowercased(), !host.isEmpty,
+              let targetHost = target.host()?.lowercased(), !targetHost.isEmpty else { return false }
+        if host == targetHost { return true }
+        var source = URLComponents()
+        source.scheme = "https"
+        source.host = host
+        guard let sourceURL = source.url, Peek.sameSite(sourceURL, target) else { return false }
+        return TidyTabs.registrableDomain(host) == TidyTabs.registrableDomain(targetHost)
     }
 
     /// A form that cannot be sent again over https: nothing is sent, the attempt is
@@ -773,7 +796,7 @@ import WebKit
         post.httpMethod = "POST"
         post.httpBody = Data("q=1".utf8)
         post.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let resent = request(upgrading: post, to: secure)
+        let resent = request(upgrading: post, to: secure, from: "www.form.example")
         out.append(("an upgraded form post stays a POST, at the https url",
                     resent?.httpMethod == "POST" && resent?.url == secure))
         out.append(("…with the same body and headers",
@@ -783,11 +806,25 @@ import WebKit
         var lost = post
         lost.httpBody = nil
         out.append(("a post whose body did not survive is not re-sent as something else",
-                    request(upgrading: lost, to: secure) == nil))
+                    request(upgrading: lost, to: secure, from: "form.example") == nil))
         var streamed = post
         streamed.httpBodyStream = InputStream(data: Data("q=1".utf8))
-        out.append(("…nor one whose body is a one-shot stream", request(upgrading: streamed, to: secure) == nil))
-        out.append(("a plain link stays a GET", request(upgrading: URLRequest(url: post.url!), to: secure)?.httpMethod == "GET"))
+        out.append(("…nor one whose body is a one-shot stream", request(upgrading: streamed, to: secure, from: "form.example") == nil))
+        out.append(("a plain link stays a GET, from any site",
+                    request(upgrading: URLRequest(url: post.url!), to: secure, from: "evil.example")?.httpMethod == "GET"))
+        out.append(("a cross-site form post is not re-sent with same-site cookies",
+                    request(upgrading: post, to: secure, from: "evil.example") == nil))
+        out.append(("…nor one from a frame with no host (opaque or unknown source)",
+                    request(upgrading: post, to: secure, from: nil) == nil
+                        && request(upgrading: post, to: secure, from: "") == nil))
+        out.append(("same site: the host itself, and a sibling subdomain",
+                    sameSite("form.example", secure) && sameSite("login.form.example", secure)))
+        out.append(("…but not a sibling under a shared registry label",
+                    !sameSite("a.co.uk", URL(string: "https://b.co.uk/")!)))
+        out.append(("…nor an address literal that shares its last octets",
+                    !sameSite("10.168.0.1", URL(string: "https://192.168.0.1/")!)))
+        out.append(("…nor a host that merely starts with the same name",
+                    !sameSite("form.example", URL(string: "https://form.example.evil/")!)))
         enabled = true
         let refusedProfile = UUID()
         let refused = URL(string: "http://form.example/submit")!

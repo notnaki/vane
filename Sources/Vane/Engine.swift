@@ -2745,8 +2745,12 @@ struct TitleReveal: Equatable, Sendable {
             decisionHandler(.allow)
         case .upgrade(let to):
             decisionHandler(.cancel)
-            // The page's own request — a form's method and body included — at the https url.
-            guard let request = HTTPSOnly.request(upgrading: navigationAction.request, to: to) else {
+            // The page's own request — a form's method and body included — at the https url;
+            // a body only when the posting frame is same-site (see `request(upgrading:)`).
+            // Optional on purpose: WebKit can hand over no source frame despite the header.
+            let source = (navigationAction.sourceFrame as WKFrameInfo?)?.securityOrigin.host
+            guard let request = HTTPSOnly.request(upgrading: navigationAction.request, to: to,
+                                                  from: source) else {
                 if let from = navigationAction.request.url {
                     show(HTTPSOnly.refuseUnsendable(from, profileID: profileID), in: w)
                 }
@@ -4147,14 +4151,21 @@ struct Stash {
     /// the current tab and the rest open beside it, with focus staying where the user was.
     /// The lookup is a network round trip, so the tab is found again by id afterwards: it
     /// may have closed, moved to another window or locked in the meantime. Then everything
-    /// opens in new tabs instead, and the selection is whatever it was when the answer came.
+    /// opens in new tabs instead, and the selection is whatever it was when the answer came
+    /// (the first target, if nothing was selected). If the window itself closed, nothing opens:
+    /// a store taken down with its window would hold a windowless page that keeps loading.
     func goInstant(_ input: String, from tab: Tab) {
         let id = tab.id
         Task { [isPrivate] in
             let urls = await InstantLinks.targets(for: input, isPrivate: isPrivate)
-            guard let first = urls.first else { return }
+            guard let first = urls.first, TabStore.all.contains(where: { $0 === self }) else { return }
             guard let tab = tabs.first(where: { $0.id == id && !$0.tornDown }), !isTabLocked(id) else {
-                for u in urls { newTab(u) }
+                var keep = current
+                for u in urls {
+                    newTab(u)
+                    if keep == nil { keep = current }
+                }
+                if let keep { current = keep }          // newTab focuses what it opens; undo that
                 return
             }
             tab.editing = false
