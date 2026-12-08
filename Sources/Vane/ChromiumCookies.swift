@@ -276,43 +276,72 @@ enum ChromiumCookies {
     @MainActor static func publish(_ cookies: [HTTPCookie], validate: @MainActor () -> Bool,
         fetch: @MainActor () async throws -> [HTTPCookie], set: @MainActor (HTTPCookie) async throws -> Void,
         checkCancellation: () -> Bool = { Task.isCancelled },
-        remove: @MainActor (HTTPCookie) async throws -> Void = { _ in }) async -> Report {
+        remove: @MainActor (HTTPCookie) async throws -> Void = { _ in },
+        now: () -> ContinuousClock.Instant = { .now }) async -> Report {
         await acquirePublisher()
         defer { releasePublisher() }
         var report = Report()
+        // One read of the store, kept as a set of identities and extended with each write,
+        // rather than two whole-store reads per cookie: an import of a few thousand cookies
+        // into a store of a few thousand was millions of cookies copied out of WebKit. The
+        // snapshot is read again once it is a second old, so a cookie a live page set while
+        // the import ran still wins over the imported copy.
+        var taken: Set<CookieIdentity> = []
+        var readAt: ContinuousClock.Instant?
+        var written: [HTTPCookie] = []
         for (index, cookie) in cookies.enumerated() {
             guard !checkCancellation(), validate() else {
                 report.skipped += cookies.count - index; report.stopped = true; break
             }
             guard cookie.expiresDate.map({ $0 > Date() }) ?? true else { report.skipped += 1; continue }
-            do {
-                let existing = try await fetch()
+            if readAt.map({ now() - $0 >= .seconds(1) }) ?? true {
+                do {
+                    taken = Set(try await fetch().map(CookieIdentity.init))
+                    taken.formUnion(written.map(CookieIdentity.init))
+                    readAt = now()
+                } catch {
+                    // An unreadable destination is never written to blind.
+                    report.failed += cookies.count - index; break
+                }
                 guard !checkCancellation(), validate() else {
                     report.skipped += cookies.count - index; report.stopped = true; break
                 }
-                guard cookie.expiresDate.map({ $0 > Date() }) ?? true,
-                      !existing.contains(where: { collision($0, cookie) }) else { report.skipped += 1; continue }
+            }
+            guard taken.insert(CookieIdentity(cookie)).inserted else { report.skipped += 1; continue }
+            do {
                 try await set(cookie)
-                // Inspect only the captured original store, even if destination admission
-                // changed during the write. This accounts for work which already completed.
-                let stored = try await fetch()
-                if stored.contains(where: { equivalent($0, cookie) }) { report.imported += 1 }
-                else {
-                    // Never leave our newly copied token behind with weaker attributes.
-                    // Limit cleanup to the imported value; a live site's later replacement
-                    // belongs to that site and must not be deleted by this import.
-                    for candidate in stored where collision(candidate, cookie) && candidate.value == cookie.value {
-                        try await remove(candidate)
-                    }
-                    report.failed += 1
-                }
+                written.append(cookie)
             } catch { report.failed += 1 }
+        }
+        guard !written.isEmpty else { return report }
+        // Inspect only the captured original store, even if destination admission changed
+        // during the writes. This accounts for work which already completed.
+        guard let stored = try? await fetch() else { report.failed += written.count; return report }
+        let byIdentity = Dictionary(grouping: stored, by: CookieIdentity.init)
+        for cookie in written {
+            let candidates = byIdentity[CookieIdentity(cookie)] ?? []
+            if candidates.contains(where: { equivalent($0, cookie) }) { report.imported += 1; continue }
+            // Never leave our newly copied token behind with weaker attributes. Limit cleanup
+            // to the imported value; a live site's later replacement belongs to that site
+            // and must not be deleted by this import.
+            for candidate in candidates where candidate.value == cookie.value { try? await remove(candidate) }
+            report.failed += 1
         }
         return report
     }
 
-    // WebKit has no compare-and-set cookie API. Serialize Vane import publishers and
-    // refresh collisions immediately before each write; never hold a stale batch list.
+    /// What makes two cookies the same cookie to a site: name, path and host, the host
+    /// compared without the leading dot that marks a domain cookie.
+    private struct CookieIdentity: Hashable {
+        let name: String, path: String, host: String
+        init(_ cookie: HTTPCookie) {
+            name = cookie.name; path = cookie.path
+            host = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        }
+    }
+
+    // WebKit has no compare-and-set cookie API. Serialize Vane import publishers, and
+    // never hold a collision list older than a second across writes.
     @MainActor private static var publishing = false
     @MainActor private static var publishers: [CheckedContinuation<Void, Never>] = []
 
@@ -324,13 +353,6 @@ enum ChromiumCookies {
     @MainActor private static func releasePublisher() {
         if publishers.isEmpty { publishing = false }
         else { publishers.removeFirst().resume() }
-    }
-
-    private static func collision(_ first: HTTPCookie, _ second: HTTPCookie) -> Bool {
-        func host(_ cookie: HTTPCookie) -> String {
-            cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-        }
-        return first.name == second.name && first.path == second.path && host(first) == host(second)
     }
 
     private static func equivalent(_ first: HTTPCookie, _ second: HTTPCookie) -> Bool {

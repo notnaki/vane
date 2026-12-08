@@ -117,20 +117,41 @@ import Foundation
         return URLSession(configuration: c)
     }()
 
-    /// Monotonic "which query is newest" counter. The in-flight Task is cancelled when a
-    /// newer query arrives, but cancellation is cooperative and a socket read that already
+    /// "Which query is newest", per caller. The in-flight Task is cancelled when a newer
+    /// query arrives, but cancellation is cooperative and a socket read that already
     /// completed cannot be un-completed — so the token is what actually guarantees a stale
     /// body is dropped instead of overwriting a newer list.
-    private static var latest = 0
-    private static var inFlight: Task<[String], Never>?
+    ///
+    /// Per caller, because "newer" only means something within one address bar: shared by
+    /// every window, typing in one cancelled and discarded the other's suggestions.
+    struct Latest {
+        private var counter = 0
+        private(set) var current: [AnyHashable: Int] = [:]
+        mutating func stamp(_ owner: AnyHashable) -> Int {
+            counter += 1
+            current[owner] = counter
+            return counter
+        }
+        func isCurrent(_ token: Int, for owner: AnyHashable) -> Bool { current[owner] == token }
+        /// Forget a caller whose newest query has finished, so closed windows leave nothing.
+        mutating func finish(_ token: Int, for owner: AnyHashable) {
+            if current[owner] == token { current[owner] = nil }
+        }
+    }
+    private static var latest = Latest()
+    private static var inFlight: [AnyHashable: Task<[String], Never>] = [:]
+    /// The owner of a caller that does not name one.
+    static let sharedOwner: AnyHashable = "shared"
 
-    static func stamp() -> Int { latest += 1; return latest }
-    static func isCurrent(_ token: Int) -> Bool { token == latest }
+    static func stamp(_ owner: AnyHashable = sharedOwner) -> Int { latest.stamp(owner) }
+    static func isCurrent(_ token: Int, for owner: AnyHashable = sharedOwner) -> Bool {
+        latest.isCurrent(token, for: owner)
+    }
 
     /// Completions for `query` from the current engine. Empty — never a throw — for a
     /// suppressed query, an engine with no endpoint, a timeout, a broken body, or a
     /// response that a newer query has already made stale.
-    static func fetch(_ query: String, isPrivate: Bool = false,
+    static func fetch(_ query: String, isPrivate: Bool = false, owner: AnyHashable = sharedOwner,
                       using requestSession: URLSession? = nil,
                       debounceSleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async -> [String] {
         guard !Task.isCancelled, shouldSend(query, isPrivate: isPrivate) else { return [] }
@@ -138,8 +159,8 @@ import Foundation
         guard let endpoint = endpoints[id],
               let url = URL(string: endpoint.prefix + encode(query)) else { return [] }
 
-        let token = stamp()
-        inFlight?.cancel()
+        let token = stamp(owner)
+        inFlight[owner]?.cancel()
         let task = Task { () -> [String] in
             // The debounce sits inside the cancellable Task, so a keystroke superseded
             // within the window never opens a connection at all.
@@ -149,7 +170,7 @@ import Foundation
                   let (data, _) = try? await (requestSession ?? session).data(from: url) else { return [] }
             return parse(data, engine: id)
         }
-        inFlight = task
+        inFlight[owner] = task
         // This task is unstructured, so cancellation of the bar's originating task
         // must explicitly cancel both its debounce and any active URLSession request.
         let phrases = await withTaskCancellationHandler {
@@ -157,7 +178,9 @@ import Foundation
         } onCancel: {
             task.cancel()
         }
-        guard !Task.isCancelled, isCurrent(token), Search.current.id == id,
+        let current = isCurrent(token, for: owner)
+        if current { inFlight[owner] = nil; latest.finish(token, for: owner) }
+        guard !Task.isCancelled, current, Search.current.id == id,
               shouldSend(query, isPrivate: isPrivate) else { return [] }
         return phrases
     }
@@ -362,6 +385,19 @@ import Foundation
             ("a response from an older query is discarded", !isCurrent(older)),
             ("a second response for the newest query is still accepted", isCurrent(newer)),
         ]
+        // Two windows typing at once: each bar's newest query stands on its own.
+        var windows = Latest()
+        let first = windows.stamp("window A")
+        let second = windows.stamp("window B")
+        let firstAgain = windows.stamp("window A")
+        results += [
+            ("typing in one window keeps another window's query current",
+             windows.isCurrent(second, for: "window B") && windows.isCurrent(firstAgain, for: "window A")),
+            ("...while the same window's older query is still discarded", !windows.isCurrent(first, for: "window A")),
+        ]
+        windows.finish(firstAgain, for: "window A")
+        results.append(("a finished caller leaves nothing behind",
+                        windows.current["window A"] == nil && windows.isCurrent(second, for: "window B")))
         return results
     }
 }

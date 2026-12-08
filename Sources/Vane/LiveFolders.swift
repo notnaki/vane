@@ -206,6 +206,26 @@ enum GitHub {
         }
     }
 
+    /// When a rate-limited reply says GitHub will take requests again. `Retry-After` (in
+    /// seconds) wins; an exhausted quota names its reset as epoch seconds; a reply with
+    /// neither waits a minute, which is what GitHub asks of a secondary limit. Never more
+    /// than an hour, so a clock that is badly wrong cannot park the folders for the day.
+    static func rateLimitResume(retryAfter: String?, reset: String?, remaining: String?,
+                                now: Date) -> Date {
+        let ceiling = now.addingTimeInterval(60 * 60)
+        func number(_ text: String?) -> TimeInterval? {
+            text.flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }.flatMap { $0.isFinite ? $0 : nil }
+        }
+        if let seconds = number(retryAfter), seconds >= 0 {
+            return min(now.addingTimeInterval(max(seconds, 1)), ceiling)
+        }
+        if remaining == "0", let epoch = number(reset) {
+            let at = Date(timeIntervalSince1970: epoch)
+            if at > now { return min(at, ceiling) }
+        }
+        return now.addingTimeInterval(60)
+    }
+
     // MARK: The query
 
     /// "owner/name", cleaned, or nil when it is not that. Deliberately strict: the string
@@ -1164,6 +1184,8 @@ enum GitHubOAuth {
     /// token is the credential, and a cookie jar shared with github.com is not wanted.
     private static func ask<T>(_ url: URL, token: String,
                                shape: @Sendable (Data) -> [T]?) async -> Result<[T], GitHub.Trouble> {
+        // Until the time GitHub named, asking again only spends the next allowance.
+        if rateLimited(at: .now) { return .failure(.rateLimited) }
         let session = URLSession(configuration: .ephemeral, delegate: GitHub.Redirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         do {
@@ -1177,16 +1199,30 @@ enum GitHubOAuth {
                 NSLog("[vane] GitHub authentication response: status %d; request ID %@",
                       status, String(requestID.prefix(100)))
             }
-            if let trouble = GitHub.trouble(status: status,
-                                           remaining: http?.value(forHTTPHeaderField: "X-RateLimit-Remaining"),
-                                           retryAfter: http?.value(forHTTPHeaderField: "Retry-After"),
-                                           message: message) { return .failure(trouble) }
+            let remaining = http?.value(forHTTPHeaderField: "X-RateLimit-Remaining")
+            let retryAfter = http?.value(forHTTPHeaderField: "Retry-After")
+            if let trouble = GitHub.trouble(status: status, remaining: remaining,
+                                           retryAfter: retryAfter, message: message) {
+                if trouble == .rateLimited {
+                    let resume = GitHub.rateLimitResume(retryAfter: retryAfter,
+                        reset: http?.value(forHTTPHeaderField: "X-RateLimit-Reset"),
+                        remaining: remaining, now: .now)
+                    rateLimitedUntil = max(rateLimitedUntil ?? resume, resume)
+                }
+                return .failure(trouble)
+            }
             guard let out = shape(data) else { return .failure(.refused(status)) }
             return .success(out)
         } catch {
             return .failure(.offline)
         }
     }
+
+    /// GitHub's limits belong to the account, not to a folder or a window, so one
+    /// rate-limited reply holds every request this process would make until then.
+    private static var rateLimitedUntil: Date?
+
+    static func rateLimited(at now: Date) -> Bool { rateLimitedUntil.map { $0 > now } ?? false }
 
     static func fetch(_ q: GitHubQuery, token: String) async -> Result<[GitHub.PR], GitHub.Trouble> {
         guard let url = GitHub.search(q) else { return .failure(.offline) }
@@ -1303,6 +1339,14 @@ enum GitHubOAuth {
     }
 
     private func refresh(_ folder: UUID, query: GitHubQuery, token: String?, force: Bool = false) {
+        // A rate limit holds Refresh Now too: GitHub would only refuse it, and a refused
+        // request can push the reset further out. Say when, rather than nothing.
+        if let until = Self.rateLimitedUntil, until > .now {
+            if force {
+                say("GitHub is rate-limiting Vane. Refresh again after \(until.formatted(date: .omitted, time: .shortened)).")
+            }
+            return
+        }
         guard !busy.contains(folder),
               force || GitHub.due(last: last[folder], now: .now, every: LiveFolders.minimum)
         else { return }
@@ -1989,6 +2033,17 @@ extension GitHub {
         // 422 with "the listed users and repositories cannot be searched", not 404.
         assert("422 is a repository this token cannot search", trouble(status: 422) == .badQuery)
         assert("anything else is reported with its number", trouble(status: 500) == .refused(500))
+        let clock = Date(timeIntervalSince1970: 1_000_000)
+        assert("a rate limit waits as long as Retry-After says",
+               rateLimitResume(retryAfter: "120", reset: nil, remaining: nil, now: clock) == clock.addingTimeInterval(120))
+        assert("…and an exhausted quota until GitHub's reset",
+               rateLimitResume(retryAfter: nil, reset: "1000300", remaining: "0", now: clock) == clock.addingTimeInterval(300))
+        assert("…and a limit with no timing a minute",
+               rateLimitResume(retryAfter: nil, reset: nil, remaining: nil, now: clock) == clock.addingTimeInterval(60)
+                   && rateLimitResume(retryAfter: "soon", reset: "1000300", remaining: "12", now: clock) == clock.addingTimeInterval(60))
+        assert("…and a reset already past, or a day away, is neither trusted nor obeyed",
+               rateLimitResume(retryAfter: nil, reset: "999000", remaining: "0", now: clock) == clock.addingTimeInterval(60)
+                   && rateLimitResume(retryAfter: "86400", reset: nil, remaining: nil, now: clock) == clock.addingTimeInterval(3600))
         assert("every trouble says something", [GitHub.Trouble.unauthorised, .rateLimited,
                                                 .badQuery, .refused(500),
                                                 .offline].allSatisfy { !$0.says.isEmpty })

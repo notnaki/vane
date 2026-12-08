@@ -49,6 +49,32 @@ import Foundation
         return Set((await journal.items(enabled: all) + journal.deleted(enabled: all)).map(\.key))
     }
 
+    /// Drops every synced history record from this phone's journal without recording a
+    /// deletion, for Clear History while history sync is off. The journal remembers what it
+    /// last saw in the library; clearing the records without this would make the next sync
+    /// with history on read their absence as "deleted here" and remove them from every
+    /// other device. Forgotten instead, they stay in iCloud and on the other devices, and
+    /// this phone simply no longer holds a copy. Runs as an exchange of its own, so no sync
+    /// can read the journal half-way. False when the journal could not be changed, in which
+    /// case the library must keep its records too.
+    func forgetHistoryHere() async -> Bool {
+        while busy { try? await Task.sleep(for: .milliseconds(200)) }
+        busy = true
+        defer { busy = false; if again { again = false; Task { await run() } } }
+        let directory = Store.directory, device = library.deviceID
+        do {
+            if journal == nil {
+                // No journal yet means nothing was ever synced, so there is nothing to forget.
+                guard FileManager.default.fileExists(atPath: directory.appending(path: "icloud-journal.json").path) else { return true }
+                journal = try await Task.detached { try ICloudJournal(directory: directory, deviceID: device) }.value
+            }
+            try await journal?.reset([.history])
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// A complete exchange that starts now: waits out one already running, then runs. True when it succeeded.
     func runFresh() async -> Bool {
         // ponytail: polls the busy flag; a continuation list if this ever needs to be instant.

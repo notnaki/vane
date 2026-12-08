@@ -155,11 +155,28 @@ import WebKit
             print("")
             lines.forEach { print($0) }
             print("")
-            let ok = lines.contains { $0.contains("com.apple.fps") && $0.contains("YES") }
+            let ok = DRMCheck.modernFairPlayLoads(lines)
             print(ok ? "=> FairPlay CDM initialized; service compatibility remains unverified."
                      : "=> FairPlay unavailable in this probe; service compatibility remains unverified.")
             exit(ok ? 0 : 1)
         }
+    }
+
+    /// Whether the probe's modern FairPlay row loaded a CDM. Only that key system's own
+    /// row counts: `com.apple.fps` is a prefix of the legacy `com.apple.fps.1_0`, so a
+    /// substring match passed on the legacy row alone.
+    nonisolated static func modernFairPlayLoads(_ lines: [String]) -> Bool {
+        lines.contains { $0.contains("YES (com.apple.fps, ") }
+    }
+
+    nonisolated static func check() -> [(String, Bool)] {
+        let modern = "FairPlay (modern)                 YES (com.apple.fps, CDM loads)"
+        let legacy = "FairPlay (legacy)                 YES (com.apple.fps.1_0, CDM loads)"
+        let refused = "FairPlay (modern)                 no  (NotSupportedError)"
+        return [
+            ("the modern FairPlay row passes the probe", modernFairPlayLoads([refused, modern, legacy])),
+            ("the legacy FairPlay row alone does not", !modernFairPlayLoads([refused, legacy])),
+        ]
     }
 
     private static let probe = """

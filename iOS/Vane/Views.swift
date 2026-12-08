@@ -1481,6 +1481,10 @@ struct SettingsView: View {
                 Button("Clear", role: .destructive) {
                     browser.clearHistory()
                     if library.syncHistory { library.clearSyncedHistory() }
+                    else {
+                        // Records synced while history sync was on are still on this phone.
+                        Task { if await sync.forgetHistoryHere() { library.forgetSyncedHistoryHere() } }
+                    }
                 }
             } message: {
                 if library.syncHistory { Text("Synced history is also cleared on your other devices.") }

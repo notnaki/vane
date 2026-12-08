@@ -262,6 +262,13 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         items = items.filter { $0.value.category != .history }
         save(); onEdit()
     }
+    /// Clearing history while history sync is off: only this phone's copies go. Call after
+    /// `Sync.forgetHistoryHere`, which keeps the journal from sending their absence as
+    /// deletions once history sync is turned back on.
+    func forgetSyncedHistoryHere() {
+        items = items.filter { $0.value.category != .history }
+        save()
+    }
     @discardableResult func addSpace(_ name: String, profile: UUID) -> UUID {
         let id = UUID()
         put(.spaces, id: id.uuidString, profile: profile, parent: nil,

@@ -23,15 +23,15 @@ enum UpdateInstallation {
         try installPrepared(source: source, at: target, keepPrevious: keepPrevious,
             verify: { staged in
                 guard realDirectory(staged), bundleInfo(staged) != nil,
-                      let actual = version(staged) else { throw failure("Invalid update bundle identity or version") }
+                      let actual = version(staged) else { throw failure("Invalid update bundle identity or version", permanent: true) }
                 guard compatibleExecutable(staged) else {
-                    throw failure("Update executable does not support this architecture")
+                    throw failure("Update executable does not support this architecture", permanent: true)
                 }
                 try verifySignature(staged)
                 // The advertised tag must match the signed payload, with semver's padded
                 // numeric core and ignored build metadata rather than string equality.
                 guard !(actual < incomingVersion) && !(incomingVersion < actual) else {
-                    throw failure("Update version does not match advertised version")
+                    throw failure("Update version does not match advertised version", permanent: true)
                 }
                 return true
             }, mayReplaceTarget: { destination in
@@ -162,7 +162,8 @@ enum UpdateInstallation {
             requirement, &detail)
         guard status == errSecSuccess else {
             let underlying = detail?.takeRetainedValue() as Error?
-            throw failure("Update signature verification failed", status: status, underlying: underlying)
+            throw failure("Update signature verification failed", status: status, underlying: underlying,
+                          permanent: pinned && identifier == "io.github.notnaki.vane")
         }
     }
 
@@ -181,7 +182,8 @@ enum UpdateInstallation {
         guard assessment.terminationStatus == 0 else {
             throw failure("Gatekeeper rejected the update", status: assessment.terminationStatus,
                           underlying: NSError(domain: "Gatekeeper", code: Int(assessment.terminationStatus),
-                              userInfo: [NSLocalizedDescriptionKey: String(detail.suffix(2000))]))
+                              userInfo: [NSLocalizedDescriptionKey: String(detail.suffix(2000))]),
+                          permanent: true)
         }
         try removeQuarantine(bundle)
     }
@@ -209,8 +211,10 @@ enum UpdateInstallation {
         if let traversalError { throw traversalError }
     }
 
-    private static func failure(_ message: String, status: Int32 = 2, underlying: Error? = nil) -> NSError {
+    private static func failure(_ message: String, status: Int32 = 2, underlying: Error? = nil,
+                                permanent: Bool = false) -> NSError {
         var info: [String: Any] = [NSLocalizedDescriptionKey: message]
+        if permanent { info[UpdateInstaller.permanentFailureKey] = true }
         if let underlying { info[NSUnderlyingErrorKey] = underlying }
         else if status != 2 { info[NSUnderlyingErrorKey] = NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
         return NSError(domain: UpdateInstaller.serviceName, code: Int(status), userInfo: info)

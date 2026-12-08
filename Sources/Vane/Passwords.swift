@@ -1226,6 +1226,8 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("air traffic control", AirTraffic.check),
             ("self-update", Release.check),
             ("bundle replacement", BundleReplacement.check),
+            ("page capture", PageCapture.check),
+            ("drm probe", DRMCheck.check),
             ("pinned folders", Pins.check),
             ("local files", Files.check),
             ("saved passwords", Passwords.check),

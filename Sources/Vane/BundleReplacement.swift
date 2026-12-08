@@ -412,6 +412,14 @@ enum BundleReplacement {
             }
             let targetID = fileID(target), stageID = fileID(stage)
             let previousVerifier = verifyPrevious ?? verifyRecovery
+            if superseded(journal, targetID: targetID, target: target), verifyRecovery?(target) != false {
+                // Neither side of this transaction is installed any more: the user put a
+                // different copy there (a reinstall from the disk image, a Finder copy). That
+                // copy is what is running, so the record describes nothing left to recover.
+                guard ownsLaunch() else { return Launch.needsAttention }
+                retireSuperseded(journal, stage: stage, stageID: stageID, target: target)
+                return Launch.unchanged
+            }
             if !bound(journal, to: target) {
                 // A legacy journal has no content snapshot. Only independently verified
                 // bundles can authorize migration; malformed/current records fail closed.
@@ -502,6 +510,35 @@ enum BundleReplacement {
             NSLog("[vane] update recovery at %@ failed: %@", target.path, String(describing: error))
             return .needsAttention
         }
+    }
+
+    /// A record overtaken by an install Vane did not make. A transaction only ever moves its
+    /// two recorded inodes (swap, exclusive rename, swap back), so a real directory at the
+    /// recorded path that is neither of them came from somewhere else. Not a symlink, not a
+    /// missing target, and not a record bound to a different path or volume: those stay
+    /// ambiguous and keep failing closed.
+    private static func superseded(_ journal: Journal, targetID: UInt64?, target: URL) -> Bool {
+        guard let targetID, targetID != journal.newID, targetID != journal.oldID else { return false }
+        let volume = metadata(target.deletingLastPathComponent(), type: mode_t(S_IFDIR)).map { UInt64($0.st_dev) }
+        return (journal.targetPath == nil || journal.targetPath == target.standardizedFileURL.path)
+            && (journal.volumeID == nil || journal.volumeID == volume)
+    }
+
+    /// Discard a superseded record. The installed copy is untouched. A relocation's displaced
+    /// copy goes where a finished relocation would have kept it; any other stage holds one of
+    /// the two copies the installed one replaced, so it is removed like a finished update's.
+    /// Anything at the stage path that is not one of the recorded copies is left alone.
+    private static func retireSuperseded(_ journal: Journal, stage: URL, stageID: UInt64?, target: URL) {
+        let fm = FileManager.default
+        if let stageID, stageID == journal.oldID || stageID == journal.newID {
+            if journal.keepPrevious, stageID == journal.oldID {
+                try? moveIntoEmptyTarget(stage, backupURL(stage))
+            } else {
+                try? fm.removeItem(at: stage)
+            }
+        }
+        try? fm.removeItem(at: journalURL(target))
+        try? sync(target.deletingLastPathComponent(), directory: true)
     }
 
     static func hasPendingRecord(at target: URL) -> Bool { entryExists(journalURL(target)) }
@@ -1016,6 +1053,52 @@ enum BundleReplacement {
                                 && stages(target).isEmpty
                                 && !entryExists(journalURL(target))))
         } catch { results.append(("empty-destination fixture", false)) }
+
+        // The user reinstalled from the disk image over an update that never launched:
+        // the bundle at the target is neither side of the record.
+        func reinstall(_ target: URL) throws {
+            try fm.removeItem(at: target)
+            try bundle(target, "reinstalled")
+        }
+        do {
+            let (source, target) = try scene("superseded")
+            try fixtureInstall(source: source, at: target, keepPrevious: false, verify: verify)
+            try reinstall(target)
+            results.append(("a record overtaken by a reinstall is retired and the launch continues",
+                            beginLaunch(at: target) == .unchanged && label(target) == "reinstalled"
+                                && stages(target).isEmpty && !entryExists(journalURL(target))
+                                && beginLaunch(at: target) == .unchanged))
+        } catch { results.append(("superseded fixture", false)) }
+
+        do {
+            let (source, target) = try scene("superseded-relocation")
+            try fixtureInstall(source: source, at: target, keepPrevious: true, verify: verify)
+            try reinstall(target)
+            results.append(("a superseded relocation keeps the copy it displaced",
+                            beginLaunch(at: target) == .unchanged && label(target) == "reinstalled"
+                                && stages(target).isEmpty && backups(target).count == 1
+                                && label(backups(target)[0]) == "old" && !entryExists(journalURL(target))))
+        } catch { results.append(("superseded-relocation fixture", false)) }
+
+        do {
+            let (source, target) = try scene("superseded-unverified")
+            try fixtureInstall(source: source, at: target, keepPrevious: false, verify: verify)
+            try reinstall(target)
+            results.append(("an unverifiable third bundle is not taken as a reinstall",
+                            beginLaunch(at: target, verifyRecovery: { _ in false }) == .needsAttention
+                                && stages(target).count == 1 && label(stages(target)[0]) == "old"
+                                && entryExists(journalURL(target))))
+        } catch { results.append(("superseded-unverified fixture", false)) }
+
+        do {
+            let (source, target) = try scene("missing-target")
+            try fixtureInstall(source: source, at: target, keepPrevious: false, verify: verify)
+            try fm.removeItem(at: target)
+            results.append(("a missing target is not mistaken for a reinstall",
+                            beginLaunch(at: target) == .needsAttention
+                                && stages(target).count == 1 && label(stages(target)[0]) == "old"
+                                && entryExists(journalURL(target))))
+        } catch { results.append(("missing-target fixture", false)) }
 
         return results
     }

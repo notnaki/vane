@@ -259,9 +259,51 @@ extension Release {
                                       : "https://vane.so/release-notes.html#\(tag)")
     }
 
+    // MARK: - Install failures
+
+    /// Whether an install failed in a way that pressing Update again cannot fix: this Mac
+    /// will not let Vane write to the destination (a standard account and /Applications, a
+    /// read-only volume, App Management turned off for Vane), or the installer rejected the
+    /// release itself (signature, Gatekeeper, version, architecture). The installer service
+    /// marks the latter; the former arrive as file-system errors, possibly wrapped.
+    /// Everything else — a full disk, a busy transaction, a helper that did not answer — is
+    /// bad luck that a later try may get past.
+    nonisolated static func isPermanentInstallFailure(_ error: Error) -> Bool {
+        var next: NSError? = error as NSError
+        for _ in 0..<8 {
+            guard let current = next else { return false }
+            if current.userInfo[UpdateInstaller.permanentFailureKey] as? Bool == true { return true }
+            if current.domain == NSPOSIXErrorDomain, [EACCES, EPERM, EROFS].contains(Int32(current.code)) { return true }
+            if current.domain == NSCocoaErrorDomain,
+               [NSFileWriteNoPermissionError, NSFileReadNoPermissionError,
+                NSFileWriteVolumeReadOnlyError].contains(current.code) { return true }
+            next = current.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+
     static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func v(_ a: String, _ b: String) -> Bool { isNewer(a, than: b) }
+
+        func posix(_ code: Int32) -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
+        let wrapped = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
+                              userInfo: [NSUnderlyingErrorKey: posix(EACCES)])
+        let marked = NSError(domain: UpdateInstaller.serviceName, code: -67050,
+                             userInfo: [UpdateInstaller.permanentFailureKey: true])
+        out.append(("a destination this account cannot write to is a permanent install failure",
+                    isPermanentInstallFailure(posix(EACCES)) && isPermanentInstallFailure(posix(EPERM))
+                        && isPermanentInstallFailure(wrapped)
+                        && isPermanentInstallFailure(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError))))
+        out.append(("...and so is a release the installer rejected", isPermanentInstallFailure(marked)))
+        out.append(("a full disk, a busy transaction or an absent helper is worth retrying",
+                    !isPermanentInstallFailure(posix(ENOSPC))
+                        && !isPermanentInstallFailure(BundleReplacement.Fault.busy)
+                        && !isPermanentInstallFailure(NSError(domain: UpdateInstaller.serviceName, code: 1))
+                        && !isPermanentInstallFailure(NSError(domain: NSCocoaErrorDomain, code: NSXPCConnectionInterrupted))))
+        out.append(("an unmarked installer error is not mistaken for a rejection",
+                    !isPermanentInstallFailure(NSError(domain: UpdateInstaller.serviceName, code: 2,
+                        userInfo: [UpdateInstaller.permanentFailureKey: false]))))
 
         out.append(("an update offers its release notes",
                     releaseNotesTag(running: "0.2.6", lastLaunched: "0.2.5") == "v0.2.6"))
@@ -613,13 +655,17 @@ extension Release {
     /// be refused again — which is what `.failed` carrying its tag is for. Before it did,
     /// `fail()` moved the phase off `.available`, so the "already offered" test stopped
     /// matching and every check re-armed the same doomed offer.
-    nonisolated static func mayArm(tag: String, over phase: Phase?, working: Bool) -> Bool {
+    ///
+    /// `manual` is Vane ▸ Check for Updates…: a person asking again may offer a refused tag
+    /// once more — after fixing the folder's permissions, say. The half-hourly timer may not.
+    nonisolated static func mayArm(tag: String, over phase: Phase?, working: Bool,
+                                   manual: Bool = false) -> Bool {
         guard !working else { return false }
         switch phase {
         case .none:                             return true
         case .downloading, .installing, .ready: return false
         case let .available(offered):           return offered != tag
-        case let .failed(refused):              return refused != tag
+        case let .failed(refused):              return manual || refused != tag
         case .downloadFailed:                   return true
         }
     }
@@ -880,7 +926,7 @@ extension Release {
         // an install started must not put an Update button back on screen underneath it.
         // Also the ×: a toast the user has put away must not come back every half hour for
         // the same release, and neither must one this copy has already refused.
-        guard Self.mayArm(tag: tag, over: phase, working: working) else { return }
+        guard Self.mayArm(tag: tag, over: phase, working: working, manual: !silent) else { return }
         pending = (tag, asset, fallback)
         set(.available(tag))
     }
@@ -897,6 +943,12 @@ extension Release {
             return
         }
         working = true
+        // A verified zip kept from a transient install failure of this same release.
+        if let kept = retainedZip, kept.tag == tag {
+            retainedZip = nil
+            if FileManager.default.fileExists(atPath: kept.file.path) { return install(kept.file, tag: tag) }
+        }
+        discardRetainedZip()
         set(.downloading(0))
         // The container's own tmp: nobody has to find this file, because nobody has to open
         // it. It is unpacked, checked and deleted without ever being shown.
@@ -967,17 +1019,31 @@ extension Release {
         set(.installing)
         Task.detached(priority: .userInitiated) {
             let (ok, permanent) = Self.unpackAndSwap(zip: zip, target: target, tag: tag)
+            // A verified zip that failed only for want of luck is kept for Retry, so pressing
+            // it does not fetch the whole release again. Anything else is gone already.
+            let kept = FileManager.default.fileExists(atPath: zip.path)
             await MainActor.run {
                 Updater.shared.working = false
-                // The tag goes with the failure only when the release itself is the problem.
-                // A failed extraction or a failed rename is bad luck the next check may retry;
-                // a zip with no Vane in it, or one signed by somebody else, never gets better.
+                Updater.shared.discardRetainedZip()
+                if kept { Updater.shared.retainedZip = (tag, zip) }
+                // The tag goes with the failure when retrying cannot help: the release itself
+                // is the problem (no Vane in the zip, signed by somebody else, refused by
+                // Gatekeeper), or this Mac will not let Vane write there. A failed extraction
+                // or a busy transaction is bad luck the next check may retry.
                 guard ok else { return Updater.shared.fail(permanent ? tag : nil) }
                 Updater.shared.pending = nil
                 Updater.shared.installed = target
                 Updater.shared.set(.ready)
             }
         }
+    }
+
+    /// The zip of a release whose install failed transiently, after its bundle verified.
+    private var retainedZip: (tag: String, file: URL)?
+
+    private func discardRetainedZip() {
+        if let retainedZip { try? FileManager.default.removeItem(at: retainedZip.file) }
+        retainedZip = nil
     }
 
     /// The real home directory. `NSHomeDirectory()` is the container's, which has an
@@ -1003,15 +1069,21 @@ extension Release {
     /// The ZIP is expanded inside the sandbox. The signed installer service prepares the
     /// final copy outside the sandbox, then uses the same locked, crash-recoverable swap.
     ///
-    /// `permanent` says which kind of failure it was: true when this *release* is the problem
-    /// — no Vane.app in the zip, or one signed by somebody who is not us — so the caller can
-    /// refuse the tag for good. Every other way out is a transient one (a failed extraction, a
-    /// rename the disk would not do), and the next check is welcome to try the same tag again.
+    /// `permanent` says which kind of failure it was: true when retrying cannot help — no
+    /// Vane.app in the zip, one signed by somebody who is not us, or a destination this Mac
+    /// will not let Vane write to (`Release.isPermanentInstallFailure`) — so the caller stops
+    /// offering the tag on its own. Every other way out is a transient one (a failed
+    /// extraction, a busy transaction), and the next check is welcome to try the same tag.
+    ///
+    /// The zip is deleted on every path but one: a bundle that verified and then failed to
+    /// install for a transient reason, which leaves it for Retry to install without
+    /// downloading it again. It is unpacked and verified again then, like any other.
     nonisolated static func unpackAndSwap(zip: URL, target: URL, tag: String)
         -> (ok: Bool, permanent: Bool) {
         let fm = FileManager.default
         let staged = fm.temporaryDirectory.appendingPathComponent("Vane-new-\(UUID().uuidString)")
-        defer { try? fm.removeItem(at: staged); try? fm.removeItem(at: zip) }
+        var keepZip = false
+        defer { try? fm.removeItem(at: staged); if !keepZip { try? fm.removeItem(at: zip) } }
         do {
             try UpdateArchive.extract(zip: zip, to: staged)
         } catch {
@@ -1034,7 +1106,9 @@ extension Release {
             return (true, false)
         } catch {
             NSLog("[vane] update: bundle replacement failed: %@", String(describing: error))
-            return (false, false)
+            let permanent = Release.isPermanentInstallFailure(error)
+            keepZip = !permanent
+            return (false, permanent)
         }
     }
 
@@ -1051,7 +1125,11 @@ extension Release {
             }
         } catch {
             NSLog("[vane] pending update recovery helper unavailable: %@", error.localizedDescription)
-            exit(1)
+            // Leftover staging copies with no record are only disk space; the next launch
+            // that reaches the helper removes them. A record is a transaction this process
+            // cannot judge, so it does not open over one.
+            guard BundleReplacement.hasPendingRecord(at: target) else { return }
+            refuseLaunch()
         }
         switch launch {
         case .unchanged:
@@ -1060,7 +1138,7 @@ extension Release {
             launchedReplacement = true
         case .needsAttention:
             NSLog("[vane] update: pending bundle transaction needs manual attention; refusing to launch an unconfirmed bundle")
-            exit(1)
+            refuseLaunch()
         case .rolledBack:
             if ProcessInfo.processInfo.environment["VANE_UPDATE_SUPERVISED"] == "1" {
                 // The unsandboxed worker independently verifies the restored bundle
@@ -1080,9 +1158,34 @@ extension Release {
             } catch {
                 NSLog("[vane] update: old bundle restored, but relaunch failed: %@",
                       error.localizedDescription)
-                exit(1)
+                refuseLaunch(title: "Vane went back to the previous version",
+                             detail: "An update didn’t start correctly, so the previous version was restored. Open Vane again to continue.",
+                             offerReleases: false)
             }
         }
+    }
+
+    /// Say why Vane is not opening, then quit. Exiting before any window used to look like
+    /// a crash with nothing to go on but a line in the system log. A supervised relaunch
+    /// or an isolated test copy has nobody to read an alert, so those still just exit.
+    private static func refuseLaunch(
+        title: String = "Vane can’t finish an earlier update",
+        detail: String = "An update to Vane was interrupted and Vane can’t confirm which copy is safe to open. "
+            + "Download Vane again and replace the copy in your Applications folder. Your browsing data is kept.",
+        offerReleases: Bool = true) -> Never {
+        let unattended = ProcessInfo.processInfo.environment["VANE_UPDATE_SUPERVISED"] == "1"
+            || Store.overrideDirectory != nil
+        if !unattended {
+            NSApp.activate()
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = title
+            alert.informativeText = detail
+            alert.addButton(withTitle: "Quit")
+            if offerReleases { alert.addButton(withTitle: "Open Releases") }
+            if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(releasesPage) }
+        }
+        exit(1)
     }
 
     /// Called only by the process that observed a pending replacement at its own startup.
@@ -1139,25 +1242,43 @@ extension Release {
         }
     }
 
-    private var restarting = false
+    /// The bundle to reopen once this process has actually decided to quit; nil when the
+    /// quit under way is an ordinary one.
+    private var relaunchTarget: URL?
+
+    /// Quit, and reopen the installed copy once this process is gone.
+    ///
+    /// The relaunch worker is not started here. It waits for this process to exit and then
+    /// opens Vane, so a worker started before the quit outlived a quit the user cancelled
+    /// (Keep Vane Open), went on waiting, and reopened Vane after whatever quit came next —
+    /// and a second press started a second worker. It is started by `relaunchForQuit`,
+    /// which the quit calls once nothing can cancel it any more.
     func restart() {
-        guard !restarting else { return }
-        restarting = true
-        let target = installed ?? Bundle.main.bundleURL
-        Task { [self] in
-            defer { restarting = false }
-            do {
-                try await Self.launchAfterExit(target)
-            } catch {
-                // The supervisor must accept the relaunch before this process quits.
-                // Preserve the installed update and keep the browser usable on failure.
-                NSLog("[vane] relaunch helper failed: %@", error.localizedDescription)
-                Toasts.stick("Update installed — quit and reopen Vane", id: toastID)
-                return
-            }
-            NSApp.terminate(nil)
+        relaunchTarget = installed ?? Bundle.main.bundleURL
+        NSApp.terminate(nil)
+        // Back here only when the quit did not happen (a refusal, or Keep Vane Open); a
+        // quit still finishing its saves owns the request until it replies.
+        if !AppLifecycle.shared.quitInProgress { relaunchTarget = nil }
+    }
+
+    /// The last step of a quit, after every save: start the worker that reopens Vane, if a
+    /// restart asked for one. False keeps the browser open, because the supervisor must
+    /// accept the relaunch before this process exits; the installed update stays in place.
+    func relaunchForQuit() async -> Bool {
+        guard let target = relaunchTarget else { return true }
+        relaunchTarget = nil
+        do {
+            try await Self.launchAfterExit(target)
+            return true
+        } catch {
+            NSLog("[vane] relaunch helper failed: %@", error.localizedDescription)
+            Toasts.stick("Update installed — quit and reopen Vane", id: toastID)
+            return false
         }
     }
+
+    /// A quit that will not happen after all drops the restart it was carrying.
+    func quitCancelled() { relaunchTarget = nil }
 
     // MARK: - The toast
 

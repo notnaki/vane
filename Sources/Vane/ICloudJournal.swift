@@ -543,6 +543,31 @@ extension ICloudJournal {
         deleted = await removed.deleted(enabled: enabled)
         result.append(("a large reinstall over a tombstone uploads nothing",
             removedPending.isEmpty && removedItems.isEmpty && deleted.map(\.key) == [small.key]))
+
+        // A phone that synced history, turned history sync off, then cleared history on this
+        // device only. Forgetting the category is what keeps the clear local: the next sync
+        // with history back on must not read the cleared records' absence as deletions.
+        let history: Set<ICloudCategory> = [.history]
+        let visit = ICloudItem(category: .history, id: "other|" + UUID().uuidString, profileID: profile,
+                               parentID: nil, fields: ["url": Data(#""https://example.com""#.utf8)])
+        func synced(_ name: String) async throws -> ICloudJournal {
+            let journal = try ICloudJournal(directory: root.appendingPathComponent(name), deviceID: "local")
+            try await journal.capture([visit], enabled: history)
+            try await journal.acknowledge(await journal.pending(enabled: history))
+            try await journal.markApplied([visit], enabled: history)
+            return journal
+        }
+        let cleared = try await synced("history-cleared")
+        try await cleared.capture([], enabled: [.extensions])        // history sync off: untouched
+        try await cleared.reset(history)
+        try await cleared.capture([], enabled: history)             // history sync back on
+        try await cleared.markApplied([], enabled: history)
+        let clearedDeleted = await cleared.deleted(enabled: history), clearedPending = await cleared.pending(enabled: history)
+        let unforgotten = try await synced("history-unforgotten")
+        try await unforgotten.capture([], enabled: history)
+        let unforgottenDeleted = await unforgotten.deleted(enabled: history)
+        result.append(("history cleared on this device alone never syncs as deletions",
+            clearedDeleted.isEmpty && clearedPending.isEmpty && unforgottenDeleted.map(\.key) == [visit.key]))
         return result
     }
 }

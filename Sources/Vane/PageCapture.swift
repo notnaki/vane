@@ -57,12 +57,19 @@ import WebKit
 
     /// DOM coordinates are CSS pixels; snapshots and the overlay use view points.
     /// An iframe is selected as a whole. Open shadow roots can be inspected safely.
+    ///
+    /// Two scales sit between them: page zoom (⌘+), and pinch magnification, which also
+    /// pans the visual viewport across the page. A view point is the visual viewport's
+    /// offset plus the point divided by both; see `viewportPoint` and `viewRect`.
     static func element(at point: CGPoint, in web: WKWebView) async -> CGRect? {
-        let zoom = web.pageZoom
-        guard zoom.isFinite, zoom > 0, point.x.isFinite, point.y.isFinite else { return nil }
+        let zoom = web.pageZoom, magnification = web.magnification
+        guard zoom.isFinite, zoom > 0, magnification.isFinite, magnification > 0,
+              point.x.isFinite, point.y.isFinite else { return nil }
         let script = """
         (() => {
-          const x = \(point.x / zoom), y = \(point.y / zoom);
+          const v = window.visualViewport;
+          const ox = v ? v.offsetLeft : 0, oy = v ? v.offsetTop : 0;
+          const x = ox + \(point.x / (zoom * magnification)), y = oy + \(point.y / (zoom * magnification));
           let el = document.elementFromPoint(x, y);
           while (el && el.shadowRoot) {
             const inner = el.shadowRoot.elementFromPoint(x, y);
@@ -71,7 +78,7 @@ import WebKit
           }
           while (el && el !== document.body && el !== document.documentElement) {
             const r = el.getBoundingClientRect();
-            if (r.width >= 3 && r.height >= 3) return [r.x, r.y, r.width, r.height];
+            if (r.width >= 3 && r.height >= 3) return [r.x, r.y, r.width, r.height, ox, oy];
             el = el.parentElement;
           }
           return null;
@@ -85,11 +92,34 @@ import WebKit
                 }
             }
         }
-        guard let values = result, values.count == 4,
+        guard let values = result, values.count == 6,
               values.allSatisfy(\.isFinite) else { return nil }
-        let rect = CGRect(x: values[0] * zoom, y: values[1] * zoom,
-                          width: values[2] * zoom, height: values[3] * zoom)
+        let rect = viewRect(CGRect(x: values[0], y: values[1], width: values[2], height: values[3]),
+                            viewportOffset: CGPoint(x: values[4], y: values[5]),
+                            zoom: zoom, magnification: magnification)
         return rectangle(from: rect.origin, to: CGPoint(x: rect.maxX, y: rect.maxY), in: web.bounds)
+    }
+
+    /// A client rect (CSS pixels, layout viewport) in view points.
+    static func viewRect(_ client: CGRect, viewportOffset: CGPoint, zoom: CGFloat,
+                         magnification: CGFloat) -> CGRect {
+        let scale = zoom * magnification
+        return CGRect(x: (client.minX - viewportOffset.x) * scale, y: (client.minY - viewportOffset.y) * scale,
+                      width: client.width * scale, height: client.height * scale)
+    }
+
+    static func check() -> [(String, Bool)] {
+        let element = CGRect(x: 110, y: 60, width: 40, height: 20)
+        return [
+            ("an element rect is unchanged by an unzoomed, unpinched page",
+             viewRect(element, viewportOffset: .zero, zoom: 1, magnification: 1) == element),
+            ("a pinched page scales the rect and pans it by the visual viewport",
+             viewRect(element, viewportOffset: CGPoint(x: 100, y: 50), zoom: 1, magnification: 2)
+                == CGRect(x: 20, y: 20, width: 80, height: 40)),
+            ("page zoom and magnification multiply",
+             viewRect(element, viewportOffset: .zero, zoom: 1.5, magnification: 2)
+                == CGRect(x: 330, y: 180, width: 120, height: 60)),
+        ]
     }
 
     static func snapshot(_ rect: CGRect, in web: WKWebView) async throws -> NSImage {
