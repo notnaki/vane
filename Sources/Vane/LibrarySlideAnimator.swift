@@ -73,7 +73,7 @@ import SwiftUI
               lead == nil, let ready, ready.enabled || released != nil, let from = lastTarget, from != target,
               let layers = movingLayers() else { return false }
         let geometry = ready.geometry, begin = CACurrentMediaTime()
-        let timing = LayerSlide.Timing.easeOut(Look.appearDuration)
+        let timing = LayerSlide.Timing.easeOut(Look.librarySlideSeconds)
         var moved: [CALayer] = [], keys: [String] = []
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -103,7 +103,7 @@ import SwiftUI
         CATransaction.flush()
         lead = (target, begin, moved, keys)
         // Should the state change never arrive, settle back rather than hold the layers.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Look.appearDuration + 0.25) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Look.librarySlideSeconds + 0.25) { [weak self] in
             guard let self, let lead = self.lead, lead.begin == begin else { return }
             self.dropLead()
             self.restore()
@@ -151,7 +151,7 @@ import SwiftUI
             return
         }
         let begin = led ?? CACurrentMediaTime()
-        let timing = LayerSlide.Timing.easeOut(Look.appearDuration)
+        let timing = LayerSlide.Timing.easeOut(Look.librarySlideSeconds)
         let generation = generation
         running += 1
         CATransaction.begin()
@@ -172,21 +172,50 @@ import SwiftUI
         translate(.panel, by: geometry.panelWidth * (from - target))
         CATransaction.commit()
         // A window ordered out mid slide may never report completion: land anyway.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Look.appearDuration + 0.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Look.librarySlideSeconds + 0.5) { [weak self] in
             guard let self, self.generation == generation, self.running > 0 else { return }
             self.running = 0
             self.generation &+= 1
             self.land(self.lastTarget ?? target)
         }
         // SwiftUI lays the sidebar out inside its layer during this commit, moving its
-        // coordinates; place the cut once that layout is done.
+        // coordinates (its mask's bounds origin jumps by thousands of points); place the
+        // cut once that layout is done, before the commit, so no frame shows the sidebar
+        // uncut over the card. Again next turn, should the layout land later.
         guard let sidebar = layers[.sidebar] else { return }
         let marker = markers[.sidebar]?()?.layer
         let shown = (geometry.sidebarShown(from), geometry.sidebarShown(target))
-        DispatchQueue.main.async { [weak self] in
+        let place = { [weak self] in
             guard let self, self.lastTarget == target else { return }
             self.reveal.reveal(sidebar, origin: marker, from: shown.0, to: shown.1, begin: begin, timing: timing)
         }
+        beforeCommit = place
+        installBeforeCommit()
+        DispatchQueue.main.async(execute: place)
+    }
+
+    /// Runs once, after AppKit's layout of this run loop turn and before Core Animation
+    /// commits it. Installed for good: an observer added during the turn's own observer
+    /// callouts (where SwiftUI calls `update`) would not run until the next turn.
+    private var beforeCommit: (() -> Void)?
+    private var beforeCommitObserver: CFRunLoopObserver?
+    private func installBeforeCommit() {
+        guard beforeCommitObserver == nil else { return }
+        // Core Animation commits at order 2_000_000; AppKit's display cycle runs before it.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue,
+                                                          true, 1_999_999) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let run = self.beforeCommit else { return }
+                self.beforeCommit = nil
+                run()
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        beforeCommitObserver = observer
+    }
+
+    isolated deinit {
+        if let beforeCommitObserver { CFRunLoopObserverInvalidate(beforeCommitObserver) }
     }
 
     /// A finger took over mid slide: drop what is playing, so it does not add to the

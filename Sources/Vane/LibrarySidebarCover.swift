@@ -60,7 +60,7 @@ import SwiftUI
               store.librarySwipeProgress != (open ? 1 : 0) else { settle(); return }
         if open { releaseSidebarFocus(in: window, store: store) }
         watchInput(in: window)
-        wait(generation, after: Look.appearDuration, until: .now() + 1)
+        wait(generation, after: Look.librarySlideSeconds, until: .now() + 1)
     }
 
     /// Apply the pending flip now.

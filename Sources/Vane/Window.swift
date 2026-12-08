@@ -485,7 +485,7 @@ final class VaneWindow: NSWindow {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         move()
-        let timing = LayerSlide.Timing.easeOut(Look.appearDuration)
+        let timing = LayerSlide.Timing.easeOut(Look.librarySlideSeconds)
         for (view, (origin, host)) in zip(views, before) {
             // Frames are in the superview's space, which is also the layer's translation
             // space (AppKit flips the host layer to match a flipped view).
