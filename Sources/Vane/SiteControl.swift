@@ -939,6 +939,10 @@ private struct ExtensionTile: View {
     let context: WKWebExtensionContext
     @StateObject private var anchor = ActionAnchor()
     @State private var hovering = false
+    /// The pin badge's glyph: the inverse of `Look.ink`, so it reads on that disc in both appearances.
+    static let pinGlyph = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 0, alpha: 0.7) : NSColor(white: 1, alpha: 0.9)
+    })
 
     var body: some View {
         let host = tab.extensions
@@ -954,9 +958,10 @@ private struct ExtensionTile: View {
                             in: .rect(cornerRadius: Look.pillRadius))
                 .overlay(alignment: .bottomTrailing) {
                     if pinned {
-                        // Arc's pin: a small light disc on the tile's corner.
+                        // Arc's pin: a small disc on the tile's corner, in the ink colour (light
+                        // in dark, dark in light), with the pin cut out of it in the opposite one.
                         Image(systemName: "pin.fill").font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(Color.black.opacity(0.7))
+                            .foregroundStyle(Self.pinGlyph)
                             .frame(width: 14, height: 14)
                             .background(Look.ink(0.85), in: .circle)
                             .offset(x: -6, y: 4)

@@ -355,14 +355,15 @@ private struct EaselEditor: View {
         }
         .overlay(alignment: .bottomLeading) {
             HStack(spacing: 14) {
-                Button { zoom = max(0.25, zoom - 0.25) } label: { Image(systemName: "minus") }.vaneTooltip("Zoom out")
+                Button { zoom = max(0.25, zoom - 0.25) } label: { Image(systemName: "minus") }.vaneTooltip("Zoom out").accessibilityLabel("Zoom out")
                 Button("\(Int(zoom * 100))%") { zoom = 1 }.frame(width: 44).vaneTooltip("Reset zoom")
-                Button { zoom = min(2, zoom + 0.25) } label: { Image(systemName: "plus") }.vaneTooltip("Zoom in")
+                    .accessibilityLabel("Reset zoom").accessibilityValue("\(Int(zoom * 100)) percent")
+                Button { zoom = min(2, zoom + 0.25) } label: { Image(systemName: "plus") }.vaneTooltip("Zoom in").accessibilityLabel("Zoom in")
                 Divider().frame(height: 22)
                 Button { session.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                    .vaneTooltip("Undo", shortcut: "⌘Z").disabled(!repository.canUndo(boardID))
+                    .vaneTooltip("Undo", shortcut: "⌘Z").accessibilityLabel("Undo").disabled(!repository.canUndo(boardID))
                 Button { session.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                    .vaneTooltip("Redo", shortcut: "⇧⌘Z").disabled(!repository.canRedo(boardID))
+                    .vaneTooltip("Redo", shortcut: "⇧⌘Z").accessibilityLabel("Redo").disabled(!repository.canRedo(boardID))
             }.buttonStyle(TactileButtonStyle()).font(.system(size: 13)).padding(12)
                 .background(EaselColors.panel, in: .rect(cornerRadius: 10)).padding(16)
         }
@@ -459,8 +460,8 @@ private struct EaselEditor: View {
                     if item != nil {
                         Divider()
                         HStack(spacing: 20) {
-                            Button { duplicateItem() } label: { Image(systemName: "square.on.square") }.vaneTooltip("Duplicate", shortcut: "⌘D")
-                            Button { deleteItem() } label: { Image(systemName: "trash") }.vaneTooltip("Delete")
+                            Button { duplicateItem() } label: { Image(systemName: "square.on.square") }.vaneTooltip("Duplicate", shortcut: "⌘D").accessibilityLabel("Duplicate")
+                            Button { deleteItem() } label: { Image(systemName: "trash") }.vaneTooltip("Delete").accessibilityLabel("Delete")
                         }.buttonStyle(.plain)
                     }
                 }.padding(12).background { RoundedRectangle(cornerRadius: 10).fill(EaselColors.panel) }

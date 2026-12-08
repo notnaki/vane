@@ -953,6 +953,10 @@ private struct ProfilesPane: View {
 
     // MARK: the profile
 
+    /// Spoken names for `ProfileManager.palette`.
+    private static let colourNames = ["#6E7DD2": "Indigo", "#D2795E": "Coral", "#4FA07A": "Green",
+                                      "#B45FA8": "Purple", "#C7A03E": "Gold", "#5AA3C7": "Blue"]
+
     private var identity: some View {
         SettingsCard {
             SettingsRow("Name") {
@@ -963,15 +967,19 @@ private struct ProfilesPane: View {
             SettingsRow("Colour") {
                 HStack(spacing: Look.inset) {
                     ForEach(ProfileManager.palette, id: \.self) { hex in
-                        Circle().fill(swatch(hex))
-                            .frame(width: 18, height: 18)
-                            .overlay {
-                                Circle().strokeBorder(Color.primary,
-                                                      lineWidth: hex == profile.colorHex ? 2 : 0)
-                            }
-                            .onTapGesture { manager.setColor(hex, for: profile.id) }
-                            .accessibilityLabel("Colour \(hex)")
-                            .accessibilityAddTraits(hex == profile.colorHex ? [.isSelected] : [])
+                        // A button, so the keyboard and VoiceOver reach it, drawn as the plain swatch.
+                        Button { manager.setColor(hex, for: profile.id) } label: {
+                            Circle().fill(swatch(hex))
+                                .frame(width: 18, height: 18)
+                                .overlay {
+                                    Circle().strokeBorder(Color.primary,
+                                                          lineWidth: hex == profile.colorHex ? 2 : 0)
+                                }
+                                .contentShape(.circle)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Self.colourNames[hex] ?? "Colour \(hex)")
+                        .accessibilityAddTraits(hex == profile.colorHex ? [.isSelected] : [])
                     }
                 }
             }
