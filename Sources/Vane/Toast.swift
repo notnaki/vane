@@ -219,34 +219,58 @@ struct ToastPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content.overlayPreferenceValue(ToastBounds.self) { bounds in
-            GeometryReader { geometry in
-                let sidebarVisible = store.sidebarShown || store.sidebarPeeking
-                let chrome = store.libraryOpen || sidebarVisible
-                let anchor = store.libraryOpen ? bounds[.library]
-                    : sidebarVisible ? bounds[.sidebar] : bounds[.page]
-                if let anchor {
-                    let slot = geometry[anchor]
-                    // Match download feedback's 16pt page inset, with a gap above its
-                    // 40pt landing control while that transient feedback is visible.
-                    let target = chrome ? slot : CGRect(
-                        x: slot.minX + 16 - Look.inset, y: slot.minY,
-                        width: min(sidebarWidth, max(0, slot.width - 32 + 2 * Look.inset)),
-                        height: max(0, slot.height - 16 - (downloads.start == nil ? 0 : 40 + Look.inset)))
-                    let covered = store.palette != nil ||
-                        (!store.libraryOpen && sidebarVisible && bounds[.sidebarCovered] != nil)
-                    ToastHost()
-                        .frame(width: target.width, alignment: chrome ? .center : .leading)
-                        .padding(.leading, target.minX)
-                        .padding(.bottom, max(0, geometry.size.height - target.maxY))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .opacity(covered ? 0 : 1)
-                        .disabled(covered)
-                        .allowsHitTesting(!covered)
-                        .accessibilityHidden(covered)
-                }
-            }
+            ToastSlot(store: store, gesture: store.libraryGesture, bounds: bounds, sidebarWidth: sidebarWidth,
+                      downloadsVisible: downloads.start != nil)
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick,
                        value: downloads.start?.id)
+        }
+    }
+}
+
+/// Its own view, so a swipe's start and end re-render the pill alone.
+private struct ToastSlot: View {
+    let store: TabStore
+    @ObservedObject var gesture: LibraryGesture
+    let bounds: [ToastBounds.Target: Anchor<CGRect>]
+    let sidebarWidth: CGFloat
+    let downloadsVisible: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            let sidebarVisible = store.sidebarShown || store.sidebarPeeking
+            let chrome = store.libraryOpen || sidebarVisible
+            let anchor = store.libraryOpen ? bounds[.library]
+                : sidebarVisible ? bounds[.sidebar] : bounds[.page]
+            if let anchor {
+                let slot = geometry[anchor]
+                // Match download feedback's 16pt page inset, with a gap above its
+                // 40pt landing control while that transient feedback is visible.
+                let target = chrome ? slot : CGRect(
+                    x: slot.minX + 16 - Look.inset, y: slot.minY,
+                    width: min(sidebarWidth, max(0, slot.width - 32 + 2 * Look.inset)),
+                    height: max(0, slot.height - 16 - (downloadsVisible ? 40 + Look.inset : 0)))
+                let covered = store.palette != nil ||
+                    (!store.libraryOpen && sidebarVisible && bounds[.sidebarCovered] != nil)
+                ToastHost()
+                    .frame(width: target.width, alignment: chrome ? .center : .leading)
+                    .padding(.leading, target.minX)
+                    .padding(.bottom, max(0, geometry.size.height - target.maxY))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    // A swipe's landing moves the pill while it is faded out, not on screen.
+                    .transaction(value: gesture.progress == nil) { $0.animation = nil }
+                    // Out under a finger, back at its new slot once the swipe lets go:
+                    // carried between the two, its resizing read as a glitch.
+                    .opacity(gesture.progress == nil ? 1 : 0)
+                    .transaction(value: gesture.progress == nil) { t in
+                        guard !Motion.spaceReduced else { return }
+                        t.animation = Look.quick
+                        t.disablesAnimations = false
+                    }
+                    .opacity(covered ? 0 : 1)
+                    .disabled(covered)
+                    .allowsHitTesting(!covered && gesture.progress == nil)
+                    .accessibilityHidden(covered)
+            }
         }
     }
 }
