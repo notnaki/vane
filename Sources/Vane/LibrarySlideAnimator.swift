@@ -118,6 +118,14 @@ import SwiftUI
         return true
     }
 
+    /// How far a close moves the page card's leading edge left, widening the page: the
+    /// width a close paints first (`VaneWindow.prepareLibraryClose`). Nil before layout.
+    func closeExpansion(sidebar: CGFloat) -> CGFloat? {
+        guard let ready else { return nil }
+        let scale = markers[.page]?()?.window?.backingScaleFactor ?? 2
+        return ready.geometry.pageLeading(1) - (sidebar * scale).rounded() / scale
+    }
+
     /// A slide is moving the layers now: a finger taking over reads where they are.
     var isSliding: Bool { lead != nil || running > 0 }
 
@@ -137,6 +145,7 @@ import SwiftUI
     /// SwiftUI (a finger, the floating sidebar), which then needs nothing from here.
     func update(target: CGFloat, settled: CGFloat, animated: Bool, enabled: Bool, geometry: Geometry) {
         ready = (enabled, geometry)
+        libraryDiag.notice("update target=\(target, privacy: .public) last=\(self.lastTarget ?? -1, privacy: .public) settled=\(settled, privacy: .public) animated=\(animated, privacy: .public) enabled=\(enabled, privacy: .public) lead=\(self.lead?.target ?? -1, privacy: .public) t=\(CACurrentMediaTime(), privacy: .public)")
         if !enabled, releasing { return }
         releasing = false
         let from = lastTarget
@@ -244,6 +253,7 @@ import SwiftUI
     private func restore() { reveal.remove() }
 
     private func land(_ target: CGFloat) {
+        libraryDiag.notice("land \(target, privacy: .public) running=\(self.running, privacy: .public) t=\(CACurrentMediaTime(), privacy: .public)")
         guard running == 0, lastTarget == target, lead == nil else { return }
         playing.removeAll()
         // In one turn, so SwiftUI's clip and its landing layout commit together.

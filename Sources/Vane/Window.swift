@@ -97,6 +97,48 @@ final class VaneWindow: NSWindow {
     }
 
     /// The window's own setting returns once neither a drag nor a motion holds it.
+    private var libraryResizePreparation: SidebarPageResizePreparation?
+    private var committingLibraryClose = false
+
+    /// A Library close widens the page by moving its leading edge left, as a sidebar close
+    /// does. Paint that width under the card's clip first, then close: resized as the slide
+    /// left, the page showed its old, narrower paint for a few frames. True when the close
+    /// waits for that paint (and runs `commit` after it), or when this close cancels a
+    /// close still waiting, as a second sidebar toggle does.
+    func prepareLibraryClose(_ store: TabStore, commit: @escaping @MainActor () -> Void) -> Bool {
+        guard !committingLibraryClose else { return false }
+        if libraryResizePreparation?.awaitingPaint == true {
+            libraryResizePreparation?.commitsOnCancel = false
+            libraryResizePreparation?.cancel()
+            libraryResizePreparation = nil
+            return true
+        }
+        libraryResizePreparation?.cancel()
+        libraryResizePreparation = nil
+        let slide = store.librarySwipeMonitor.slide
+        guard store.libraryOpen, !slide.isSliding, !sidebarPageSliding, isVisible, !isPreparingPageResize,
+              !inLiveResize, let root = contentView,
+              let expansion = slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : Look.cardGap),
+              expansion > 0.5 else { return false }
+        let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size, leadingExpansion: expansion)
+        guard !pages.isEmpty else { return false }
+        let preparation = SidebarPageResizePreparation(window: self, pages: pages,
+            isCurrent: { [weak self, weak store] in
+                guard let self, let store else { return false }
+                return store.window === self && store.profileVisible && store.libraryOpen
+            }, commit: { [weak self, weak store] in
+                guard let self, let store else { return }
+                self.committingLibraryClose = true
+                defer { self.committingLibraryClose = false }
+                commit()
+            })
+        // A paint that never comes must not keep the Library open.
+        preparation.commitsOnCancel = true
+        libraryResizePreparation = preparation
+        preparation.start()
+        return true
+    }
+
     private func restoreKeyViewLoop() {
         guard !liveResizeHoldsKeyViewLoop, motionKeyViewLoopEnd == nil,
               let previous = keyViewLoopBeforeLiveResize else { return }

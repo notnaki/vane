@@ -199,6 +199,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     /// to the page, so the next keystroke is the page's rather than falling on a rail that is
     /// not there any more.
     static func close(_ store: TabStore) {
+        if (store.window as? VaneWindow)?.prepareLibraryClose(store, commit: { close(store) }) == true { return }
         let led = store.libraryOpen && store.librarySwipeMonitor.slide.lead(to: 0)
         shared.forgetPrivateQuery(in: store)
         store.librarySwipeMonitor.cancelPendingActivation(toward: false)

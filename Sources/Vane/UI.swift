@@ -98,6 +98,8 @@ struct WebView: NSViewRepresentable {
 /// back to a tab a change of one flag on a layer that is already drawn. The first sight of
 /// a page is still a fresh attach, and still arrives a frame late; there is nothing to
 /// unhide that has never been shown.
+import os
+let libraryDiag = Logger(subsystem: "io.github.notnaki.vane", category: "LibraryDiag")
 final class WebHost: NSView {
     var libraryNavigationPaintOwner: UUID?
     var resizeLayout = PageResizeLayout()
@@ -198,6 +200,10 @@ final class WebHost: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        // TEMP PR #944 diagnostics.
+        if !offscreen, window != nil, abs(newSize.width - frame.width) > 0.5 {
+            libraryDiag.notice("host w \(self.frame.width, privacy: .public)->\(newSize.width, privacy: .public) held=\((self.window as? VaneWindow)?.isRebuildingKeyViewLoop ?? false, privacy: .public) web=\(self.web?.frame.width ?? -1, privacy: .public) t=\(CACurrentMediaTime(), privacy: .public)")
+        }
         guard !holdsFrame({ $0.size = newSize }) else { return }
         let previous = frame.size
         let wasEmpty = frame.width <= 0 || frame.height <= 0
