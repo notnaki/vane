@@ -462,6 +462,8 @@ struct UpdateReadyPill: View {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @State private var expanded: Bool
     @State private var dwell: Task<Void, Never>?
+    /// Opened by a click: the next press is most likely Update, so leaving does not close it.
+    @State private var clicked = false
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     private var radius: CGFloat { expanded ? Look.toastHeight / 2.4 : Look.toastHeight / 2 }
     /// Concentric with the card: its corner less the padding between them.
@@ -536,16 +538,24 @@ struct UpdateReadyPill: View {
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
         .contentShape(.rect(cornerRadius: radius))
         // Arc waits for the pointer to settle before opening, so passing over it on the
-        // way to the footer does not throw a card up; leaving closes it at once.
+        // way to the footer does not throw a card up; leaving closes it at once, unless it
+        // was opened by a click, which keeps it up for a minute after the pointer leaves.
         .onHover { inside in
             dwell?.cancel()
-            guard inside else { return setExpanded(false) }
+            guard inside else {
+                guard clicked else { return setExpanded(false) }
+                dwell = Task {
+                    try? await Task.sleep(for: .seconds(60))
+                    if !Task.isCancelled { clicked = false; setExpanded(false) }
+                }
+                return
+            }
             dwell = Task {
                 try? await Task.sleep(for: .milliseconds(350))
                 if !Task.isCancelled { setExpanded(true) }
             }
         }
-        .onTapGesture { dwell?.cancel(); setExpanded(true) }
+        .onTapGesture { dwell?.cancel(); clicked = true; setExpanded(true) }
         .onDisappear { dwell?.cancel() }
         .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 4)))
         .vaneMotionPolicy()
