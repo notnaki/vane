@@ -201,14 +201,15 @@ struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
         return URL(fileURLWithPath: path)
     }
 
-    /// http for loopback, LAN devices and dev servers; https for everything else. A bare IP
-    /// or `localhost` typed into an address bar is nearly always something with no
-    /// certificate, and https there fails in a way the user cannot act on.
+    /// http for loopback, LAN devices and dev servers; https for everything else. A bare IP,
+    /// `localhost` or an mDNS name (`printer.local`) typed into an address bar is nearly
+    /// always something with no certificate, and https there fails in a way the user cannot
+    /// act on. The locality test is HTTPS-Only's own, so the scheme chosen here is never one
+    /// that HTTPS-Only would then overrule.
     /// ponytail: ceiling is that a public IP typed bare also gets http.
-    private static func scheme(for s: String) -> String {
+    nonisolated private static func scheme(for s: String) -> String {
         let host = authority(s).split(separator: ":").first.map(String.init) ?? ""
-        let local = host.lowercased() == "localhost" || host.hasSuffix(".localhost")
-            || isIPv4(host) || s.hasPrefix("[")
+        let local = isIPv4(host) || s.hasPrefix("[") || HTTPSOnly.isLocal(host)
         return local ? "http://" : "https://"
     }
 
@@ -292,6 +293,11 @@ struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
             ("an ipv4 literal is a url", str("192.168.1.1") == "http://192.168.1.1"),
             ("an ipv4 literal with a port is a url", str("127.0.0.1:8080") == "http://127.0.0.1:8080"),
             ("an ipv6 literal is a url", str("[::1]:8080") == "http://[::1]:8080"),
+            ("an mDNS .local host is a url over http", str("printer.local") == "http://printer.local"),
+            ("…with a port and a path too", str("nas.local:5000/admin") == "http://nas.local:5000/admin"),
+            ("…in any case", str("Printer.LOCAL") == "http://Printer.LOCAL"),
+            ("a .localhost dev host is http in any case", str("App.Localhost:3000") == "http://App.Localhost:3000"),
+            ("a public host ending in local-ish letters stays https", str("example.locale") == "https://example.locale"),
             ("an explicit scheme is left alone", str("http://example.com") == "http://example.com"),
             ("a url with a space is encoded, not searched", str("https://x.com/a b") == "https://x.com/a%20b"),
             ("mailto: survives without slashes", str("mailto:ada@example.com") == "mailto:ada@example.com"),

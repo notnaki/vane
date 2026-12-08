@@ -229,13 +229,20 @@ extension TabStore {
     func moveSelection(to kind: TabKind) {
         let ids = selectedTabs.map(\.id)
         guard !ids.isEmpty else { return }
-        ids.forEach { move($0, to: kind) }
+        TabStore.bulkMoveOrder(ids, to: kind).forEach { move($0, to: kind) }
         // ponytail: Favourites are tiles, and a tile does not draw the row fill — a selection
         // that lands there is one the user can neither see nor click their way out of, so it
         // ends at the grid's edge. Upgrade path: give the tile the same ticked/edge treatment
         // `SidebarRow` has and this becomes `moved(to: .favourite)` like the other two.
         selectionLanded(ids, in: kind)
         axAnnounce("Moved \(ids.count) tab\(ids.count == 1 ? "" : "s") to \(TabMenu.name(kind)).")
+    }
+
+    /// The order to `move` a run of rows in so it lands in the order it was drawn. `move`
+    /// puts a row at the head of Today and at the end of the other sections, so a run
+    /// headed for Today goes last-first. Pure, so `selfcheck --pure` can prove it.
+    nonisolated static func bulkMoveOrder<T>(_ ids: [T], to kind: TabKind) -> [T] {
+        kind == .today ? ids.reversed() : ids
     }
 
     /// "Move to Folder ▸". Pinned only: a folder holds pinned rows and nothing else.

@@ -118,9 +118,30 @@ import WebKit
     /// page's `pageZoom`, so navigating from a zoomed site to an unzoomed one has to
     /// actively put it back.
     static func apply(to tab: Tab) {
-        guard let url = tab.currentURL else { return }
+        guard zoomable(tab), let url = tab.currentURL else { return }
         tab.web.pageZoom = level(for: url, profile: tab.profileID)
         tab.zoom = tab.web.pageZoom      // the pill's chip
+    }
+
+    /// Only a web page has a zoom. An Easel and a Vane page (vane://settings) are drawn
+    /// natively: asking `tab.web` for them would build a WKWebView nothing shows, and
+    /// `set` would file a level under a host like "settings".
+    static func zoomable(_ tab: Tab) -> Bool { tab.easelID == nil && tab.vanePage == nil }
+
+    /// The level is the site's, so every open page of that site in the profile takes it,
+    /// not only the tab the command came from. Live pages only: a parked one reads its
+    /// level when it wakes (`resume`), and waking it here would load it.
+    private static func propagate(_ level: Double, from tab: Tab, url: URL) {
+        guard let host = host(for: url) else { return }
+        var seen = Set<ObjectIdentifier>([ObjectIdentifier(tab)])
+        for store in TabStore.all where store.profileID == tab.profileID && store.isPrivate == tab.isPrivate {
+            for other in store.everyTab where seen.insert(ObjectIdentifier(other)).inserted {
+                guard zoomable(other), let web = other.existingWeb,
+                      let at = other.currentURL, Zoom.host(for: at) == host else { continue }
+                web.pageZoom = level
+                other.zoom = level
+            }
+        }
     }
 
     // MARK: - The three menu commands
@@ -135,15 +156,16 @@ import WebKit
     static func reset(_ tab: Tab)   { move(tab) { _ in normal } }
 
     private static func move(_ tab: Tab, _ next: (Double) -> Double) {
-        guard tab.easelID == nil else { return }
-        let level = next(tab.web.pageZoom)
-        tab.web.pageZoom = level
+        guard zoomable(tab), let web = tab.existingWeb else { return }
+        let level = next(web.pageZoom)
+        web.pageZoom = level
         tab.zoom = level                 // the pill's chip
         // A private window reads stored levels — a site you zoomed yesterday is still
         // readable today — but writes nothing, because "which sites did you zoom" is
         // exactly the browsing record private mode exists not to keep.
         guard !tab.isPrivate, let url = tab.currentURL else { return }
         set(level, for: url, profile: tab.profileID)
+        propagate(Zoom.level(for: url, profile: tab.profileID), from: tab, url: url)
     }
 
     // MARK: - Managing the list

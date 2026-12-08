@@ -187,6 +187,8 @@ enum Popup {
              TabStore.remembersClosed(keep: true, byScript: false, isPrivate: false) == false),
             ("and a private tab is never written down anywhere",
              TabStore.remembersClosed(keep: false, byScript: false, isPrivate: true) == false),
+            ("a tab moved to another Space was not closed, so nothing is remembered for it",
+             TabStore.remembersClosed(keep: false, byScript: false, isPrivate: false, moving: true) == false),
         ]
     }
 }
