@@ -97,6 +97,35 @@ enum ICloudTransportConflict {
         do { return try await fetch(id) }
         catch let error as CKError where error.code == .unknownItem { return nil }
     }
+    /// `load` for many records: the ones not in `cached` are fetched `batch` to a round trip
+    /// rather than one each. A key whose value is nil is unknown to the server; any other
+    /// per-record error throws, as `load` does.
+    static func loadAll(_ ids: [CKRecord.ID], cached: [CKRecord.ID: CKRecord], batch: Int = ICloudLimits.batchCount,
+                        admitted: () throws -> Void = {},
+                        fetch: ([CKRecord.ID]) async throws -> [CKRecord.ID: Result<CKRecord, any Error>]) async throws -> [CKRecord.ID: CKRecord?] {
+        var result: [CKRecord.ID: CKRecord?] = [:]
+        var missing: [CKRecord.ID] = []
+        for id in ids where result[id] == nil {
+            if let hit = cached[id] { result[id] = .some(hit) } else { result[id] = .some(nil); missing.append(id) }
+        }
+        var start = 0
+        while start < missing.count {
+            let chunk = Array(missing[start..<min(start + max(batch, 1), missing.count)])
+            start += chunk.count
+            let fetched = try await fetch(chunk)
+            try admitted()
+            for id in chunk {
+                switch fetched[id] {
+                case .success(let record)?: result[id] = .some(record)
+                case .failure(let error as CKError)? where error.code == .unknownItem: result[id] = .some(nil)
+                case .failure(let error)?: throw error
+                // CloudKit answers every id it was asked for; an id left out is not "unknown".
+                case nil: throw CKError(.internalError)
+                }
+            }
+        }
+        return result
+    }
 }
 
 enum ICloudAccountChangeAdmission {
@@ -449,16 +478,21 @@ enum ICloudAccountChangeAdmission {
         try check(ticket)
         staging = directory
         expectedEpochs = epochs.filter { enabled.contains($0.key) }
+        var named: [(record: ICloudRecord, id: CKRecord.ID)] = []
         for record in records {
             guard enabled.contains(record.category), let epoch = epochs[record.category] else { continue }
             let name = await worker.perform { ICloudIdentity.digest(record.key) }
             try check(ticket)
             let id = CKRecord.ID(recordName: name, zoneID: Self.zone(record.category, epoch: epoch))
             guard admittedZones.contains(id.zoneID) else { throw ICloudFailure.invalid("iCloud namespace admission changed.") }
-            let previous = try await ICloudServerRecordLookup.load(id: id, cached: serverRecords[id]) {
-                try await self.database.record(for: $0)
-            }
-            try check(ticket)
+            named.append((record, id))
+        }
+        // Server copies the incremental fetch did not return, a batch per round trip.
+        let servers = try await ICloudServerRecordLookup.loadAll(named.map(\.id), cached: serverRecords,
+            admitted: { try self.check(ticket) }) { try await self.database.records(for: $0) }
+        try check(ticket)
+        for (record, id) in named {
+            let previous = servers[id] ?? nil
             var publication = record
             if let previous {
                 let remote = try await decode(previous)
