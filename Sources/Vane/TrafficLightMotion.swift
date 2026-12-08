@@ -168,7 +168,9 @@ final class TrafficLightPlacementView: NSView {
         placedLibrary = library
         // A change of Library share off a finger glides on the render server, so a main
         // thread busy with the Library's own update cannot step it.
-        guard moved, !following, !Motion.reduced, !Motion.isInstant, !BatterySaver.shared.isActive else {
+        // The Library slide's own glide (`begin` set) keeps moving in Battery Saver, as the slide does.
+        let still = begin != 0 ? Motion.spaceReduced : Motion.reduced || BatterySaver.shared.isActive
+        guard moved, !following, !still, !Motion.isInstant else {
             window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
             return
         }

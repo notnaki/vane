@@ -72,7 +72,8 @@ import SwiftUI
         // Already leading there: a caller started it ahead of its own work.
         if lead?.target == target { return true }
         if let released, lead == nil { lastTarget = released }
-        guard !Motion.reduced, !Motion.isInstant, !BatterySaver.shared.isActive,
+        // Like Space travel, it slides in Battery Saver too: the render server moves it.
+        guard !Motion.spaceReduced, !Motion.isInstant,
               lead == nil, let ready, ready.enabled || released != nil, let from = lastTarget, from != target,
               let layers = movingLayers() else { return false }
         let geometry = ready.geometry, begin = CACurrentMediaTime()
@@ -264,7 +265,7 @@ struct LibrarySlideDriver: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) {
         let transaction = context.transaction
-        let animated = enabled && !Motion.reduced && transaction.animation != nil && !transaction.disablesAnimations
+        let animated = enabled && !Motion.spaceReduced && transaction.animation != nil && !transaction.disablesAnimations
         animator.update(target: target, settled: settled, animated: animated, enabled: enabled, geometry: geometry)
     }
 }

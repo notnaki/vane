@@ -254,7 +254,6 @@ extension View {
 private struct LibrarySwipe: ViewModifier {
     @ChromeObserved var store: TabStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var batterySaver = BatterySaver.shared
 
     private func reconcileInput() {
         if store.profileVisible { store.librarySwipeMonitor.install(store) }
@@ -272,9 +271,6 @@ private struct LibrarySwipe: ViewModifier {
             }
             .onChange(of: store.profileVisible) { reconcileInput() }
             .onChange(of: reduceMotion) { if reduceMotion { monitor.finishForReducedMotion() } }
-            .onChange(of: batterySaver.isActive) {
-                if batterySaver.isActive { monitor.finishForReducedMotion() }
-            }
     }
 }
 
@@ -360,7 +356,7 @@ private struct LibrarySwipe: ViewModifier {
         let target: CGFloat = (open ?? store.libraryOpen) ? 1 : 0
         // A command agreeing with the released endpoint can keep the existing
         // tail and its cleanup, while retiring only the deferred activation.
-        if !Motion.reduced, presentationView?.window != nil,
+        if !Motion.spaceReduced, presentationView?.window != nil,
            store.librarySwipeProgress == target { return }
         let token = UUID()
         settlement = token
@@ -368,7 +364,7 @@ private struct LibrarySwipe: ViewModifier {
             guard let self, self.settlement == token, let store else { return }
             Motion.instant { store.librarySwipeProgress = nil }
         }
-        if Motion.reduced || presentationView?.window == nil || store.librarySwipeProgress == nil {
+        if Motion.spaceReduced || presentationView?.window == nil || store.librarySwipeProgress == nil {
             clear()
         } else {
             // Retarget from the position actually on screen, not the old
@@ -493,7 +489,7 @@ private struct LibrarySwipe: ViewModifier {
                 store.librarySwipeProgress = nil
             }
         }
-        if Motion.reduced || presentationView?.window == nil
+        if Motion.spaceReduced || presentationView?.window == nil
             || store.librarySwipeProgress == nil || store.librarySwipeProgress == target {
             finish()
         } else if let released = store.libraryGesture.paint?.progress ?? presentedProgress,
@@ -649,7 +645,8 @@ private struct LibrarySwipe: ViewModifier {
                 claim = travel.x > 0 && store.strip.first?.id == space ? .mine : .theirs
             }
         }
-        if claim == .mine, valid(action, in: store), !Motion.reduced {
+        // Battery Saver keeps the swipe, as it keeps Space swipes; only Reduce Motion drops it.
+        if claim == .mine, valid(action, in: store), !Motion.spaceReduced {
             if dragOrigin == nil {
                 let endpoint: CGFloat = switch action { case .close: 1; case .open: 0 }
                 let sliding = slide.isSliding
