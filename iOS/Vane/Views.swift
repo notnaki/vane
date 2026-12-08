@@ -128,6 +128,8 @@ struct RootView: View {
                 SearchSheet(space: space, keyboard: keyboard)
                     .accessibilityHidden(!raised).allowsHitTesting(raised)
                     .accessibilityAddTraits(raised ? .isModal : [])
+                    // The page and bar are hidden under the sheet, so VoiceOver's scrub is the way out.
+                    .accessibilityAction(.escape) { browser.editing = nil }
                     .visualEffect { [raised] content, proxy in content.offset(y: raised ? 0 : proxy.size.height + 60) }
             }
         }

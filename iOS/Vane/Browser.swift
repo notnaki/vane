@@ -215,10 +215,13 @@ import WebKit
 
     /// Set when the web content process died while the tab was out of view.
     @ObservationIgnored var recoverWhenShown = false
-    /// Brings a page back after its web content process died.
+    @ObservationIgnored private var lastRecovery = Date.distantPast
+    /// Brings a page back after its web content process died. A page that kills its process
+    /// again within 10 s stays as it is, so a page that always crashes can't reload forever.
     func recover() {
         recoverWhenShown = false
-        guard let view else { return }
+        guard let view, Date.now.timeIntervalSince(lastRecovery) > 10 else { return }
+        lastRecovery = .now
         if view.url != nil { view.reload() } else { view.load(URLRequest(url: url)) }
     }
 
@@ -567,7 +570,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         // ponytail: newest 500 kept; plenty for a phone's archive.
         archived = Array(archived.prefix(500))
         tabs.removeAll { tab in idle.contains { $0.id == tab.id } }
-        save(); saveArchive()
+        // Both files at once: a kill between them would leave a tab open and archived.
+        save(); saveArchive(); flush()
     }
     func unarchive(_ item: Archived) {
         archived.removeAll { $0.id == item.id }; saveArchive()
