@@ -124,7 +124,6 @@ final class VaneWindow: NSWindow {
         // flagged disabled until the window next lays it out.
         let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size, leadingExpansion: expansion,
                                                     admitDisabled: true)
-        libraryDiag.notice("prepareClose pages=\(pages.count, privacy: .public)")
         guard !pages.isEmpty else { return false }
         let preparation = SidebarPageResizePreparation(window: self, pages: pages,
             isCurrent: { [weak self, weak store] in

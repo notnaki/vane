@@ -146,7 +146,6 @@ import SwiftUI
     /// SwiftUI (a finger, the floating sidebar), which then needs nothing from here.
     func update(target: CGFloat, settled: CGFloat, animated: Bool, enabled: Bool, geometry: Geometry) {
         ready = (enabled, geometry)
-        libraryDiag.notice("update target=\(target, privacy: .public) last=\(self.lastTarget ?? -1, privacy: .public) settled=\(settled, privacy: .public) animated=\(animated, privacy: .public) enabled=\(enabled, privacy: .public) lead=\(self.lead?.target ?? -1, privacy: .public) t=\(CACurrentMediaTime(), privacy: .public)")
         if !enabled, releasing { return }
         releasing = false
         let from = lastTarget
@@ -254,7 +253,6 @@ import SwiftUI
     private func restore() { reveal.remove() }
 
     private func land(_ target: CGFloat) {
-        libraryDiag.notice("land \(target, privacy: .public) running=\(self.running, privacy: .public) t=\(CACurrentMediaTime(), privacy: .public)")
         guard running == 0, lastTarget == target, lead == nil else { return }
         playing.removeAll()
         // In one turn, so SwiftUI's clip and its landing layout commit together.

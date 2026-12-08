@@ -22,7 +22,6 @@ extension EnvironmentValues {
     @Published private(set) var progress: CGFloat {
         didSet {
             guard progress != oldValue else { return }
-            libraryDiag.notice("paint \(oldValue, privacy: .public)->\(self.progress, privacy: .public) t=\(CACurrentMediaTime(), privacy: .public)")
             (marker?.window as? VaneWindow)?.noteChromeMotion(through: 0.12)
             didPublishPhase()
         }
