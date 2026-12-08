@@ -1185,7 +1185,7 @@ enum GitHubOAuth {
     private static func ask<T>(_ url: URL, token: String,
                                shape: @Sendable (Data) -> [T]?) async -> Result<[T], GitHub.Trouble> {
         // Until the time GitHub named, asking again only spends the next allowance.
-        if rateLimited(at: .now) { return .failure(.rateLimited) }
+        if rateLimited(token, at: .now) { return .failure(.rateLimited) }
         let session = URLSession(configuration: .ephemeral, delegate: GitHub.Redirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         do {
@@ -1207,7 +1207,7 @@ enum GitHubOAuth {
                     let resume = GitHub.rateLimitResume(retryAfter: retryAfter,
                         reset: http?.value(forHTTPHeaderField: "X-RateLimit-Reset"),
                         remaining: remaining, now: .now)
-                    rateLimitedUntil = max(rateLimitedUntil ?? resume, resume)
+                    rateLimitedUntil[token] = max(rateLimitedUntil[token] ?? resume, resume)
                 }
                 return .failure(trouble)
             }
@@ -1219,10 +1219,11 @@ enum GitHubOAuth {
     }
 
     /// GitHub's limits belong to the account, not to a folder or a window, so one
-    /// rate-limited reply holds every request this process would make until then.
-    private static var rateLimitedUntil: Date?
+    /// rate-limited reply holds every request made with that account's token until then.
+    /// Keyed by token: another profile signed in to another account keeps going.
+    private static var rateLimitedUntil: [String: Date] = [:]
 
-    static func rateLimited(at now: Date) -> Bool { rateLimitedUntil.map { $0 > now } ?? false }
+    static func rateLimited(_ token: String, at now: Date) -> Bool { rateLimitedUntil[token].map { $0 > now } ?? false }
 
     static func fetch(_ q: GitHubQuery, token: String) async -> Result<[GitHub.PR], GitHub.Trouble> {
         guard let url = GitHub.search(q) else { return .failure(.offline) }
@@ -1341,7 +1342,7 @@ enum GitHubOAuth {
     private func refresh(_ folder: UUID, query: GitHubQuery, token: String?, force: Bool = false) {
         // A rate limit holds Refresh Now too: GitHub would only refuse it, and a refused
         // request can push the reset further out. Say when, rather than nothing.
-        if let until = Self.rateLimitedUntil, until > .now {
+        if let token, let until = Self.rateLimitedUntil[token], until > .now {
             if force {
                 say("GitHub is rate-limiting Vane. Refresh again after \(until.formatted(date: .omitted, time: .shortened)).")
             }

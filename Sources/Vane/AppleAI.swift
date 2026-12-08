@@ -544,9 +544,11 @@ import FoundationModels
             // Making it synchronous would mean moving the counters off the main actor.
             guard case .cancelled = termination else { return }
             Task { @MainActor in
-                // Only while this request still holds the slot: a newer one may already be
-                // using a fresh session, and that one is not draining anything.
-                if release(.summary, token) { sessions[.summary] = nil }
+                // Whichever release frees the slot, retire the session this request used if it
+                // is still the held one: it may still be draining. A newer request that already
+                // holds it keeps its own reference; only the next call gets a fresh session.
+                _ = release(.summary, token)
+                if sessions[.summary]?.session === s { sessions[.summary] = nil }
             }
         }
         return stream
@@ -605,7 +607,8 @@ import FoundationModels
             // Same reasoning as `summarizeStream`: an abandoned request may still be draining.
             guard case .cancelled = termination else { return }
             Task { @MainActor in
-                if release(.ask, token) { sessions[.ask] = nil }
+                _ = release(.ask, token)
+                if sessions[.ask]?.session === s { sessions[.ask] = nil }
             }
         }
         return stream
