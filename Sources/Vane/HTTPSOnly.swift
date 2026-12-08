@@ -230,8 +230,9 @@ import WebKit
     private static var showing: [UUID: String] = [:]
 
     static func forgetLoopState(profileID: UUID? = nil) {
-        guard let profileID else { attempts = [:]; showing = [:]; return }
+        guard let profileID else { attempts = [:]; showing = [:]; commits = [:]; return }
         attempts[profileID] = nil
+        commits[profileID] = nil
         showing[profileID] = nil
     }
 
@@ -244,6 +245,20 @@ import WebKit
         attempts[profileID] = (attempts[profileID] ?? [:]).filter { now.timeIntervalSince($0.value) < attemptHorizon }
         attempts[profileID, default: [:]][canonical(host)] = now
     }
+
+    /// The upgrade worked: an https document for the host committed, after any redirects.
+    /// Forget the attempt, so the next http visit to that host is a fresh upgrade rather
+    /// than mistaken for a bounce. A real loop never commits — it redirects before that.
+    /// A page that commits and then bounces itself back to http by script does commit, so a
+    /// host that commits this often inside the loop window keeps its attempt and gets blocked.
+    static func noteCommitted(_ url: URL?, profileID: UUID = ProfileManager.activeProfileID, now: Date = .now) {
+        guard let url, url.scheme?.lowercased() == "https", let host = url.host else { return }
+        let key = canonical(host)
+        let recent = (commits[profileID]?[key] ?? []).filter { now.timeIntervalSince($0) < loopWindow } + [now]
+        commits[profileID, default: [:]][key] = recent
+        if recent.count < 3 { attempts[profileID]?[key] = nil }
+    }
+    private static var commits: [UUID: [String: [Date]]] = [:]
 
     /// The other half of "stop and ask". A redirect back to http is only one way https can
     /// be unavailable; the commoner one is that nothing answers on 443 at all. When an
@@ -426,12 +441,14 @@ import WebKit
         defaults = scratch
         let realAttempts = attempts
         let realShowing = showing
+        let realCommits = commits
         forgetLoopState()
         defer {
             defaults = real
             incognitoExceptions = realIncognitoExceptions
             attempts = realAttempts
             showing = realShowing
+            commits = realCommits
             UserDefaults.dropScratchSuite(suite)
         }
 
@@ -561,6 +578,29 @@ import WebKit
                     decide(url: u("http://loop.example/"), isMainFrame: true, profileID: p,
                            now: t0.addingTimeInterval(loopWindow + 1))
                         == .upgrade(u("https://loop.example/"))))
+
+        // A successful upgrade is not a loop: once https commits, a second http visit
+        // inside the loop window is upgraded again rather than blocked.
+        forgetLoopState()
+        _ = decide(url: u("http://ok.example/"), isMainFrame: true, profileID: p, now: t0)
+        noteCommitted(u("https://ok.example/"), profileID: p)
+        out.append(("a committed upgrade lets the next http visit upgrade again, not block",
+                    decide(url: u("http://ok.example/"), isMainFrame: true, profileID: p,
+                           now: t0.addingTimeInterval(2)) == .upgrade(u("https://ok.example/"))))
+        _ = decide(url: u("http://ok2.example/"), isMainFrame: true, profileID: p, now: t0)
+        noteCommitted(u("http://ok2.example/"), profileID: p)
+        out.append(("only an https commit clears the attempt",
+                    decide(url: u("http://ok2.example/"), isMainFrame: true, profileID: p,
+                           now: t0.addingTimeInterval(1)) == .block(u("http://ok2.example/"))))
+        // A page that commits and then scripts itself back to http is still caught.
+        forgetLoopState()
+        var bounced = false
+        for i in 0..<4 {
+            let at = t0.addingTimeInterval(Double(i) * 0.5)
+            if decide(url: u("http://bounce.example/"), isMainFrame: true, profileID: p, now: at) != .upgrade(u("https://bounce.example/")) { bounced = true; break }
+            noteCommitted(u("https://bounce.example/"), profileID: p, now: at)
+        }
+        out.append(("an https page that scripts itself back to http is blocked, not reloaded forever", bounced))
 
         // The second loop: rendering the interstitial is itself a navigation to that same
         // http url, and it must not be blocked in turn.

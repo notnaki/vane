@@ -480,7 +480,9 @@ extension TabStore {
         // Nothing showing — every tab archived or closed — and ⌘W again: the window is the
         // only thing left to close, so it closes, as Arc's does. A Little Vane closes on
         // the first ⌘W because its one tab is the window.
-        if isLittle || active == nil { window?.performClose(nil) } else { archiveWithToast() }
+        // A locked folder's lock screen is a tab, not an empty window: ⌘W must not close the
+        // window, and archiving it without unlocking would bypass the lock, so it does nothing.
+        if isLittle || (active == nil && lockedPageFolder == nil) { window?.performClose(nil) } else { archiveWithToast() }
     }
 }
 
