@@ -245,10 +245,11 @@ import Foundation
             if let open = self.journal { journal = open } else { journal = opened; self.journal = opened }
         }
         // After a backup restore, before any capture can compare the restored library with
-        // the old baseline. Repeating it after a crash before the flag clears is harmless.
-        if defaults.bool(forKey: Self.rebindAfterRestoreKey) {
-            try await journal.rebindAfterRestore()
-            defaults.removeObject(forKey: Self.rebindAfterRestoreKey)
+        // the old baseline: each category's next capture re-baselines it, once. Repeating
+        // this after a crash before the flag clears is harmless.
+        if defaults.bool(forKey: Self.restoredKey) {
+            try await journal.markRestored()
+            defaults.removeObject(forKey: Self.restoredKey)
         }
         return journal
     }
@@ -269,24 +270,11 @@ import Foundation
     private func admitted(_ value: UInt64) -> Bool { generation == value && masterEnabled && !stopped && !Task.isCancelled }
 
     /// Extension capture reuses the journal's baseline items rather than caching its own copies.
-    /// Easel capture stands the journal's copy in for a board too large to sync: its baseline
-    /// before a change is recorded, and after apply (`readback`) the live merged record, which
-    /// `markApplied` then takes as the baseline. Either way the journal sees no change and no
-    /// deletion. A board deleted elsewhere has no live record, so readback leaves it out: the
-    /// journal notes its absence, and the board revives if it ever shrinks to fit.
     private func captureAdapter(_ adapter: any ICloudAdapter, _ categories: Set<ICloudCategory>,
-                                journal: ICloudJournal, readback: Bool = false) async throws -> [ICloudItem] {
-        var standIns: [String: ICloudItem] = [:]
-        if categories.contains(.easels) {
-            standIns = readback
-                ? Dictionary(await journal.items(enabled: [.easels]).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-                : await journal.baseline(.easels)
-        }
-        return try await ICloudContentAdapter.$easelStandIns.withValue(standIns) {
-            guard categories.contains(.extensions) else { return try await adapter.capture(categories) }
-            let baseline = await journal.baseline(.extensions)
-            return try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) { try await adapter.capture(categories) }
-        }
+                                journal: ICloudJournal) async throws -> [ICloudItem] {
+        guard categories.contains(.extensions) else { return try await adapter.capture(categories) }
+        let baseline = await journal.baseline(.extensions)
+        return try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) { try await adapter.capture(categories) }
     }
 
     @discardableResult private func capture(_ enabled: Set<ICloudCategory>, into journal: ICloudJournal, admitted token: UInt64) async throws -> [ICloudItem] {
@@ -402,15 +390,8 @@ import Foundation
             _ = try await journal.merge(result.received)
             guard admitted(token) else { return }
             let items = await journal.items(enabled: enabled)
-            var deleted = await journal.deleted(enabled: enabled)
+            let deleted = await journal.deleted(enabled: enabled)
             let observed = Dictionary(beforeApply.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-            let rebinding = await journal.rebinding.intersection(enabled)
-            if !rebinding.isEmpty {
-                // A restored entity that iCloud has since deleted stays; `markApplied` revives
-                // it. Profiles and Spaces are the exception: their deletions are permanent.
-                deleted.removeAll { rebinding.contains($0.category) && $0.category != .profiles
-                    && $0.category != .spaces && observed[$0.key] != nil }
-            }
             for adapter in adapters {
                 let categories = enabled.intersection(adapter.categories)
                 guard !categories.isEmpty else { continue }
@@ -428,7 +409,7 @@ import Foundation
             var applied: [ICloudItem] = []
             for adapter in adapters {
                 let categories = enabled.intersection(adapter.categories)
-                if !categories.isEmpty { applied += try await captureAdapter(adapter, categories, journal: journal, readback: true) }
+                if !categories.isEmpty { applied += try await captureAdapter(adapter, categories, journal: journal) }
                 guard admitted(token) else { return }
             }
             try await journal.markApplied(applied, enabled: enabled.filter { !$0.isSecret })
@@ -576,11 +557,12 @@ import Foundation
         if let wake { NotificationCenter.default.removeObserver(wake); self.wake = nil }
         started = false
     }
-    /// Set when a backup restore replaces the library; `prepareJournal` rebinds the journal
-    /// before anything else reads it. A local preference, so no backup carries it.
-    nonisolated static let rebindAfterRestoreKey = "icloud.rebindAfterRestore"
+    /// Set when a backup restore replaces the library; `prepareJournal` marks the journal
+    /// (`ICloudJournal.markRestored`) before anything else reads it. A local preference, so
+    /// no backup carries it.
+    nonisolated static let restoredKey = "icloud.rebaselineAfterRestore"
     func pauseAfterRestore() {
-        defaults.set(true, forKey: Self.rebindAfterRestoreKey)
+        defaults.set(true, forKey: Self.restoredKey)
         revoke(); masterEnabled = false; saveSwitches()
         status = "Your backup was restored. Review your iCloud categories before merging this library."
     }

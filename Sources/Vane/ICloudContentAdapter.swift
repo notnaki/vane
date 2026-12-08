@@ -15,12 +15,9 @@ import Darwin
     private let subscriptions: FilterSubscriptions
     private let blockerChanged: () -> Void
     private let boostChanged: (String, UUID) -> Void
-    /// The journal's copy of each Easel, for one too large to sync (`boardFits`); see
-    /// `ICloudController.captureAdapter`. Capture emits it in that board's place, so the
-    /// journal sees the board unchanged and never deleted; a board with no copy is left out.
-    @TaskLocal static var easelStandIns: [String: ICloudItem] = [:]
-    /// Record keys of the local boards the last capture found too large to sync. Apply leaves
-    /// them alone: no copy from iCloud overwrites or deletes the only full version.
+    /// Record keys of the local boards the last capture found too large to sync (`boardFits`),
+    /// which it reported as `ICloudItem.unsyncable`. Apply leaves them alone: no copy from
+    /// iCloud overwrites or deletes the only full version.
     private var unsyncableBoards = Set<String>()
     /// Set by any apply step that changed what the content blocker compiles; the blocker
     /// rebuilds once, at the end of the apply, and not at all when nothing changed.
@@ -125,13 +122,10 @@ import Darwin
         return ICloudItem(category: category, id: id, profileID: profile,
             parentID: profile?.uuidString.lowercased(), fields: fields)
     }
-    /// Whether a board's item fits one CloudKit record: the transport rejects a record whose
-    /// JSON passes `ICloudLimits.assetBytes`, and that JSON base64-encodes every field, a third
-    /// larger. A megabyte of headroom covers the versions and field names. The journal also
-    /// refuses more than 512 fields (one per image).
+    /// Whether a board's item fits one CloudKit record, as the transport judges it. The journal
+    /// also refuses more than 512 fields (one per image).
     nonisolated static func boardFits(_ item: ICloudItem) -> Bool {
-        let encoded = item.fields.values.reduce(0) { $0 + ($1.count + 2) / 3 * 4 }
-        return item.fields.count <= 512 && encoded <= ICloudLimits.assetBytes - 1024 * 1024
+        item.fields.count <= 512 && ICloudCloudRecordPayload.fits(item)
     }
     /// Nil for a board too large to sync, rather than failing every capture with it.
     private nonisolated static func syncableBoardItem(_ board: EaselBoard, profile: UUID) throws -> ICloudItem? {
@@ -198,14 +192,14 @@ import Darwin
         for profile in profiles.sorted(by: { $0.uuidString < $1.uuidString }) {
             if enabled.contains(.easels) {
                 let store = easelStore(profile); try await store.flush()
-                let boards = store.boards, standIns = Self.easelStandIns
+                let boards = store.boards
                 let (items, unsyncable) = try await Task.detached(priority: .utility) {
                     var items: [ICloudItem] = [], unsyncable: [String] = []
                     for board in boards {
                         if let item = try Self.syncableBoardItem(board, profile: profile) { items.append(item); continue }
-                        let key = ICloudIdentity.recordKey(category: .easels, id: Self.entityID(profile, board.id), profileID: profile)
-                        unsyncable.append(key)
-                        if let standIn = standIns[key] { items.append(standIn) }
+                        // Present but too large: the journal records no change and no deletion.
+                        let placeholder = ICloudItem.unsyncable(category: .easels, id: Self.entityID(profile, board.id), profileID: profile)
+                        items.append(placeholder); unsyncable.append(placeholder.key)
                     }
                     return (items, unsyncable)
                 }.value

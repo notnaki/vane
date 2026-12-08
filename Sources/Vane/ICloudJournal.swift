@@ -19,8 +19,9 @@ actor ICloudJournal {
         var observedAbsences: Set<String>?
         /// Bumped whenever the engine state is dropped to fetch every record again.
         var refetches: Int?
-        /// Categories whose baseline a backup restore dropped; see `rebindAfterRestore`.
-        var rebinding: Set<ICloudCategory>?
+        /// Categories whose baseline still describes the library a backup restore replaced;
+        /// each is re-baselined by its next capture. See `markRestored`.
+        var rebaselinePending: Set<ICloudCategory>?
     }
     private let file: URL
     private var state: State
@@ -29,7 +30,7 @@ actor ICloudJournal {
     var engineState: Data? { state.engineState }
     var refetches: Int { state.refetches ?? 0 }
     var epochs: [ICloudCategory: String] { state.epochs }
-    var rebinding: Set<ICloudCategory> { state.rebinding ?? [] }
+    var rebaselinePending: Set<ICloudCategory> { state.rebaselinePending ?? [] }
 
     init(directory: URL, deviceID: String = UUID().uuidString) throws {
         file = directory.appendingPathComponent("icloud-journal.json")
@@ -90,31 +91,63 @@ actor ICloudJournal {
         try save(next)
     }
 
-    /// Drops `categories` from the journal: records, pending uploads, baselines and observed
-    /// absences. Nothing is recorded as deleted, so nothing is sent. For a category that
-    /// stopped syncing: the journal keeps no copy of it (no visited URL lingers after History
-    /// is turned off and cleared), and turning it back on merges as a first sync would.
+    /// Drops the live copies of `categories` from the journal: their records, pending
+    /// uploads, baselines and observed absences. For a category that stopped syncing: no
+    /// visited URL lingers after History is turned off and cleared, and nothing is recorded
+    /// as deleted, so nothing new is sent. Tombstones stay, pending ones still pending, so a
+    /// clear made just before turning History off reaches other Macs once it is back on.
+    /// They keep no content: History's tombstones hold only their identity, a random sync id
+    /// (`deletionNeedsOnlyIdentity`), and any other category's lose their fields here.
     func forget(_ categories: Set<ICloudCategory>) throws {
-        guard state.records.values.contains(where: { categories.contains($0.category) })
-            || state.baseline.values.contains(where: { categories.contains($0.category) }) else { return }
-        try reset(categories)
+        // Runs before every sync while History is off: a cheap scan when there is nothing to drop.
+        let records = state.records
+        guard records.values.contains(where: { categories.contains($0.category) && ($0.deletion == nil || !$0.fields.isEmpty) })
+            || state.baseline.values.contains(where: { categories.contains($0.category) })
+            || state.observedAbsences?.contains(where: { records[$0].map { categories.contains($0.category) } ?? false }) == true
+        else { return }
+        var next = state
+        next.records = next.records.compactMapValues { record in
+            guard categories.contains(record.category) else { return record }
+            guard record.deletion != nil else { return nil }
+            var tombstone = record
+            tombstone.fields = [:]
+            return tombstone
+        }
+        next.baseline = next.baseline.filter { !categories.contains($0.value.category) }
+        next.pending = next.pending.filter { next.records[$0] != nil }
+        next.observedAbsences = next.observedAbsences?.filter { records[$0].map { !categories.contains($0.category) } ?? true }
+        try save(next)
     }
 
-    /// A backup restore replaced the library under this journal. Its baseline describes the
-    /// library before the restore, so the next capture would read everything the older backup
-    /// lacks as deleted here, and everything it holds in an older version as edited here, and
-    /// send both to every Mac. Instead the baseline and the Space inventory are dropped, and
-    /// each category rebinds on its next sync: capture records nothing for it (no deletion, no
-    /// edit), the apply brings in what iCloud holds, and `markApplied` takes the merged library
-    /// as the new baseline, uploading the restored entities iCloud does not have and reviving
-    /// the ones it has since deleted. Records and pending work stay; they are iCloud's state
-    /// and edits made before the restore.
-    func rebindAfterRestore() throws {
+    /// A backup restore replaced the library under this journal, whose baseline describes the
+    /// library before it: compared with that, everything the backup lacks would read as deleted
+    /// here and everything it holds in an older version as edited here. Each category is
+    /// re-baselined instead by its next capture (`rebaseline`), once; a category that is off
+    /// waits until it is turned on. The Space inventory goes now, so no Space or profile the
+    /// backup lacks is fenced as deleted. Records and pending work stay.
+    func markRestored() throws {
         var next = state
-        next.baseline = [:]
         next.ancestorInventory = nil
-        next.rebinding = Set(ICloudCategory.allCases.filter { !$0.isSecret })
+        next.rebaselinePending = Set(ICloudCategory.allCases.filter { !$0.isSecret })
         try save(next)
+    }
+
+    /// Takes the restored library, as `captured`, as the baseline of `categories`: an entity it
+    /// shares with a live record is unchanged, so iCloud's version merges in on apply; one the
+    /// journal has no live record of is not in the baseline, so it uploads as new (or, deleted
+    /// in iCloud, comes back only where this Mac had observed it gone, as any re-creation
+    /// does); one it lacks has no baseline, so it is never read as a local deletion. Records,
+    /// pending work and observed absences are untouched; later edits and deletions are
+    /// captured against this baseline as usual.
+    private static func rebaseline(_ next: inout State, captured: [String: ICloudItem], categories: Set<ICloudCategory>) {
+        next.baseline = next.baseline.filter { !categories.contains($0.value.category) }
+        for (key, item) in captured where categories.contains(item.category) {
+            guard let record = next.records[key], record.deletion == nil else { continue }
+            // An entity too large to sync stands on its live record, as in `markApplied`.
+            next.baseline[key] = item.isUnsyncable ? record.item : item
+        }
+        next.rebaselinePending?.subtract(categories)
+        if next.rebaselinePending?.isEmpty == true { next.rebaselinePending = nil }
     }
 
     /// Whether binding `account` would reset this journal for a different account.
@@ -148,12 +181,11 @@ actor ICloudJournal {
             guard enabled.contains(item.category) else { throw ICloudFailure.invalid("A disabled category attempted to upload data.") }
             guard captured.updateValue(item, forKey: item.key) == nil else { throw ICloudFailure.invalid("An iCloud category produced duplicate identities.") }
         }
-        // A category rebinding after a restore has no baseline to compare with: record no
-        // change and no deletion for it until `markApplied` has merged it.
-        let rebinding = state.rebinding ?? []
-        let enabled = enabled.subtracting(rebinding)
         var next = state
-        for item in items where !rebinding.contains(item.category) {
+        // After a backup restore: once per category, before the restored library is compared.
+        let restored = (state.rebaselinePending ?? []).intersection(enabled)
+        if !restored.isEmpty { Self.rebaseline(&next, captured: captured, categories: restored) }
+        for item in items {
             if item.isUnsyncable {
                 // Present but too large to sync: no change and, being captured, no deletion.
                 // A copy captured before the size check and never sent cannot upload; drop it
@@ -263,16 +295,19 @@ actor ICloudJournal {
     func markApplied(_ items: [ICloudItem], enabled: Set<ICloudCategory>) throws {
         var next = state
         let observedBeforeApply = state.baseline
-        let rebinding = (state.rebinding ?? []).intersection(enabled)
         next.baseline = next.baseline.filter { !enabled.contains($0.value.category) }
         for item in items where enabled.contains(item.category) {
             if item.isUnsyncable {
                 if let record = next.records[item.key], record.deletion != nil {
                     // Deleted elsewhere while this Mac kept its large copy: no baseline, so a
                     // later small version is new presence that revives the record, and other
-                    // Macs reinstall it, disabled. Deliberate: the alternative uninstalls it here.
+                    // Macs get it back (an extension disabled). Deliberate: the alternative
+                    // deletes the only full copy here.
                     if next.observedAbsences == nil { next.observedAbsences = [] }
                     next.observedAbsences?.insert(item.key)
+                // The baseline from before apply, not the merged record: a later change here
+                // then writes only the fields this Mac changed, never reverting remote edits
+                // it could not apply to its large copy.
                 } else if let old = observedBeforeApply[item.key] { next.baseline[item.key] = old }
                 // With no baseline, the live record stands in for it, whatever its size, so
                 // removing the large copy here deletes the record rather than letting import
@@ -286,18 +321,7 @@ actor ICloudJournal {
             // than being accepted as an unjournaled baseline.
             var record = next.records[item.key] ?? ICloudRecord(category: item.category, id: item.id,
                 profileID: item.profileID, parentID: item.parentID, fields: [:], deletion: nil)
-            if record.deletion != nil, rebinding.contains(item.category), item.category != .profiles,
-               item.category != .spaces, !item.isSpaceOrder {
-                // Restored from a backup after iCloud deleted it: a new incarnation, born after
-                // the deletion it has seen, so the restore brings it back everywhere.
-                try advance(&next)
-                var vector = record.vector; vector[next.deviceID] = next.counter
-                let version = ICloudVersion(vector: vector, writer: next.deviceID, counter: next.counter)
-                record.fields = item.fields.mapValues { ICloudField(value: $0, version: version) }
-                record.deletion = nil; record.birthVersion = version
-                record.parentID = item.parentID; record.parentVersion = version
-                next.records[item.key] = record; next.pending.insert(item.key)
-            } else if record.deletion == nil && record.item != item {
+            if record.deletion == nil && record.item != item {
                 try advance(&next)
                 var vector = record.vector; vector[next.deviceID] = next.counter
                 let version = ICloudVersion(vector: vector, writer: next.deviceID, counter: next.counter)
@@ -329,10 +353,6 @@ actor ICloudJournal {
         if next.observedAbsences == nil { next.observedAbsences = [] }
         for (key, record) in next.records where enabled.contains(record.category) && record.deletion != nil && readback[key] == nil {
             next.observedAbsences?.insert(key)
-        }
-        if !rebinding.isEmpty {
-            next.rebinding?.subtract(rebinding)
-            if next.rebinding?.isEmpty == true { next.rebinding = nil }
         }
         try save(next)
     }
@@ -439,6 +459,9 @@ actor ICloudJournal {
         next.baseline = next.baseline.filter { !categories.contains($0.value.category) }
         next.pending = next.pending.filter { next.records[$0] != nil }
         next.observedAbsences = next.observedAbsences?.filter { next.records[$0] != nil }
+        // The data these epochs named is gone, by this Mac's hand or another's: turning the
+        // category back on starts from iCloud's current epoch, not a false removal notice.
+        next.epochs = next.epochs.filter { !categories.contains($0.key) }
         try save(next)
     }
 }

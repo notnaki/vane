@@ -112,7 +112,7 @@ final class BackupRestore {
             try install(incoming.files, preferences: incoming.preferences, exactPreferences: false)
             journal.phase = .committed
             try writeJournal(journal)
-            markICloudRebind()
+            markICloudRestored()
             try checkpoint("committed")
             try cleanPending()
             return .restored
@@ -135,16 +135,17 @@ final class BackupRestore {
         case .committed:
             // Commit is the durable point of no return. Cleanup can be retried without
             // ever replacing a successfully restored library with its old bytes.
-            markICloudRebind()
+            markICloudRestored()
             try cleanPending()
             return .restored
         }
     }
     /// The iCloud journal's baseline describes the library this restore replaced; it is
-    /// rebound before the next sync (`ICloudJournal.rebindAfterRestore`). Marked here, at
-    /// commit, so a crash before launch finishes cannot skip it.
-    private func markICloudRebind() {
-        library.defaults.set(true, forKey: ICloudController.rebindAfterRestoreKey)
+    /// re-baselined from the restored library before it is compared with it
+    /// (`ICloudJournal.markRestored`). Marked here, at commit, so a crash before launch
+    /// finishes cannot skip it.
+    private func markICloudRestored() {
+        library.defaults.set(true, forKey: ICloudController.restoredKey)
         library.defaults.synchronize()
     }
     private func preserveOriginals() throws -> Originals {
