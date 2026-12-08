@@ -481,6 +481,7 @@ private struct LibrarySwipe: ViewModifier {
         destination = Destination(open: open, space: space, keyboard: keyboard)
         let finish = { [weak self, weak store] in
             guard let self, self.settlement == token, let store else { return }
+            self.slide.rest(at: target)
             Motion.instant {
                 self.activateDestination(in: store)
                 guard self.settlement == token else { return }
@@ -622,9 +623,11 @@ private struct LibrarySwipe: ViewModifier {
         if claim == .mine, valid(action, in: store), !Motion.reduced {
             if dragOrigin == nil {
                 let endpoint: CGFloat = switch action { case .close: 1; case .open: 0 }
-                dragOrigin = store.librarySwipeProgress == nil && !slide.isSliding ? endpoint
+                let sliding = slide.isSliding
+                dragOrigin = store.librarySwipeProgress == nil && !sliding ? endpoint
                     : (presentedProgress ?? store.librarySwipeProgress ?? endpoint)
                 settlement = UUID()
+                if sliding, let dragOrigin { store.libraryGesture.paint?.takeOver(at: dragOrigin) }
                 if store.libraryGesture.pageLeadingInset == nil {
                     store.libraryGesture.pageLeadingInset = store.sidebarShown || store.libraryOpen ? 0 : Look.cardGap
                 }

@@ -309,6 +309,16 @@ extension EnvironmentValues {
         if interrupted { resumeLatestTarget() }
     }
 
+    /// A finger taking over a render-server slide at `value`. The page is laid out on the
+    /// slide's shared edge, as a finger's phases between the endpoints are, so the phase
+    /// on screen is accepted as it is; the endpoint the bridge already accepted would
+    /// otherwise show for the frames until the finger's first phase is.
+    func takeOver(at value: CGFloat) {
+        cancel()
+        requestedProgress = value
+        Motion.instant { progress = value }
+    }
+
     /// A cancellation stops at the phase on screen, so a reversal can take over from
     /// there. SwiftUI only sends the bridge another request when its target changes.
     /// A swipe dragged all the way and released at its endpoint cancels with that

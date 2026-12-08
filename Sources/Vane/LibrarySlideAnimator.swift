@@ -115,6 +115,12 @@ import SwiftUI
     /// A slide is moving the layers now: a finger taking over reads where they are.
     var isSliding: Bool { lead != nil || running > 0 }
 
+    /// A gesture ending at `target` with no slide to play: the view rests there now, not
+    /// wherever a slide the finger took over was last marked (`lead(released:)`).
+    func rest(at target: CGFloat) {
+        if !isSliding { settle?(target) }
+    }
+
     private func dropLead() {
         guard let lead else { return }
         for layer in lead.layers { for key in lead.keys { layer.removeAnimation(forKey: key) } }
