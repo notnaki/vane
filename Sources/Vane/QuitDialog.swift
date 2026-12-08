@@ -10,7 +10,7 @@ import SwiftUI
 /// page, so the question reads as part of the window rather than a
 /// second one floating over it. No sheet: a sheet hangs off a title bar and Vane's windows
 /// have none to hang it from. When open windows are minimized and there is no key window,
-/// or the window has a sheet of its own up, a plain borderless panel stands in.
+/// a plain borderless panel stands in.
 ///
 /// ponytail: `runModal(for:)` on the host window, so the answer comes back as a value and
 /// `applicationShouldTerminate` stays a straight line. The scrim swallows every click and
@@ -42,13 +42,9 @@ import SwiftUI
         Feel02PressMonitor.quitDialogDidOpen()
         defer { isUp = false }
         let host = presentationHost(preferred: host, main: NSApp.mainWindow, ordered: NSApp.orderedWindows)
-        // A window with a sheet up refuses clicks, and its sheet keeps ⏎ and ⎋ for its own
-        // buttons, so a card drawn in it could be seen but not answered. The sheet is left
-        // as it was — cancelling the quit has to give it back untouched — and the question
-        // goes in the panel below instead, its own key window over the same frame.
-        if let host, host.attachedSheet == nil, let content = host.contentView {
-            return ask(in: host, content: content)
-        }
+        // No case for a window with a sheet up: AppKit refuses to terminate while a modal
+        // sheet is open and never asks the delegate, so ⌘Q there does nothing, as in any app.
+        if let host, let content = host.contentView { return ask(in: host, content: content) }
         var answer = Answer.cancel
         let panel = Panel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
         panel.title = "Quit Vane?"            // what VoiceOver says when the card takes key
