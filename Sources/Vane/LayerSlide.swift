@@ -19,6 +19,32 @@ import SwiftUI
     enum Timing {
         case easeOut(TimeInterval)
         case spring(duration: TimeInterval, bounce: CGFloat)
+        /// A spring by its response and damping ratio (`Animation.spring(response:dampingFraction:)`),
+        /// leaving at `velocity` (fractions of the move per second, toward its end), for
+        /// `duration` or until it settles.
+        case physical(response: TimeInterval, damping: Double, velocity: Double, duration: TimeInterval?)
+
+        nonisolated static func spring(response: TimeInterval, damping: Double, velocity: Double,
+                                       keyPath: String?) -> CASpringAnimation {
+            let spring = CASpringAnimation(keyPath: keyPath)
+            let frequency = 2 * Double.pi / response
+            spring.mass = 1
+            spring.stiffness = frequency * frequency
+            spring.damping = 2 * damping * frequency
+            spring.initialVelocity = velocity
+            return spring
+        }
+
+        /// How long the move runs.
+        var duration: TimeInterval {
+            switch self {
+            case .easeOut(let duration): duration
+            case .spring(let duration, let bounce): CASpringAnimation(perceptualDuration: duration, bounce: bounce).settlingDuration
+            case .physical(_, _, _, let duration?): duration
+            case .physical(let response, let damping, let velocity, nil):
+                Self.spring(response: response, damping: damping, velocity: velocity, keyPath: nil).settlingDuration
+            }
+        }
     }
 
     /// An additive translation from `from` to `to` points along `axis`, starting at
@@ -36,6 +62,10 @@ import SwiftUI
             let spring = CASpringAnimation(perceptualDuration: duration, bounce: bounce)
             spring.keyPath = axis.keyPath
             spring.duration = spring.settlingDuration
+            animation = spring
+        case .physical(let response, let damping, let velocity, let duration):
+            let spring = Timing.spring(response: response, damping: damping, velocity: velocity, keyPath: axis.keyPath)
+            spring.duration = duration ?? spring.settlingDuration
             animation = spring
         }
         animation.fromValue = from

@@ -68,7 +68,10 @@ private struct LibraryLightsPlacement: View {
     var body: some View {
         TrafficLightPlacement(store: store, offset: offset, visibility: visibility, stay: stay,
                               stayingOffset: stayingOffset, peeking: peeking,
-                              library: gesture.progress ?? (libraryOpen ? 1 : 0), swiping: gesture.progress != nil)
+                              // Under a finger, the phase the page has accepted: the panel waits on
+                              // the page's paint, and the lights must not leave without it.
+                              library: gesture.progress.map { gesture.paint?.progress ?? $0 } ?? (libraryOpen ? 1 : 0),
+                              swiping: gesture.progress != nil)
     }
 }
 
@@ -105,10 +108,12 @@ final class TrafficLightPlacementView: NSView {
         didSet {
             guard store !== oldValue else { return }
             // The Library's slide leads at the click; the lights leave on the same clock.
-            store?.librarySwipeMonitor.slide.lights = { [weak self] library, begin in
+            store?.librarySwipeMonitor.slide.lights = { [weak self] library, begin, timing in
                 guard let self else { return }
+                // A swipe's landing leads from under the finger the lights were following.
+                self.following = false
                 self.library = library
-                self.place(begin: begin)
+                self.place(begin: begin, timing: timing)
             }
         }
     }
@@ -150,7 +155,7 @@ final class TrafficLightPlacementView: NSView {
     }
 
     /// `begin` is when a glide starts (`CACurrentMediaTime()` clock); 0 starts it at commit.
-    func place(begin: CFTimeInterval = 0) {
+    func place(begin: CFTimeInterval = 0, timing: LayerSlide.Timing = .easeOut(Look.appearDuration)) {
         // Parked profile graphs can still update. Only the mounted owner may
         // position this window's controls.
         guard let store, store.profileVisible, let window = window as? VaneWindow,
@@ -166,11 +171,13 @@ final class TrafficLightPlacementView: NSView {
         placedLibrary = library
         // A change of Library share off a finger glides on the render server, so a main
         // thread busy with the Library's own update cannot step it.
-        guard moved, !following, !Motion.reduced, !Motion.isInstant, !BatterySaver.shared.isActive else {
+        // The Library slide's own glide (`begin` set) keeps moving in Battery Saver, as the slide does.
+        let still = begin != 0 ? Motion.spaceReduced : Motion.reduced || BatterySaver.shared.isActive
+        guard moved, !following, !still, !Motion.isInstant else {
             window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
             return
         }
-        window.glideTrafficLights(begin: begin) {
+        window.glideTrafficLights(begin: begin, timing: timing) {
             window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
         }
     }

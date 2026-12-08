@@ -22,9 +22,13 @@ import SwiftUI
         let panelWidth: CGFloat
         /// The page card's leading edge at a progress.
         let pageLeading: (CGFloat) -> CGFloat
+        /// The floating sidebar's width with its shadow rim, when floating. It sits over
+        /// the page and its cut shrinks with the slide rather than tracking the card's edge.
+        var floatingWidth: CGFloat? = nil
         /// How much of the sidebar shows at a progress, from its own leading edge.
         func sidebarShown(_ progress: CGFloat) -> CGFloat {
-            max(0, pageLeading(progress) - panelWidth * progress)
+            if let floatingWidth { return max(0, floatingWidth * (1 - progress)) }
+            return max(0, pageLeading(progress) - panelWidth * progress)
         }
     }
 
@@ -37,14 +41,18 @@ import SwiftUI
     /// What the driver last saw: whether a toggle now would slide here, and with what geometry.
     private var ready: (enabled: Bool, geometry: Geometry)?
     /// A slide started at the click, ahead of SwiftUI's layout of its destination.
-    private var lead: (target: CGFloat, begin: CFTimeInterval, layers: [CALayer], keys: [String])?
+    private var lead: (target: CGFloat, begin: CFTimeInterval, timing: LayerSlide.Timing, layers: [CALayer], keys: [String])?
     /// The slides playing now, to stop should a finger take the Library over.
     private var playing: [(layer: CALayer, key: String)] = []
     /// Bumped by `stop`, whose removed slides still report completion.
     private var generation = 0
+    /// A swipe's release is publishing its destination: updates still carrying the finger
+    /// (a synchronous layout mid-publish) must not drop the lead that lands it.
+    private var releasing = false
     /// Glides the window's traffic lights to a Library share on the slide's clock
     /// (`TrafficLightPlacementView`), so they leave with the click, not with SwiftUI's update.
-    var lights: ((_ library: CGFloat, _ begin: CFTimeInterval) -> Void)?
+    /// On the slide's own timing, so the lights land with the panel.
+    var lights: ((_ library: CGFloat, _ begin: CFTimeInterval, _ timing: LayerSlide.Timing) -> Void)?
 
     func register(_ view: NSView, as role: Role) {
         markers[role] = { [weak view] in view }
@@ -59,14 +67,19 @@ import SwiftUI
     /// Starts the slide toward `target` now, before the state change that asks for it
     /// is published. True when it did: the slide no longer waits on the main thread,
     /// so work that would hold its first frame may join that update.
-    func lead(to target: CGFloat) -> Bool {
+    /// `released` is where a finger let go (`LibrarySwipeMonitor`): the layers are laid out
+    /// there, under SwiftUI's gesture geometry, and the slide lands from that point.
+    func lead(to target: CGFloat, released: CGFloat? = nil, timing landing: LayerSlide.Timing? = nil) -> Bool {
         // Already leading there: a caller started it ahead of its own work.
         if lead?.target == target { return true }
-        guard !Motion.reduced, !Motion.isInstant, !BatterySaver.shared.isActive,
-              lead == nil, let ready, ready.enabled, let from = lastTarget, from != target,
+        if let released, lead == nil { lastTarget = released }
+        // Like Space travel, it slides in Battery Saver too: the render server moves it.
+        guard !Motion.spaceReduced, !Motion.isInstant,
+              lead == nil, let ready, ready.enabled || released != nil, let from = lastTarget, from != target,
               let layers = movingLayers() else { return false }
         let geometry = ready.geometry, begin = CACurrentMediaTime()
-        let timing = LayerSlide.Timing.easeOut(Look.appearDuration)
+        // A swipe's landing travels the rest of the way more gently than a toggle.
+        let timing = landing ?? .easeOut(Look.appearDuration), duration = timing.duration
         var moved: [CALayer] = [], keys: [String] = []
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -86,19 +99,41 @@ import SwiftUI
             reveal.reveal(sidebar, origin: markers[.sidebar]?()?.layer, from: geometry.sidebarShown(from),
                           to: geometry.sidebarShown(target), begin: begin, timing: timing)
         }
-        lights?(target, begin)
+        lights?(target, begin, timing)
         CATransaction.commit()
+        // A finger never lands, so the view still thinks it rests at the endpoint it left;
+        // a swipe let go short of the other one leads back there. Mark it off its rest,
+        // so it keeps the sliding layout until this slide lands.
+        if released != nil { settle?(from); releasing = true }
         // To the render server now, ahead of the main thread's work on the state change.
         CATransaction.flush()
-        lead = (target, begin, moved, keys)
+        lead = (target, begin, timing, moved, keys)
         // Should the state change never arrive, settle back rather than hold the layers.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Look.appearDuration + 0.25) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.25) { [weak self] in
             guard let self, let lead = self.lead, lead.begin == begin else { return }
+            self.releasing = false
             self.dropLead()
             self.restore()
-            self.lights?(from, CACurrentMediaTime())
+            self.lights?(from, CACurrentMediaTime(), .easeOut(Look.appearDuration))
         }
         return true
+    }
+
+    /// How far a close moves the page card's leading edge left, widening the page: the
+    /// width a close paints first (`VaneWindow.prepareLibraryClose`). Nil before layout.
+    func closeExpansion(sidebar: CGFloat) -> CGFloat? {
+        guard let ready else { return nil }
+        let scale = markers[.page]?()?.window?.backingScaleFactor ?? 2
+        return ready.geometry.pageLeading(1) - (sidebar * scale).rounded() / scale
+    }
+
+    /// A slide is moving the layers now: a finger taking over reads where they are.
+    var isSliding: Bool { lead != nil || running > 0 }
+
+    /// A gesture ending at `target` with no slide to play: the view rests there now, not
+    /// wherever a slide the finger took over was last marked (`lead(released:)`).
+    func rest(at target: CGFloat) {
+        if !isSliding { settle?(target) }
     }
 
     private func dropLead() {
@@ -111,6 +146,8 @@ import SwiftUI
     /// SwiftUI (a finger, the floating sidebar), which then needs nothing from here.
     func update(target: CGFloat, settled: CGFloat, animated: Bool, enabled: Bool, geometry: Geometry) {
         ready = (enabled, geometry)
+        if !enabled, releasing { return }
+        releasing = false
         let from = lastTarget
         lastTarget = target
         guard enabled else { stop(); return }
@@ -122,14 +159,17 @@ import SwiftUI
             return
         }
         let led = lead?.target == target ? lead?.begin : nil
+        let timing = lead?.target == target ? lead?.timing ?? .easeOut(Look.appearDuration) : .easeOut(Look.appearDuration)
+        let duration = timing.duration
         // In the same transaction as the destination's layout, so no frame shows both.
         dropLead()
-        guard animated, let layers = movingLayers() else {
+        // A lead is the slide asked for, even when its destination is published instantly
+        // (a swipe's landing, under `Motion.instant`).
+        guard animated || led != nil, let layers = movingLayers() else {
             DispatchQueue.main.async { [weak self] in self?.land(target) }
             return
         }
         let begin = led ?? CACurrentMediaTime()
-        let timing = LayerSlide.Timing.easeOut(Look.appearDuration)
         let generation = generation
         running += 1
         CATransaction.begin()
@@ -150,26 +190,56 @@ import SwiftUI
         translate(.panel, by: geometry.panelWidth * (from - target))
         CATransaction.commit()
         // A window ordered out mid slide may never report completion: land anyway.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Look.appearDuration + 0.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.5) { [weak self] in
             guard let self, self.generation == generation, self.running > 0 else { return }
             self.running = 0
             self.generation &+= 1
             self.land(self.lastTarget ?? target)
         }
         // SwiftUI lays the sidebar out inside its layer during this commit, moving its
-        // coordinates; place the cut once that layout is done.
+        // coordinates (its mask's bounds origin jumps by thousands of points); place the
+        // cut once that layout is done, before the commit, so no frame shows the sidebar
+        // uncut over the card. Again next turn, should the layout land later.
         guard let sidebar = layers[.sidebar] else { return }
         let marker = markers[.sidebar]?()?.layer
         let shown = (geometry.sidebarShown(from), geometry.sidebarShown(target))
-        DispatchQueue.main.async { [weak self] in
+        let place = { [weak self] in
             guard let self, self.lastTarget == target else { return }
             self.reveal.reveal(sidebar, origin: marker, from: shown.0, to: shown.1, begin: begin, timing: timing)
         }
+        beforeCommit = place
+        installBeforeCommit()
+        DispatchQueue.main.async(execute: place)
+    }
+
+    /// Runs once, after AppKit's layout of this run loop turn and before Core Animation
+    /// commits it. Installed for good: an observer added during the turn's own observer
+    /// callouts (where SwiftUI calls `update`) would not run until the next turn.
+    private var beforeCommit: (() -> Void)?
+    private var beforeCommitObserver: CFRunLoopObserver?
+    private func installBeforeCommit() {
+        guard beforeCommitObserver == nil else { return }
+        // Core Animation commits at order 2_000_000; AppKit's display cycle runs before it.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue,
+                                                          true, 1_999_999) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let run = self.beforeCommit else { return }
+                self.beforeCommit = nil
+                run()
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        beforeCommitObserver = observer
+    }
+
+    isolated deinit {
+        if let beforeCommitObserver { CFRunLoopObserverInvalidate(beforeCommitObserver) }
     }
 
     /// A finger took over mid slide: drop what is playing, so it does not add to the
     /// positions SwiftUI now interpolates.
     private func stop() {
+        releasing = false
         let led = lead != nil
         dropLead()
         guard led || !playing.isEmpty || running > 0 else { return }
@@ -204,7 +274,7 @@ struct LibrarySlideDriver: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) {
         let transaction = context.transaction
-        let animated = enabled && !Motion.reduced && transaction.animation != nil && !transaction.disablesAnimations
+        let animated = enabled && !Motion.spaceReduced && transaction.animation != nil && !transaction.disablesAnimations
         animator.update(target: target, settled: settled, animated: animated, enabled: enabled, geometry: geometry)
     }
 }

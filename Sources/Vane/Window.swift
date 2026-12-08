@@ -97,6 +97,63 @@ final class VaneWindow: NSWindow {
     }
 
     /// The window's own setting returns once neither a drag nor a motion holds it.
+    private var libraryResizePreparation: SidebarPageResizePreparation?
+    private var committingLibraryClose = false
+
+    /// A Library close widens the page by moving its leading edge left, as a sidebar close
+    /// does. Paint that width under the card's clip first, then close: resized as the slide
+    /// left, the page showed its old, narrower paint for a few frames. True when the close
+    /// waits for that paint and runs `commit` after it; the result names that wait.
+    /// Replaces any close still waiting.
+    func prepareLibraryClose(_ store: TabStore, commit: @escaping @MainActor () -> Void) -> AnyObject? {
+        guard !committingLibraryClose else { return nil }
+        cancelLibraryClosePreparation()
+        let slide = store.librarySwipeMonitor.slide
+        // Not under a finger: the page is already laid out at the slide's edge there.
+        guard store.libraryOpen, store.libraryGesture.progress == nil, !store.spaceSwiping,
+              !Motion.isInstant, !slide.isSliding, !sidebarPageSliding, isVisible, !isPreparingPageResize,
+              !inLiveResize, let root = contentView,
+              let expansion = slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : Look.cardGap),
+              expansion > 0.5 else { return nil }
+        // From the open Library at rest; a swipe that just let go leaves the hosts' layout
+        // flagged disabled until the window next lays it out.
+        let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size, leadingExpansion: expansion,
+                                                    admitDisabled: true)
+        guard !pages.isEmpty else { return nil }
+        let preparation = SidebarPageResizePreparation(window: self, pages: pages,
+            isCurrent: { [weak self, weak store] in
+                guard let self, let store else { return false }
+                return store.window === self && store.profileVisible && store.libraryOpen
+            }, commit: { [weak self, weak store] in
+                guard let self, let store else { return }
+                self.committingLibraryClose = true
+                defer { self.committingLibraryClose = false }
+                commit()
+            })
+        // A paint that never comes must not keep the Library open.
+        preparation.commitsOnCancel = true
+        libraryResizePreparation = preparation
+        preparation.start()
+        return preparation
+    }
+
+    /// A close is waiting for the page's wider paint (`prepareLibraryClose`).
+    var libraryClosePending: Bool { libraryResizePreparation?.awaitingPaint == true }
+    func libraryClosePending(by preparation: AnyObject) -> Bool {
+        libraryResizePreparation === preparation && libraryClosePending
+    }
+    /// Running the close a preparation waited for.
+    var isCommittingLibraryClose: Bool { committingLibraryClose }
+
+    /// Drops a waiting close's paint and keeps the Library (it does not commit).
+    /// `only`: leave a wait other than that one alone.
+    func cancelLibraryClosePreparation(only preparation: AnyObject? = nil) {
+        guard preparation == nil || preparation === libraryResizePreparation else { return }
+        libraryResizePreparation?.commitsOnCancel = false
+        libraryResizePreparation?.cancel()
+        libraryResizePreparation = nil
+    }
+
     private func restoreKeyViewLoop() {
         guard !liveResizeHoldsKeyViewLoop, motionKeyViewLoopEnd == nil,
               let previous = keyViewLoopBeforeLiveResize else { return }
@@ -478,14 +535,13 @@ final class VaneWindow: NSWindow {
 
     /// Runs `move`, which places the lights, and slides them there from where they were
     /// on the render server (`LayerSlide`): the buttons and the face painted over them.
-    func glideTrafficLights(begin: CFTimeInterval, _ move: () -> Void) {
+    func glideTrafficLights(begin: CFTimeInterval, timing: LayerSlide.Timing, _ move: () -> Void) {
         var views: [NSView] = Self.lightKinds.compactMap { standardWindowButton($0) }
         if let lightsAtRest { views.append(lightsAtRest) }
         let before = views.map { ($0.frame.origin, $0.superview) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         move()
-        let timing = LayerSlide.Timing.easeOut(Look.appearDuration)
         for (view, (origin, host)) in zip(views, before) {
             // Frames are in the superview's space, which is also the layer's translation
             // space (AppKit flips the host layer to match a flipped view).

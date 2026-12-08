@@ -147,6 +147,8 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
             return
         }
         guard let store else { return }
+        // Another section while a close waits for its paint: the user wants it open.
+        if let window = store.window as? VaneWindow, window.libraryClosePending { window.cancelLibraryClosePreparation() }
         // First, before anything else here changes state: the flush that hands the slide
         // to the render server would otherwise lay that out before it could start.
         let led = !store.libraryOpen && store.librarySwipeMonitor.slide.lead(to: 1)
@@ -184,7 +186,10 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     /// ⇧⌘L and the footer glyph: the same keystroke that opened it closes it again.
     static func toggle(_ section: LibrarySection, in store: TabStore?) {
         guard let store else { return }
-        if store.librarySwipeMonitor.intendsOpen(in: store) && shared.section == section { close(store); return }
+        if store.librarySwipeMonitor.intendsOpen(in: store) && shared.section == section {
+            close(store, paintFirst: true, toggled: true)
+            return
+        }
         open(section, in: store)
     }
 
@@ -198,7 +203,19 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     /// Escape, a leftward swipe, the back arrow, and opening a page out of the Library. The key view goes back
     /// to the page, so the next keystroke is the page's rather than falling on a rail that is
     /// not there any more.
-    static func close(_ store: TabStore) {
+    /// `paintFirst`: a close the user asked for here (⇧⌘L, the footer glyph, the back arrow,
+    /// Escape) paints the page's wider viewport before it slides
+    /// (`VaneWindow.prepareLibraryClose`). Every other close goes at once, taking over any
+    /// close still waiting; `toggled` (a second ⇧⌘L or glyph click) takes it back instead.
+    static func close(_ store: TabStore, paintFirst: Bool = false, toggled: Bool = false) {
+        if let window = store.window as? VaneWindow, !window.isCommittingLibraryClose {
+            if window.libraryClosePending {
+                window.cancelLibraryClosePreparation()
+                if toggled { return }
+            } else if paintFirst, window.prepareLibraryClose(store, commit: { [weak store] in store.map { close($0) } }) != nil {
+                return
+            }
+        }
         let led = store.libraryOpen && store.librarySwipeMonitor.slide.lead(to: 0)
         shared.forgetPrivateQuery(in: store)
         store.librarySwipeMonitor.cancelPendingActivation(toward: false)
@@ -946,7 +963,7 @@ private struct LibraryPanelSurface: View {
         // action would otherwise win.
         .background {
             if ownsEscape {
-                Button("Close Library") { Library.close(store) }
+                Button("Close Library") { Library.close(store, paintFirst: true) }
                     .keyboardShortcut(.cancelAction)
                     .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
             }
@@ -1021,7 +1038,7 @@ private struct LibraryRail: View {
             // column's own inset, so this row does the same and the arrow lands on the
             // pixel the Library glyph left.
             HStack(spacing: 0) {
-                Button { Library.close(store) } label: { Image(systemName: "arrow.left") }
+                Button { Library.close(store, paintFirst: true) } label: { Image(systemName: "arrow.left") }
                     .buttonStyle(TactileButtonStyle()).font(Look.icon).foregroundStyle(Look.inkSecondary)
                     .vaneTooltip("Close the Library", shortcut: Keybindings.binding(for: .showLibrary).display)
                     .accessibilityLabel("Close the Library")

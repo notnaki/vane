@@ -173,7 +173,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
                                libraryOpen: store.map { $0.librarySwipeMonitor.intendsOpen(in: $0) } == true) {
     case .tab:     store?.closeOrArchive()
     case .window:  key?.performClose(nil)
-    case .library: store.map(Library.close)
+    case .library: store.map { Library.close($0, paintFirst: true) }
     }
 }
 
