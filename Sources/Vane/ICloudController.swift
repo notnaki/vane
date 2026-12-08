@@ -323,13 +323,13 @@ import Foundation
                 try library?.applyAncestorFences(fences, enabled: enabled)
                 guard admitted(token) else { return }
             }
-            let pending = await journal.pending(enabled: enabled)
+            let pending = await journal.pending(enabled: enabled), refetches = await journal.refetches
             status = "Syncing your selected data…"
             let result = try await transport.exchange(pending: pending, enabled: enabled.filter { !$0.isSecret },
                 state: await journal.engineState, epochs: await journal.epochs,
                 persistState: { [weak self] data in
                     guard await self?.admitted(token) == true else { throw CancellationError() }
-                    try await journal.setEngineState(data, expectedAccount: account)
+                    try await journal.setEngineState(data, expectedAccount: account, refetches: refetches)
                 })
             guard admitted(token) else { return }
             let currentAccount = try await transport.account()
@@ -374,7 +374,7 @@ import Foundation
             }
             try await journal.markApplied(applied, enabled: enabled.filter { !$0.isSecret })
             try await journal.acknowledge(result.acknowledged)
-            if let state = result.state { try await journal.setEngineState(state, expectedAccount: account) }
+            if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
             guard admitted(token) else { return }
             if !enabled.filter(\.isSecret).isEmpty {

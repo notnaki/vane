@@ -613,7 +613,9 @@ import WebKit
         guard !local.unsyncable else { return }
         let store = ExtensionCodeStore(profileID: profile, directory: directory)
         var records = try store.records()
-        guard let existing = records.first(where: { Self.itemID(Self.cloudIdentity($0.value, profile: profile), profile: profile) == itemID }) else { return }
+        // Only the revision the snapshot read: a large install during the await stays.
+        guard let existing = records.first(where: { Self.itemID(Self.cloudIdentity($0.value, profile: profile), profile: profile) == itemID }),
+              existing.key == local.key, existing.value.revision == local.record?.revision else { return }
         if updatesOwners { try ExtensionHost.prepareICloudImport(profileID: profile, identity: existing.value.identity) }
         records.removeValue(forKey: existing.key)
         try checkProfile(profile)
