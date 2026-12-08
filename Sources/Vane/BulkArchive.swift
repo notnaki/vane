@@ -112,7 +112,7 @@ extension TabStore {
         if let selected, ids.contains(selected), next == nil,
            let index = previous.firstIndex(where: { $0.id == selected }) {
             let neighbour = previous.dropFirst(index + 1).first { !ids.contains($0.id) } ?? remaining.last
-            next = neighbour?.kind == .today ? neighbour?.id : openPinHandover
+            next = unlocked(neighbour?.kind == .today ? neighbour?.id : nil) ?? openPinHandover
         }
         var shape = todayShape
         let rowIDs = Set(ids.map(\.uuidString))

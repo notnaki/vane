@@ -2419,7 +2419,10 @@ struct TitleReveal: Equatable, Sendable {
         #endif
         guard ownsNavigation(navigation, in: w) else { return }
         cancelPasswordRead()
-        if navigationState.simulated !== navigation { httpsOnlyContinuation = nil }
+        if navigationState.simulated !== navigation {
+            httpsOnlyContinuation = nil
+            HTTPSOnly.noteCommitted(w.url, profileID: profileID)
+        }
         DiagnosticLog.shared.record(.navigationCommitted, isPrivate: isPrivate)
         // A canceled provisional load/download leaves the old call document alive.
         // Release its status and floating host only when a document replaces it.
@@ -4539,7 +4542,7 @@ struct Stash {
         // again. Its remaining pane is a better answer than "the neighbouring row": the user
         // is looking at the rest of the split, not at the list.
         let pane = dropPane(id)
-        if current == id { current = pane ?? outcome.next.map { tabs[$0].id } ?? (outcome.keep ? nil : openPinHandover) }
+        if current == id { current = pane ?? unlocked(outcome.next.map { tabs[$0].id }) ?? (outcome.keep ? nil : openPinHandover) }
     }
 
     /// What closing the tab at `i` does, as pure index math over the strip's kinds. A
@@ -4568,7 +4571,7 @@ struct Stash {
     /// and nil leaves the column bare.
     var openPinHandover: Tab.ID? {
         TabStore.recentOpenPin(kinds: tabs.map(\.kind), lastActive: tabs.map(\.lastActive),
-                               open: tabs.map { !$0.suspended
+                               open: tabs.map { !$0.suspended && !isTabLocked($0.id)
                                    && ($0.existingWeb != nil || $0.easelSession != nil || $0.vanePage != nil) })
             .map { tabs[$0].id }
     }

@@ -5754,7 +5754,7 @@ struct TabMenu: View {
         if store[keyPath: shape].filed.contains(tab.id.uuidString) {
             Button("Remove from Folder") { store.dropAtSectionRoot([tab.id], into: tab.kind) }
         }
-        let folders = store[keyPath: shape].entries.compactMap(\.folder)
+        let folders = store.menuFolders(in: store[keyPath: shape])
         if !folders.isEmpty {
             Menu("Move to Folder") {
                 ForEach(folders) { folder in

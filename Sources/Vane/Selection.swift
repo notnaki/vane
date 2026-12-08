@@ -404,7 +404,7 @@ struct BulkMenu: View {
             }
         }
         if kind == .pinned {
-            let folders = store.pins.entries.compactMap(\.folder)
+            let folders = store.menuFolders(in: store.pins)
             if !folders.isEmpty {
                 Menu("Move to Folder") {
                     ForEach(folders) { folder in

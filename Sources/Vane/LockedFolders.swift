@@ -197,6 +197,18 @@ extension TabStore {
         return !lockedFolders(for: id.uuidString).isEmpty
     }
 
+    /// A tab to select next, unless it sits behind a lock: selection never hands over to a
+    /// lock screen when there is somewhere else to go.
+    func unlocked(_ id: Tab.ID?) -> Tab.ID? { id.flatMap { isTabLocked($0) ? nil : $0 } }
+
+    /// Folders a menu may name: a locked folder's own row is in the sidebar, but what is
+    /// inside it is not, so a folder under a locked one stays out of Move to Folder.
+    func menuFolders(in shape: Pins) -> [Folder] {
+        shape.entries.compactMap(\.folder).filter { folder in
+            !shape.lockedFolders(for: folder.id.uuidString, unlocked: unlockedFolders).contains { $0.id != folder.id }
+        }
+    }
+
     var accessibleTabs: [Tab] {
         let blocked = folderAccess.blockedIDs
         guard !blocked.isEmpty else { return tabs }

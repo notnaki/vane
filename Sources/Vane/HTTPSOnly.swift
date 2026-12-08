@@ -245,6 +245,14 @@ import WebKit
         attempts[profileID, default: [:]][canonical(host)] = now
     }
 
+    /// The upgrade worked: an https document for the host committed, after any redirects.
+    /// Forget the attempt, so the next http visit to that host is a fresh upgrade rather
+    /// than mistaken for a bounce. A real loop never commits — it redirects before that.
+    static func noteCommitted(_ url: URL?, profileID: UUID = ProfileManager.activeProfileID) {
+        guard let url, url.scheme?.lowercased() == "https", let host = url.host else { return }
+        attempts[profileID]?[canonical(host)] = nil
+    }
+
     /// The other half of "stop and ask". A redirect back to http is only one way https can
     /// be unavailable; the commoner one is that nothing answers on 443 at all. When an
     /// upgrade *we* made fails at the connection, the honest page to show is the same
@@ -561,6 +569,20 @@ import WebKit
                     decide(url: u("http://loop.example/"), isMainFrame: true, profileID: p,
                            now: t0.addingTimeInterval(loopWindow + 1))
                         == .upgrade(u("https://loop.example/"))))
+
+        // A successful upgrade is not a loop: once https commits, a second http visit
+        // inside the loop window is upgraded again rather than blocked.
+        forgetLoopState()
+        _ = decide(url: u("http://ok.example/"), isMainFrame: true, profileID: p, now: t0)
+        noteCommitted(u("https://ok.example/"), profileID: p)
+        out.append(("a committed upgrade lets the next http visit upgrade again, not block",
+                    decide(url: u("http://ok.example/"), isMainFrame: true, profileID: p,
+                           now: t0.addingTimeInterval(2)) == .upgrade(u("https://ok.example/"))))
+        _ = decide(url: u("http://ok2.example/"), isMainFrame: true, profileID: p, now: t0)
+        noteCommitted(u("http://ok2.example/"), profileID: p)
+        out.append(("only an https commit clears the attempt",
+                    decide(url: u("http://ok2.example/"), isMainFrame: true, profileID: p,
+                           now: t0.addingTimeInterval(1)) == .block(u("http://ok2.example/"))))
 
         // The second loop: rendering the interstitial is itself a navigation to that same
         // http url, and it must not be blocked in turn.
