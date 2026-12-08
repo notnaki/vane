@@ -218,6 +218,11 @@ extension Prefs {
                     !due(kind: .today, idle: 400 * hour, after: 12 * hour, active: true, loaded: true)))
         out.append(("a tab with nothing loaded is not archived out from under the user",
                     !due(kind: .today, idle: 400 * hour, after: 12 * hour, active: false, loaded: false)))
+        // `archiveIdleToday` passes `TabAddress.restorable` as `loaded`: a file:// tab
+        // has no archive entry to come back from, so it is never swept.
+        out.append(("a file tab counts as unloaded for the idle sweep; a web page does not",
+                    !TabAddress.restorable(URL(string: "file:///tmp/a.html"))
+                        && TabAddress.restorable(URL(string: "https://a.example"))))
         out.append(("\"Never\" means never",
                     !due(kind: .today, idle: 4000 * hour, after: 0, active: false, loaded: true)))
 

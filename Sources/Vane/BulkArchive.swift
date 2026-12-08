@@ -40,7 +40,9 @@ extension TabStore {
             guard seen.insert(tab.id).inserted, !blocked.contains(tab.id.uuidString),
                   Archive.due(kind: tab.kind,
                     idle: Archive.idle(now: now, lastActive: tab.lastActive, lastQuiet: tab.lastQuiet),
-                    after: after, active: tab.id == current, loaded: tab.currentURL != nil,
+                    // Only an address an archive entry can hold: a file:// or custom-scheme
+                    // tab would go with no entry and no undo (`finishArchivingToday`).
+                    after: after, active: tab.id == current, loaded: TabAddress.restorable(tab.currentURL),
                     playing: tab.inMeetCall || TabAudio.isPlaying(tab)) else { return nil }
             return (tab, stashedSpaces[tab.id])
         }

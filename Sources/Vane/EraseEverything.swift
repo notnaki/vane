@@ -42,6 +42,9 @@ import WebKit
                 // `exit`, not `terminate`: termination saves would recreate erased files.
                 exit(0)
             } catch {
+                // Nothing was relaunched: the writers stopped for the wipe start again.
+                Crash.resumeAutosave()
+                ICloudController.resumeIfRunning()
                 let failure = StyledAlert()
                 failure.alertStyle = .critical
                 failure.messageText = "Vane could not erase everything"
@@ -55,6 +58,11 @@ import WebKit
     /// Web data first — its removal is asynchronous and has to finish before the process
     /// goes — then the keychain, then the files and the preferences.
     static func wipe() async throws {
+        // Writers that would put files back between the delete and `exit(0)` stop first:
+        // the session autosave timer, and iCloud sync (waiting out a sync in flight, whose
+        // journal and apply writes land in the data directory).
+        Crash.stopAutosave()
+        await ICloudController.suspendIfRunning()
         FavouritePreviews.shared.preferencesChanged()
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         for id in ProfileManager.shared.profiles.map(\.id) {
@@ -73,7 +81,11 @@ import WebKit
             throw BackupError.storage("Passwords or sign-in credentials could not be deleted from Keychain.")
         }
 
-        try? FileManager.default.removeItem(at: Store.directory)
+        do { try FileManager.default.removeItem(at: Store.directory) }
+        catch CocoaError.fileNoSuchFile {}
+        catch {
+            throw BackupError.storage("Vane's data folder could not be deleted: \(error.localizedDescription)")
+        }
         if let dir = Store.overrideDirectory {
             let suite = UserDefaults.suiteName(forDataDir: dir)
             UserDefaults.vane.removePersistentDomain(forName: suite)

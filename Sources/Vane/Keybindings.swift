@@ -792,14 +792,35 @@ enum Command: String, CaseIterable, Codable, Sendable {
     /// same question `Standard.minimizeTarget` already asks for ⌘M.
     ///
     /// Pure, so `selfcheck --pure` proves it with no dialog on screen.
-    nonisolated static func runs(modal: Bool) -> Bool { !modal }
+    nonisolated static func runs(modal: Bool, sheet: Bool = false) -> Bool { !modal && !sheet }
+
+    /// A sheet owns its window the way a modal session owns the app: the Edit Capture
+    /// sheet, a save panel or an alert slid down over the browser. ⌘1–9 switched tabs
+    /// behind the capture editor, because a sheet is not `NSApp.modalWindow`.
+    static var sheetIsUp: Bool {
+        guard let key = NSApp.keyWindow else { return false }
+        return key.isSheet || key.attachedSheet != nil
+    }
+
+    /// ⌘D in a focused Easel is Duplicate, the Easel's own key (`EaselEditor.handleKey`),
+    /// not Arc's Pin Tab. The Easel is focused when the key window's tab is an Easel and
+    /// neither a text field nor a live web item holds the keyboard. Its item selection is
+    /// private to the editor, so with nothing selected ⌘D there simply does nothing.
+    static let easelDuplicate = Keybinding("d", .command)
+    static func easelOwns(_ binding: Keybinding, in window: NSWindow?) -> Bool {
+        guard binding == easelDuplicate, let window,
+              TabStore.all.first(where: { $0.window === window })?.active?.easelSession != nil else { return false }
+        let responder = window.firstResponder
+        return !(responder is NSText) && !webContentHasFocus(in: window)
+    }
 
     /// Install with:
     ///   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { Keybindings.handle($0) ? nil : $0 }
     /// True means "consumed" — the caller must swallow the event.
     static func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, let b = Keybinding(event: event) else { return false }
-        guard runs(modal: NSApp.modalWindow != nil) else { return false }
+        guard runs(modal: NSApp.modalWindow != nil, sheet: sheetIsUp) else { return false }
+        if easelOwns(b, in: event.window ?? NSApp.keyWindow) { return false }
         guard let cmd = command(for: b), let action = actions[cmd] else {
             return alias(b, in: event.window ?? NSApp.keyWindow)
         }
@@ -1203,6 +1224,8 @@ extension Keybindings {
              + "alert, a save panel — so ⌘W cannot archive a tab under the scrim",
              !runs(modal: true)),
             ("with no session up, commands run as usual", runs(modal: false)),
+            ("nothing of Vane's own runs behind a sheet either, so ⌘1–9 cannot switch tabs "
+             + "behind the Edit Capture sheet", !runs(modal: false, sheet: true)),
         ]
 
         // Priority.

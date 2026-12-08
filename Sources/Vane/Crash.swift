@@ -265,6 +265,25 @@ import AppKit
         directory = temp.appendingPathComponent("missing")
         out.append(("startup stops when the dirty marker cannot be written", !begin(now: t0)))
         directory = temp
+        // A crash loop keeps only the newest few launch copies; anything else in the folder
+        // that is not a launch copy is left alone.
+        try? FileManager.default.removeItem(at: recovery)
+        let stray = recovery.appendingPathComponent("not-a-launch", isDirectory: true)
+        try? FileManager.default.createDirectory(at: stray, withIntermediateDirectories: true)
+        var kept: [URL] = []
+        for _ in 0..<(RecoverySnapshots.keptLaunches + 3) {
+            try? RecoverySnapshots.preserveLaunch(in: temp)
+            let all = (try? FileManager.default.contentsOfDirectory(at: recovery, includingPropertiesForKeys: nil)) ?? []
+            if let newest = all.first(where: { !kept.contains($0.standardizedFileURL) && $0.lastPathComponent != stray.lastPathComponent }) {
+                kept.append(newest.standardizedFileURL)
+            }
+        }
+        let survivors = Set(((try? FileManager.default.contentsOfDirectory(at: recovery, includingPropertiesForKeys: nil)) ?? [])
+            .map(\.standardizedFileURL))
+        out.append(("repeated unclean launches keep only the newest recovery copies",
+                    survivors.count == RecoverySnapshots.keptLaunches + 1
+                        && survivors.contains(stray.standardizedFileURL)
+                        && Set(kept.suffix(RecoverySnapshots.keptLaunches)).isSubset(of: survivors)))
         return out
     }
 }

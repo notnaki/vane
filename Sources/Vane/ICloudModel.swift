@@ -8,6 +8,25 @@ enum ICloudCategory: String, Codable, CaseIterable, Sendable {
     case contentBlocking, extensions, extensionSyncData, passwords, aiKeys, downloadHistory
 
     var isSecret: Bool { self == .passwords || self == .aiKeys }
+    /// Applying a deletion in these categories reads only the record's identity (its id,
+    /// profile and parent), never its fields, so a tombstone keeps no content: no URL,
+    /// title or body lingers once the entity is gone (`ICloudRecord.compacted`). The rest
+    /// read fields when they delete: favourites the url, sidebar folders the section, site
+    /// settings the host, preferences, extensions and extension sync data their payloads.
+    var deletionNeedsOnlyIdentity: Bool {
+        switch self {
+        case .history, .bookmarks, .openTabs, .recentlyClosedTabs, .downloadHistory, .easels, .readingQueue,
+             .offlineArticles, .spaceTemplates, .boosts, .contentBlocking, .profiles, .spaces: true
+        default: false
+        }
+    }
+    /// Identities here are random UUIDs minted once (history and bookmark `sync_id`s,
+    /// bookmark folder ids, download ids) and never handed out again, so the journal may
+    /// forget a tombstone once the server holds it (`ICloudJournal.pruneTombstones`).
+    /// Categories whose ids derive from content (favourites from their url, closed tabs
+    /// from theirs) keep theirs: a later re-add at the same id needs the local tombstone
+    /// to write a birth that outranks the deletion, or the server's copy deletes it again.
+    var tombstonesExpire: Bool { self == .history || self == .bookmarks || self == .downloadHistory }
     var defaultEnabled: Bool { !isSecret && self != .history && self != .extensionSyncData }
     var title: String {
         switch self {
@@ -131,6 +150,10 @@ struct ICloudVersion: Codable, Equatable, Sendable {
     // Reject remote clocks in the final million ticks as well as guarding every
     // local advance. A corrupt writer must not bring a journal near overflow.
     static let maximumCounter = UInt64.max - 1_000_000
+    /// The highest clock a merge accepts from another device. Merging raises the local
+    /// counter to the largest one seen, so a remote clock at `maximumCounter` would pass
+    /// `isValid` and leave no tick for the next local edit. Leave room for 2^32 of them.
+    static let maximumRemoteCounter = maximumCounter - (1 << 32)
     var isValid: Bool {
         !writer.isEmpty && writer.utf8.count <= 128 && counter > 0 && counter <= Self.maximumCounter
             && vector.count <= 1000 && vector[writer] == counter
@@ -211,7 +234,19 @@ struct ICloudRecord: Codable, Equatable, Sendable {
         } else if lhs.parentVersion == nil {
             result.parentID = [lhs.parentID, rhs.parentID].compactMap { $0 }.max()
         }
-        return result
+        return result.compacted()
+    }
+    /// A deleted record without its content. Merging never needs a tombstone's fields:
+    /// the deletion stays until a birth that dominates it, and `belongsToBirth` then drops
+    /// every field older than that birth. A field that outlived it would have to dominate
+    /// the birth and so the deletion too, and nothing writes a field over a deletion
+    /// without a birth. Only `deletionNeedsOnlyIdentity` categories, whose adapters
+    /// delete by identity alone, lose them.
+    func compacted() -> Self {
+        guard deletion != nil, !fields.isEmpty, category.deletionNeedsOnlyIdentity else { return self }
+        var copy = self
+        copy.fields = [:]
+        return copy
     }
     func validate() throws {
         try item.validate()

@@ -462,7 +462,24 @@ extension View {
 struct TabPreviewCard: View {
     static let width: CGFloat = 200
     static let key = "tabPreviews"
-    static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+    /// The store Settings' toggle writes (`defaultAppStorage(.vane)`), not `.standard`.
+    static var enabled: Bool { UserDefaults.vane.object(forKey: key) as? Bool ?? true }
+    /// Turning previews off frees every tab's preview image. Activated by the first
+    /// snapshot, since there is nothing to free before one exists.
+    @MainActor static let settingWatch = SettingWatch()
+    @MainActor final class SettingWatch {
+        private var token: NSObjectProtocol?
+        func activate() {
+            guard token == nil else { return }
+            token = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                                           object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    guard !TabPreviewCard.enabled else { return }
+                    for store in TabStore.all { for tab in store.everyTab { tab.previewSnapshot = nil } }
+                }
+            }
+        }
+    }
     @ObservedObject var tab: Tab
     let image: NSImage?
     let theme: SpaceChromeTheme

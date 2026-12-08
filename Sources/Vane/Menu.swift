@@ -34,7 +34,13 @@ import WebKit
         // and a closure-backed item answers its own action — so without this, ⌘W and ⌘T still
         // fired behind the "Quit Vane?" card after the key monitor had stood down. See
         // `Keybindings.runs`.
-        guard !FirstLaunch.isPresenting, Keybindings.runs(modal: NSApp.modalWindow != nil) else { return false }
+        guard !FirstLaunch.isPresenting,
+              Keybindings.runs(modal: NSApp.modalWindow != nil, sheet: Keybindings.sheetIsUp) else { return false }
+        // A focused Easel takes ⌘D for Duplicate; the menu item bound to it stands aside so
+        // the key reaches the canvas rather than pinning the tab.
+        if item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command,
+           item.keyEquivalent == Keybindings.easelDuplicate.key,
+           Keybindings.easelOwns(Keybindings.easelDuplicate, in: NSApp.keyWindow) { return false }
         return enabled?() ?? true
     }
 }

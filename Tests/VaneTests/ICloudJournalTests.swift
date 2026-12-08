@@ -385,4 +385,105 @@ final class ICloudJournalTests: XCTestCase {
             }
         }
     }
+
+    private func visit(_ id: String = "visit-1") -> ICloudItem {
+        ICloudItem(category: .history, id: id, profileID: UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF"), parentID: nil,
+                   fields: ["url": Data("\"https://private.example\"".utf8), "title": Data("\"Secret\"".utf8)])
+    }
+
+    func testHistoryTombstoneKeepsNoContentAndExpiresOnceSettled() async throws {
+        let directory = try root(), file = directory.appendingPathComponent("icloud-journal.json")
+        let journal = try ICloudJournal(directory: directory, deviceID: "local")
+        try await journal.capture([visit()], enabled: [.history])
+        try await journal.acknowledge(await journal.pending(enabled: [.history]))
+        try await journal.capture([], enabled: [.history])  // Clear History
+        let tombstonePending = await journal.pending(enabled: [.history])
+        let tombstone = try XCTUnwrap(tombstonePending.first)
+        XCTAssertNotNil(tombstone.deletion)
+        XCTAssertTrue(tombstone.fields.isEmpty)
+        let v1 = await journal.baseline(.history).isEmpty
+        XCTAssertTrue(v1)
+        XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("private.example"))
+        // Not settled while pending, however old.
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        try await journal.acknowledge([], now: t0.addingTimeInterval(400 * 86_400))
+        let v2 = await journal.deleted(enabled: [.history]).count
+        XCTAssertEqual(v2, 1)
+        try await journal.acknowledge([tombstone], now: t0)
+        try await journal.acknowledge([], now: t0.addingTimeInterval(ICloudJournal.tombstoneRetention - 1))
+        let v3 = await journal.deleted(enabled: [.history]).count
+        XCTAssertEqual(v3, 1)
+        try await journal.acknowledge([], now: t0.addingTimeInterval(ICloudJournal.tombstoneRetention))
+        let v4 = await journal.deleted(enabled: [.history]).isEmpty
+        XCTAssertTrue(v4)
+        let v5 = await journal.pending(enabled: [.history]).isEmpty
+        XCTAssertTrue(v5)
+    }
+
+    func testPrunedTombstoneStillWinsOverAStaleLiveCopy() async throws {
+        // The server keeps the tombstone; a stale Mac's upload merges with it first.
+        let a = try ICloudJournal(directory: root(), deviceID: "a")
+        try await a.capture([visit()], enabled: [.history])
+        let livePending = await a.pending(enabled: [.history])
+        let live = try XCTUnwrap(livePending.first)
+        try await a.acknowledge([live])
+        try await a.capture([], enabled: [.history])
+        let tombstonePending = await a.pending(enabled: [.history])
+        let tombstone = try XCTUnwrap(tombstonePending.first)
+        let resolved = try ICloudTransportConflict.resolve(local: live, server: tombstone)
+        XCTAssertNotNil(resolved.publication.deletion)
+        XCTAssertTrue(resolved.publication.fields.isEmpty)
+        // Pruned here, then the server's tombstone arrives again: still deleted.
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        try await a.acknowledge([tombstone], now: t0)
+        try await a.acknowledge([], now: t0.addingTimeInterval(ICloudJournal.tombstoneRetention))
+        let v6 = await a.deleted(enabled: [.history]).isEmpty
+        XCTAssertTrue(v6)
+        _ = try await a.merge([resolved.publication])
+        let v7 = await a.items(enabled: [.history]).isEmpty
+        XCTAssertTrue(v7)
+        let v8 = await a.deleted(enabled: [.history]).count
+        XCTAssertEqual(v8, 1)
+        // A row the local store still has does not revive it.
+        try await a.capture([visit()], enabled: [.history])
+        let v9 = await a.items(enabled: [.history]).isEmpty
+        XCTAssertTrue(v9)
+    }
+
+    func testContentKeepingCategoriesAndOldClientTombstones() async throws {
+        // A favourite's deletion is applied by url, so its tombstone keeps its fields.
+        var favourite = visit("fav"); favourite.category = .favourites
+        let journal = try ICloudJournal(directory: root(), deviceID: "local")
+        try await journal.capture([favourite], enabled: [.favourites])
+        try await journal.capture([], enabled: [.favourites])
+        let v10 = await journal.deleted(enabled: [.favourites]).first?.fields
+        XCTAssertEqual(v10, favourite.fields)
+        // A tombstone an older Vane uploaded with its content is stored without it, and
+        // that alone is not a change to upload back (it would ping-pong with that Mac).
+        let version = ICloudVersion(vector: ["old": 2], writer: "old", counter: 2)
+        let field = ICloudField(value: Data("\"https://private.example\"".utf8), version: ICloudVersion(vector: ["old": 1], writer: "old", counter: 1))
+        let old = ICloudRecord(category: .history, id: "remote-visit", profileID: visit().profileID, parentID: nil,
+                               fields: ["url": field], deletion: version)
+        _ = try await journal.merge([old])
+        let v11 = await journal.pending(enabled: [.history]).isEmpty
+        XCTAssertTrue(v11)
+        let v12 = await journal.deleted(enabled: [.history]).first?.fields
+        XCTAssertEqual(v12, [:])
+    }
+
+    func testRemoteClockWithoutLocalHeadroomIsRejected() async throws {
+        let journal = try ICloudJournal(directory: root(), deviceID: "local")
+        try await journal.capture([item("kept")], enabled: [.bookmarks])
+        let before = await journal.pending(enabled: [.bookmarks])
+        let counter = ICloudVersion.maximumCounter
+        let version = ICloudVersion(vector: ["remote": counter], writer: "remote", counter: counter)
+        XCTAssertTrue(version.isValid)
+        var record = before[0]
+        record.fields["title"] = ICloudField(value: Data("poison".utf8), version: version)
+        do { _ = try await journal.merge([record]); XCTFail("A clock with no room for local edits was accepted") }
+        catch is ICloudFailure { }
+        let v13 = await journal.pending(enabled: [.bookmarks])
+        XCTAssertEqual(v13, before)
+        try await journal.capture([item("next")], enabled: [.bookmarks])
+    }
 }

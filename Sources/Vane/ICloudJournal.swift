@@ -15,6 +15,9 @@ actor ICloudJournal {
         var epochs: [ICloudCategory: String] = [:]
         var ancestorInventory: [ICloudDeletionFence]?
         var observedAbsences: Set<String>?
+        /// When each expiring tombstone was first seen settled: deleted, applied here and
+        /// held by the server. See `pruneTombstones`.
+        var tombstoneSince: [String: Date]?
     }
     private let file: URL
     private var state: State
@@ -40,6 +43,8 @@ actor ICloudJournal {
             guard saved.schema == 3 else { throw ICloudFailure.unsupportedSchema }
             guard saved.counter <= ICloudVersion.maximumCounter else { throw ICloudFailure.clockExhausted }
             for record in saved.records.values { try record.validate() }
+            // Journals from before tombstones dropped their content shed it on open.
+            saved.records = saved.records.mapValues { $0.compacted() }
             state = saved
         } else { state = State(deviceID: deviceID) }
     }
@@ -146,7 +151,7 @@ actor ICloudJournal {
             try advance(&next)
             var vector = record.vector; vector[next.deviceID] = next.counter
             record.deletion = ICloudVersion(vector: vector, writer: next.deviceID, counter: next.counter)
-            next.records[key] = record; next.pending.insert(key)
+            next.records[key] = record.compacted(); next.pending.insert(key)
             next.baseline.removeValue(forKey: key)
             if next.observedAbsences == nil { next.observedAbsences = [] }
             next.observedAbsences?.insert(key)
@@ -160,6 +165,10 @@ actor ICloudJournal {
         var changed: [ICloudRecord] = []
         for remote in incoming {
             try remote.validate()
+            // Merging raises the local counter to the remote's; keep room for local edits.
+            guard remote.vector.values.allSatisfy({ $0 <= ICloudVersion.maximumRemoteCounter }) else {
+                throw ICloudFailure.invalid("An iCloud entity has an edit clock too close to exhaustion.")
+            }
             let merged: ICloudRecord
             if let old = next.records[remote.key] {
                 guard old.profileID == remote.profileID else { throw ICloudFailure.invalid("An iCloud entity changed profile ownership.") }
@@ -167,10 +176,13 @@ actor ICloudJournal {
                     next.records[copy.key] = copy; next.pending.insert(copy.key); changed.append(copy)
                 }
                 merged = ICloudRecord.merged(old, remote)
-            } else { merged = remote }
+            } else { merged = remote.compacted() }
             if next.records[remote.key] != merged { changed.append(merged) }
             next.records[remote.key] = merged
-            if merged != remote { next.pending.insert(remote.key) }
+            // Compared with the remote's compacted form: a tombstone that only lost its
+            // content here is not a change to upload. An older Vane keeps the fields it
+            // merges back in, and uploading the stripped copy would ping-pong with it.
+            if merged != remote.compacted() { next.pending.insert(remote.key) }
             next.counter = max(next.counter, merged.vector.values.max() ?? 0)
         }
         try retireDescendants(in: &next)
@@ -261,7 +273,7 @@ actor ICloudJournal {
         try advance(&next)
         var vector = record.vector; vector[next.deviceID] = next.counter
         record.deletion = ICloudVersion(vector: vector, writer: next.deviceID, counter: next.counter)
-        next.records[key] = record; next.baseline.removeValue(forKey: key)
+        next.records[key] = record.compacted(); next.baseline.removeValue(forKey: key)
     }
 
     private func retire(_ key: String, in next: inout State) throws {
@@ -269,7 +281,7 @@ actor ICloudJournal {
         try advance(&next)
         var vector = record.vector; vector[next.deviceID] = next.counter
         record.deletion = ICloudVersion(vector: vector, writer: next.deviceID, counter: next.counter)
-        next.records[key] = record; next.pending.insert(key); next.baseline.removeValue(forKey: key)
+        next.records[key] = record.compacted(); next.pending.insert(key); next.baseline.removeValue(forKey: key)
     }
     private func retireDescendants(in next: inout State) throws {
         let parents = next.records.values.filter { $0.deletion != nil && ($0.category == .profiles || $0.category == .spaces) }
@@ -316,10 +328,43 @@ actor ICloudJournal {
     func deleted(enabled: Set<ICloudCategory>) -> [ICloudItem] {
         state.records.values.filter { enabled.contains($0.category) && $0.deletion != nil }.map(\.item).sorted { $0.key < $1.key }
     }
-    func acknowledge(_ sent: [ICloudRecord]) throws {
+    func acknowledge(_ sent: [ICloudRecord], now: Date = .now) throws {
         var next = state
         for record in sent where next.records[record.key] == record { next.pending.remove(record.key) }
+        Self.pruneTombstones(in: &next, now: now)
         try save(next)
+    }
+
+    static let tombstoneRetention: TimeInterval = 30 * 24 * 60 * 60
+
+    /// Forgets settled tombstones of `tombstonesExpire` categories after
+    /// `tombstoneRetention`, so deleted history does not keep the journal growing until it
+    /// hits its size limit.
+    ///
+    /// Why this cannot resurrect anything: the server never forgets a tombstone. Physical
+    /// deletion in an active zone is refused (`CloudKitSyncBackend` throws on one), and
+    /// every upload is first merged with the server's copy
+    /// (`ICloudTransportConflict.resolve`), where a deletion holds until a birth that
+    /// dominates it. A stale Mac that uploads the live record gets the tombstone back,
+    /// and so does this one if its own store still has the row. Only a birth from a
+    /// local tombstone outranks the server's, and these categories never re-create an
+    /// id, so none is needed. An epoch reset wipes the zone and every journal with it.
+    ///
+    /// A tombstone counts as settled at the first acknowledgement (the end of a sync
+    /// cycle, after apply) where it is not pending: either this Mac's upload was saved or
+    /// it arrived from the server. The window then leaves room for slow appliers and
+    /// clock skew; correctness does not depend on its length.
+    private static func pruneTombstones(in next: inout State, now: Date) {
+        var since = (next.tombstoneSince ?? [:]).filter { next.records[$0.key]?.deletion != nil }
+        for (key, record) in Array(next.records) where record.deletion != nil
+            && record.category.tombstonesExpire && !next.pending.contains(key) {
+            guard let stamp = since[key] else { since[key] = now; continue }
+            guard now.timeIntervalSince(stamp) >= tombstoneRetention else { continue }
+            next.records.removeValue(forKey: key)
+            next.observedAbsences?.remove(key)
+            since.removeValue(forKey: key)
+        }
+        next.tombstoneSince = since.isEmpty ? nil : since
     }
     func reset(_ categories: Set<ICloudCategory>) throws {
         var next = state
@@ -327,6 +372,7 @@ actor ICloudJournal {
         next.baseline = next.baseline.filter { !categories.contains($0.value.category) }
         next.pending = next.pending.filter { next.records[$0] != nil }
         next.observedAbsences = next.observedAbsences?.filter { next.records[$0] != nil }
+        next.tombstoneSince = next.tombstoneSince?.filter { next.records[$0.key] != nil }
         try save(next)
     }
 }
