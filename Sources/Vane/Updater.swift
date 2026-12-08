@@ -224,6 +224,11 @@ enum Release {
     /// a release or not worth filling a disk to find out.
     static let maxAssetBytes: Int64 = 200 * 1024 * 1024
 
+    /// The whole-download deadline for a release asset. Stalls are caught separately (the
+    /// request timeout resets with traffic); this only bounds a slow drip, so it must leave a
+    /// full-size asset room to arrive over a slow but working connection.
+    static let assetDownloadTimeout: TimeInterval = 60 * 60
+
     /// The designated requirement text for a team. `nil` for a missing or empty team, which
     /// is the guard that matters: a `nil` requirement handed to `SecStaticCodeCheckValidity`
     /// means "any signature that is internally consistent", and an ad-hoc bundle is
@@ -358,6 +363,9 @@ extension Release {
                     trusted(URL(string: "https://objects.githubusercontent.com/x")) != nil))
         out.append(("a release is capped at something a release could be",
                     maxAssetBytes > 50 * 1024 * 1024 && maxAssetBytes < 1024 * 1024 * 1024))
+        out.append(("a full-size release can finish downloading at 1 Mbit/s, and a drip still ends",
+                    assetDownloadTimeout >= Double(maxAssetBytes) * 8 / 1_000_000
+                        && assetDownloadTimeout <= 6 * 60 * 60))
 
         out.append(("a launch that finds an update says so",
                     answer(newer: "v2", manual: false, reachable: true) == .offer("v2")))
@@ -500,6 +508,9 @@ extension Release {
     static let shared = Updater()
     static let repo = "notnaki/vane"
     private static var launchedReplacement = false
+    /// One relocation attempt per process: a failed one carries on through `begin()`, which
+    /// would otherwise ask `relocateIfNeeded` again and retry forever.
+    private static var relocationAttempted = false
     private static let launchWorker = BackupWorker()
 
     private let defaults: UserDefaults
@@ -893,7 +904,7 @@ extension Release {
             .appendingPathComponent("Vane-update-\(UUID().uuidString).zip")
         do {
             download = try UpdateDownload.start(url: asset, fallbackURL: fallback, destination: dest,
-                maxBytes: Release.maxAssetBytes,
+                maxBytes: Release.maxAssetBytes, timeout: Release.assetDownloadTimeout,
                 trusted: { Release.trusted($0) != nil },
                 progress: { bytes, expected in
                     let fraction = expected > 0 ? min(1, Double(bytes) / Double(expected)) : 0
@@ -1208,7 +1219,7 @@ extension Release {
     private func relocateIfNeeded() -> Bool {
         // Asked before anything is read off disk: a bare binary out of `.build` has no
         // bundle to move and no destination worth stat-ing.
-        guard Self.isBundled else { return false }
+        guard Self.isBundled, !Self.relocationAttempted else { return false }
         let source = Bundle.main.bundleURL
         // The same destination the offer and the install measure themselves against, read the
         // same way: `nil` means nothing is there; `""` means something is there whose
@@ -1221,6 +1232,7 @@ extension Release {
                                      runningVersion: Self.currentVersion,
                                      installedVersion: installed)
         else { return false }
+        Self.relocationAttempted = true
         Task.detached(priority: .userInitiated) {
             let ok = Self.place(source, at: target)
             await MainActor.run {
