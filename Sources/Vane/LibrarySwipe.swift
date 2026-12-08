@@ -125,8 +125,15 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
         let serverSlide = renderServerSlide
         // On the render-server path SwiftUI holds the destination; the animator moves
         // the layers. The page keeps its widest edge until the slide lands.
-        let progress = serverSlide ? min(1, max(0, targetProgress)) : min(1, max(0, paint.progress))
-        let sliding = serverSlide && targetProgress != settled
+        // Under a finger the page keeps that widest edge too, and everything follows the
+        // finger at once: laid out at each phase, the page resized on every sample and the
+        // panel waited for each repaint, so on a full profile it moved in steps while ⇧⌘L
+        // stayed smooth. A close's wider paint is prepared before its first sample moves.
+        let progress = min(1, max(0, targetProgress))
+        // The render server is moving the layers (a toggle, a swipe's landing).
+        let layerSliding = serverSlide && targetProgress != settled
+        // The page on its widest edge: on the render server, or under a finger.
+        let sliding = layerSliding || !serverSlide
         let leading = pageLeading(at: progress, sidebar: sidebarLeading)
         // A sidebar show/hide slides the page the same way: laid out at its widest
         // (the hidden sidebar's edge) and moved by `offset`, so the web view resizes
@@ -159,7 +166,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                         LibraryPaintBridge(paint: paint, target: targetProgress,
                             startLeading: pageLeading(at: 0, sidebar: sidebarLeading),
                             endLeading: pageLeading(at: 1, sidebar: sidebarLeading),
-                            targetLeading: sidebarSliding || serverSlide ? laidOut : layoutLeading(at: targetProgress),
+                            targetLeading: laidOut,
                             currentLeading: laidOut, sidebarSliding: sidebarSliding,
                             animating: targetProgress != (gesture.progress ?? (libraryOpen ? 1 : 0)))
                             .frame(width: 0, height: 0)
@@ -197,11 +204,11 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                     // Mid slide the sidebar's model position is already the destination and
                     // the render server moves it back; a clip here would hide it. The page
                     // and the panel, stacked above it, cover it instead.
-                    Rectangle().padding(sliding ? -10_000
+                    Rectangle().padding(layerSliding ? -10_000
                         : floating ? -2 * Look.barShadowRadius * (1 - progress) : 0)
                 }
                 // The floating sidebar stays over the card, as at rest; its cut shrinks it.
-                .zIndex(sliding && !floating ? -1 : 1)
+                .zIndex(layerSliding && !floating ? -1 : 1)
             // Keep the panel laid out offscreen. Mounting its search field and list
             // during the first directional sample otherwise stalls that frame.
             panel
@@ -553,8 +560,8 @@ private struct LibrarySwipe: ViewModifier {
         // published at once, without SwiftUI interpolating the window's layout too.
         let slideHome = { [weak self, weak store] () -> Bool in
             guard let self, self.settlement == token, let store,
-                  let released = store.libraryGesture.paint?.progress ?? self.presentedProgress
-                      ?? store.librarySwipeProgress,
+                  // Where the finger laid it out (`PaintedLibraryNavigation`).
+                  let released = store.librarySwipeProgress ?? self.presentedProgress,
                   self.slide.lead(to: target, released: released,
                                   timing: self.landing(from: released, to: target)) else { return false }
             finish()
