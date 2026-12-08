@@ -19,7 +19,7 @@ struct BlockRule: Codable, Equatable {
         var unlessDomain: [String]?
         var resourceType: [String]?
         var loadType: [String]?
-        var unlessTopURL: [String]?
+        var ifTopURL: [String]?
 
         enum CodingKeys: String, CodingKey {
             case urlFilter     = "url-filter"
@@ -28,7 +28,7 @@ struct BlockRule: Codable, Equatable {
             case unlessDomain  = "unless-domain"
             case resourceType  = "resource-type"
             case loadType      = "load-type"
-            case unlessTopURL = "unless-top-url"
+            case ifTopURL      = "if-top-url"
         }
     }
 
@@ -135,12 +135,7 @@ extension Blocker {
                     if scriptlets.add(parsed) { continue }
                     scriptlet = .unsupported("Scriptlet table full")
                 }
-                if conditionalDepth == 0, scriptlet == nil, var rule = rule(for: line) {
-                    if !excludingHosts.isEmpty, !rule.isException {
-                        rule.trigger.unlessTopURL = excludingHosts.sorted().map {
-                            "^https?://" + NSRegularExpression.escapedPattern(for: $0.lowercased()) + "(:[0-9]+)?/"
-                        }
-                    }
+                if conditionalDepth == 0, scriptlet == nil, let rule = rule(for: line) {
                     rules.append(rule)
                 } else {
                     var reason = conditionalDepth > 0 ? "Conditional rule" : unsupportedReason(line)
@@ -154,12 +149,27 @@ extension Blocker {
             }
         }
         // Exceptions must follow blocks across all sources.
-        let ordered = rules.filter { !$0.isException } + rules.filter { $0.isException }
+        let ordered = rules.filter { !$0.isException } + rules.filter { $0.isException } + siteExceptionRules(excludingHosts)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         let data = (try? encoder.encode(ordered)) ?? Data("[]".utf8)
         report.rules = ordered.count + scriptlets.count
         return BlockerConversion(json: String(decoding: data, as: UTF8.self), report: report, scriptlets: scriptlets.text)
+    }
+
+    /// Per-profile "allow on this site" hosts become one trailing `ignore-previous-rules`
+    /// rule. Adding `unless-top-url` to each block instead breaks the whole compile:
+    /// WebKit allows only one of if-domain / unless-domain / if-top-url / unless-top-url
+    /// per trigger, and `$domain=` and `site##selector` rules already carry one. Mixing
+    /// condition kinds across rules in one list is fine. `ruleChunks` repeats every
+    /// exception in each chunk, so this cancels earlier rules in every compiled list.
+    nonisolated static func siteExceptionRules(_ hosts: [String]) -> [BlockRule] {
+        guard !hosts.isEmpty else { return [] }
+        let patterns = Set(hosts.map { $0.lowercased() }).sorted().map {
+            "^https?://" + NSRegularExpression.escapedPattern(for: $0) + "(:[0-9]+)?/"
+        }
+        return [BlockRule(trigger: .init(urlFilter: ".*", ifTopURL: patterns),
+                          action: .init(type: "ignore-previous-rules"))]
     }
 
     /// WebKit caps each compiled list at 150,000 rules. Exceptions only cancel

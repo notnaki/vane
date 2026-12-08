@@ -125,21 +125,33 @@ extension BlockerTests {
         Blocker.setSiteException("private.example", allowed: false, profileID: Profile.incognito.id, recompile: false)
     }
 
-    func testExceptionRegexExcludesExactTopHostForNetworkAndCosmeticRules() async throws {
-        let converted = Blocker.convert("||ads.example^\n##.ad", excludingHosts: ["example.com"])
+    func testSiteExceptionIsOneTrailingTopURLExceptionThatWebKitCompiles() async throws {
+        // `$domain=` and `site##selector` rules already carry a domain condition; a
+        // second condition on the same trigger makes WebKit reject the whole list.
+        let source = "||ads.example^\n##.ad\n||track.example^$domain=a.com\n||track.example^$domain=~b.com\nsite.example##.ad\n@@||ok.example^"
+        let converted = Blocker.convert(source, excludingHosts: ["example.com"])
         let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(converted.json.utf8)) as? [[String: Any]])
+        let conditions = ["if-domain", "unless-domain", "if-top-url", "unless-top-url"]
         for rule in rules {
             let trigger = try XCTUnwrap(rule["trigger"] as? [String: Any])
-            let patterns = try XCTUnwrap(trigger["unless-top-url"] as? [String])
-            let regex = try NSRegularExpression(pattern: patterns[0])
-            for (url, match) in [("https://example.com/path", true), ("http://example.com:8080/", true), ("https://sub.example.com/", false), ("https://evil-example.com/", false)] {
-                XCTAssertEqual(regex.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil, match)
-            }
+            XCTAssertLessThanOrEqual(conditions.filter { trigger[$0] != nil }.count, 1, "\(rule)")
         }
-        let id = "vane-test-\(UUID())"
-        let store = try XCTUnwrap(WKContentRuleListStore.default())
-        _ = try await store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: converted.json)
-        try await store.removeContentRuleList(forIdentifier: id)
+        let last = try XCTUnwrap(rules.last)
+        XCTAssertEqual((last["action"] as? [String: Any])?["type"] as? String, "ignore-previous-rules")
+        let trigger = try XCTUnwrap(last["trigger"] as? [String: Any])
+        XCTAssertEqual(trigger["url-filter"] as? String, ".*")
+        let patterns = try XCTUnwrap(trigger["if-top-url"] as? [String])
+        let regex = try NSRegularExpression(pattern: patterns[0])
+        for (url, match) in [("https://example.com/path", true), ("http://example.com:8080/", true), ("https://sub.example.com/", false), ("https://evil-example.com/", false)] {
+            XCTAssertEqual(regex.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil, match)
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try XCTUnwrap(WKContentRuleListStore(url: directory))
+        _ = try await store.compileContentRuleList(forIdentifier: "vane-test-\(UUID())", encodedContentRuleList: converted.json)
+        let lists = try await Blocker.compileRuleLists(converted.json, store: store, ruleLimit: 3)
+        XCTAssertGreaterThan(lists.count, 1)
     }
 }
 
