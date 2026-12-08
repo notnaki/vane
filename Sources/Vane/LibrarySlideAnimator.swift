@@ -46,6 +46,9 @@ import SwiftUI
     private var playing: [(layer: CALayer, key: String)] = []
     /// Bumped by `stop`, whose removed slides still report completion.
     private var generation = 0
+    /// A swipe's release is publishing its destination: updates still carrying the finger
+    /// (a synchronous layout mid-publish) must not drop the lead that lands it.
+    private var releasing = false
     /// Glides the window's traffic lights to a Library share on the slide's clock
     /// (`TrafficLightPlacementView`), so they leave with the click, not with SwiftUI's update.
     var lights: ((_ library: CGFloat, _ begin: CFTimeInterval, _ duration: TimeInterval) -> Void)?
@@ -65,7 +68,7 @@ import SwiftUI
     /// so work that would hold its first frame may join that update.
     /// `released` is where a finger let go (`LibrarySwipeMonitor`): the layers are laid out
     /// there, under SwiftUI's gesture geometry, and the slide lands from that point.
-    func lead(to target: CGFloat, released: CGFloat? = nil) -> Bool {
+    func lead(to target: CGFloat, released: CGFloat? = nil, duration landing: TimeInterval? = nil) -> Bool {
         // Already leading there: a caller started it ahead of its own work.
         if lead?.target == target { return true }
         if let released, lead == nil { lastTarget = released }
@@ -74,7 +77,7 @@ import SwiftUI
               let layers = movingLayers() else { return false }
         let geometry = ready.geometry, begin = CACurrentMediaTime()
         // A swipe's landing travels the rest of the way more gently than a toggle.
-        let duration = released != nil ? Look.librarySlideSeconds : Look.appearDuration
+        let duration = landing ?? Look.appearDuration
         let timing = LayerSlide.Timing.easeOut(duration)
         var moved: [CALayer] = [], keys: [String] = []
         CATransaction.begin()
@@ -100,13 +103,14 @@ import SwiftUI
         // A finger never lands, so the view still thinks it rests at the endpoint it left;
         // a swipe let go short of the other one leads back there. Mark it off its rest,
         // so it keeps the sliding layout until this slide lands.
-        if released != nil { settle?(from) }
+        if released != nil { settle?(from); releasing = true }
         // To the render server now, ahead of the main thread's work on the state change.
         CATransaction.flush()
         lead = (target, begin, duration, moved, keys)
         // Should the state change never arrive, settle back rather than hold the layers.
         DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.25) { [weak self] in
             guard let self, let lead = self.lead, lead.begin == begin else { return }
+            self.releasing = false
             self.dropLead()
             self.restore()
             self.lights?(from, CACurrentMediaTime(), Look.appearDuration)
@@ -133,6 +137,8 @@ import SwiftUI
     /// SwiftUI (a finger, the floating sidebar), which then needs nothing from here.
     func update(target: CGFloat, settled: CGFloat, animated: Bool, enabled: Bool, geometry: Geometry) {
         ready = (enabled, geometry)
+        if !enabled, releasing { return }
+        releasing = false
         let from = lastTarget
         lastTarget = target
         guard enabled else { stop(); return }
@@ -224,6 +230,7 @@ import SwiftUI
     /// A finger took over mid slide: drop what is playing, so it does not add to the
     /// positions SwiftUI now interpolates.
     private func stop() {
+        releasing = false
         let led = lead != nil
         dropLead()
         guard led || !playing.isEmpty || running > 0 else { return }

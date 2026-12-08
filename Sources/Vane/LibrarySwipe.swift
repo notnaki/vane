@@ -4,9 +4,6 @@ import SwiftUI
 extension Look {
     static let librarySlideDuration: TimeInterval = 0.24
     static let librarySlide = Animation.easeInOut(duration: librarySlideDuration)
-    /// A swipe's landing on the render server (`LibrarySlideAnimator`), at the user's
-    /// Surfaces speed: at a toggle's `appearDuration` the rest of the way read as a snap.
-    static var librarySlideSeconds: TimeInterval { UIAnimation.surfaces.duration(librarySlideDuration) }
 }
 
 /// Finger samples affect navigation geometry, not the browser or its tab rows.
@@ -320,6 +317,8 @@ private struct LibrarySwipe: ViewModifier {
     private weak var lastEvent: NSEvent?
     private var lastWasConsumed = false
     private var travel = (x: CGFloat(0), horizontal: CGFloat(0), vertical: CGFloat(0))
+    /// The finger's last ~0.1 s of travel, for its speed at release.
+    private var recent: [(time: TimeInterval, x: CGFloat)] = []
     private var finished = false
     @MainActor private struct KeyboardOwner {
         weak var responder: NSResponder?
@@ -453,6 +452,7 @@ private struct LibrarySwipe: ViewModifier {
         claim = .idle
         action = nil
         travel = (0, 0, 0)
+        recent = []
         finished = false
         lastEvent = nil
         lastWasConsumed = false
@@ -497,7 +497,8 @@ private struct LibrarySwipe: ViewModifier {
             || store.librarySwipeProgress == nil || store.librarySwipeProgress == target {
             finish()
         } else if let released = store.libraryGesture.paint?.progress ?? presentedProgress,
-                  slide.lead(to: target, released: released) {
+                  slide.lead(to: target, released: released,
+                             duration: landingDuration(from: released, to: target)) {
             // The render server lands it from where the finger left it, so the destination
             // is published at once, without SwiftUI interpolating the window's layout too.
             finish()
@@ -513,6 +514,19 @@ private struct LibrarySwipe: ViewModifier {
                 } else { finish() }
             }
         }
+    }
+
+    /// How long a released swipe takes the rest of the way: long enough that it leaves
+    /// at the finger's own speed rather than flung off at ease-out's (`LayerSlide`), whose
+    /// opening speed is 1.72× its average. A finger at rest or heading back gets the longest.
+    private func landingDuration(from released: CGFloat, to target: CGFloat) -> TimeInterval {
+        let longest = UIAnimation.surfaces.duration(0.4)
+        guard let first = recent.first, let last = recent.last, last.time - first.time > 0.008 else { return longest }
+        // Panel widths per second, toward the target.
+        let speed = (last.x - first.x) / CGFloat(last.time - first.time) / max(1, panelWidth)
+            * (target > released ? 1 : -1)
+        guard speed > 0 else { return longest }
+        return min(longest, max(Look.appearDuration, TimeInterval(1.72 * abs(target - released) / speed)))
     }
 
     /// Both local monitors consult this shared owner. An undecided event can pass
@@ -609,6 +623,8 @@ private struct LibrarySwipe: ViewModifier {
         // "open Library" on the first Space's next-Space swipe with Natural Scrolling off.
         let dx = event.scrollingDeltaX
         travel.x += dx
+        recent.append((event.timestamp, travel.x))
+        recent.removeAll { event.timestamp - $0.time > 0.1 }
         travel.horizontal += abs(event.scrollingDeltaX)
         travel.vertical += abs(event.scrollingDeltaY)
         if claim == .undecided {
