@@ -205,6 +205,11 @@ actor ICloudJournal {
         for item in items where enabled.contains(item.category) {
             if item.isUnsyncable {
                 if let old = observedBeforeApply[item.key], old.fitsRecord { next.baseline[item.key] = old }
+                // With no baseline, the live record stands in for it, so removing the large
+                // copy here deletes the record rather than letting import reinstall it.
+                else if let record = next.records[item.key], record.deletion == nil, record.item.fitsRecord {
+                    next.baseline[item.key] = record.item
+                }
                 continue
             }
             try item.validate()
@@ -423,6 +428,35 @@ extension ICloudJournal {
         let grownBaseline = await grown.baseline(.extensions)
         result.append(("an extension that grew too large is kept, not deleted",
             deleted.isEmpty && grownPending.isEmpty && grownItems == [small] && grownBaseline == [small.key: small]))
+
+        // A Mac that installed the large copy before syncing, while another Mac synced a small one.
+        let elsewhere = try ICloudJournal(directory: root.appendingPathComponent("elsewhere"), deviceID: "other")
+        try await elsewhere.capture([small], enabled: enabled)
+        let late = try ICloudJournal(directory: root.appendingPathComponent("late"), deviceID: "local")
+        try await late.merge(await elsewhere.pending(enabled: enabled))
+        try await late.capture([placeholder("big")], enabled: enabled)
+        try await late.markApplied([placeholder("big")], enabled: enabled)
+        try await late.capture([], enabled: enabled)
+        deleted = await late.deleted(enabled: enabled)
+        let lateItems = await late.items(enabled: enabled), latePending = await late.pending(enabled: enabled)
+        result.append(("removing a large copy with no baseline deletes the synced one, not reinstalls it",
+            deleted.map(\.key) == [small.key] && lateItems.isEmpty && latePending.map(\.key) == [small.key]))
+
+        // A Mac that removed an extension, then installed a copy too large to sync.
+        let removed = try ICloudJournal(directory: root.appendingPathComponent("removed"), deviceID: "local")
+        try await removed.capture([small], enabled: enabled)
+        try await removed.acknowledge(await removed.pending(enabled: enabled))
+        try await removed.capture([], enabled: enabled)
+        try await removed.acknowledge(await removed.pending(enabled: enabled))
+        for _ in 0..<2 {
+            try await removed.capture([placeholder("big")], enabled: enabled)
+            try await removed.markApplied([placeholder("big")], enabled: enabled)
+        }
+        // The adapter keeps the local package despite the tombstone; see `ICloudPreferencesAdapter.check`.
+        let removedPending = await removed.pending(enabled: enabled), removedItems = await removed.items(enabled: enabled)
+        deleted = await removed.deleted(enabled: enabled)
+        result.append(("a large reinstall over a tombstone uploads nothing",
+            removedPending.isEmpty && removedItems.isEmpty && deleted.map(\.key) == [small.key]))
         return result
     }
 }
