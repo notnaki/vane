@@ -168,14 +168,71 @@ enum MediaTray {
         var tokens = Bucket.burst
         var at: Date
 
+        /// The tokens there would be at `now`, without spending one.
+        func level(at now: Date) -> Double {
+            min(Bucket.burst, tokens + max(0, now.timeIntervalSince(at)) * Bucket.refill)
+        }
+
         /// True if this message is allowed through.
         mutating func take(_ now: Date) -> Bool {
-            tokens = min(Bucket.burst, tokens + max(0, now.timeIntervalSince(at)) * Bucket.refill)
+            tokens = level(at: now)
             at = now
             guard tokens >= 1 else { return false }
             tokens -= 1
             return true
         }
+
+        /// The buckets still worth remembering at `now`. One that has refilled completely
+        /// admits exactly what a new one would, so forgetting it never lifts a limit — which
+        /// is what lets a page whose adverts have come and gone go on hearing new frames.
+        static func pruned<Key: Hashable>(_ buckets: [Key: Bucket], at now: Date) -> [Key: Bucket] {
+            buckets.filter { $0.value.level(at: now) < Bucket.burst }
+        }
+    }
+
+    /// How many origins one tab may keep a bucket for at once.
+    static let maxBuckets = 64
+
+    /// Whether a report from a document with no row yet may go on to the rate limit. One
+    /// that says nothing has nothing to add, and a goodbye has nothing to remove: every
+    /// advert frame says goodbye as it unloads, and admitting those would spend the tab's
+    /// buckets on documents that never showed anything.
+    static func admitsNewSource(_ d: [String: Any]) -> Bool {
+        d["gone"] as? Bool != true
+            && (d["hasMedia"] as? Bool == true || d["playing"] as? Bool == true
+                || !(d["title"] as? String ?? "").isEmpty || !(d["artist"] as? String ?? "").isEmpty)
+    }
+
+    /// Offline checks for the report gate and the rate limit's memory.
+    static func check() -> [(String, Bool)] {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        var spent = Bucket(at: t0)
+        _ = spent.take(t0)
+        var drained = Bucket(at: t0)
+        for _ in 0..<Int(Bucket.burst) { _ = drained.take(t0) }
+        let buckets = ["fresh": Bucket(at: t0), "spent": spent, "drained": drained]
+        let soon = Bucket.pruned(buckets, at: t0)
+        let later = Bucket.pruned(buckets, at: t0 + Bucket.burst / Bucket.refill)
+        return [
+            ("a goodbye from a document with no row is dropped before the rate limit",
+             !admitsNewSource(["source": "a", "playing": false, "gone": true])),
+            ("a goodbye from a playing document is still not a new source",
+             !admitsNewSource(["source": "a", "playing": true, "gone": true])),
+            ("an empty report from a new document is dropped",
+             !admitsNewSource(["source": "a", "playing": false, "hasMedia": false, "title": "", "artist": ""])),
+            ("a new document with a player is admitted",
+             admitsNewSource(["source": "a", "playing": false, "hasMedia": true])),
+            ("a new document with a title is admitted",
+             admitsNewSource(["source": "a", "playing": false, "title": "Song"])),
+            ("a full bucket is forgotten: it limits nothing a new one would not",
+             soon["fresh"] == nil),
+            ("a bucket still refilling is kept, so going quiet never resets a limit",
+             soon["spent"] != nil && soon["drained"] != nil),
+            ("a bucket is forgotten once it has refilled",
+             later.isEmpty),
+            ("a drained bucket still refuses after pruning",
+             { var b = soon["drained"]!; return !b.take(t0) }()),
+        ]
     }
 
     static func command(_ c: Command) -> String {
@@ -475,16 +532,19 @@ enum MediaTray {
         let o = frame.securityOrigin
         let source = Source(main: frame.isMainFrame,
                             origin: "\(o.protocol)://\(o.host):\(o.port)", token: token)
-        // Cheap empty-document rejection precedes admission. Text cleanup only happens
-        // after the trusted-origin bucket admits this message.
-        if d["gone"] as? Bool != true && d["hasMedia"] as? Bool != true && d["playing"] as? Bool != true
-            && (d["title"] as? String ?? "").isEmpty && (d["artist"] as? String ?? "").isEmpty
-            && reports[tab.id]?[source] == nil { return }
+        // Cheap empty-document and goodbye rejection precedes admission. Text cleanup only
+        // happens after the trusted-origin bucket admits this message.
+        if reports[tab.id]?[source] == nil && !MediaTray.admitsNewSource(d) { return }
         // Rate limits use WebKit's trusted origin, independent of the document token.
-        // Quiet reports and pagehide must not reset this bucket.
+        // Quiet reports and pagehide must not reset this bucket; only a bucket that has
+        // refilled completely, and so limits nothing, is forgotten to make room.
         let origin = Origin(main: frame.isMainFrame, address: source.origin)
-        if buckets[tab.id]?[origin] == nil && (buckets[tab.id]?.count ?? 0) >= 64 { return }
         let now = Date.now
+        if buckets[tab.id]?[origin] == nil, let existing = buckets[tab.id], existing.count >= MediaTray.maxBuckets {
+            let kept = MediaTray.Bucket.pruned(existing, at: now)
+            buckets[tab.id] = kept
+            if kept.count >= MediaTray.maxBuckets { return }
+        }
         var bucket = buckets[tab.id]?[origin] ?? MediaTray.Bucket(at: now)
         let allowed = bucket.take(now)
         buckets[tab.id, default: [:]][origin] = bucket
@@ -603,6 +663,7 @@ enum MediaTray {
     }
 
     func send(_ c: MediaTray.Command, to tab: Tab, then: (@MainActor (Bool) -> Void)? = nil) {
+        let wasHeld = held.contains(tab.id)
         if c == .playpause { held.insert(tab.id) }
         let source = source(for: tab.id)
         if let source { preferred[tab.id] = source }
@@ -617,6 +678,11 @@ enum MediaTray {
             if !ok {
                 // A removed frame must never send a later click to a main-frame decoy.
                 if let source { self.drop(source, of: tab.id) }
+                // Nothing was paused, so there is no paused card to keep up — unless a
+                // minimize has since taken the hold for its own card.
+                if c == .playpause, !wasHeld, !self.minimized.contains(tab.id), self.held.contains(tab.id) {
+                    self.held.remove(tab.id)
+                }
                 Toasts.show("Couldn’t control playback. Open the playing tab to try again.")
             }
             then?(ok)

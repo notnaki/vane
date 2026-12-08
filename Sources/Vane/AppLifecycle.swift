@@ -305,6 +305,38 @@ enum QuitAsk {
         }
     }
 
+    /// ⌘Q while a window has a sheet up. AppKit refuses `terminate:` over a modal sheet
+    /// without asking the delegate, so the key did nothing at all. Asked here instead, ahead
+    /// of AppKit: Cancel leaves the sheet as it was; Quit closes each sheet the way its own
+    /// Cancel would, then quits as already confirmed.
+    func quitOverSheet(_ event: NSEvent) -> Bool {
+        guard QuitAsk.isQuitChord(type: event.type, characters: event.charactersIgnoringModifiers,
+                                  flags: event.modifierFlags),
+              !QuitDialog.isUp, !terminating, !persistenceExitInProgress, NSApp.modalWindow == nil
+        else { return false }
+        let sheeted = NSApp.windows.filter { $0.isVisible && $0.attachedSheet != nil }
+        guard !sheeted.isEmpty else { return false }
+        if Prefs.warnBeforeQuit {
+            switch QuitDialog.ask(over: NSApp.keyWindow) {
+            case .cancel: return true
+            case .quitForever: Prefs.warnBeforeQuit = false
+            case .quit: break
+            }
+        }
+        for window in sheeted {
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        }
+        // Next turn: a sheet leaves its parent as its completion runs, after `endSheet` returns.
+        // A run-loop block, not the main queue: terminating waits in a nested loop for the
+        // saves, which finish on the main queue, and a main-queue block holds that queue.
+        RunLoop.main.perform { [self] in
+            confirmed = true
+            NSApp.terminate(nil)
+            if !terminating { confirmed = false }
+        }
+        return true
+    }
+
     /// AppKit keeps the event loop alive while ordered workers finish. All accepted
     /// writes are included before acknowledging quit; failed persistence keeps the
     /// existing explicit keep-open / discard choice and dirty recovery marker.

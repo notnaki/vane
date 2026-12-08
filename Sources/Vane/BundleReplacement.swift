@@ -257,9 +257,28 @@ enum BundleReplacement {
         try sync(target.deletingLastPathComponent(), directory: true)
     }
 
+    /// The lock files sit beside the app and outlive every transaction, so they are shared
+    /// by every account that may update this copy: one created owner-only by whoever updated
+    /// first would refuse a second admin's open outright. `flock` needs no write access, so
+    /// the file is opened read-only and created readable by its group (admin, in /Applications)
+    /// but not by everyone, so a standard account cannot hold it and stall updates; one this account created
+    /// owner-only in an older build is widened as it is opened, so the next account can take
+    /// it too. Nonblocking, so an open never waits on something other than a regular file.
+    static func openLock(_ url: URL, _ flags: Int32) -> Int32 {
+        let descriptor = open(url.path, O_CREAT | O_RDONLY | O_NONBLOCK | flags, lockMode)
+        guard descriptor >= 0 else { return descriptor }
+        var info = stat()
+        if fstat(descriptor, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o777 != lockMode {
+            _ = fchmod(descriptor, lockMode)
+        }
+        return descriptor
+    }
+
+    static let lockMode: mode_t = 0o640
+
     private static func withLock<T>(_ target: URL, wait: TimeInterval = 0,
                                     _ body: () throws -> T) throws -> T {
-        let descriptor = open(lockURL(target).path, O_CREAT | O_RDWR | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        let descriptor = openLock(lockURL(target), O_NOFOLLOW)
         guard descriptor >= 0 else { throw filesystemError(lockURL(target)) }
         defer { close(descriptor) }
         let deadline = ProcessInfo.processInfo.systemUptime + wait
@@ -554,7 +573,7 @@ enum BundleReplacement {
     static func acquireRelaunchLease(at target: URL) throws -> Int32 {
         let path = target.deletingLastPathComponent()
             .appendingPathComponent(".\(target.lastPathComponent).vane-relaunch.lock")
-        let descriptor = open(path.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let descriptor = openLock(path, O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw filesystemError(path) }
         guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
             close(descriptor)
