@@ -48,6 +48,7 @@ import XCTest
         XCTAssertTrue(tab.isPrivate)
         tab.onChange(); tab.onLoaded()
         XCTAssertEqual(browser.history.count, before)
+        browser.flush(wait: true)
         let saved = try JSONDecoder().decode([Tab.Saved].self, from: Data(contentsOf: Store.directory.appending(path: "tabs.json")))
         XCTAssertFalse(saved.contains { $0.id == tab.id })
         browser.close(tab)

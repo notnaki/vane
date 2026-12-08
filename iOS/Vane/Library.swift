@@ -69,7 +69,10 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         let base: Set<ICloudCategory> = [.profiles, .spaces, .favourites, .pinnedTabs, .sidebarFolders, .bookmarks, .openTabs]
         return syncHistory ? base.union([.history]) : base
     }
-    private(set) var items: [String: ICloudItem] = [:]
+    private(set) var items: [String: ICloudItem] = [:] { didSet { historyCache = nil } }
+    /// `syncedHistory`, decoded and sorted once per change to the records rather than on every read
+    /// (search reads it on each keystroke).
+    @ObservationIgnored private var historyCache: [Visit]?
     let deviceID: String
     var deviceName = "iPhone"
     /// This device's open tabs, published as its own `openTabs` records.
@@ -178,10 +181,15 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     /// History synced from other devices, newest first.
     var syncedHistory: [Visit] {
-        items.values.filter { $0.category == .history }.compactMap { item in
+        // Read through the observed property, so views reading this still update when records change.
+        let items = self.items
+        if let historyCache { return historyCache }
+        let visits = items.values.filter { $0.category == .history }.compactMap { item -> Visit? in
             guard let raw = value(item, "url", String.self), let url = URL(string: raw), let at = value(item, "at", Double.self) else { return nil }
             return Visit(url: url, title: value(item, "title", String.self) ?? raw, at: Date(timeIntervalSince1970: at))
         }.sorted { $0.at > $1.at }
+        historyCache = visits
+        return visits
     }
 
     /// Other devices' open tabs, by device name.

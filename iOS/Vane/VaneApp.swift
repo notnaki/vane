@@ -17,7 +17,11 @@ import AVFoundation
                     model.handle(.open(url))
                 }
         }
-        .onChange(of: phase) { _, phase in if phase == .active { model.browser.archiveIdle(); Task { await model.sync.run() } } }
+        .onChange(of: phase) { _, phase in
+            if phase == .active { model.browser.archiveIdle(); Task { await model.sync.run() } }
+            // Pending tab and history writes land before the app can be suspended.
+            if phase == .background { model.browser.flush(wait: true) }
+        }
         // A hardware keyboard on iPad (and iPhone): the Mac's shortcuts, listed when ⌘ is held.
         .commands {
             let browser = model.browser
