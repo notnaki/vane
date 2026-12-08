@@ -139,7 +139,8 @@ failed assertions across seven cases; cleanup passed. Another native XCTest
 host overlapped this run on the shared desktop. Shadow discovery recorded a
 visible but non-key window, an inactive app and a hidden WebKit document. This
 is failed coverage, not a passing retry or proof that every failure had the same
-cause. The failures remain recorded:
+cause. The failures remain recorded (`BoundedSidebarMountingTests`,
+`KeyboardAccessibilityTests` and `SpaceNativeRenderingTests` were since removed in #913):
 
 - `BoundedSidebarMountingTests.testSameHost127To129To127PreservesActiveRenameDraft`
 - `KeyboardAccessibilityTests.testLittleAddressEndpointRemainsAvailableWithoutSidebar`
@@ -441,7 +442,8 @@ and its separate checks/pages runs completed successfully before this update.
 
 Full PR run [43264140732](https://github.com/notnaki/vane/actions/runs/43264140732)
 on `74b2fc9c` failed one distinct case,
-`NativeSidebarMotionTests.testDisabledTransactionMovesReorderedNativeRowImmediately`,
+`NativeSidebarMotionTests.testDisabledTransactionMovesReorderedNativeRowImmediately`
+(the suite was since removed in #913),
 before the tested row mutation. Its independent 240 ms readiness sentinel was
 first sampled at 768 ms; all eight samples were the endpoint85. Shard one
 reported two assertions (one unexpected) and cleanup zero. Shards three/four

@@ -183,19 +183,33 @@ struct SiteIcon: View {
         return URLSession(configuration: c)
     }()
     private static var cache: [String: UIImage] = [:]
-    private static var missing: Set<String> = []
+    /// Hosts that answered with no usable icon, and when: asked again after an hour. A fetch
+    /// that never got an answer (offline, a timeout) isn't remembered, so it's tried next time.
+    private static var missing: [String: Date] = [:]
+    /// One fetch per host at a time: every row showing the same site waits on the same one.
+    private static var fetching: [String: Task<UIImage?, Never>] = [:]
     static func icon(for host: String) async -> UIImage? {
         if let hit = cache[host] { return hit }
-        guard !host.isEmpty, !missing.contains(host) else { return nil }
+        guard !host.isEmpty else { return nil }
+        if let at = missing[host], Date.now.timeIntervalSince(at) < 3600 { return nil }
+        if let running = fetching[host] { return await running.value }
+        let task = Task { await fetch(host) }
+        fetching[host] = task
+        let image = await task.value
+        fetching[host] = nil
+        return image
+    }
+    private static func fetch(_ host: String) async -> UIImage? {
+        var answered = true
         for path in ["/apple-touch-icon.png", "/favicon.ico"] {
-            guard let url = URL(string: "https://\(host)\(path)"),
-                  let (data, response) = try? await session.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  let image = UIImage(data: data), image.size.width >= 16 else { continue }
+            guard let url = URL(string: "https://\(host)\(path)") else { continue }
+            guard let (data, response) = try? await session.data(from: url) else { answered = false; continue }
+            guard (response as? HTTPURLResponse)?.statusCode == 200, let image = UIImage(data: data), image.size.width >= 16 else { continue }
             cache[host] = image
+            missing[host] = nil
             return image
         }
-        missing.insert(host)
+        if answered { missing[host] = .now }
         return nil
     }
 }

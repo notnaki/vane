@@ -50,6 +50,8 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.app_required == 'true'
     runs-on: macos-26
+    # Recent runs take 2-15 minutes; a hung build mustn't hold a macOS runner for six hours.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -122,6 +124,8 @@ jobs:
     needs: [changes, build]
     if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.native_reused != 'true'
     runs-on: macos-26
+    # Above the test step's own 24-minute limit, plus restore and log upload; shards take 4-15.
+    timeout-minutes: 40
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
@@ -196,6 +200,8 @@ jobs:
     needs: [changes, build]
     if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.native_reused != 'true'
     runs-on: macos-26
+    # Recent runs take 2-4 minutes.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -289,8 +295,9 @@ jobs:
               ;;
             *) echo '::error::Missing or invalid native reuse decision.'; exit 1 ;;
           esac
-          [ "$NATIVE_RESULT" = "$native_expected" ] || { echo '::error::Native validation did not match the verified plan.'; exit 1; }
+          # The build first: native and packaging skip when it fails or is cancelled, so it is the cause to report.
           [ "$BUILD_RESULT" = "$expected" ] || { echo "::error::The shared build did not succeed or skipped unexpectedly (result=$BUILD_RESULT, expected=$expected)."; exit 1; }
+          [ "$NATIVE_RESULT" = "$native_expected" ] || { echo "::error::Native validation did not match the verified plan (result=$NATIVE_RESULT, expected=$native_expected)."; exit 1; }
           if [ "$PACKAGING_RESULT" != "$native_expected" ]; then
             echo "::error::A selected check did not succeed or an app job skipped unexpectedly (result=$PACKAGING_RESULT, expected=$native_expected)."
             exit 1

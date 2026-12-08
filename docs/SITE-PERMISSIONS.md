@@ -146,8 +146,8 @@ is checked again natively:
 
 Grants in a regular window are saved until forgotten. A private tab's grants live in
 memory and go with the tab. Backups leave grants out, like other security decisions.
-Forget one from **Site Controls** (the **Serial Port** row), from **Settings → Privacy →
-Site Permissions** (one row per port, or **Reset Permissions…** for the profile; **Reset
+Forget one from **Site Controls** (the **Serial Port** row), from **Settings → Profiles →
+Privacy and Security → Site Permissions** (one row per port, or **Reset Permissions…** for the profile; **Reset
 Site Permissions…** in the menu does every profile), with `port.forget()`, or by deleting
 the profile; an open port closes at once.
 
@@ -292,8 +292,8 @@ is checked again natively:
 
 Grants in a regular window are saved until forgotten. A private tab's grants live in
 memory and go with the tab. Backups leave grants out. Forget one from **Site Controls**
-(the **HID Device** row), from **Settings → Privacy → Site Permissions** (one row per
-device, or **Reset Permissions…** for the profile; **Reset Site Permissions…** in the
+(the **HID Device** row), from **Settings → Profiles → Privacy and Security → Site
+Permissions** (one row per device, or **Reset Permissions…** for the profile; **Reset Site Permissions…** in the
 menu does every profile), with `device.forget()`, or by deleting the profile; an open
 device closes at once. Devices close when the document is replaced, the tab closes, or
 the device is unplugged (`disconnect` fires, and `connect` when it comes back, if it has a serial number). A page
@@ -351,8 +351,8 @@ the device's descriptors and this document's own record of what it opened and cl
   rejects with `InvalidStateError`. The configuration is read from the device when it opens.
   At most 16 calls and 16 MiB of transfer buffers may be in flight per device.
 
-Grants, forgetting (Site Controls' **USB Device** row, Settings → Privacy → Site
-Permissions, `device.forget()`, Reset Permissions, deleting the profile), private tabs,
+Grants, forgetting (Site Controls' **USB Device** row, Settings → Profiles → Privacy and
+Security → Site Permissions, `device.forget()`, Reset Permissions, deleting the profile), private tabs,
 backups, unplugging, the back/forward cache and suspension behave as for HID devices.
 
 Limits: no `navigator.usb` in workers or frames; isochronous transfers reject with

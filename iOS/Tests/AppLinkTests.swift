@@ -7,6 +7,8 @@ final class AppLinkTests: XCTestCase {
         XCTAssertEqual(PageDelegate.appLink(tapped: true, fromMainFrame: false, toMainFrame: true), .ask, "an ad frame turning a tap into an app link")
         XCTAssertEqual(PageDelegate.appLink(tapped: false, fromMainFrame: true, toMainFrame: true), .ask)
         XCTAssertEqual(PageDelegate.appLink(tapped: false, fromMainFrame: false, toMainFrame: false), .cancel)
+        // Without WebKit's gesture accessor nothing counts as a tap, so a page asks.
+        XCTAssertFalse(PageDelegate.userInitiated(NSObject()))
     }
 
     func testOnlyALeadingWWWIsDroppedFromTheShownAddress() {

@@ -67,6 +67,8 @@ struct RootView: View {
                     }
                     .animation(.smooth(duration: 0.3), value: tab.collapsed)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    // Covered by Reader or the raised search sheet: VoiceOver mustn't wander into the page beneath.
+                    .accessibilityHidden(tab.reading != nil || raised)
                 // Loading: a short rounded pill at the top of the screen, filling as the page loads.
                 // Always there, so it can fade and grow in as a load starts and fade out as it ends
                 // (progress drops back to 0 once the page has loaded).
@@ -95,6 +97,7 @@ struct RootView: View {
                         }
                         .modifier(OnWash(space: space))
                 }
+                .accessibilityHidden(raised)
                 .transition(.opacity.combined(with: .scale(scale: 1.04)))
             }
             DownloadPill().padding(.bottom, Look.barRoom + 8)
@@ -110,6 +113,7 @@ struct RootView: View {
                 .modifier(OnWash(space: space))
                 // Out of the way while typing into a page; the keyboard's own bar takes its place.
                 .opacity(pageKeyboard ? 0 : 1)
+                .accessibilityHidden(raised)
             if searching {
                 // The page or Space stays in view above the sheet, dimmed; a tap there cancels.
                 Color.black.opacity(raised ? browser.selected == nil ? 0.08 : 0.3 : 0).ignoresSafeArea()
@@ -123,6 +127,9 @@ struct RootView: View {
                 // keyboard; it rises when the keyboard does, on the keyboard's curve, so the two move as one.
                 SearchSheet(space: space, keyboard: keyboard)
                     .accessibilityHidden(!raised).allowsHitTesting(raised)
+                    .accessibilityAddTraits(raised ? .isModal : [])
+                    // The page and bar are hidden under the sheet, so VoiceOver's scrub is the way out.
+                    .accessibilityAction(.escape) { browser.editing = nil }
                     .visualEffect { [raised] content, proxy in content.offset(y: raised ? 0 : proxy.size.height + 60) }
             }
         }
@@ -183,7 +190,12 @@ struct RootView: View {
         .tint(.primary)
         // Arc Search opens on a new search: at launch, and when you come back after a while.
         // The app switcher's snapshot of an Incognito page would outlive the tab, as Safari knows.
-        .overlay { if phase != .active, browser.selected?.isPrivate == true { Rectangle().fill(.background).ignoresSafeArea() } }
+        // So would the Incognito Space's grid of its tabs' pictures.
+        .overlay {
+            if phase != .active, browser.selected?.isPrivate == true || browser.spaceID == SpaceRow.incognito.id {
+                Rectangle().fill(.background).ignoresSafeArea()
+            }
+        }
         .onChange(of: phase) { _, phase in
             if phase == .background { away = .now }
             if phase == .active, let away, Date.now.timeIntervalSince(away) > 5 * 60, onboarded { search() }
@@ -1229,7 +1241,8 @@ struct ReaderView: View {
     let article: Article
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            // Lazy: an article can run to thousands of blocks. Selection is per block either way.
+            LazyVStack(alignment: .leading, spacing: 16) {
                 Text(article.site).font(.subheadline).foregroundStyle(.secondary)
                 Text(article.title).font(.system(.largeTitle, design: .serif).bold())
                 ForEach(Array(article.blocks.enumerated()), id: \.offset) { _, block in

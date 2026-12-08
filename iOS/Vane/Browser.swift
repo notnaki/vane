@@ -23,7 +23,10 @@ import WebKit
     /// How the page last looked, for its card in the Space. Memory only.
     var snapshot: UIImage?
     /// Reader is on: the article shown in place of the page.
-    var reading: Article?
+    var reading: Article? {
+        // Reader scrolls on its own, so a bar left shrunk by the page would never come back.
+        didSet { if (reading == nil) != (oldValue == nil) { collapsed = false } }
+    }
     /// Translate Page is on: the job whose translation the page shows (`PageTranslator`).
     var translation: UUID?
     /// Pulling down past the top of the page, Chrome-style: how far (0…1, armed at 1) and which
@@ -101,9 +104,12 @@ import WebKit
                 self.show(u)
             } },
             web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated {
-                self?.progress = web.estimatedProgress
+                guard let self else { return }
+                self.progress = web.estimatedProgress
                 // Half loaded, the page has usually drawn its top: the status bar takes its colour now, not at the end.
-                if web.estimatedProgress >= 0.5 { self?.sampleEdges() }
+                // Once per load, not on every progress step after.
+                if web.estimatedProgress < 0.5 { self.sampledHalf = false }
+                else if !self.sampledHalf { self.sampledHalf = true; self.sampleEdges() }
             } },
             web.observe(\.canGoBack) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoBack = web.canGoBack } },
             web.observe(\.canGoForward) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoForward = web.canGoForward } },
@@ -193,14 +199,30 @@ import WebKit
     private var retracts = 0
 
     /// Reads the edges again shortly, once whatever's moving has settled; repeated calls coalesce.
+    /// Each call only moves the deadline, so scrolling doesn't make a task per frame.
     private var sampleTask: Task<Void, Never>?
+    @ObservationIgnored private var sampleAt = ContinuousClock.now
+    @ObservationIgnored private var sampledHalf = false
     func sampleSoon(after delay: Double = 0.4) {
-        sampleTask?.cancel()
+        sampleAt = .now + .seconds(delay)
+        guard sampleTask == nil else { return }
         sampleTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
+            while let at = self?.sampleAt, at > .now { try? await Task.sleep(until: at, clock: .continuous) }
+            self?.sampleTask = nil
             self?.sampleEdges()
         }
+    }
+
+    /// Set when the web content process died while the tab was out of view.
+    @ObservationIgnored var recoverWhenShown = false
+    @ObservationIgnored private var lastRecovery = Date.distantPast
+    /// Brings a page back after its web content process died. A page that kills its process
+    /// again within 10 s stays as it is, so a page that always crashes can't reload forever.
+    func recover() {
+        recoverWhenShown = false
+        guard let view, Date.now.timeIntervalSince(lastRecovery) > 10 else { return }
+        lastRecovery = .now
+        if view.url != nil { view.reload() } else { view.load(URLRequest(url: url)) }
     }
 
     private func scrolled(_ scroll: UIScrollView) {
@@ -406,7 +428,19 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     var onVisit: (Tab) -> Void = { _ in }
     /// History from other devices, when history sync is on.
     var syncedHistory: () -> [Visit] = { [] }
-    var allHistory: [Visit] { (history + syncedHistory()).sorted { $0.at > $1.at } }
+    /// Both lists are kept newest first, so they're merged rather than sorted again on every keystroke.
+    var allHistory: [Visit] {
+        let synced = syncedHistory()
+        guard !synced.isEmpty else { return history }
+        var merged: [Visit] = []
+        merged.reserveCapacity(history.count + synced.count)
+        var (i, j) = (0, 0)
+        while i < history.count, j < synced.count {
+            if history[i].at >= synced[j].at { merged.append(history[i]); i += 1 } else { merged.append(synced[j]); j += 1 }
+        }
+        merged += history[i...]; merged += synced[j...]
+        return merged
+    }
     /// One in-memory store shared by Incognito tabs (so a sign-in carries across them),
     /// replaced with a fresh one when the last Incognito tab closes.
     static var privateStore = WKWebsiteDataStore.nonPersistent()
@@ -439,12 +473,18 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 
     /// `snapshot: false` when the search sheet's keyboard is up: the picture taken as the sheet opened stays.
     func select(_ tab: Tab?, snapshot: Bool = true) {
-        if tab?.id != selectedID { if snapshot { selected?.takeSnapshot() }; selected?.active = .now }
+        if tab?.id != selectedID {
+            if snapshot { selected?.takeSnapshot() }
+            selected?.active = .now
+            // Each tab shows with its bar out; a shrunk bar is about the page that was scrolled.
+            tab?.collapsed = false
+        }
         tab?.active = .now
         selectedID = tab?.id
         UserDefaults.standard.set(tab?.id.uuidString, forKey: "tab")
         // Keeps the last-seen times on disk, so a tab just looked at isn't archived after a relaunch.
-        save()
+        // Only the times changed, which other devices don't see: no sync for this.
+        save(sync: false)
     }
 
     /// Favourites and pinned links return to the tab they opened, like on the Mac. `shared` is
@@ -530,7 +570,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         // ponytail: newest 500 kept; plenty for a phone's archive.
         archived = Array(archived.prefix(500))
         tabs.removeAll { tab in idle.contains { $0.id == tab.id } }
-        save(); saveArchive()
+        // Both files at once: a kill between them would leave a tab open and archived.
+        save(); saveArchive(); flush()
     }
     func unarchive(_ item: Archived) {
         archived.removeAll { $0.id == item.id }; saveArchive()
@@ -539,7 +580,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     func clearArchive() { archived = []; saveArchive() }
 
     func clearHistory() {
-        history = []; saveHistory(); clearArchive()
+        history = []; saveHistory(); flush(); clearArchive()
         WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
     }
 
@@ -581,18 +622,49 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
             self.save()
         }
     }
-    private func save() {
-        try? FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(tabs.filter { !$0.isPrivate }.map(\.saved)).write(to: tabsFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        onTabsChanged()
+    /// Tab and history writes in a burst (every title and address change as a page loads) are
+    /// coalesced into one write shortly after, made off the main thread; `flush` writes now.
+    @ObservationIgnored private var tabsDirty = false
+    @ObservationIgnored private var historyDirty = false
+    @ObservationIgnored private var syncDirty = false
+    @ObservationIgnored private var writeTask: Task<Void, Never>?
+    /// One serial queue, so writes land in the order they were made.
+    private static let disk = DispatchQueue(label: "vane.browser.disk", qos: .utility)
+    private func save(sync: Bool = true) {
+        tabsDirty = true
+        if sync { syncDirty = true }
+        scheduleWrite()
+    }
+    private func scheduleWrite() {
+        guard writeTask == nil else { return }
+        writeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.5))
+            self?.flush()
+        }
+    }
+    /// Writes whatever is waiting. `wait` blocks until it's on disk (going to the background, tests).
+    func flush(wait: Bool = false) {
+        writeTask?.cancel(); writeTask = nil
+        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        let (tabsFile, historyFile) = (tabsFile, historyFile)
+        let tabs = tabsDirty ? self.tabs.filter { !$0.isPrivate }.map(\.saved) : nil
+        let history = historyDirty ? self.history : nil
+        tabsDirty = false; historyDirty = false
+        if tabs != nil || history != nil {
+            Self.disk.async {
+                try? FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
+                if let tabs { try? JSONEncoder().encode(tabs).write(to: tabsFile, options: options) }
+                if let history { try? JSONEncoder().encode(history).write(to: historyFile, options: options) }
+            }
+        }
+        if wait { Self.disk.sync {} }
+        if syncDirty { syncDirty = false; onTabsChanged() }
     }
     private func saveArchive() {
         try? FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
         try? JSONEncoder().encode(archived).write(to: archiveFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
-    private func saveHistory() {
-        try? JSONEncoder().encode(history).write(to: historyFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    }
+    private func saveHistory() { historyDirty = true; scheduleWrite() }
 }
 
 enum SearchEngine: String, CaseIterable, Identifiable {
@@ -619,5 +691,6 @@ struct WebContainer: UIViewRepresentable {
         web.frame = host.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.addSubview(web)
+        if tab.recoverWhenShown { tab.recover() }
     }
 }

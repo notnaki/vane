@@ -100,6 +100,8 @@ jobs:
     # Same image as checks.yml: Package.swift targets macOS 26, and the WebKit APIs this
     # browser is built on do not exist on older ones.
     runs-on: macos-26
+    # Recent releases take 16-29 minutes; signing and notarisation waits make up the slack.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

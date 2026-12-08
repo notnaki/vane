@@ -55,25 +55,38 @@ enum SitePrefs {
     private var questions = Questions()
     /// A link activation in the page itself opens its app. A link inside an embedded frame
     /// (an ad, say) or a page sending itself there asks first, as in Safari. A frame that
-    /// nobody activated never does. ponytail: "tapped" is WebKit's link/form navigation type,
-    /// which a main-frame script's `a.click()` also produces (as before this check); iOS
-    /// exposes no gesture flag to tell them apart.
+    /// nobody activated never does. "Tapped" is a link or form navigation the user started
+    /// (`userInitiated`): a script's `a.click()` is a link navigation too, but asks.
     nonisolated static func appLink(tapped: Bool, fromMainFrame: Bool, toMainFrame: Bool) -> AppLink {
         if tapped { return fromMainFrame ? .open : .ask }
         return toMainFrame ? .ask : .cancel
+    }
+
+    /// Whether a user gesture is behind this navigation: WebKit's own flag, read through its SPI
+    /// accessor's IMP as the Mac's `PopupPolicy.userInitiated` does (never KVC, which can't
+    /// find a `_isKey` getter and raises). Without the accessor nothing counts as a gesture,
+    /// so a page asks before opening another app rather than opening it unprompted.
+    nonisolated static func userInitiated(_ action: NSObject) -> Bool {
+        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+        let sel = NSSelectorFromString("_isUserInitiated")
+        guard action.responds(to: sel), let imp = action.method(for: sel) else { return false }
+        return unsafeBitCast(imp, to: Getter.self)(action, sel)
+    }
+    private static func tapped(_ action: WKNavigationAction) -> Bool {
+        [.linkActivated, .formSubmitted].contains(action.navigationType) && userInitiated(action)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.allow, preferences) }
         if !Self.webSchemes.contains(url.scheme?.lowercased() ?? "") {
-            switch Self.appLink(tapped: [.linkActivated, .formSubmitted].contains(action.navigationType),
+            let tapped = Self.tapped(action)
+            switch Self.appLink(tapped: tapped,
                                 fromMainFrame: action.sourceFrame.isMainFrame,
                                 toMainFrame: action.targetFrame?.isMainFrame != false) {
             case .open: UIApplication.shared.open(url)
             case .cancel: break
             case .ask:
-                let tapped = [.linkActivated, .formSubmitted].contains(action.navigationType)
                 guard questions.mayAsk(tapped: tapped) else { break }
                 let site = action.sourceFrame.securityOrigin.host
                 let ask = UIAlertController(title: "Open in another app?",
@@ -94,7 +107,7 @@ enum SitePrefs {
         }
         guard action.shouldPerformDownload else { return decisionHandler(Self.allowHere, preferences) }
         confirmDownload(Downloads.safeName(url.lastPathComponent), from: action.sourceFrame.securityOrigin.host,
-                        tapped: action.navigationType == .linkActivated) { decisionHandler($0 ? .download : .cancel, preferences) }
+                        tapped: action.navigationType == .linkActivated && Self.userInitiated(action)) { decisionHandler($0 ? .download : .cancel, preferences) }
     }
     /// Every download asks first, as in Safari, so a page can't fill the Files app on its
     /// own. One question at a time (`questions`): what a page starts while it's up is dropped.
@@ -138,7 +151,14 @@ enum SitePrefs {
     /// The new page is on screen: now its address shows (see Tab's url observer).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         questions.committed()
+        // A new page starts with the bar out, whatever the last one's scroll left it at.
+        tab?.collapsed = false
         if let url = webView.url { tab?.show(url) }
+    }
+    /// The page's web content process went away (memory pressure, a crash): the tab on screen
+    /// reloads now; one out of view reloads when it's next shown, rather than staying blank.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if webView.window != nil { tab?.recover() } else { tab?.recoverWhenShown = true }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let url = webView.url else { return }
