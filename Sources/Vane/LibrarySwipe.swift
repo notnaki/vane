@@ -441,6 +441,7 @@ private struct LibrarySwipe: ViewModifier {
             if let store {
                 Motion.instant {
                     activateDestination(in: store)
+                    slide.rest(at: store.libraryOpen ? 1 : 0)
                     store.librarySwipeProgress = nil
                 }
             }
@@ -459,6 +460,7 @@ private struct LibrarySwipe: ViewModifier {
         if let store {
             Motion.instant {
                 activateDestination(in: store)
+                slide.rest(at: store.libraryOpen ? 1 : 0)
                 store.librarySwipeProgress = nil
             }
         }
