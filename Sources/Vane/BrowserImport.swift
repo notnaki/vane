@@ -53,10 +53,10 @@ enum BrowserImport {
         ("Magnetite", "Magnetite/cef"),
         ("Crest",     "Crest/Chromium"),
         ("Compass",   "Compass"),
+        ("woven",     "woven"),
         ("ilo",       "ilo"),
         ("Bay",       "in.krishkalaria.bay/Chromium"),
         ("Circa",     "Orbit/Chromium"),
-        ("Art",       "ArtBrowser/User Data"),
     ]
 
     static func detect() -> [BrowserProfile] { detect(home: sourceHome) }

@@ -85,6 +85,29 @@
     <string>/Library/Application Support/Orion/</string>
     <!-- Magnetite: Spaces from state.json, history and bookmarks from cef/. -->
     <string>/Library/Application Support/Magnetite/</string>
+    <!-- The other Arc replacements IndieImport.swift reads, each its own folder. None of
+         them is sandboxed (checked in each one's source, Dec 2026), so this is where they
+         write. Office Browser is Search's old name; woven is ilo's new one. -->
+    <string>/Library/Application Support/Search/</string>
+    <string>/Library/Application Support/Office Browser/</string>
+    <string>/Library/Application Support/Quo/</string>
+    <string>/Library/Application Support/Zigzag/</string>
+    <string>/Library/Application Support/Compass/</string>
+    <string>/Library/Application Support/in.krishkalaria.bay/</string>
+    <string>/Library/Application Support/Airc/</string>
+    <string>/Library/Application Support/Crest/</string>
+    <string>/Library/Application Support/Cra/</string>
+    <string>/Library/Application Support/Orbit/</string>
+    <string>/Library/Application Support/yalqen-electron-prototype/</string>
+    <string>/Library/Application Support/woven/</string>
+    <string>/Library/Application Support/ilo/</string>
+    <!-- Named Chromium and Gecko forks in BrowserImport.swift. -->
+    <string>/Library/Application Support/net.imput.helium/</string>
+    <string>/Library/Application Support/Dia/User Data/</string>
+    <string>/Library/Application Support/Thorium/</string>
+    <string>/Library/Application Support/Floorp/Profiles/</string>
+    <string>/Library/Application Support/librewolf/Profiles/</string>
+    <string>/Library/Application Support/Waterfox/Profiles/</string>
     <string>/Library/Safari/</string>
   </array>
 

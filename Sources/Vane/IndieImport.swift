@@ -42,6 +42,9 @@ enum IndieImport {
         Browser(name: "Circa", folder: "Orbit", marker: "session.json",
                 read: { Library(sidebar: circa(try json($0.appendingPathComponent("session.json")))) }),
         Browser(name: "Yalqen", folder: "yalqen-electron-prototype", marker: "workspaces.json", read: { try readYalqen($0) }),
+        // ilo was renamed woven; woven copies the ilo folder once and leaves it, so both are read.
+        Browser(name: "woven", folder: "woven", marker: "Spaces.json",
+                read: { Library(sidebar: ilo(try json($0.appendingPathComponent("Spaces.json")))) }),
         Browser(name: "ilo", folder: "ilo", marker: "Spaces.json",
                 read: { Library(sidebar: ilo(try json($0.appendingPathComponent("Spaces.json")))) }),
     ]
