@@ -260,7 +260,8 @@ enum BundleReplacement {
     /// The lock files sit beside the app and outlive every transaction, so they are shared
     /// by every account that may update this copy: one created owner-only by whoever updated
     /// first would refuse a second admin's open outright. `flock` needs no write access, so
-    /// the file is opened read-only and created readable by all; one this account created
+    /// the file is opened read-only and created readable by its group (admin, in /Applications)
+    /// but not by everyone, so a standard account cannot hold it and stall updates; one this account created
     /// owner-only in an older build is widened as it is opened, so the next account can take
     /// it too. Nonblocking, so an open never waits on something other than a regular file.
     static func openLock(_ url: URL, _ flags: Int32) -> Int32 {
@@ -273,7 +274,7 @@ enum BundleReplacement {
         return descriptor
     }
 
-    static let lockMode: mode_t = 0o644
+    static let lockMode: mode_t = 0o640
 
     private static func withLock<T>(_ target: URL, wait: TimeInterval = 0,
                                     _ body: () throws -> T) throws -> T {
