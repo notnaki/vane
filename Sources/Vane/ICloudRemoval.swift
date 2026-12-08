@@ -93,6 +93,7 @@ extension ICloudRemovalService {
     init(journal: ICloudRemovalJournal) { self.journal = journal }
 
     func hasPending() async throws -> Bool { !(try await journal.receipts()).isEmpty }
+    func pendingCategories() async throws -> Set<ICloudCategory> { Set(try await journal.receipts().map(\.category)) }
 
     func request(_ categories: Set<ICloudCategory>, using service: any ICloudRemovalService,
                  admitted: @MainActor () throws -> Void = {}) async throws {

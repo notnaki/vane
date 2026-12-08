@@ -316,6 +316,9 @@ enum ICloudAccountChangeAdmission {
     func hasPendingRemovals() async throws -> Bool {
         try await removals.hasPending()
     }
+    func pendingRemovalCategories() async throws -> Set<ICloudCategory> {
+        try await removals.pendingCategories()
+    }
     func resumeRemovals() async throws {
         // A fresh/master-off app must not instantiate CKContainer, inspect the
         // Apple Account, or invent a removal request merely to inspect local state.
@@ -605,7 +608,7 @@ enum ICloudAccountChangeAdmission {
             let current = try await controls(Set(expectedEpochs.keys))
             try check(ticket)
             guard current == expectedEpochs else {
-                throw ICloudFailure.unavailable("iCloud data was removed on another Mac. Re-enable the affected categories after review.")
+                throw ICloudFailure.unavailable("iCloud data was removed on another Mac or in iCloud settings. Re-enable the affected categories after review.")
             }
         } catch { failure = error; return nil }
         let records = engine.state.pendingRecordZoneChanges.compactMap { change -> CKRecord? in

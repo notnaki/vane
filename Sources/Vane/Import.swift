@@ -77,6 +77,9 @@ enum PasswordImport {
             throw Failure("no url/password columns found")
         }
         let a = index(accountNames)
+        // Bitwarden writes every URI of a login into its one `login_uri` cell, joined by
+        // commas. Only there is a comma a separator: Chrome's `url` keeps it as part of a query.
+        let joinsURIs = cols[u] == "login_uri"
 
         var entries: [Entry] = [], skipped = 0
         for row in rows.dropFirst() {
@@ -87,10 +90,25 @@ enum PasswordImport {
                 return row[i]
             }
             let password = field(p)
-            guard !password.isEmpty, let origin = origin(from: field(u)) else { skipped += 1; continue }
-            entries.append(Entry(origin: origin, account: field(a), password: password))
+            let origins = origins(from: field(u), joined: joinsURIs)
+            guard !password.isEmpty, !origins.isEmpty else { skipped += 1; continue }
+            for origin in origins { entries.append(Entry(origin: origin, account: field(a), password: password)) }
         }
         return (entries, skipped)
+    }
+
+    /// One origin per distinct web site in the cell, in order. A login Bitwarden keeps for
+    /// several sites is saved for each of them, the way it fills on each of them; a URI that
+    /// is no web origin (an Android app, say) is passed over rather than costing the row.
+    static func origins(from cell: String, joined: Bool) -> [PasswordOrigin] {
+        var seen = Set<PasswordOrigin>()
+        // A comma inside one URI's query splits off a piece like "email": keep a split-off
+        // piece only if it looks like a site of its own (a scheme or a dot).
+        let pieces = joined ? cell.split(separator: ",").map(String.init) : [cell]
+        return pieces.enumerated()
+            .filter { $0.offset == 0 || $0.element.contains("://") || $0.element.contains(".") }
+            .compactMap { origin(from: $0.element) }
+            .filter { seen.insert($0).inserted }
     }
 
     /// Exports write anything from "https://site.com/login" to a bare "site.com".

@@ -1238,6 +1238,7 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("app icon", AppIcon.check),
             ("live folders", GitHub.check),
             ("icloud journal", ICloudJournal.check),
+            ("icloud library", ICloudLibraryAdapter.check),
             ("icloud extensions", ICloudPreferencesAdapter.check)
         ] {
             print(label)
@@ -1269,6 +1270,18 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
         let firefox = "\"url\",\"username\",\"password\",\"httpRealm\"\n"
             + "\"https://mozilla.org\",\"ada\",\"hunter2\",\"\"\n"
         check("firefox export parses", (try? PasswordImport.parse(firefox))?.entries.count == 1)
+
+        // Bitwarden joins a login's URIs into one cell with commas.
+        let bitwarden = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n"
+            + ",,login,Shop,,,0,\"https://shop.example/login,androidapp://com.shop,shop.example.org, https://shop.example/cart\",ada,pw,\n"
+            + ",,login,App,,,0,androidapp://com.only,ada,pw,\n"
+        if let r = try? PasswordImport.parse(bitwarden) {
+            check("bitwarden: one entry per distinct web origin of a login",
+                  r.entries.map(\.host) == ["shop.example", "shop.example.org"])
+            check("bitwarden: a login with no web uri is skipped", r.skipped == 1)
+        } else { check("bitwarden export parses", false) }
+        check("a comma in a chrome url stays part of its query",
+              (try? PasswordImport.parse("url,username,password\n\"https://a.example/?x=1,2\",ada,pw\n"))?.entries.map(\.host) == ["a.example"])
 
         var rejected = false
         do { _ = try PasswordImport.parse("a,b,c\n1,2,3\n") } catch { rejected = true }

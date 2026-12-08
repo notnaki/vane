@@ -406,12 +406,14 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             let right = $1.fields["position"].flatMap { try? JSONDecoder().decode(Int.self, from: $0) } ?? 0
             return left == right ? $0.id < $1.id : left < right
         }
+        // Once, not per item: a scan of the whole baseline for every row of a profile this
+        // Mac deleted made a large batch quadratic.
+        let syncedProfiles = Self.profileIDs(in: ICloudApplyContext.baseline)
         for item in ordered {
             try ICloudApplyContext.check()
             guard let pid = item.profileID, !deletedProfiles.contains(pid), !profiles.wasDeleted(pid) else { continue }
             if let parent = item.parentID.flatMap(UUID.init(uuidString:)), deletedSpaces.contains(spaceFenceKey(pid, parent)) { continue }
-            if !profiles.profiles.contains(where: { $0.id == pid }),
-               ICloudApplyContext.baseline.values.contains(where: { $0.profileID == pid }) { continue }
+            if syncedProfiles.contains(pid), !profiles.profiles.contains(where: { $0.id == pid }) { continue }
             try profiles.ensureICloudProfile(pid)
             switch item.category {
             case .profiles:
@@ -788,6 +790,25 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         remoteTabs = lists.tabs; remoteRecentlyClosedTabs = lists.recentlyClosed; remoteDownloads = lists.downloads
     }
 
+    /// Every profile the last sync left a record for. A profile missing locally that is in
+    /// here was deleted on this Mac, and its incoming rows must not bring it back.
+    nonisolated static func profileIDs(in baseline: [String: ICloudItem]) -> Set<UUID> {
+        Set(baseline.values.compactMap(\.profileID))
+    }
+
+    nonisolated static func check() -> [(String, Bool)] {
+        let a = UUID(), b = UUID()
+        var baseline: [String: ICloudItem] = [:]
+        for n in 0..<1_000 {
+            let item = ICloudItem(category: .history, id: "h\(n)", profileID: n.isMultiple(of: 2) ? a : b, fields: [:])
+            baseline[item.key] = item
+        }
+        let unowned = ICloudItem(category: .appearance, id: "theme", profileID: nil, fields: [:])
+        baseline[unowned.key] = unowned
+        let ids = profileIDs(in: baseline)
+        return [("the synced-profile set holds each profile once, and no unowned record", ids == [a, b]),
+                ("a profile with no synced record is not in it", !ids.contains(UUID()))]
+    }
 }
 
 private extension TabStore {

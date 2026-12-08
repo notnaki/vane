@@ -283,6 +283,8 @@ struct ICloudExchange: Sendable {
     func rebindAccount() async throws -> String
     func exchangeFences(_ outgoing: [ICloudDeletionFence]) async throws -> [ICloudDeletionFence]
     func hasPendingRemovals() async throws -> Bool
+    /// The categories whose confirmed removal has not finished yet.
+    func pendingRemovalCategories() async throws -> Set<ICloudCategory>
     func resumeRemovals() async throws
 }
 
@@ -291,6 +293,7 @@ extension ICloudTransport {
     func rebindAccount() async throws -> String { try await account() }
     func exchangeFences(_ outgoing: [ICloudDeletionFence]) async throws -> [ICloudDeletionFence] { [] }
     func hasPendingRemovals() async throws -> Bool { false }
+    func pendingRemovalCategories() async throws -> Set<ICloudCategory> { [] }
     func resumeRemovals() async throws {}
 }
 
