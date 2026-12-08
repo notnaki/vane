@@ -167,6 +167,9 @@ import Darwin
         // ponytail: not saved, so an overwrite a quit interrupts finishes, once resumed,
         // under the stand-in name. Save it in the record if anyone notices.
         fileprivate var replaces: String?
+        /// A Save panel's Replace: the chosen file the finished download takes the place of.
+        /// Same ponytail as `replaces`: not saved.
+        fileprivate var replacesFile: URL?
         /// The extension gave the path, so Tidy Downloads leaves the name alone.
         fileprivate var namedByExtension = false
         /// A paused row's reason the destination check's own covers for now.
@@ -993,6 +996,18 @@ import Darwin
         do { _ = try fm.replaceItemAt(target, withItemAt: file); return target } catch { return nil }
     }
 
+    /// Where a download the Save panel chose over an existing `chosen` file is written until
+    /// it completes: macOS's safe-save folder on that volume (a sandboxed app picked a single
+    /// file may not create files beside it), under the chosen name. nil when `chosen` is not
+    /// an existing plain file, or another download is writing it.
+    nonisolated static func panelReplacement(for chosen: URL, fm: FileManager = .default, reserved: [URL] = []) -> URL? {
+        guard !isReserved(chosen, reserved),
+              (try? fm.attributesOfItem(atPath: chosen.path)[.type] as? FileAttributeType) == .typeRegular,
+              let holder = try? fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                       appropriateFor: chosen, create: true) else { return nil }
+        return holder.appendingPathComponent(chosen.lastPathComponent)
+    }
+
     /// Every file a download may still write: chosen ones not yet begun, and the partial
     /// files of running and paused rows in any profile, which `pendingDestinations` lets go of.
     var writing: [URL] {
@@ -1102,6 +1117,7 @@ import Darwin
         let anchorFilename = saveAsDownloads.removeValue(forKey: ObjectIdentifier(download))
         let chosenByPanel = anchorFilename != nil || DownloadLocation.askEveryTime(for: profileID)
         var replaces: String?
+        var replacesFile: URL?
         if chosenByPanel {
             let disposition = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
             let name = asked?.path?.last ?? Self.saveAsFilename(anchor: anchorFilename, server: Self.unhidden(suggestedFilename), disposition: disposition)
@@ -1111,6 +1127,12 @@ import Darwin
                 return
             }
             target = chosen
+            // WebKit never writes over an existing file. Replace is honoured once the
+            // transfer completes, so a failed one leaves the old file as it was.
+            if let stand = Self.panelReplacement(for: chosen, reserved: writing) {
+                target = stand
+                replacesFile = chosen
+            }
         } else if let asked, let path = asked.path {
             if let chosen = Self.extensionDestination(path, in: destinationDirectory, overwrite: asked.overwrite,
                                                       reserved: writing) {
@@ -1142,6 +1164,7 @@ import Darwin
             entry.replaces = replaces
             entry.namedByExtension = asked.path != nil
         }
+        entry.replacesFile = replacesFile
         entry.sourceMethod = download.originalRequest?.httpMethod
         entry.sourceWeb = origin?.web ?? download.webView
         if profileID == Profile.incognito.id {
@@ -1213,9 +1236,19 @@ import Darwin
                 i.name = Self.filenameWithoutBidiControls(name)
             }
         }
+        if let chosen = i.replacesFile {
+            i.replacesFile = nil
+            let holder = destination.deletingLastPathComponent()
+            if let replaced = Self.replace(chosen, with: destination, reserved: writing) {
+                destination = replaced
+                i.url = replaced
+                i.destinationBookmark = ScopedPaths.bookmarkForLater(replaced) ?? i.destinationBookmark
+                try? FileManager.default.removeItem(at: holder)   // the empty stand-in folder
+            }
+        }
         Self.quarantine(destination, source: i.source, page: i.sourceWeb?.url,
                         isPrivate: profileID == Profile.incognito.id)
-        if !i.namedByExtension { TidyDownloads.tidy(download, in: self) }     // before unwatch() nils out item.download
+        if !i.namedByExtension, i.destinationBookmarkIsFile != true { TidyDownloads.tidy(download, in: self) }     // before unwatch() nils out item.download
         i.unwatch()
         i.state = .done
         i.status = .done
@@ -1844,6 +1877,25 @@ import Darwin
                uniqueDestination(in: dl, suggested: "a/b.txt").deletingLastPathComponent().path == dl.path)
         assert("an empty suggested name falls back to 'download'",
                uniqueDestination(in: dl, suggested: "").lastPathComponent == "download")
+
+        // --- Save panel Replace: written aside, swapped in only once complete ---
+        let old = dl.appendingPathComponent("report.pdf")
+        assert("a Save panel on a missing file needs no stand-in",
+               panelReplacement(for: dl.appendingPathComponent("fresh.pdf")) == nil)
+        assert("a Save panel on a file another download writes gets no stand-in",
+               panelReplacement(for: old, reserved: [old]) == nil)
+        if let stand = panelReplacement(for: old) {
+            assert("Replace writes to a free stand-in under the chosen name",
+                   stand != old && stand.lastPathComponent == "report.pdf" && !fm.fileExists(atPath: stand.path))
+            assert("until the download completes the old file is untouched",
+                   (try? Data(contentsOf: old)) == Data("a".utf8))
+            try? Data("new".utf8).write(to: stand)
+            assert("a completed download takes the chosen file's place",
+                   replace(old, with: stand) == old && (try? Data(contentsOf: old)) == Data("new".utf8))
+            try? fm.removeItem(at: stand.deletingLastPathComponent())
+        } else {
+            assert("a Save panel's Replace gets a stand-in", false)
+        }
 
         // --- Persistence round-trip ---
         let file = dl.appendingPathComponent("kept.zip")

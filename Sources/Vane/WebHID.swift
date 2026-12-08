@@ -701,7 +701,9 @@ import WebKit
         let entryID = named.entryID
         switch op {
         case "forget":
-            forget(scope: scope, id: named.grant)
+            // The grant the device has now: the handle's was recorded when the page first saw
+            // it, and a forget and re-grant since (Settings, another tab) gave it a new id.
+            forget(scope: scope, id: present(scope: scope).first { $0.device.entryID == entryID }?.grant.id ?? named.grant)
             SiteChanges.shared.bump()
         case "close":
             session.close(entryID)

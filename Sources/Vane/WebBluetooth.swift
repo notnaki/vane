@@ -953,7 +953,10 @@ import WebKit
 
     /// The radio scans for as long as the chooser is up, and only then.
     private static func choose(session: Session, tab: Tab, web: WKWebView, request: Request) async -> BluetoothAdvertisement? {
-        guard session.scope == SitePermissions.scope(for: tab) else { return nil }
+        // One chooser at a time: a second request is refused before it touches the radio,
+        // so the open chooser keeps its scan and the devices it has found.
+        let busy = sessions.values.contains { $0.chooser != nil }
+        guard session.scope == SitePermissions.scope(for: tab), !busy else { return nil }
         let radio = backend
         Scan.shared.found = []
         radio.startScan()
@@ -967,7 +970,7 @@ import WebKit
         }
         #endif
         let answered = await DeviceAccess.choose(
-            tab: tab, web: web, scope: session.scope, busy: sessions.values.contains { $0.chooser != nil },
+            tab: tab, web: web, scope: session.scope, busy: busy,
             hold: { session.chooser = $0; session.chooserWindow = $1 }) { site, respond in
                 AnyView(BluetoothChooser(site: site, request: request) { id in
                     picked = id
