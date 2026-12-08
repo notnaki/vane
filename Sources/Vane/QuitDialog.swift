@@ -10,7 +10,7 @@ import SwiftUI
 /// page, so the question reads as part of the window rather than a
 /// second one floating over it. No sheet: a sheet hangs off a title bar and Vane's windows
 /// have none to hang it from. When open windows are minimized and there is no key window,
-/// a plain borderless panel stands in.
+/// or the window has a sheet of its own up, a plain borderless panel stands in.
 ///
 /// ponytail: `runModal(for:)` on the host window, so the answer comes back as a value and
 /// `applicationShouldTerminate` stays a straight line. The scrim swallows every click and
@@ -42,9 +42,14 @@ import SwiftUI
         Feel02PressMonitor.quitDialogDidOpen()
         defer { isUp = false }
         let host = presentationHost(preferred: host, main: NSApp.mainWindow, ordered: NSApp.orderedWindows)
-        // No case for a window with a sheet up: AppKit refuses to terminate while a modal
-        // sheet is open and never asks the delegate, so ⌘Q there does nothing, as in any app.
-        if let host, let content = host.contentView { return ask(in: host, content: content) }
+        if let host, let content = host.contentView {
+            // A window with a sheet up refuses clicks, and its sheet keeps ⏎ and ⎋ for its
+            // own buttons, so a card drawn in it could be seen but not answered. The same
+            // blurred window and card go in a panel laid over it and its sheet instead; the
+            // sheet is left as it was, for a cancelled quit to give back (`AppLifecycle.quitOverSheet`).
+            if host.attachedSheet != nil { return ask(overSheetOf: host, content: content) }
+            return ask(in: host, content: content)
+        }
         var answer = Answer.cancel
         let panel = Panel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
         panel.title = "Quit Vane?"            // what VoiceOver says when the card takes key
@@ -68,6 +73,43 @@ import SwiftUI
         NSApp.runModal(for: panel)
         panel.orderOut(nil)
         panel.answer = nil
+        return answer
+    }
+
+    private static func ask(overSheetOf host: NSWindow, content: NSView) -> Answer {
+        var answer = Answer.cancel
+        let over = content.superview ?? content
+        let panel = Panel(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.title = "Quit Vane?"
+        panel.answer = { answer = $0; NSApp.stopModal() }
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false                  // the window under it already has one
+        panel.isReleasedWhenClosed = false
+        let scrim = Scrim(frame: NSRect(origin: .zero, size: host.frame.size), showing: blurred(over))
+        scrim.answer = panel.answer
+        // The window's own corners, which the in-window scrim gets by being inside it.
+        // ponytail: read off the frame view's layer, 16 when it has none; exact only
+        // where AppKit sets that layer's radius.
+        let radius = over.layer?.cornerRadius ?? 0
+        scrim.layer?.cornerRadius = radius > 0 ? radius : 16
+        scrim.layer?.cornerCurve = .continuous
+        scrim.layer?.masksToBounds = true
+        let card = NSHostingView(rootView: Card { [weak panel] in panel?.answer?($0) })
+        card.translatesAutoresizingMaskIntoConstraints = false
+        scrim.addSubview(card)
+        NSLayoutConstraint.activate([card.centerXAnchor.constraint(equalTo: scrim.centerXAnchor),
+                                     card.centerYAnchor.constraint(equalTo: scrim.centerYAnchor)])
+        panel.contentView = scrim
+        panel.setFrame(host.frame, display: false)
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(scrim)
+        animateEntrance(of: scrim, card: card)
+        NSApp.runModal(for: panel)
+        panel.orderOut(nil)
+        panel.answer = nil
+        scrim.answer = nil
         return answer
     }
 

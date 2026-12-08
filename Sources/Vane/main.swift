@@ -146,7 +146,7 @@ if args.first == "import" {
     // Peek knows whether one is up. See Peek.handleKey.
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
         if FirstLaunch.isPresenting { return $0 }
-        return PasswordChooser.handleKey($0) || Peek.handleKey($0) || LittleArc.handleKey($0)
+        return AppLifecycle.shared.quitOverSheet($0) || PasswordChooser.handleKey($0) || Peek.handleKey($0) || LittleArc.handleKey($0)
             || ExtensionManagement.handleKey($0)
             || Keybindings.handle($0) || ExtensionCommands.handle($0) ? nil : $0
     }
