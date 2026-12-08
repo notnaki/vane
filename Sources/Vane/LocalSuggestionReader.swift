@@ -115,20 +115,25 @@ actor LocalSuggestionReader {
     nonisolated static func readBookmarks(_ db: OpaquePointer?, query: String, folderID: String?,
                                          unfiledOnly: Bool, limit: Int) -> [Bookmark] {
         guard let db, !Task.isCancelled else { return [] }
-        let q = query.trimmingCharacters(in: .whitespaces)
+        // Folded the way palette history search folds, so "cafe" finds "Café". LIKE only
+        // folds ASCII case: non-ASCII rows are candidates too, and the fold decides.
+        let q = SearchMatch.fold(query.trimmingCharacters(in: .whitespaces))
         let like = "%" + q.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "%", with: "\\%")
             .replacingOccurrences(of: "_", with: "\\_") + "%"
         var clauses: [String] = []
-        if !q.isEmpty { clauses.append("(url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\')") }
+        if !q.isEmpty { clauses.append(candidates) }
         if folderID != nil { clauses.append("folder_id = ?3") }
         else if unfiledOnly { clauses.append("folder_id IS NULL") }
         let whereSQL = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
         var out: [Bookmark] = []
         rows(db, sql: "SELECT id, url, title, at, folder_id FROM bookmarks\(whereSQL) ORDER BY at DESC LIMIT ?2",
-             pattern: like, limit: limit, folderID: folderID) {
+             pattern: like, limit: q.isEmpty ? limit : -1, folderID: folderID) {
+            guard out.count < limit else { return }
+            let url = text($0, 1), title = text($0, 2)
+            guard q.isEmpty || SearchMatch.fold(url).contains(q) || SearchMatch.fold(title).contains(q) else { return }
             let folder = sqlite3_column_type($0, 4) == SQLITE_NULL ? nil : text($0, 4)
-            out.append(Bookmark(id: sqlite3_column_int64($0, 0), url: text($0, 1), title: text($0, 2),
+            out.append(Bookmark(id: sqlite3_column_int64($0, 0), url: url, title: title,
                                 at: Date(timeIntervalSince1970: sqlite3_column_double($0, 3)),
                                 folderID: folder))
         }

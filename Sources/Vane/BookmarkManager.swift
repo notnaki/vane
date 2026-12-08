@@ -136,6 +136,13 @@ import SwiftUI
         expect("bulk move puts every selected page in a folder",
                folder.map { store.moveBookmarks(ids, to: $0.id) && store.managedBookmarks(folderID: $0.id).count == 2 } == true)
         expect("search treats percent as text", store.managedBookmarks(matching: "%").count == 1)
+        let accented = Store(path: directory.appendingPathComponent("accents.db").path)
+        _ = accented.addBookmarks([(URL(string: "https://cafe.test/menu")!, "Café Menu"),
+                                   (URL(string: "https://plain.test")!, "Cafe Plain")])
+        expect("search folds accents both ways, like the command bar's",
+               accented.managedBookmarks(matching: "cafe me").map(\.title) == ["Café Menu"]
+               && accented.managedBookmarks(matching: "CAFÉ").count == 2
+               && accented.managedBookmarks(matching: "cafe", limit: 1).count == 1)
         if let mark = store.managedBookmarks().first {
             expect("editing cannot collide with another bookmark url",
                    !store.updateBookmark(mark.id, url: mark.url == first.absoluteString ? second : first,
