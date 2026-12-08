@@ -1059,6 +1059,9 @@ struct Space: Identifiable, Codable, Equatable {
     /// Failed writes leave the committed list intact and publish a recovery warning even
     /// when a caller ignores the result. Transactional callers must retry their action;
     /// queuing these bytes could later replay a cancelled deletion or profile transfer.
+    /// Deleted while this app has been running. Its writers refuse every write.
+    func wasDeleted(_ id: UUID) -> Bool { deletedProfileIDs.contains(id) }
+
     @discardableResult
     func saveSpaces(_ spaces: [Space], for profileID: UUID) -> Bool {
         // Direct metadata writers also reject stale continuations after profile removal.

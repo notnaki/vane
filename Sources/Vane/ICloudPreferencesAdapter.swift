@@ -402,6 +402,26 @@ import WebKit
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Whether `item` still fits one record once `ICloudCloudRecordPayload` JSON-encodes it:
+    /// every field's bytes become base64 there, with a megabyte left for versions and keys.
+    nonisolated static func extensionRecordFits(_ item: ICloudItem) -> Bool {
+        item.fields.values.reduce(0) { $0 + ($1.count + 2) / 3 * 4 } <= ICloudLimits.assetBytes - 1_048_576
+    }
+
+    nonisolated static func extensionSizeCheck() -> [(String, Bool)] {
+        func item(_ megabytes: Int) -> ICloudItem? {
+            let resources = ["manifest.json": Data(count: megabytes * 1_048_576)]
+            let package = ExtensionPackage(identity: UUID().uuidString, resources: resources,
+                digests: resources.mapValues(digest), safari: nil, storeID: nil)
+            return (try? ICloudItem.encodedFields(package)).map {
+                ICloudItem(category: .extensions, id: "check", profileID: UUID(), parentID: nil, fields: $0)
+            }
+        }
+        // 20 MB passes the package's own 32 MB limit but not the record's, after two base64 passes.
+        return [("a small extension fits one record", item(1).map(extensionRecordFits) == true),
+                ("a 20 MB extension is left out, not sent to fail the sync", item(20).map(extensionRecordFits) == false)]
+    }
+
     nonisolated private static func readExtensionItems(directory: URL, profiles: [UUID],
                                                        baseline: [String: ICloudItem]) throws -> [ICloudItem] {
         var result: [ICloudItem] = [], bytes = 0, seen: [String: (digest: String, built: Date)] = [:]
@@ -423,8 +443,21 @@ import WebKit
                    let base = baseline[recordKey], base.parentID == nil, fieldsDigest(base.fields) == hit.digest {
                     item = base; seen[key] = hit
                 } else {
-                    item = try extensionItem(record, profile: profile, store: store)
-                    seen[key] = (fieldsDigest(item.fields), Date())
+                    let built: ICloudItem?
+                    do { built = try extensionItem(record, profile: profile, store: store) }
+                    catch ICloudFailure.limitExceeded { built = nil }
+                    // The record payload base64-encodes these JSON fields again, so a package
+                    // well under the asset limit can still not fit one record. Leave it out,
+                    // keeping a copy already synced, rather than failing every sync. A copy that
+                    // was captured but never fit is let go, so its pending upload becomes a deletion.
+                    if let built, extensionRecordFits(built) {
+                        item = built
+                        seen[key] = (fieldsDigest(item.fields), Date())
+                    } else {
+                        NSLog("[vane] iCloud: extension %@ is too large to sync; leaving it out", record.identity)
+                        guard let base = baseline[recordKey], extensionRecordFits(base) else { continue }
+                        item = base
+                    }
                 }
                 bytes += item.fields.values.reduce(0) { $0 + $1.count }
                 guard bytes <= ICloudLimits.cycleBytes else { throw ICloudFailure.limitExceeded }

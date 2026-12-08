@@ -1189,6 +1189,8 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("chromium open tabs", ChromiumSessions.check),
             ("import from arc replacements", IndieImport.check),
             ("bookmark manager", BookmarkManager.check),
+            ("icloud bookmark folders", Store.iCloudFolderCheck),
+            ("icloud extension size", ICloudPreferencesAdapter.extensionSizeCheck),
             ("url handling", URLHandling.check),
             ("site permissions", SitePermissions.check),
             ("developer mode", DeveloperMode.check),

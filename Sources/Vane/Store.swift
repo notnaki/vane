@@ -1209,6 +1209,25 @@ private final class StoreConnection {
         return createBookmarkFolder(named: name, id: id) != nil
     }
 
+    /// Folder names are unique, so another Mac's folder can arrive under a name a local
+    /// folder already has. Both Macs keep the smaller identity, so the two records settle
+    /// on one folder instead of each Mac filing the other's bookmarks back under its own.
+    /// Runs inside the caller's transaction.
+    func mergeICloudBookmarkFolder(named name: String, id: String) -> Bool {
+        guard let existing = bookmarkFolders().first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+            return createBookmarkFolder(named: name, id: id) != nil
+        }
+        var taken = false
+        guard run("SELECT 1 FROM bookmark_folders WHERE id = ?", [id], { _ in taken = true }) else { return false }
+        if taken || existing.id <= id { return ensureBookmarkFolder(named: name, id: id) }
+        guard run("UPDATE bookmark_folders SET id = ? WHERE id = ?", [id, existing.id]),
+              run("UPDATE bookmarks SET folder_id = ? WHERE folder_id = ?", [id, existing.id]) else { return false }
+        for (alias, owner) in folderAliases where owner == existing.id { folderAliases[alias] = id }
+        folderAliases[existing.id] = id
+        folderAliases[id] = nil
+        return true
+    }
+
     @discardableResult func renameBookmarkFolder(_ id: String, to rawName: String) -> Bool {
         let id = folderAliases[id] ?? id
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1667,9 +1686,14 @@ private extension StoreConnection {
             let id = String(item.id.dropFirst(7))
             let ok: Bool
             if deleting {
-                let ownedID = folderAliases[id] ?? id
-                ok = run("UPDATE bookmarks SET folder_id = NULL WHERE folder_id = ?", [ownedID])
-                    && run("DELETE FROM bookmark_folders WHERE id = ?", [ownedID])
+                if let ownedID = folderAliases[id], ownedID != id {
+                    // The identity that lost a same-name merge retires; the folder stays.
+                    folderAliases[id] = nil
+                    ok = true
+                } else {
+                    ok = run("UPDATE bookmarks SET folder_id = NULL WHERE folder_id = ?", [id])
+                        && run("DELETE FROM bookmark_folders WHERE id = ?", [id])
+                }
             } else {
                 var current: [String: Data] = [:]
                 var serializationError: Error?
@@ -1685,7 +1709,7 @@ private extension StoreConnection {
                 let position = try value("position", Int.self)
                 // Existing same-name folders retain the deterministic surviving identity.
                 ok = run("INSERT INTO bookmark_folders(id,name,position,created_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,position=excluded.position", [id, name, position, Date.now.timeIntervalSince1970])
-                    || ensureBookmarkFolder(named: name, id: id)
+                    || mergeICloudBookmarkFolder(named: name, id: id)
             }
             guard ok else { throw CocoaError(.fileWriteUnknown) }; return
         }
@@ -1729,6 +1753,43 @@ private extension StoreConnection {
         }()
         guard written else { throw CocoaError(.fileWriteUnknown) }
         if item.category == .history { historyDidChange = true }
+    }
+}
+
+extension Store {
+    /// Two Macs' same-name bookmark folders settle on one identity. Scratch database only.
+    static func iCloudFolderCheck() -> [(String, Bool)] { StoreConnection.iCloudFolderCheck() }
+}
+
+private extension StoreConnection {
+    static func iCloudFolderCheck() -> [(String, Bool)] {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("vane-folder-check-\(UUID().uuidString).db").path
+        defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
+        let db = StoreConnection(path: path), profile = UUID()
+        func folder(_ id: String, deleting: Bool = false) -> Bool {
+            guard let fields = try? ["name": "Work", "position": 0, "kind": "folder"].mapValues({
+                try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed])
+            }) else { return false }
+            let item = ICloudItem(category: .bookmarks, id: "folder:" + id, profileID: profile, parentID: nil, fields: fields)
+            return (try? db.applyICloud(item, deleting: deleting, namespace: "", admission: nil, baseline: [:],
+                                        lifetime: StoreImportCancellation())) != nil
+        }
+        func folders() -> [String] { db.bookmarkFolders().map(\.id) }
+        func filed() -> [String] {
+            var out: [String] = []
+            _ = db.run("SELECT folder_id FROM bookmarks", []) { out.append(db.text($0, 0)) }
+            return out
+        }
+        _ = db.createBookmarkFolder(named: "Work", id: "m")
+        _ = db.addBookmarks([(URL(string: "https://work.example")!, "Work")], to: "m")
+        return [
+            ("a same-name folder with a larger identity files into the local one", folder("z") && folders() == ["m"]),
+            ("a same-name folder with a smaller identity takes over the local one",
+             folder("a") && folders() == ["a"] && filed() == ["a"]),
+            ("the identity that lost the merge retires without deleting the folder",
+             folder("m", deleting: true) && folders() == ["a"] && filed() == ["a"]),
+            ("deleting the surviving identity deletes the folder", folder("a", deleting: true) && folders().isEmpty),
+        ]
     }
 }
 
