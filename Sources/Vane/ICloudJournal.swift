@@ -1,4 +1,6 @@
+import CloudKit
 import Foundation
+import Synchronization
 
 /// The journal is independent of MainActor and owns every disk operation. An atomic
 /// checkpoint precedes acknowledgement or publication to callers.
@@ -105,6 +107,15 @@ actor ICloudJournal {
         }
         var next = state
         for item in items {
+            if item.isUnsyncable {
+                // Present but too large to sync: no change and, being captured, no deletion.
+                // A copy captured before the size check could never upload; drop it quietly.
+                if next.baseline[item.key]?.fitsRecord == false { next.baseline.removeValue(forKey: item.key) }
+                if next.records[item.key]?.item.fitsRecord == false {
+                    next.records.removeValue(forKey: item.key); next.pending.remove(item.key)
+                }
+                continue
+            }
             let old = next.baseline[item.key]
             let recreating = next.records[item.key]?.deletion != nil
             // Only a version from before the global Space order deletes it, and only by
@@ -192,6 +203,10 @@ actor ICloudJournal {
         let observedBeforeApply = state.baseline
         next.baseline = next.baseline.filter { !enabled.contains($0.value.category) }
         for item in items where enabled.contains(item.category) {
+            if item.isUnsyncable {
+                if let old = observedBeforeApply[item.key], old.fitsRecord { next.baseline[item.key] = old }
+                continue
+            }
             try item.validate()
             // Readback may include genuine user edits/new entities made while an
             // asynchronous import was queued. They become local revisions rather
@@ -337,5 +352,77 @@ actor ICloudJournal {
         next.pending = next.pending.filter { next.records[$0] != nil }
         next.observedAbsences = next.observedAbsences?.filter { next.records[$0] != nil }
         try save(next)
+    }
+}
+
+extension ICloudJournal {
+    /// Offline: an extension too large for one CloudKit record never becomes a deletion,
+    /// and never blocks the records that can upload.
+    static func check() -> [(String, Bool)] {
+        let results = Mutex<[(String, Bool)]>([]), done = DispatchSemaphore(value: 0)
+        Task.detached {
+            let found = await (try? checks()) ?? [("oversized extension checks ran", false)]
+            results.withLock { $0 = found }
+            done.signal()
+        }
+        done.wait()
+        return results.withLock { $0 }
+    }
+
+    private static func checks() async throws -> [(String, Bool)] {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vane-journal-check-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profile = UUID(), enabled: Set<ICloudCategory> = [.extensions]
+        func item(_ id: String, bytes: Int) -> ICloudItem {
+            ICloudItem(category: .extensions, id: profile.uuidString.lowercased() + "/" + id, profileID: profile,
+                       parentID: nil, fields: ["resources": Data(count: bytes)])
+        }
+        func placeholder(_ id: String) -> ICloudItem {
+            .unsyncable(category: .extensions, id: profile.uuidString.lowercased() + "/" + id, profileID: profile)
+        }
+        let big = item("big", bytes: 25 * 1024 * 1024), other = item("other", bytes: 10)
+        let staging = root.appendingPathComponent("staging")
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        func uploads(_ journal: ICloudJournal) async -> Bool {
+            await journal.pending(enabled: enabled).allSatisfy { record in
+                (try? ICloudCloudRecordPayload.encode(record, id: CKRecord.ID(recordName: ICloudIdentity.digest(record.key)),
+                    previous: nil, staging: staging)) != nil
+            }
+        }
+        var result: [(String, Bool)] = []
+
+        // A Mac that captured the oversized package before the size check existed.
+        let stuck = try ICloudJournal(directory: root.appendingPathComponent("stuck"), deviceID: "local")
+        try await stuck.capture([big, other], enabled: enabled)
+        let blocked = await uploads(stuck)
+        result.append(("an oversized extension record cannot upload", !big.fitsRecord && !blocked))
+        try await stuck.capture([placeholder("big"), other], enabled: enabled)
+        try await stuck.markApplied([placeholder("big"), other], enabled: enabled)
+        try await stuck.capture([placeholder("big"), other], enabled: enabled)
+        var deleted = await stuck.deleted(enabled: enabled)
+        let pending = await stuck.pending(enabled: enabled).map(\.key), live = await stuck.items(enabled: enabled).map(\.key)
+        result.append(("a captured oversized extension is dropped without a deletion",
+            deleted.isEmpty && !pending.contains(big.key) && !live.contains(big.key)))
+        let unblocked = await uploads(stuck)
+        result.append(("the other extension still uploads", pending == [other.key] && unblocked))
+        try await stuck.capture([other], enabled: enabled)
+        deleted = await stuck.deleted(enabled: enabled)
+        result.append(("a dropped oversized extension leaves no deletion behind", deleted.isEmpty))
+
+        // A Mac that synced a small copy and then installed a larger one.
+        let grown = try ICloudJournal(directory: root.appendingPathComponent("grown"), deviceID: "local")
+        let small = item("big", bytes: 10)
+        try await grown.capture([small], enabled: enabled)
+        try await grown.acknowledge(await grown.pending(enabled: enabled))
+        for _ in 0..<2 {
+            try await grown.capture([placeholder("big")], enabled: enabled)
+            try await grown.markApplied([placeholder("big")], enabled: enabled)
+        }
+        deleted = await grown.deleted(enabled: enabled)
+        let grownPending = await grown.pending(enabled: enabled), grownItems = await grown.items(enabled: enabled)
+        let grownBaseline = await grown.baseline(.extensions)
+        result.append(("an extension that grew too large is kept, not deleted",
+            deleted.isEmpty && grownPending.isEmpty && grownItems == [small] && grownBaseline == [small.key: small]))
+        return result
     }
 }
