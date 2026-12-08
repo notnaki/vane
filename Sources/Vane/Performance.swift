@@ -82,7 +82,7 @@ import UniformTypeIdentifiers
         saveScheduled = false
         let (file, reports) = (file, metricKitDirectory)
         // Behind any write already queued, so a save in flight cannot bring them back.
-        Self.disk.async {
+        Self.disk.async { [weak self] in
             try? FileManager.default.removeItem(at: file)
             try? FileManager.default.removeItem(at: reports)
             // After the delete, so a recount posted by an earlier report write cannot stick.

@@ -9,20 +9,19 @@ enum UpdateRelaunch {
             "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
         }
         let environment = isolatedDirectory.map { "--env " + quoted("VANE_DATA_DIR=" + $0) + " " } ?? ""
+        // Team-pinned on both paths: an identifier alone is satisfied by any ad-hoc signature.
         let check = quoted(verifier.path) + " --verify --deep --strict --all-architectures -R "
-            + quoted("=identifier \"io.github.notnaki.vane\"") + " " + quoted(target.path)
+            + quoted("=" + UpdateInstaller.requirement(identifier: "io.github.notnaki.vane"))
+            + " " + quoted(target.path)
         let wait = "while kill -0 \(parentPID) 2>/dev/null; do sleep 0.1; done; "
         if let recoveryTool {
             // The existing signed helper gets LaunchServices' exact application object,
             // so it can distinguish a live slow bootstrap from a failed launch.
             let isolated = isolatedDirectory.map { "VANE_DATA_DIR=" + quoted($0) + " " } ?? ""
-            let trusted = quoted(verifier.path) + " --verify --deep --strict --all-architectures -R "
-                + quoted("=" + UpdateInstaller.requirement(identifier: "io.github.notnaki.vane"))
-                + " " + quoted(target.path)
             let helper = quoted(verifier.path) + " --verify --strict -R "
                 + quoted("=" + UpdateInstaller.requirement(identifier: UpdateInstaller.serviceName))
                 + " " + quoted(recoveryTool.path)
-            return wait + trusted + " && " + helper + " || exit 1; "
+            return wait + check + " && " + helper + " || exit 1; "
                 + isolated + quoted(recoveryTool.path) + " --relaunch " + quoted(target.path)
         }
         return wait + check + " || exit 1; "

@@ -322,5 +322,5 @@ extension CIContext {
     /// context sets up its GPU pipeline each time: 15–60 ms before the first frame of the
     /// dialog, against effectively nothing for a reused one. Core Image contexts are
     /// thread-safe and meant to be kept.
-    nonisolated(unsafe) static let vane = CIContext()
+    static let vane = CIContext()
 }
