@@ -2714,19 +2714,25 @@ private struct FavoriteTile: View {
     /// split there. Passing over rows on the way to a gap never does, so reordering stays a
     /// plain reorder.
     static let splitDwell: TimeInterval = 0.5
-    private var splitHover: (target: Tab.ID, since: Date)?
+    /// How far the pointer may drift and still be resting.
+    static let splitRestSlop: CGFloat = 4
+    private var splitHover: (target: Tab.ID, since: Date, at: CGPoint)?
     private var splitTimer: Timer?
 
     /// Whether the pointer has rested on the middle of `target` long enough to split there.
-    /// The first call for a target starts the clock and calls `retrack` when it runs out,
-    /// since AppKit sends no update while the pointer is still. Nil clears the clock.
-    func splitReady(over target: Tab.ID?, retrack: @escaping @MainActor () -> Void) -> Bool {
+    /// The clock (re)starts whenever the pointer reaches a new target or moves on, and
+    /// calls `retrack` when it runs out, since AppKit sends no update while the pointer is
+    /// still; `retrack` is always the latest call's, at the pointer's resting place. Nil
+    /// clears the clock.
+    func splitReady(over target: Tab.ID?, at location: CGPoint = .zero,
+                    retrack: @escaping @MainActor () -> Void) -> Bool {
         guard let target else { leaveSplitHover(nil); return false }
-        if let hover = splitHover, hover.target == target {
+        if let hover = splitHover, hover.target == target,
+           hypot(hover.at.x - location.x, hover.at.y - location.y) <= Self.splitRestSlop {
             return Date().timeIntervalSince(hover.since) >= Self.splitDwell - 0.02
         }
         leaveSplitHover(nil)
-        splitHover = (target, Date())
+        splitHover = (target, Date(), location)
         let timer = Timer(timeInterval: Self.splitDwell, repeats: false) { _ in
             MainActor.assumeIsolated { retrack() }
         }
@@ -3268,7 +3274,10 @@ struct TabDrop: DropDelegate {
         if band == .onto {
             // Arc opens the split on the side you dropped on: the left half of the row puts
             // the dragged tab left (or on top, stacked), the right half puts it right.
-            guard canSplit(with: target) else { return nil }
+            // A row with no room for a split stays a plain gap, so resting there still reorders.
+            guard canSplit(with: target) else {
+                return Offer(band: Landing.band(y: location.y - verticalInset, height: Look.rowHeight))
+            }
             return Offer(band: .onto,
                          half: Landing.side(x: location.x, width: extent, rtl: rtl))
         }
@@ -3297,7 +3306,7 @@ struct TabDrop: DropDelegate {
         if NSEvent.modifierFlags.contains(.option) { return true }
         let middle = axis == .vertical && Dragging.shared.folder == nil
             && Landing.band(y: location.y - verticalInset, height: Look.rowHeight, splitting: true) == .onto
-        return Dragging.shared.splitReady(over: middle ? target?.id : nil) {
+        return Dragging.shared.splitReady(over: middle ? target?.id : nil, at: location) {
             guard Dragging.shared.active else { return }
             trackHover(at: location, splitting: splitting(at: location))
         }

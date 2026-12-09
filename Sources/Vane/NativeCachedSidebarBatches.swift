@@ -374,11 +374,25 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
             .accessibilityHidden(inert)
             // Parked rows rest beneath the section's first row, inert under the live row there.
             // A row just parked still travels there as it fades, as it always has.
-            .offset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap))
             // Core Animation already carries this owner's layer from where it was drawn; a
-            // SwiftUI slide of the same offset on top doubled every reorder's travel. The
-            // scoped `transaction(_:body:)` form did not reach the offset, so this is unscoped.
-            .transaction { if carried && !slot.parked { $0.animation = nil } }
+            // SwiftUI slide of the same offset on top doubled every reorder's travel. A
+            // transaction scoped to the offset did not reach it, and an unscoped one would
+            // also stop the row's fades, so the offset itself refuses to interpolate.
+            .modifier(NativeSidebarSlotOffset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap),
+                                              animates: !carried || slot.parked))
+    }
+}
+
+/// A slot's place in its owner, which slides only when SwiftUI is the one moving it.
+private struct NativeSidebarSlotOffset: GeometryEffect {
+    var y: CGFloat
+    let animates: Bool
+    nonisolated var animatableData: CGFloat {
+        get { y }
+        set { if animates { y = newValue } }
+    }
+    nonisolated func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 0, y: y))
     }
 }
 

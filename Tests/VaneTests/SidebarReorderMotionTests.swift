@@ -25,12 +25,7 @@ import XCTest
     func testReorderIsCarriedOnceNotAlsoSlidBySwiftUI() {
         let model = Model()
         model.ids = ["A"]
-        let hosting = NSHostingView(rootView: Rows(model: model))
-        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 240, height: 300),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = hosting
-        window.orderFront(nil)
+        let (hosting, window) = host(model)
         defer { window.orderOut(nil) }
         func run(_ seconds: TimeInterval) {
             hosting.layoutSubtreeIfNeeded()
@@ -60,6 +55,34 @@ import XCTest
             return keys.compactMap { (host.layer?.animation(forKey: $0) as? CABasicAnimation)?.fromValue as? CGFloat }.first
         }.sorted()
         XCTAssertEqual(travels, [-pitch, pitch])
+    }
+
+    /// Rows sharing one owner travel unequally, so SwiftUI still slides them itself.
+    func testRowsSharingAnOwnerStillSlideInSwiftUI() {
+        let model = Model()
+        model.ids = ["A", "B"]
+        let (hosting, window) = host(model)
+        defer { window.orderOut(nil) }
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+        func rowOrigins() -> [CGFloat] {
+            views(in: hosting).filter { $0 is NativeSidebarRowLayoutView }.map { $0.convert(CGPoint.zero, to: nil).y }.sorted()
+        }
+        let rest = rowOrigins()
+        Motion.list { model.ids = ["B", "A"] }
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03))
+        XCTAssertNotEqual(rowOrigins(), rest, "a shared owner's rows slide in SwiftUI")
+    }
+
+    private func host(_ model: Model) -> (NSHostingView<Rows>, NSWindow) {
+        let hosting = NSHostingView(rootView: Rows(model: model))
+        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 240, height: 300),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        window.orderFront(nil)
+        return (hosting, window)
     }
 
     private func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }

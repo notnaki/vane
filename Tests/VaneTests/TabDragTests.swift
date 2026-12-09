@@ -353,5 +353,8 @@ import XCTest
         XCTAssertTrue(drag.splitReady(over: second) {})
         XCTAssertFalse(drag.splitReady(over: nil) {})
         XCTAssertFalse(drag.splitReady(over: second) {}, "leaving the middle resets it")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell + 0.05))
+        XCTAssertFalse(drag.splitReady(over: second, at: CGPoint(x: 40, y: 0)) {},
+                       "moving across a row is not resting on it")
     }
 }
