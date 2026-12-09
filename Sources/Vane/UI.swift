@@ -525,7 +525,18 @@ struct BrowserWindow: View {
     var presentsPalette = true
     @EnvironmentObject var store: TabStore
 
-    var body: some View { BrowserWindowContent(store: store, presentsPalette: presentsPalette) }
+    var body: some View {
+        // Read here, where the whole store is observed: the content below sits out tab
+        // switches, and the environment only reaches it when the answer changes.
+        BrowserWindowContent(store: store, presentsPalette: presentsPalette)
+            .environment(\.splitShown, store.activeSplit != nil)
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether the selected tab is in a split. A split shows its panes' strips whether or
+    /// not View › Show Toolbar is on, so the window's chrome lays out as if it were.
+    @Entry var splitShown = false
 }
 
 /// The window's layout draws no tab: which one is selected is the page's business and the
@@ -547,6 +558,7 @@ private struct BrowserWindowContent: View {
     /// still receives exact native geometry without republishing every window pixel.
     @State private var windowWidth: CGFloat = 0
     @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
+    @Environment(\.splitShown) private var splitShown
 
     /// Whether the window is showing any chrome at all, which is what the traffic lights
     /// follow. The Library counts: it stands where the sidebar does, with the lights' own
@@ -705,7 +717,7 @@ private struct BrowserWindowContent: View {
             .accessibilityHidden(!visible || store.palette != nil || store.libraryOpen)
             .modifier(SidebarSurfaceLayout(store: store, visible: visible, floating: floating,
                 libraryOpen: store.libraryOpen, peeking: !store.sidebarShown && peeking,
-                toolbar: showsToolbar && !store.isLittle))
+                toolbar: (showsToolbar || splitShown) && !store.isLittle))
             .allowsHitTesting(visible && !store.libraryOpen)
             // Above the page during edge reveal and dismissal; below the resize handle.
             .zIndex(1)
@@ -1243,7 +1255,8 @@ private struct Sidebar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isolatesSpaceContent = NativeSidebarBoundaryExperiment.enabled
     @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
-    private var toolbar: Bool { showsToolbar && !store.isLittle }
+    @Environment(\.splitShown) private var splitShown
+    private var toolbar: Bool { (showsToolbar || splitShown) && !store.isLittle }
     @StateObject private var dropMarker = SidebarDropMarker()
     @StateObject private var downloadsHover = DownloadsHover()
     @State private var feedbackScope = FeedbackOcclusionScope()

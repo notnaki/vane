@@ -559,19 +559,16 @@ private struct Pane: View {
     /// The first pane is the one in the card's top-leading corner.
     let leads: Bool
     let focus: () -> Void
-    @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var batterySaver = BatterySaver.shared
 
     var body: some View {
-        // View › Show Toolbar: each pane has its own strip, about its own page, as in Arc.
+        // Each pane has its own strip, about its own page, as in Arc — whether or not
+        // View › Show Toolbar is on: a split always opens its panes' bars.
         VStack(spacing: 0) {
-            if showsToolbar && !store.isLittle {
-                MainToolbarBar(tab: tab, leads: leads).transition(.move(edge: .top))
+            if !store.isLittle {
+                MainToolbarBar(tab: tab, leads: leads)
             }
             page
         }
-        .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: showsToolbar)
         .modifier(BrowserPaneSurface(active: active))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(TidyTitles.title(for: tab))
@@ -706,7 +703,9 @@ private struct SplitDivider: View {
                 base = nil
             }
             .gesture(
-                DragGesture(minimumDistance: 1)
+                // Global, not local: the divider moves under the drag, so a local translation
+                // feeds each frame's move back into the next and the panes shudder.
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in
                         let from = base ?? weights
                         let first = base == nil
