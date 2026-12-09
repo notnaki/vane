@@ -37,7 +37,7 @@ import XCTest
         Motion.list { model.ids = ["B", "A"] }
         run(0.8)
         let hosts = views(in: hosting).filter { String(describing: type(of: $0)).contains("NativeSidebarBatchHostingView") }
-        XCTAssertEqual(hosts.count, 2, "each row in its own owner")
+        XCTAssertEqual(hosts.count, 2, "each row in its own owner; reduced=\(Motion.reduced) saver=\(BatterySaver.shared.isActive) window=\(hosting.window != nil)")
         func rowOrigins() -> [CGFloat] {
             hosts.flatMap { views(in: $0).filter { $0 is NativeSidebarRowLayoutView } }
                 .map { $0.convert(CGPoint.zero, to: nil).y }.sorted()
@@ -78,6 +78,15 @@ import XCTest
         hosting.layoutSubtreeIfNeeded()
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03))
         XCTAssertNotEqual(rowOrigins(), rest, "a shared owner's rows slide in SwiftUI")
+    }
+
+    /// Both tests need motion: CI runners can be in Battery Saver, which turns it off.
+    override func setUpWithError() throws {
+        TestEnvironment.prepare()
+        let mode = BatterySaver.shared.mode
+        BatterySaver.shared.setMode(.off)
+        addTeardownBlock { @MainActor in BatterySaver.shared.setMode(mode) }
+        try XCTSkipIf(Motion.reduced, "system Reduce Motion is on")
     }
 
     private func host(_ model: Model) -> (NSHostingView<Rows>, NSWindow) {
