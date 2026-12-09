@@ -961,6 +961,10 @@ struct SplitDropWell: View {
             Split.refuseFull(in: store)
         }
         end(nil, in: size)
+        // Let go over the page with nothing to land — a pane dropped back where it was —
+        // no `performDrop` ever runs, so end the drag here once a real drop has had its turn.
+        // Otherwise the carried pane stays hidden.
+        Dragging.shared.endIfReleased()
     }
 
     /// The tab joins the page at the slot last shown in this window, if any.

@@ -1827,7 +1827,11 @@ private struct PaneStripDrag: ViewModifier {
                 DispatchQueue.main.async { Dragging.shared.fromPane = true }
                 return provider
             } preview: {
-                ghost(tab).frame(width: Self.ghostWidth)
+                // The sidebar's own ghost follows the pointer when it has one; AppKit's
+                // image as well would be a second tab under the pointer.
+                if store.sidebarDragPreview == nil {
+                    ghost(tab).frame(width: Self.ghostWidth)
+                } else { Color.clear.frame(width: 1, height: 1) }
             }
         } else { content }
     }
