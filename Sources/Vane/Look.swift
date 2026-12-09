@@ -174,8 +174,10 @@ enum Look {
     // target between two web views is not a target.
     static let splitDivider: CGFloat = 1
     static let splitGap: CGFloat = 9
-    /// A pane's own corner: the page card's, one step tighter, because it sits inside it.
-    static let paneRadius: CGFloat = pageRadius - 2
+    /// A pane's own corner: the page card's. Panes sit flush against the card's edge, and a
+    /// tighter corner pulled away from the card's rim there, so the rim read thinner in
+    /// every outer corner.
+    static let paneRadius: CGFloat = pageRadius
     /// The frame round the pane the keyboard is in, and the band a drop will land in. The
     /// accent rather than `ink`: it is the one thing on the page that is the app talking.
     static let paneFrame = Color.accentColor.opacity(0.5)
