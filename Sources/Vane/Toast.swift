@@ -662,10 +662,15 @@ struct UpdateCompleteCard: View {
 /// the page card once, top to bottom, and is gone.
 @MainActor final class UpdateSheenTrigger: ObservableObject {
     static let shared = UpdateSheenTrigger()
-    /// Watched with `onChange`, which never fires on first appearance: a window opened
-    /// later in the session must not replay it.
     @Published private(set) var run: UUID?
-    func play() { run = UUID() }
+    private var playedAt: ContinuousClock.Instant?
+    func play() { run = UUID(); playedAt = .now }
+    /// A page card that comes up shortly after `play` still gets it: restoring a real
+    /// profile can take longer than the announcement's one-second wait, and `onChange`
+    /// alone missed every card that was not on screen yet. A window opened later in the
+    /// session must not replay it.
+    /// ponytail: fixed grace window; a card re-created inside it plays again.
+    var isFresh: Bool { playedAt.map { .now - $0 < .seconds(8) } ?? false }
 }
 
 struct UpdateSheen: View {
@@ -685,11 +690,14 @@ struct UpdateSheen: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onChange(of: trigger.run) {
-            guard !(reduceMotion || batterySaver.isActive) else { return }
-            withAnimation(.easeInOut(duration: 0.7)) { position = 1 } completion: {
-                Motion.instant { position = UpdateSheen.parked }
-            }
+        .onAppear { if trigger.isFresh { sweep() } }
+        .onChange(of: trigger.run) { sweep() }
+    }
+
+    private func sweep() {
+        guard !(reduceMotion || batterySaver.isActive) else { return }
+        withAnimation(.easeInOut(duration: 0.7)) { position = 1 } completion: {
+            Motion.instant { position = UpdateSheen.parked }
         }
     }
 }

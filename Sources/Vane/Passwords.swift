@@ -1227,6 +1227,7 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("bangs", Bangs.check),
             ("air traffic control", AirTraffic.check),
             ("self-update", Release.check),
+            ("quit question", QuitAsk.check),
             ("bundle replacement", BundleReplacement.check),
             ("page capture", PageCapture.check),
             ("drm probe", DRMCheck.check),
