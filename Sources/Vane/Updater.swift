@@ -583,6 +583,13 @@ extension Release {
     /// After an update, say so once with a link to that version's release notes. Records the
     /// running version every launch, so the next update has something to compare against.
     private func announceUpdate() {
+        // Only the installed copy keeps the record. A worktree build or a test copy shares
+        // this bundle id — and, launched without a data dir (Launch Services opening a stray
+        // copy for a link), these defaults — and stamped its own, older version here, so the
+        // next ordinary launch of the real Vane said "Updated" and played the sheen.
+        guard Store.overrideDirectory == nil,
+              !Release.destination(forBundleAt: Bundle.main.bundleURL.path, home: Self.realHome).moved
+        else { return }
         let running = Self.currentVersion
         let last = defaults.string(forKey: Self.lastLaunchedKey)
         defaults.set(running, forKey: Self.lastLaunchedKey)
