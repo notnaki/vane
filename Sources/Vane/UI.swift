@@ -1882,10 +1882,8 @@ private struct PaneStripDrag: ViewModifier {
         if let tab {
             let _ = release.count(for: tab.id)
             content.onDrag {
-                let provider = dragPayload(tab, in: store, ghost: AnyView(ghost(tab)), ghostWidth: Self.ghostWidth)
-                // After the payload's own next-turn publication, which sets the rest.
-                DispatchQueue.main.async { Dragging.shared.fromPane = true }
-                return provider
+                dragPayload(tab, in: store, ghost: AnyView(ghost(tab)), ghostWidth: Self.ghostWidth,
+                            fromPane: true)
             } preview: {
                 // The sidebar's own ghost follows the pointer when it has one; AppKit's
                 // image as well would be a second tab under the pointer.
@@ -3058,7 +3056,7 @@ private struct FavoriteTile: View {
 /// tile is not a row in a section's list.
 @MainActor func dragPayload(_ tab: Tab, in store: TabStore,
                                     at spot: Landing.Spot? = nil, ghost: AnyView? = nil,
-                                    ghostWidth: CGFloat? = nil) -> NSItemProvider {
+                                    ghostWidth: CGFloat? = nil, fromPane: Bool = false) -> NSItemProvider {
     // Published on the next turn, not now: a state change inside the drag's own start
     // re-renders the row under the pointer, and SwiftUI drops the drag with it.
     let id = tab.id
@@ -3079,6 +3077,8 @@ private struct FavoriteTile: View {
             Dragging.shared.folder = nil
             Dragging.shared.tabs = set
             Dragging.shared.at = spot
+            // In the same turn as `tab`, so a pane carried by its strip empties as it lifts.
+            Dragging.shared.fromPane = fromPane
         }
         sourcePreview?.refresh()
     }
