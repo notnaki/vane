@@ -760,6 +760,8 @@ private struct SplitDivider: View {
     let weights: [Double]
     /// The weights the drag started from, so every frame of it is measured from one place.
     @State private var base: [Double]?
+    /// Resets on a cancelled drag too (a sheet or alert mid-drag), where `onEnded` never runs.
+    @GestureState private var dragging = false
     @State private var even = false
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -784,10 +786,16 @@ private struct SplitDivider: View {
                 // must not come back holding the weights the last drag started from.
                 base = nil
             }
+            .onChange(of: dragging) {
+                guard !dragging, base != nil else { return }
+                base = nil
+                (store.window as? VaneWindow)?.endSplitResize()
+            }
             .gesture(
                 // Global, not local: the divider moves under the drag, so a local translation
                 // feeds each frame's move back into the next and the panes shudder.
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .updating($dragging) { _, state, _ in state = true }
                     .onChanged { value in
                         let from = base ?? weights
                         let first = base == nil

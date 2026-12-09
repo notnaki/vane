@@ -406,9 +406,9 @@ struct LivePageResizeAnchor {
               sidebarWidth?.isFinite != false else { return false }
         if bypassForDrag {
             guard ownsWindow else { cancel(); return false }
-            latest = Request(frame: frame, sidebar: sidebarWidth)
+            latest = Request(frame: frame, sidebar: sidebarWidth, weights: weights ?? latest.weights)
             expectedFrame = frame
-            apply(frame, sidebarWidth)
+            install(latest)
             return true
         }
         guard active, !ending, ownsLayout else { if active { cancel() }; return false }
@@ -604,6 +604,12 @@ struct LivePageResizeAnchor {
         return visible
     }
 
+    /// A split's request installs its weights; any other, its frame and sidebar edge.
+    private func install(_ request: Request) {
+        if let split, let weights = request.weights { split.apply(weights) }
+        else { apply(request.frame, request.sidebar) }
+    }
+
     private func nominalSizes(_ request: Request) -> [NSSize] {
         if let split, let weights = request.weights {
             return pages.map { split.size($0.web, $0.originalSize, weights) }
@@ -660,8 +666,7 @@ struct LivePageResizeAnchor {
         published = request
         applying = true
         expectedFrame = request.frame
-        if let split, let weights = request.weights { split.apply(weights) }
-        else { apply(request.frame, request.sidebar) }
+        install(request)
         pages.forEach { $0.reanchor() }
         applying = false
     }
@@ -951,14 +956,13 @@ struct LivePageResizeAnchor {
         // Preserve the existing bounded policy for an unresponsive WebContent
         // process: restore native sizing and allow the latest pointer geometry.
         let request = latest
-        let apply = self.apply
         let endpoint = endpointCompletion
         let outstanding = pendingPaints
         let released = ending
         complete(exact: false, notify: false)
         expectedFrame = request.frame
         usesNativeSidebarSizing = true
-        apply(request.frame, request.sidebar)
+        install(request)
         if released || outstanding.isEmpty {
             pages.forEach { $0.finishStyle() }
             completion()

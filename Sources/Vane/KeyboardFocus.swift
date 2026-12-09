@@ -76,7 +76,8 @@ import SwiftUI
 extension TabStore {
     /// Where the address pill is on screen: Little Vane's bar, the sidebar, or the main
     /// window's View › Show Toolbar row, which keeps it with the sidebar hidden.
-    var addressChromeShown: Bool { isLittle || sidebarShown || sidebarPeeking || toolbarShown }
+    /// A split's own strips do not count: the sidebar's pill stays the keyboard's address.
+    var addressChromeShown: Bool { isLittle || sidebarShown || sidebarPeeking || MainToolbar.shown }
 
     /// Whether split panes are drawing their own strips: a split always does, as in Arc,
     /// unless a locked folder's page stands in for it with the card's strip.

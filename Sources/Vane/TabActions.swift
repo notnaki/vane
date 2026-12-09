@@ -195,8 +195,9 @@ struct SidebarDrop: DropDelegate {
         if Dragging.shared.active {
             favouritePreview?.refresh()
             if let destination = favouritePreview?.destination {
+                let fromPane = Dragging.shared.fromPane
                 let dragged = Dragging.shared.takeAll().tabs
-                store.dropInFavourites(dragged, at: destination.index)
+                store.dropInFavourites(dragged, at: destination.index, fromPane: fromPane)
                 return true
             }
             Dragging.shared.cancel()

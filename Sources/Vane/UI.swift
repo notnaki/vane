@@ -2048,7 +2048,7 @@ private struct PillBody: View {
             ("Copy Link", copyLink),
             ("Site Controls", { if tab != nil, tab?.easelID == nil, !address.isEmpty { showingSiteControls = true } }),
             ("Actual Size", { if let tab, zoom != nil { Zoom.reset(tab) } })
-        ], focusChanged: { pillFocused = $0 }, claims: !plain || tab == nil || tab === store.active, action: open)
+        ], focusChanged: { pillFocused = $0 }, claims: !plain || tab == nil || (tab === store.active && MainToolbar.shown), action: open)
         // An auto-hidden Little Vane bar stays up while its field is in use.
         .preference(key: CompactBarEngaged.self, value: pillFocused || showingSiteControls)
         // Arc's "drag a tab to the top of the sidebar" to make it a favourite: the pill is
@@ -3062,7 +3062,8 @@ private struct FavoriteTile: View {
     let id = tab.id
     let sourcePreview = store.sidebarDragPreview
     Dragging.shared.session = UUID()
-    let set = store.selection.contains(id) ? store.selectedTabs.map(\.id) : []
+    // A pane's strip carries that pane alone, never the sidebar's selection.
+    let set = !fromPane && store.selection.contains(id) ? store.selectedTabs.map(\.id) : []
     // All of it set, so a flag left behind by a drag that ended outside any of our targets —
     // dropped on the desktop, say, where no `performDrop` ever runs — is cleared by the
     // next drag rather than outliving the session.
@@ -3100,12 +3101,22 @@ private struct FavoriteTile: View {
 /// A split is one visible row. Commit all of its regular panes together, while a
 /// favourite tile remains independent as documented by `leadPane`.
 @MainActor func sidebarMoveTabs(_ rows: [Tab.ID], in store: TabStore) -> [Tab.ID] {
+    // A pane carried out by its strip is that pane alone (`landTabs` takes it out of its split).
+    if Dragging.shared.fromPane { return rows }
     let ids = Set(rows.flatMap { id -> [Tab.ID] in
         guard store.tabs.first(where: { $0.id == id })?.kind != .favourite,
               let split = store.split(containing: id) else { return [id] }
         return store.tabs.filter { split.contains($0.id) && $0.kind != .favourite }.map(\.id)
     })
     return store.tabs.filter { ids.contains($0.id) }.map(\.id)
+}
+
+/// `sidebarMoveTabs` for a drop that commits. A pane carried by its strip leaves its split
+/// first, alone; `fromPane` is read before `takeAll`, which clears it.
+@MainActor func landTabs(_ rows: [Tab.ID], fromPane: Bool, in store: TabStore) -> [Tab.ID] {
+    guard fromPane else { return sidebarMoveTabs(rows, in: store) }
+    rows.forEach { store.dropPane($0) }
+    return rows
 }
 
 /// The 2pt line a drop will land on, at one edge of its target. `on` is the target's own
@@ -3497,7 +3508,7 @@ struct TabDrop: DropDelegate {
         }
         guard !dragged.isEmpty else { return false }
         if let destination = favouriteDestination {
-            store.dropInFavourites(dragged, at: destination.index)
+            store.dropInFavourites(dragged, at: destination.index, fromPane: fromPane)
             return true
         }
         if let target, dragged.contains(target.id) { return true }
@@ -3533,8 +3544,7 @@ struct TabDrop: DropDelegate {
             return true
         }
         // A pane carried out by its strip leaves its split; a sidebar row carries the split.
-        if fromPane { dragged.forEach { store.dropPane($0) } }
-        let moving = fromPane ? dragged : sidebarMoveTabs(dragged, in: store)
+        let moving = landTabs(dragged, fromPane: fromPane, in: store)
         if target == nil {
             store.dropAtSectionRoot(moving, into: into, atEnd: atEnd)
             return true
@@ -5068,6 +5078,7 @@ private struct FolderDrop: DropDelegate {
     private func commitDrop(info: DropInfo) -> Bool {
         let where_ = which(info)
         zone = nil
+        let fromPane = Dragging.shared.fromPane
         let (tabs, dragged) = Dragging.shared.takeAll()      // see `TabDrop.performDrop`
         if let dragged {
             guard dragged != folder.id, store.canDrag(folder: dragged, into: shape)
@@ -5082,7 +5093,7 @@ private struct FolderDrop: DropDelegate {
         }
         guard !tabs.isEmpty else { return false }
         InteractionSounds.play(.snap)
-        let moving = sidebarMoveTabs(tabs, in: store)
+        let moving = landTabs(tabs, fromPane: fromPane, in: store)
         // Every row lands next to the *folder*, not next to the one before it, so a run
         // dropped below one has to be laid down bottom-first to come out in the order it
         // was drawn. Into the folder, and above it, in-order is already right.

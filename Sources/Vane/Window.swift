@@ -2310,7 +2310,7 @@ extension TabStore {
             return
         }
         // With the toolbar up the pill is already on screen; no sidebar to open for it.
-        if libraryOpen || !(sidebarShown || toolbarShown) {
+        if libraryOpen || !(sidebarShown || MainToolbar.shown) {
             Motion.list {
                 libraryOpen = false
                 sidebarShown = true
