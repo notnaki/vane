@@ -1257,6 +1257,9 @@ private struct Sidebar: View {
     @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
     @Environment(\.splitShown) private var splitShown
     private var toolbar: Bool { (showsToolbar || splitShown) && !store.isLittle }
+    /// Only View › Show Toolbar takes the pill. A split's strips take back and forward, but
+    /// Arc keeps the sidebar's address pill for the pane you are in.
+    private var pillAway: Bool { showsToolbar && !store.isLittle }
     @StateObject private var dropMarker = SidebarDropMarker()
     @StateObject private var downloadsHover = DownloadsHover()
     @State private var feedbackScope = FeedbackOcclusionScope()
@@ -1295,13 +1298,13 @@ private struct Sidebar: View {
                 .overlay(alignment: .bottom) {
                     // Where the pill stood, so empty Favourites still opens its drop tile
                     // under the top row while the toolbar has the pill.
-                    if toolbar {
+                    if pillAway {
                         SidebarDragAnchor(preview: dragPreview, store: store, region: .pill)
                             .frame(height: 0)
                     }
                 }
             // View › Show Toolbar takes the pill and buttons up to its own row, as Arc does.
-            if !toolbar {
+            if !pillAway {
                 ActiveAddressPill().transition(.opacity)
             }
             ZStack {
@@ -1745,7 +1748,7 @@ struct MainToolbarBar: View {
     /// reload and the page's actions belong to the pane you are working in.
     var inactive = false
     /// The page's own `theme-color`, which the strip wears as Arc's does; nil for a page
-    /// that names none, which leaves the Space's ground.
+    /// that names none, which leaves the card's ground.
     @State private var theme: NSColor?
 
     var body: some View {
@@ -1768,15 +1771,10 @@ struct MainToolbarBar: View {
         .modifier(PaneStripDrag(tab: pane ? tab : nil))
         // Ink that reads on the page's colour: dark on a light page, light on a dark one.
         .environment(\.colorScheme, theme.map { Self.light($0) ? .light : .dark } ?? colorScheme)
-        // The page's colour over the Space's own ground — the sidebar's and Little Vane's
-        // bar's — so a page that names none still gets chrome in the Space's colour.
-        .background {
-            ZStack {
-                WindowGlass()
-                SpaceGround()
-                if let theme { Color(nsColor: theme) }
-            }
-        }
+        // The page's colour, as Arc's strip wears it, else the card's own opaque ground.
+        // Opaque on purpose: a window-glass strip per pane put live blur under the
+        // floating sidebar and made its slide stutter.
+        .background(Color(nsColor: theme ?? Look.pageGround))
         .onReceive(themes) { theme = $0 }
         .overlay(alignment: .bottom) { Rectangle().fill(Look.hairline).frame(height: 1) }
         .accessibilityElement(children: .contain)
@@ -1813,6 +1811,9 @@ extension MainToolbarBar {
 /// rather than the split a sidebar row would carry.
 private struct PaneStripDrag: ViewModifier {
     @EnvironmentObject private var store: TabStore
+    /// A drag nobody received leaves the source unable to start another until it is drawn
+    /// anew; reading this redraws the strip when its drag ends, as a sidebar row does.
+    @ObservedObject private var release = DragRelease.shared
     @Environment(\.colorScheme) private var colorScheme
     let tab: Tab?
     /// The ghost is the pane as a sidebar row, not a picture of its strip: the strip's
@@ -1821,6 +1822,7 @@ private struct PaneStripDrag: ViewModifier {
 
     func body(content: Content) -> some View {
         if let tab {
+            let _ = release.count(for: tab.id)
             content.onDrag {
                 let provider = dragPayload(tab, in: store, ghost: AnyView(ghost(tab)), ghostWidth: Self.ghostWidth)
                 // After the payload's own next-turn publication, which sets the rest.
@@ -2826,8 +2828,8 @@ private struct FavoriteTile: View {
     /// the drop leaves the drag running forever, and a drag that never ends makes
     /// `SidebarDrop` stand aside from every later url and file drop.
     ///
-    func take() -> (tab: Tab.ID?, folder: Folder.ID?) {
-        defer { end() }
+    func take(animated: Bool = true) -> (tab: Tab.ID?, folder: Folder.ID?) {
+        defer { end(animated: animated) }
         return (tab, folder)
     }
 
@@ -2836,15 +2838,18 @@ private struct FavoriteTile: View {
         return (tabs.isEmpty ? [tab].compactMap { $0 } : tabs, folder)
     }
 
-    func end() {
+    /// `animated: false` for a drop that has already drawn where everything lands — a pane
+    /// reordered in its split — so nothing slides or fades in a second time.
+    func end(animated: Bool = true) {
         if let tab { DragRelease.shared.note(tab) }
         leaveSplitHover(nil)
-        Motion.list {
-            tab = nil; folder = nil; tabs = []; at = nil; fromPane = false
-            rowGhost = nil; rowGhostWidth = nil
-            sourcePreview?.finishSource()
-            sourcePreview = nil
+        let clear = {
+            self.tab = nil; self.folder = nil; self.tabs = []; self.at = nil; self.fromPane = false
+            self.rowGhost = nil; self.rowGhostWidth = nil
+            self.sourcePreview?.finishSource()
+            self.sourcePreview = nil
         }
+        if animated { Motion.list(clear) } else { clear() }
     }
 
     /// Hovering never changes the store, so cancellation only clears the drag feedback.

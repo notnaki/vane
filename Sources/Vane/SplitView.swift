@@ -536,13 +536,26 @@ struct SplitPanes: View {
     var body: some View {
         GeometryReader { geo in
             // A tab held between two panes: each side slides away from the gap it opens.
-            let gap = (preview.slot(in: store) ?? preview.closing(in: store, tabs: split.tabs))
+            // A pane carried by its own strip: its place empties, and the panes between it
+            // and where it would land slide over to show the order a drop would make.
+            let carried = dragging.fromPane ? dragging.tab.flatMap { split.tabs.firstIndex(of: $0) } : nil
+            let landing = carried.flatMap { c in
+                preview.target.flatMap { $0.store == ObjectIdentifier(store) && $0.tab == split.tabs[c]
+                    ? ($0.slot.index > c ? $0.slot.index - 1 : $0.slot.index) : nil }
+            }
+            let gap = carried != nil ? nil : (preview.slot(in: store) ?? preview.closing(in: store, tabs: split.tabs))
                 .flatMap { slot in
                     slot.vertical == split.vertical && store.activeSplit == split
                         ? DropGap(slot: slot, size: geo.size, weights: split.weights) : nil
                 }
             let extent = (split.vertical ? geo.size.height : geo.size.width)
                 - Look.splitGap * CGFloat(split.tabs.count - 1)
+            let reorder = { (i: Int) -> CGSize in
+                guard let c = carried, let t = landing, t != c else { return .zero }
+                let d = extent * weight(c) + Look.splitGap
+                let by: CGFloat = t > c ? (i > c && i <= t ? -d : 0) : (i >= t && i < c ? d : 0)
+                return split.vertical ? CGSize(width: 0, height: by) : CGSize(width: by, height: 0)
+            }
             // AnyLayout so both orientations are one expression: the alternative is the same
             // twenty lines written twice with HStack swapped for VStack.
             let layout = split.vertical
@@ -553,12 +566,15 @@ struct SplitPanes: View {
                         SplitDivider(index: i - 1, vertical: split.vertical, extent: extent,
                                      weights: split.weights)
                             .offset(gap?.shift(pane: i) ?? .zero)
-                            .opacity(gap?.index == i ? 0 : 1)
+                            // No grip to grab while a pane is in flight.
+                            .opacity(gap?.index == i || carried != nil ? 0 : 1)
                     }
                     pane(id, size: max(0, extent * weight(i)), leads: i == 0)
                         .offset(gap?.shift(pane: i) ?? .zero)
+                        .offset(reorder(i))
                 }
             }
+            .animation(reduceMotion || Motion.reduced ? nil : Look.list, value: landing)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Split View")
@@ -881,7 +897,9 @@ struct PageDropGap<Content: View>: View {
     var body: some View {
         let slot = preview.slot(in: store)
         GeometryReader { geo in
-            let gap = slot.flatMap { slot in
+            // A pane reordering its own split opens no new pane; its neighbours slide instead.
+            let reorder = preview.target.map { split?.contains($0.tab) == true } ?? false
+            let gap = reorder ? nil : slot.flatMap { slot in
                 split.map { $0.vertical == slot.vertical } ?? true
                     ? DropGap(slot: slot, size: geo.size, weights: split?.weights ?? [1]) : nil
             }
@@ -929,11 +947,14 @@ struct SplitDropWell: View {
         // Only the window the tab belongs to: a drop into another window's page would make it
         // a pane of a split in a store that does not hold it.
         guard let p, let id = dragging.tab, store.tabs.contains(where: { $0.id == id }) else { return nil }
-        // A pane carried by its own strip reorders its split: any gap but the two beside it.
+        // A pane carried by its own strip reorders its split: it takes the place of the pane
+        // under the pointer. Written as the gap it lands in, which is what `movePane` takes.
         if dragging.fromPane, let split = store.activeSplit, let i = split.tabs.firstIndex(of: id) {
-            guard let slot = Split.slot(at: p, in: size, split: split), slot.vertical == split.vertical,
-                  slot.index != i, slot.index != i + 1 else { return nil }
-            return slot
+            let along = Double(split.vertical ? p.y / max(size.height, 1) : p.x / max(size.width, 1))
+            var edge = 0.0
+            let j = split.weights.firstIndex { edge += $0; return along < edge } ?? split.tabs.count - 1
+            guard j != i else { return nil }
+            return Split.Slot(vertical: split.vertical, index: j > i ? j + 1 : j)
         }
         if preview.anchor == nil, id == store.current || store.activeSplit?.contains(id) == true {
             guard let anchor = previous(before: id) else { return nil }
@@ -972,15 +993,25 @@ struct SplitDropWell: View {
         let preview = PageDropPreview.shared
         guard let target = preview.target, target.store == ObjectIdentifier(store),
               store.tabs.contains(where: { $0.id == target.tab }) else { return false }
+        // A pane reordering its own split is already drawn where it lands: settle at once,
+        // or its neighbours slide back and the pane fades in all over again.
+        if let split = store.activeSplit, split.contains(target.tab) {
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) {
+                preview.show(nil, in: store)
+                if Dragging.shared.tab == target.tab { _ = Dragging.shared.take(animated: false) }
+                store.movePane(target.tab, toGap: target.slot.index)
+            }
+            return true
+        }
         preview.show(nil, in: store)
         if Dragging.shared.tab == target.tab { _ = Dragging.shared.take() }
         // Landed: the page shown for it stays, with the tab joining it.
         preview.returnTo = nil
         preview.anchor = nil
         preview.swappedIn = nil
-        if let split = store.activeSplit, split.contains(target.tab) {
-            store.movePane(target.tab, toGap: target.slot.index)
-        } else if let split = store.activeSplit {
+        if let split = store.activeSplit {
             store.addPane(target.tab, beside: split.tabs[max(0, target.slot.index - 1)],
                           side: target.slot.index == 0 ? .leading : .trailing)
         } else {
