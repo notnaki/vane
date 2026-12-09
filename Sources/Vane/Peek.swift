@@ -396,7 +396,7 @@ import WebKit
         if inSplit {
             guard !target.isLittle, target.tabs.contains(where: { $0.id == session.source }) else { return }
             guard target.split(containing: session.source)?.isFull != true else {
-                axAnnounce("Split view already has \(Split.maxPanes) panes.")
+                Split.refuseFull(in: target)
                 return
             }
         }
