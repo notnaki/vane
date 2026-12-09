@@ -944,7 +944,8 @@ struct SplitDropWell: View {
     /// something else (a sidebar drop) has already chosen what is on screen.
     private func end(_ p: CGPoint?, in size: CGSize) {
         let preview = PageDropPreview.shared
-        if p != nil, NSEvent.pressedMouseButtons & 1 == 0, preview.slot(in: store) != nil, land() { return }
+        if let p, NSEvent.pressedMouseButtons & 1 == 0, let shown = preview.slot(in: store),
+           Split.slot(at: p, in: size, split: store.activeSplit) == shown, land() { return }
         if preview.show(nil, in: store) { TrackpadHaptics.snap(to: nil) }
         guard preview.swappedIn == ObjectIdentifier(store) else { return }
         let anchor = preview.anchor
