@@ -374,9 +374,11 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
             .accessibilityHidden(inert)
             // Parked rows rest beneath the section's first row, inert under the live row there.
             // A row just parked still travels there as it fades, as it always has.
-            .transaction({ if carried && !slot.parked { $0.animation = nil } }) {
-                $0.offset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap))
-            }
+            .offset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap))
+            // Core Animation already carries this owner's layer from where it was drawn; a
+            // SwiftUI slide of the same offset on top doubled every reorder's travel. The
+            // scoped `transaction(_:body:)` form did not reach the offset, so this is unscoped.
+            .transaction { if carried && !slot.parked { $0.animation = nil } }
     }
 }
 
