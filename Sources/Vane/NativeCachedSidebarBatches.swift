@@ -1210,6 +1210,14 @@ private final class NativeBatchMouseObservation {
                 let kept = Set(slots.map(\.id)).union((parked[key] ?? []).map(\.id))
                 if previous.keys.contains(where: { !kept.contains($0) }) { uniform = false }
             }
+            // An owner changing hands mid-motion must not run that motion twice: one
+            // SwiftUI takes over drops its layer's carry (SwiftUI's silenced slide resumes
+            // from the same place on the same curve), and one SwiftUI is still sliding
+            // stays with SwiftUI while it has nowhere new to go.
+            if let entry, entry.motion != settledMotion {
+                if entry.carried && !uniform { resetMotion(entry) }
+                else if !entry.carried && uniform && abs(from ?? 0) <= 0.01 { uniform = false }
+            }
             placements[key] = motion.animation
             entry?.carried = uniform
             if uniform {

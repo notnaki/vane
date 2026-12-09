@@ -2718,6 +2718,7 @@ private struct FavoriteTile: View {
     static let splitRestSlop: CGFloat = 4
     private var splitHover: (target: Tab.ID, since: Date, at: CGPoint)?
     private var splitTimer: Timer?
+    private var splitRetrack: (@MainActor () -> Void)?
 
     /// Whether the pointer has rested on the middle of `target` long enough to split there.
     /// The clock (re)starts whenever the pointer reaches a new target or moves on before
@@ -2728,6 +2729,7 @@ private struct FavoriteTile: View {
     func splitReady(over target: Tab.ID?, at location: CGPoint = .zero,
                     retrack: @escaping @MainActor () -> Void) -> Bool {
         guard let target else { leaveSplitHover(nil); return false }
+        splitRetrack = retrack
         if let hover = splitHover, hover.target == target {
             // Once offered, the split stays while the pointer is on the row's middle, so
             // moving to its other half picks that side rather than starting over.
@@ -2735,9 +2737,10 @@ private struct FavoriteTile: View {
             if hypot(hover.at.x - location.x, hover.at.y - location.y) <= Self.splitRestSlop { return false }
         }
         leaveSplitHover(nil)
+        splitRetrack = retrack
         splitHover = (target, Date(), location)
-        let timer = Timer(timeInterval: Self.splitDwell, repeats: false) { _ in
-            MainActor.assumeIsolated { retrack() }
+        let timer = Timer(timeInterval: Self.splitDwell, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.splitRetrack?() }
         }
         // Drag tracking runs the loop in its own mode.
         RunLoop.main.add(timer, forMode: .common)
@@ -2752,6 +2755,7 @@ private struct FavoriteTile: View {
         splitTimer?.invalidate()
         splitTimer = nil
         splitHover = nil
+        splitRetrack = nil
     }
 
     /// The other end of a drag that no `performDrop` ever sees: released on the desktop, on
