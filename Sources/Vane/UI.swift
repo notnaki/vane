@@ -3304,12 +3304,13 @@ private struct PanePill: View {
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
             if closable {
-                // Its own air before it, so the × never sits on the title's ellipsis.
+                // The row's spacing is its air from the ellipsis; the glyph's own box is only
+                // as wide as the glyph, so the gap reads as one step, not two.
                 Button { store.close(tab.id) } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .frame(width: Look.rowIcon + 4, height: Look.rowIcon + 4)
-                        .contentShape(.rect)
+                        .frame(height: Look.rowIcon + 4)
+                        .contentShape(.rect.inset(by: -4))
                 }
                 .buttonStyle(TactileButtonStyle())
                 .foregroundStyle(Look.inkSecondary)
