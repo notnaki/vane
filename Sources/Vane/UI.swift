@@ -981,7 +981,7 @@ struct WebCard: View {
                 LockedFolderPage(folder: folder)
                     .transition(.opacity)
             } else if let split = store.activeSplit {
-                documentViewport { SplitPanes(split: split) }
+                documentViewport { PageDropGap(split: split) { SplitPanes(split: split) } }
             } else if let tab = store.active {
                 // The list of saved accounts hangs off a field *in this page*, so it is an
                 // overlay on the page and not on the window's card — which is also what puts
@@ -997,7 +997,7 @@ struct WebCard: View {
                 // the one swapped: suspension excludes the active tab on both paths, the
                 // idle timer and memory pressure. Entering a split takes this branch away
                 // altogether and the held pages go with it.
-                documentViewport { TabPage(tab: tab, keepPages: true) }
+                documentViewport { PageDropGap(split: nil) { TabPage(tab: tab, keepPages: true) } }
             } else {
                 // No tabs: the sheet a page will land on, and nothing in it. With nothing
                 // mounted there is also no WKWebView to argue with over a dropped file, so
@@ -2667,6 +2667,17 @@ private struct FavoriteTile: View {
 /// Not private: `SidebarDrop` in TabActions.swift has to stand aside while one of these
 /// is in flight, and a footer dot in SpacesUI.swift has to know a tab is what is being
 /// dropped on it.
+/// The row a drag last carried, with a count that changes every time one ends. A drop that
+/// changes nothing leaves that row's SwiftUI drag gesture unable to start again until the
+/// row is drawn anew; rows read this, so ending a drag redraws the one it carried. Its own
+/// object, so rows are not redrawn by everything else a drag publishes.
+@MainActor final class DragRelease: ObservableObject {
+    static let shared = DragRelease()
+    @Published private(set) var last: (tab: Tab.ID, count: Int)?
+    func note(_ tab: Tab.ID) { last = (tab, (last?.count ?? 0) + 1) }
+    func count(for tab: Tab.ID) -> Int { last.flatMap { $0.tab == tab ? $0.count : nil } ?? 0 }
+}
+
 @MainActor final class Dragging: ObservableObject {
     static let shared = Dragging()
     static let tabType = UTType(exportedAs: "io.github.notnaki.vane.dragged-tab")
@@ -2706,6 +2717,7 @@ private struct FavoriteTile: View {
     }
 
     func end() {
+        if let tab { DragRelease.shared.note(tab) }
         leaveSplitHover(nil)
         Motion.list {
             tab = nil; folder = nil; tabs = []; at = nil
@@ -2815,12 +2827,22 @@ private struct FavoriteTile: View {
 
     /// The button is up but the drag is still ours: AppKit's drag session can swallow the
     /// mouse-up before either monitor sees it, and the ghost then stays on the cursor.
-    /// Polled from the ghost's tracking tick; a drop still lands first (see below).
+    /// Polled from the ghost's tracking tick. SwiftUI delivers a drop a little after the
+    /// button comes up, so the drop gets `releaseGrace` to end the drag itself first;
+    /// only a drag nobody received is cancelled.
     func endIfReleased() {
         guard active, !releasePending, NSEvent.pressedMouseButtons & 1 == 0 else { return }
         releasePending = true
-        cancelAfterTracking()
+        let ending = session
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.releaseGrace) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard self.active, self.session == ending else { self.releasePending = false; return }
+                self.cancelAfterTracking()
+            }
+        }
     }
+    static let releaseGrace: TimeInterval = 0.4
     private var releasePending = false
 
     private func cancelAfterTracking() {
@@ -5574,6 +5596,7 @@ struct SidebarTabPresentation: View {
 private struct TabRow: View {
     @SidebarObserved var store: TabStore
     @ObservedObject var tab: Tab
+    @ObservedObject private var release = DragRelease.shared
     /// Its place in the strip, so a drag can say where it started — see `Landing`.
     var spot: Landing.Spot?
     /// Part of the spoken state; read here so a refreshed live folder still reaches it.
@@ -5589,7 +5612,8 @@ private struct TabRow: View {
                       facts: SidebarTabFacts(tab), state: tabState(tab, in: store),
                       pane: store.split(containing: tab.id) != nil,
                       muted: TabAudio.isMuted(tab),
-                      nativeDragPreview: store.sidebarDragPreview != nil)
+                      nativeDragPreview: store.sidebarDragPreview != nil,
+                      released: release.count(for: tab.id))
     }
 }
 
@@ -5608,6 +5632,8 @@ private struct TabRowContent: View {
     let pane: Bool
     let muted: Bool
     let nativeDragPreview: Bool
+    /// Changes when a drag of this row ends, so the row is drawn anew. See `DragRelease`.
+    let released: Int
     @State private var dragWidth = Look.sidebarWidth - Look.inset * 2
     @Environment(\.strip) private var strip
     @Environment(\.colorScheme) private var colorScheme
