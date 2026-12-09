@@ -76,7 +76,14 @@ import SwiftUI
 extension TabStore {
     /// Where the address pill is on screen: Little Vane's bar, the sidebar, or the main
     /// window's View › Show Toolbar row, which keeps it with the sidebar hidden.
+    /// A split's own strips do not count: the sidebar's pill stays the keyboard's address.
     var addressChromeShown: Bool { isLittle || sidebarShown || sidebarPeeking || MainToolbar.shown }
+
+    /// Whether split panes are drawing their own strips: a split always does, as in Arc,
+    /// unless a locked folder's page stands in for it with the card's strip.
+    var paneStripsShown: Bool { activeSplit != nil && folderUnlockPage == nil }
+    /// Whether an address strip is over the page: View › Show Toolbar, or a split's own.
+    var toolbarShown: Bool { MainToolbar.shown || paneStripsShown }
 }
 
 /// One exact native keyboard/AX endpoint for the address surface. It never

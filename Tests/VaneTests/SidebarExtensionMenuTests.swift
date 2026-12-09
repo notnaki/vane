@@ -179,9 +179,9 @@ import XCTest
         let expected = try XCTUnwrap(tabs?.first { ($0["index"] as? Int) == 1 }?["id"] as? Int)
         let menu = NSHostingMenu(rootView: SplitMenu(store: store, split: split))
         menu.update()
-        XCTAssertNotNil(find("Swap", in: menu))
         XCTAssertNotNil(find("Separate All Tabs", in: menu))
-        XCTAssertNotNil(find("Close Split View", in: menu))
+        XCTAssertNotNil(find("Add Tab…", in: menu))
+        XCTAssertNotNil(find("Duplicate", in: menu))
         let (container, index) = try XCTUnwrap(find("Sidebar command", in: menu), "A split's menu must expose its active pane's extension commands")
         store.splits = [split.focusing(first.id)]
         store.current = first.id

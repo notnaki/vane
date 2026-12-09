@@ -99,6 +99,34 @@ struct Split: Equatable, Sendable {
     }
 
 
+    /// A pane carried to another gap between panes, 0 the front and `tabs.count` the end.
+    /// Its share of the card goes with it, and it keeps the focus.
+    func moving(_ id: UUID, to gap: Int) -> Split {
+        guard let i = tabs.firstIndex(of: id) else { return self }
+        var out = self
+        out.tabs.remove(at: i)
+        let w = out.weights.remove(at: i)
+        let at = min(max(0, gap > i ? gap - 1 : gap), out.tabs.count)
+        out.tabs.insert(id, at: at)
+        out.weights.insert(w, at: at)
+        out.active = at
+        return out
+    }
+
+    /// A pane carried to the card's other axis — its top or bottom edge of a side-by-side
+    /// split, the side edges of a stacked one: the split turns over with that pane first or
+    /// last, and the panes share the card evenly again.
+    func restacking(_ id: UUID, first: Bool) -> Split {
+        guard let i = tabs.firstIndex(of: id) else { return self }
+        var out = self
+        out.tabs.remove(at: i)
+        if first { out.tabs.insert(id, at: 0) } else { out.tabs.append(id) }
+        out.vertical.toggle()
+        out.weights = Split.equal(out.tabs.count)
+        out.active = first ? 0 : out.tabs.count - 1
+        return out
+    }
+
     /// One pane leaves. Nil when a single pane would be left: a split of one is a plain tab,
     /// and the caller is the one that has to make it one again.
     func removing(_ id: UUID) -> Split? {
@@ -276,7 +304,7 @@ struct Split: Equatable, Sendable {
 
     /// ⌃⇧= "Add Split View": a new pane beside the current tab, with the command bar up in
     /// `.address` so the next thing typed loads *into the new pane*.
-    func addSplit() {
+    func addSplit(side: Landing.Side = .trailing) {
         // A Little Arc is one page in a window with no sidebar: it has nowhere to draw a
         // split's row and nothing to split with. The menu already targets `Windows.main`;
         // this is the same refusal said where every other route has to pass it too.
@@ -286,7 +314,7 @@ struct Split: Equatable, Sendable {
             return
         }
         let fresh = newBlankTab()          // appends, and takes focus
-        addPane(fresh.id, beside: anchor)
+        addPane(fresh.id, beside: anchor, side: side)
         palette = .address
     }
 
@@ -440,6 +468,22 @@ struct Split: Equatable, Sendable {
         replace(split.resized(divider: divider, from: base, by: delta), keyedOn: here)
     }
 
+    /// A pane dragged by its strip to another gap in its own split.
+    /// A pane dragged by its strip within its own split: to another gap, or to the far
+    /// axis, which turns the split over.
+    func movePane(_ id: Tab.ID, to slot: Split.Slot) {
+        guard let split = split(containing: id) else { return }
+        replace(slot.vertical == split.vertical ? split.moving(id, to: slot.index)
+                : split.restacking(id, first: slot.index == 0), keyedOn: id)
+        current = id
+    }
+
+    /// Install weights a buffered divider drag has already painted for.
+    func setSplitWeights(_ weights: [Double]) {
+        guard let split = activeSplit, let here = current else { return }
+        replace(split.withWeights(weights), keyedOn: here)
+    }
+
     // MARK: Session
 
     /// The window's splits as the session file holds them. A pane with no url of its own —
@@ -502,18 +546,38 @@ struct Split: Equatable, Sendable {
 struct SplitPanes: View {
     @EnvironmentObject var store: TabStore
     @ObservedObject private var preview = PageDropPreview.shared
+    @ObservedObject private var dragging = Dragging.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.spaceChromeTheme) private var chromeTheme
     let split: Split
 
     var body: some View {
         GeometryReader { geo in
             // A tab held between two panes: each side slides away from the gap it opens.
-            let gap = (preview.slot(in: store) ?? preview.closing(in: store, tabs: split.tabs))
+            // A pane carried by its own strip: its place empties, and the panes between it
+            // and where it would land slide over to show the order a drop would make.
+            let carried = dragging.fromPane ? dragging.tab.flatMap { split.tabs.firstIndex(of: $0) } : nil
+            let aimed = carried.flatMap { c in
+                preview.target.flatMap { $0.store == ObjectIdentifier(store) && $0.tab == split.tabs[c] ? $0.slot : nil }
+            }
+            let landing = carried.flatMap { c in
+                aimed.flatMap { $0.vertical == split.vertical ? ($0.index > c ? $0.index - 1 : $0.index) : nil }
+            }
+            // Aimed across the split: the half the pane would take once the split turns over.
+            let across = aimed.flatMap { $0.vertical != split.vertical ? $0 : nil }
+            let gap = carried != nil ? nil : (preview.slot(in: store) ?? preview.closing(in: store, tabs: split.tabs))
                 .flatMap { slot in
                     slot.vertical == split.vertical && store.activeSplit == split
                         ? DropGap(slot: slot, size: geo.size, weights: split.weights) : nil
                 }
             let extent = (split.vertical ? geo.size.height : geo.size.width)
                 - Look.splitGap * CGFloat(split.tabs.count - 1)
+            let reorder = { (i: Int) -> CGSize in
+                guard let c = carried, let t = landing, t != c else { return .zero }
+                let d = extent * weight(c) + Look.splitGap
+                let by: CGFloat = t > c ? (i > c && i <= t ? -d : 0) : (i >= t && i < c ? d : 0)
+                return split.vertical ? CGSize(width: 0, height: by) : CGSize(width: by, height: 0)
+            }
             // AnyLayout so both orientations are one expression: the alternative is the same
             // twenty lines written twice with HStack swapped for VStack.
             let layout = split.vertical
@@ -524,12 +588,28 @@ struct SplitPanes: View {
                         SplitDivider(index: i - 1, vertical: split.vertical, extent: extent,
                                      weights: split.weights)
                             .offset(gap?.shift(pane: i) ?? .zero)
-                            .opacity(gap?.index == i ? 0 : 1)
+                            // No grip to grab while a pane is in flight.
+                            .opacity(gap?.index == i || carried != nil ? 0 : 1)
                     }
                     pane(id, size: max(0, extent * weight(i)), leads: i == 0)
                         .offset(gap?.shift(pane: i) ?? .zero)
+                        .offset(reorder(i))
                 }
             }
+            .overlay(alignment: across.map { s in
+                s.vertical ? (s.index == 0 ? .top : .bottom) : (s.index == 0 ? .leading : .trailing)
+            } ?? .center) {
+                if let across {
+                    RoundedRectangle(cornerRadius: Look.paneRadius)
+                        .fill(chromeTheme.paneFrame.opacity(0.3))
+                        .frame(width: across.vertical ? nil : geo.size.width / 2,
+                               height: across.vertical ? geo.size.height / 2 : nil)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(reduceMotion || Motion.reduced ? nil : Look.list, value: landing)
+            .animation(reduceMotion || Motion.reduced ? nil : Look.list, value: across)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Split View")
@@ -542,7 +622,13 @@ struct SplitPanes: View {
 
     @ViewBuilder private func pane(_ id: Tab.ID, size: CGFloat, leads: Bool) -> some View {
         if let tab = store.tabs.first(where: { $0.id == id }) {
+            // A pane carried by its strip shrinks away and leaves its place empty until the
+            // drop, as a sidebar row's place stays while the row is in flight.
+            let carried = dragging.fromPane && dragging.tab == id
             Pane(tab: tab, active: store.current == id, leads: leads) { store.focusPane(id) }
+                .scaleEffect(carried ? 0.9 : 1)
+                .opacity(carried ? 0 : 1)
+                .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: carried)
                 .frame(width: split.vertical ? nil : size,
                        height: split.vertical ? size : nil)
         }
@@ -559,19 +645,16 @@ private struct Pane: View {
     /// The first pane is the one in the card's top-leading corner.
     let leads: Bool
     let focus: () -> Void
-    @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var batterySaver = BatterySaver.shared
 
     var body: some View {
-        // View › Show Toolbar: each pane has its own strip, about its own page, as in Arc.
+        // Each pane has its own strip, about its own page, as in Arc — whether or not
+        // View › Show Toolbar is on: a split always opens its panes' bars.
         VStack(spacing: 0) {
-            if showsToolbar && !store.isLittle {
-                MainToolbarBar(tab: tab, leads: leads).transition(.move(edge: .top))
+            if !store.isLittle {
+                MainToolbarBar(tab: tab, leads: leads, pane: true, inactive: !active)
             }
             page
         }
-        .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: showsToolbar)
         .modifier(BrowserPaneSurface(active: active))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(TidyTitles.title(for: tab))
@@ -666,8 +749,9 @@ private struct PaneFocus: NSViewRepresentable {
     }
 }
 
-/// The line between two panes, and the grab that moves it. `Look.splitGap` wide so there is
-/// something to aim at: a 1pt target between two web views is not one.
+/// The gap between two panes, with Arc's grip in its middle: a short pill that glows while
+/// the pointer is on it or dragging. The whole `Look.splitGap` is the grab, so there is
+/// something to aim at: a 4pt pill between two web views is not one.
 private struct SplitDivider: View {
     @EnvironmentObject var store: TabStore
     let index: Int
@@ -676,41 +760,50 @@ private struct SplitDivider: View {
     let weights: [Double]
     /// The weights the drag started from, so every frame of it is measured from one place.
     @State private var base: [Double]?
-    /// Whether this view is the one holding the resize cursor. `NSCursor.push` is a stack,
-    /// and a divider that goes away while hovered — a pane closing under the pointer — would
-    /// otherwise leave the resize cursor on the whole app.
-    @State private var pushed = false
+    /// Resets on a cancelled drag too (a sheet or alert mid-drag), where `onEnded` never runs.
+    @GestureState private var dragging = false
     @State private var even = false
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
 
     var body: some View {
-        Rectangle()
-            .fill(Look.hairline)
-            .frame(width: vertical ? nil : Look.splitDivider,
-                   height: vertical ? Look.splitDivider : nil)
-            .frame(width: vertical ? nil : Look.splitGap,
-                   height: vertical ? Look.splitGap : nil)
+        let lit = hovered || base != nil
+        Capsule()
+            .fill(.white.opacity(lit ? 0.9 : 0.35))
+            .shadow(color: .white.opacity(lit ? 0.8 : 0), radius: lit ? 4 : 0)
+            .frame(width: vertical ? (lit ? 48 : 36) : 4, height: vertical ? 4 : (lit ? 48 : 36))
+            .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: lit)
+            .frame(maxWidth: vertical ? .infinity : Look.splitGap,
+                   maxHeight: vertical ? Look.splitGap : .infinity)
             .contentShape(.rect)
-            .onHover { inside in
-                if inside, !pushed {
-                    pushed = true
-                    (vertical ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).push()
-                } else if !inside, pushed {
-                    pushed = false
-                    NSCursor.pop()
-                }
-            }
+            .onHover { hovered = $0 }
+            // The system's own resize pointer, as the sidebar's seam uses; nothing to pop.
+            .pointerStyle(vertical ? .rowResize : .columnResize)
             .onDisappear {
-                if pushed { pushed = false; NSCursor.pop() }
+                if base != nil { (store.window as? VaneWindow)?.endSplitResize() }
                 // A divider that goes away mid-drag — a pane closing, an orientation flip —
                 // must not come back holding the weights the last drag started from.
                 base = nil
             }
+            .onChange(of: dragging) {
+                guard !dragging, base != nil else { return }
+                base = nil
+                (store.window as? VaneWindow)?.endSplitResize()
+            }
             .gesture(
-                DragGesture(minimumDistance: 1)
+                // Global, not local: the divider moves under the drag, so a local translation
+                // feeds each frame's move back into the next and the panes shudder.
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .updating($dragging) { _, state, _ in state = true }
                     .onChanged { value in
                         let from = base ?? weights
                         let first = base == nil
-                        if first { base = from }
+                        let window = store.window as? VaneWindow
+                        if first {
+                            base = from
+                            window?.beginSplitResize(store, from: from, extent: extent, vertical: vertical)
+                        }
                         let moved = vertical ? value.translation.height : value.translation.width
                         var delta = Double(moved / max(extent, 1))
                         // A catch where the two neighbours are even (50/50 for two panes): 6pt
@@ -721,9 +814,14 @@ private struct SplitDivider: View {
                             if even { delta = evenDelta }
                         }
                         TrackpadHaptics.snap(to: even ? "split-even" : nil, quietly: first)
-                        store.resizeSplit(divider: index, from: from, by: delta)
+                        if window?.updateSplitResize(Split.resized(from, divider: index, by: delta)) != true {
+                            store.resizeSplit(divider: index, from: from, by: delta)
+                        }
                     }
-                    .onEnded { _ in base = nil }
+                    .onEnded { _ in
+                        base = nil
+                        (store.window as? VaneWindow)?.endSplitResize()
+                    }
             )
             .accessibilityHidden(true)      // the panes' own actions are the accessible route
     }
@@ -842,7 +940,9 @@ struct PageDropGap<Content: View>: View {
     var body: some View {
         let slot = preview.slot(in: store)
         GeometryReader { geo in
-            let gap = slot.flatMap { slot in
+            // A pane reordering its own split opens no new pane; its neighbours slide instead.
+            let reorder = preview.target.map { split?.contains($0.tab) == true } ?? false
+            let gap = reorder ? nil : slot.flatMap { slot in
                 split.map { $0.vertical == slot.vertical } ?? true
                     ? DropGap(slot: slot, size: geo.size, weights: split?.weights ?? [1]) : nil
             }
@@ -890,6 +990,22 @@ struct SplitDropWell: View {
         // Only the window the tab belongs to: a drop into another window's page would make it
         // a pane of a split in a store that does not hold it.
         guard let p, let id = dragging.tab, store.tabs.contains(where: { $0.id == id }) else { return nil }
+        // A pane carried by its own strip reorders its split: it takes the place of the pane
+        // under the pointer. Written as the gap it lands in, which is what `movePane` takes.
+        if dragging.fromPane, let split = store.activeSplit, let i = split.tabs.firstIndex(of: id) {
+            // The card's edges across the split, as for a tab from the sidebar: the split
+            // turns over, with this pane first or last.
+            let x = p.x / max(size.width, 1), y = p.y / max(size.height, 1)
+            let cross = split.vertical ? x : y, run = split.vertical ? y : x
+            if min(cross, 1 - cross) <= Look.splitDropBand, min(cross, 1 - cross) < min(run, 1 - run) {
+                return Split.Slot(vertical: !split.vertical, index: cross < 0.5 ? 0 : split.tabs.count)
+            }
+            let along = Double(split.vertical ? p.y / max(size.height, 1) : p.x / max(size.width, 1))
+            var edge = 0.0
+            let j = split.weights.firstIndex { edge += $0; return along < edge } ?? split.tabs.count - 1
+            guard j != i else { return nil }
+            return Split.Slot(vertical: split.vertical, index: j > i ? j + 1 : j)
+        }
         if preview.anchor == nil, id == store.current || store.activeSplit?.contains(id) == true {
             guard let anchor = previous(before: id) else { return nil }
             preview.swappedIn = ObjectIdentifier(store)
@@ -910,12 +1026,21 @@ struct SplitDropWell: View {
     }
 
     private func release(_ p: CGPoint?, in size: CGSize) {
+        let pane = Dragging.shared.fromPane
         hover(p, in: size)
         if !land(), p != nil, let split = store.activeSplit, split.isFull,
            let id = dragging.tab, !split.contains(id) {
             Split.refuseFull(in: store)
         }
         end(nil, in: size)
+        // Let go with nothing to land — a pane dropped back where it was — no `performDrop`
+        // ever runs, so end the drag here, or the carried pane stays hidden. Over the page
+        // nothing else can take a pane's drop, so at once; elsewhere a real drop gets its turn.
+        if pane, p != nil {
+            if Dragging.shared.active { Dragging.shared.cancel() }
+        } else {
+            Dragging.shared.endIfReleased()
+        }
     }
 
     /// The tab joins the page at the slot last shown in this window, if any.
@@ -923,6 +1048,21 @@ struct SplitDropWell: View {
         let preview = PageDropPreview.shared
         guard let target = preview.target, target.store == ObjectIdentifier(store),
               store.tabs.contains(where: { $0.id == target.tab }) else { return false }
+        // A pane reordering its own split: its neighbours are already drawn where they
+        // land, so they settle at once rather than sliding back; only the pane itself grows
+        // back in, at its new place, on the next turn.
+        if let split = store.activeSplit, split.contains(target.tab) {
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) {
+                preview.show(nil, in: store)
+                store.movePane(target.tab, to: target.slot)
+            }
+            DispatchQueue.main.async {
+                if Dragging.shared.tab == target.tab { _ = Dragging.shared.take() }
+            }
+            return true
+        }
         preview.show(nil, in: store)
         if Dragging.shared.tab == target.tab { _ = Dragging.shared.take() }
         // Landed: the page shown for it stays, with the tab joining it.

@@ -350,12 +350,12 @@ extension EnvironmentValues {
 }
 
 extension TabStore {
-    func dropInFavourites(_ ids: [Tab.ID], at index: Int) {
-        feedback.withoutArrivalHighlight { placeInFavourites(ids, at: index) }
+    func dropInFavourites(_ ids: [Tab.ID], at index: Int, fromPane: Bool = false) {
+        feedback.withoutArrivalHighlight { placeInFavourites(ids, at: index, fromPane: fromPane) }
     }
 
-    private func placeInFavourites(_ ids: [Tab.ID], at index: Int) {
-        let ids = sidebarMoveTabs(ids, in: self)
+    private func placeInFavourites(_ ids: [Tab.ID], at index: Int, fromPane: Bool) {
+        let ids = landTabs(ids, fromPane: fromPane, in: self)
         let others = tabs.filter { $0.kind == .favourite && !ids.contains($0.id) }
         let position = min(max(0, index), others.count)
         if position < others.count {

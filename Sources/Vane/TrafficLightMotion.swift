@@ -162,9 +162,14 @@ final class TrafficLightPlacementView: NSView {
         let fullScreen = window.styleMask.contains(.fullScreen)
         // Not in full screen: macOS owns the lights there, in its own strip over the menu bar.
         let lift = fullScreen ? 0 : library
-        let lifted = CGPoint(x: offset.x + Self.libraryLift.x * lift, y: offset.y + Self.libraryLift.y * lift)
-        let place = Self.resolve(offset: lifted, visibility: visibility, stay: stay, staying: stayingOffset,
-                                 fullScreen: fullScreen)
+        // The Library's share overrides the toolbar's: a slide leading at the click still carries
+        // the closed placement (a split's strip keeps `stay` at 1), and blending the lift under
+        // that left the glide nowhere to go, so SwiftUI's update snapped the lights instead.
+        let closed = Self.resolve(offset: offset, visibility: visibility, stay: stay, staying: stayingOffset,
+                                  fullScreen: fullScreen)
+        let place = (offset: CGPoint(x: closed.offset.x + (Self.libraryLift.x - closed.offset.x) * lift,
+                                     y: closed.offset.y + (Self.libraryLift.y - closed.offset.y) * lift),
+                     visibility: closed.visibility + (1 - closed.visibility) * lift)
         // Not on a full-screen change: the lights snap there, in macOS's own strip.
         let moved = !fullScreen && placedLibrary.map { abs($0 - library) > 0.01 } ?? false
         placedLibrary = library
