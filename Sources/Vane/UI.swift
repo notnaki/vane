@@ -3357,7 +3357,8 @@ private struct PanePill: View {
         .vaneKeyboardAction(enabled: !previewing && !held && store.renamingTab != tab.id,
                             radius: Look.panePillRadius) { store.focusPane(tab.id) }
         .simultaneousGesture(TapGesture(count: 2).onEnded { store.renamingTab = tab.id })
-        .tabTooltip(TidyTitles.title(for: tab), enabled: store.renamingTab == nil)
+        .tabTooltip(TidyTitles.title(for: tab), enabled: store.renamingTab == nil && !held && !previewing,
+                    preview: tab, in: store)
         // No menu of its own: right-clicking anywhere on the row is the split's menu, whose
         // Tab Options hold each pane's, as in Arc.
         .accessibilityElement(children: .ignore)

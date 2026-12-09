@@ -3637,7 +3637,12 @@ struct Stash {
                 old.lastActive = .now
                 // Whatever the sidebar does now: a hidden sidebar can still be peeked open.
                 // `refreshPreviewSnapshot` itself stands down while previews are off.
-                if oldValue != current { old.refreshPreviewSnapshot() }
+                if oldValue != current {
+                    // A split being left: every pane was on screen, not only the focused one.
+                    let left = split(containing: old.id).flatMap { $0.contains(current ?? old.id) ? nil : $0 }
+                    let panes = left.map { $0.tabs.compactMap { id in tabs.first { $0.id == id } } } ?? [old]
+                    panes.forEach { $0.refreshPreviewSnapshot() }
+                }
                 if oldValue != current {
                     old.easelSession?.liveItems.removeAll()
                     if let web = old.existingWeb { FullscreenNotice.hide(over: web, immediately: true) }
