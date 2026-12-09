@@ -529,7 +529,7 @@ struct BrowserWindow: View {
         // Read here, where the whole store is observed: the content below sits out tab
         // switches, and the environment only reaches it when the answer changes.
         BrowserWindowContent(store: store, presentsPalette: presentsPalette)
-            .environment(\.splitShown, store.activeSplit != nil)
+            .environment(\.splitShown, store.paneStripsShown)
     }
 }
 

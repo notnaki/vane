@@ -236,7 +236,9 @@ final class VaneWindow: NSWindow {
         toolbarResizePreparation?.cancel()
         toolbarResizePreparation = nil
         // Mid-slide the host is between heights, so no prepared height would match it.
-        guard MainToolbar.shown, !MainToolbar.sliding, isVisible, !isPreparingPageResize,
+        // A split's panes keep their strips with the pref off, so their pages don't grow.
+        guard MainToolbar.shown, store.activeSplit == nil, !MainToolbar.sliding, isVisible,
+              !isPreparingPageResize,
               !inLiveResize, let root = contentView, !store.isLittle, !store.libraryOpen
         else { return false }
         let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size,
@@ -2268,7 +2270,7 @@ extension TabStore {
             return
         }
         // With the toolbar up the pill is already on screen; no sidebar to open for it.
-        if libraryOpen || !(sidebarShown || MainToolbar.shown) {
+        if libraryOpen || !(sidebarShown || toolbarShown) {
             Motion.list {
                 libraryOpen = false
                 sidebarShown = true
