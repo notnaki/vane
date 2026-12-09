@@ -3749,6 +3749,9 @@ struct Stash {
     /// asked, so a background window’s `zoommtg:` link cannot put a sheet over whatever is
     /// being read in front. See ExternalApps.swift.
     @Published var externalApp: ExternalApps.Prompt?
+    /// "Cannot Add New Pane": the green top-right notice a fifth pane gets. Per window, and a
+    /// fresh id per refusal so a repeat restarts its clock. See `Split.refuseFull`.
+    @Published var splitFullNotice: UUID?
     @Published var findOpen = false {
         didSet {
             if oldValue && !findOpen {

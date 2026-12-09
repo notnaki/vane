@@ -15,12 +15,16 @@ struct Split: Equatable, Sendable {
     /// is under most sites' own minimum width.
     static let maxPanes = 4
 
-    /// Every route that tries a fifth pane says no the same way: spoken, and a pill in the
-    /// window that asked, so a refused keystroke or drop is never silent.
-    @MainActor static func refuseFull(in store: TabStore? = Windows.current) {
-        let text = "Split View is full — it holds up to \(maxPanes) tabs."
-        axAnnounce(text)
-        Toasts.show(text, in: store, wraps: true)
+    /// Every route that tries a fifth pane says no the same way: spoken, and the green
+    /// top-right notice Battery Saver uses, in the window that asked.
+    @MainActor static func refuseFull(in store: TabStore) {
+        axAnnounce("Cannot add new pane. Split View holds up to \(maxPanes) tabs.")
+        let id = UUID()
+        store.splitFullNotice = id
+        Task { @MainActor [weak store] in
+            try? await Task.sleep(for: .seconds(3))
+            if store?.splitFullNotice == id { store?.splitFullNotice = nil }
+        }
     }
     /// The smallest share of the card a pane can be dragged down to.
     static let minimumPane = 0.15
