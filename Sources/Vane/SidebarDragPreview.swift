@@ -161,6 +161,7 @@ enum FavouriteLanding {
     }
 
     private func track() {
+        Dragging.shared.endIfReleased()
         guard let store, let window = root?.window ?? (ownsGhost ? sourceWindow : nil),
               store.window === window, root?.isHiddenOrHasHiddenAncestor != true,
               let id = Dragging.shared.tab,
