@@ -337,4 +337,27 @@ import XCTest
         XCTAssertEqual(store.tabs.map(\.id), original)
         XCTAssertFalse(drag.active)
     }
+
+    /// Arc's split without ⌥: only resting on a row's middle offers it, and the row's own
+    /// exit, arriving after the next row's entry, must not stop that row's clock.
+    func testRestingOnARowOffersASplitAfterTheDwell() {
+        let drag = Dragging.shared
+        defer { drag.leaveSplitHover(nil) }
+        let (first, second) = (UUID(), UUID())
+        var retracked = 0
+        XCTAssertFalse(drag.splitReady(over: first) { retracked += 1 })
+        XCTAssertFalse(drag.splitReady(over: second) { retracked += 1 }, "moving on restarts the clock")
+        drag.leaveSplitHover(first)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell + 0.15))
+        XCTAssertEqual(retracked, 1, "the resting row re-tracks once, without a pointer move")
+        XCTAssertTrue(drag.splitReady(over: second) {})
+        XCTAssertTrue(drag.splitReady(over: second, at: CGPoint(x: 80, y: 0)) {}, "an offered split follows the pointer across")
+        XCTAssertFalse(drag.splitReady(over: nil) {})
+        XCTAssertFalse(drag.splitReady(over: second) {}, "leaving the middle resets it")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell * 0.6))
+        XCTAssertFalse(drag.splitReady(over: second, at: CGPoint(x: 40, y: 0)) {}, "moving on restarts the rest")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell * 0.6))
+        XCTAssertFalse(drag.splitReady(over: second, at: CGPoint(x: 40, y: 0)) {},
+                       "moving across a row is not resting on it")
+    }
 }

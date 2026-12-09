@@ -374,9 +374,25 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
             .accessibilityHidden(inert)
             // Parked rows rest beneath the section's first row, inert under the live row there.
             // A row just parked still travels there as it fades, as it always has.
-            .transaction({ if carried && !slot.parked { $0.animation = nil } }) {
-                $0.offset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap))
-            }
+            // Core Animation already carries this owner's layer from where it was drawn; a
+            // SwiftUI slide of the same offset on top doubled every reorder's travel. A
+            // transaction scoped to the offset did not reach it, and an unscoped one would
+            // also stop the row's fades, so the offset itself refuses to interpolate.
+            .modifier(NativeSidebarSlotOffset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap),
+                                              animates: !carried || slot.parked))
+    }
+}
+
+/// A slot's place in its owner, which slides only when SwiftUI is the one moving it.
+private struct NativeSidebarSlotOffset: GeometryEffect {
+    var y: CGFloat
+    let animates: Bool
+    nonisolated var animatableData: CGFloat {
+        get { y }
+        set { if animates { y = newValue } }
+    }
+    nonisolated func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 0, y: y))
     }
 }
 
@@ -615,6 +631,9 @@ private final class NativeBatchMouseObservation {
         var motion: UInt64 = 0
         /// Its in-flight Core Animation keys, removed when the owner is reset.
         var animationKeys: [String] = []
+        /// Whether Core Animation carries it, until that motion settles. Later updates in
+        /// the meantime must not hand its rows back to a SwiftUI slide still running.
+        var carried = false
         let key: UUID
         init(key: UUID, host: NativeSidebarBatchHostingView<Content>, generation: UInt64,
              carrier: NativeSidebarBatchCarrier) {
@@ -1192,6 +1211,7 @@ private final class NativeBatchMouseObservation {
                 if previous.keys.contains(where: { !kept.contains($0) }) { uniform = false }
             }
             placements[key] = motion.animation
+            entry?.carried = uniform
             if uniform {
                 carriedOwners.insert(key)
                 groups[key] = slots.map { var slot = $0; slot.rollout?.native = true; return slot }
@@ -1302,6 +1322,7 @@ private final class NativeBatchMouseObservation {
         for (key, slots) in groups {
             guard let entry = cache[key], entry.motion == id else { continue }
             entry.animationKeys.removeAll()
+            entry.carried = false
             let closing = slots.filter { $0.rollout?.closing == true && $0.rollout?.native == true }
             if !closing.isEmpty {
                 let remaining = slots.filter { $0.rollout?.closing != true || $0.rollout?.native != true }
@@ -1532,7 +1553,7 @@ private final class NativeBatchMouseObservation {
         place(entry, slots: slots)
         entry.host.rootView = makeRoot(slots: slots, parked: parked[entry.key] ?? [],
                                        placement: animate ? placements[entry.key] : nil,
-                                       carried: animate && carriedOwners.contains(entry.key))
+                                       carried: animate && (carriedOwners.contains(entry.key) || entry.carried))
         batchCounts.rootUpdates += 1
     }
     private func makeRoot(slots: [NativeSidebarOwnedSlot], parked: [NativeSidebarOwnedSlot],

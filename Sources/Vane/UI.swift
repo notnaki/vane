@@ -2698,6 +2698,7 @@ private struct FavoriteTile: View {
     }
 
     func end() {
+        leaveSplitHover(nil)
         Motion.list {
             tab = nil; folder = nil; tabs = []; at = nil
             rowGhost = nil; rowGhostWidth = nil
@@ -2708,6 +2709,54 @@ private struct FavoriteTile: View {
 
     /// Hovering never changes the store, so cancellation only clears the drag feedback.
     func cancel() { end() }
+
+    /// Arc's split drop without ⌥: resting on the middle of a row for this long offers a
+    /// split there. Passing over rows on the way to a gap never does, so reordering stays a
+    /// plain reorder.
+    static let splitDwell: TimeInterval = 0.5
+    /// How far the pointer may drift and still be resting.
+    static let splitRestSlop: CGFloat = 4
+    private var splitHover: (target: Tab.ID, since: Date, at: CGPoint)?
+    private var splitTimer: Timer?
+    private var splitRetrack: (@MainActor () -> Void)?
+
+    /// Whether the pointer has rested on the middle of `target` long enough to split there.
+    /// The clock (re)starts whenever the pointer reaches a new target or moves on before
+    /// the split is offered, and
+    /// calls `retrack` when it runs out, since AppKit sends no update while the pointer is
+    /// still; `retrack` is always the latest call's, at the pointer's resting place. Nil
+    /// clears the clock.
+    func splitReady(over target: Tab.ID?, at location: CGPoint = .zero,
+                    retrack: @escaping @MainActor () -> Void) -> Bool {
+        guard let target else { leaveSplitHover(nil); return false }
+        splitRetrack = retrack
+        if let hover = splitHover, hover.target == target {
+            // Once offered, the split stays while the pointer is on the row's middle, so
+            // moving to its other half picks that side rather than starting over.
+            if Date().timeIntervalSince(hover.since) >= Self.splitDwell - 0.02 { return true }
+            if hypot(hover.at.x - location.x, hover.at.y - location.y) <= Self.splitRestSlop { return false }
+        }
+        leaveSplitHover(nil)
+        splitRetrack = retrack
+        splitHover = (target, Date(), location)
+        let timer = Timer(timeInterval: Self.splitDwell, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.splitRetrack?() }
+        }
+        // Drag tracking runs the loop in its own mode.
+        RunLoop.main.add(timer, forMode: .common)
+        splitTimer = timer
+        return false
+    }
+
+    /// Stops the clock for `target`, or for whichever row has it when nil. A row's exit can
+    /// arrive after the next row's entry, and must not stop that row's clock.
+    func leaveSplitHover(_ target: Tab.ID?) {
+        guard target == nil || splitHover?.target == target else { return }
+        splitTimer?.invalidate()
+        splitTimer = nil
+        splitHover = nil
+        splitRetrack = nil
+    }
 
     /// The other end of a drag that no `performDrop` ever sees: released on the desktop, on
     /// the sidebar's bare ground, or in the middle of the page card, where the answer is "not
@@ -3037,8 +3086,8 @@ extension View {
 /// which simply moves the tab into `into`. The side is the part of the target the pointer is
 /// in — left/right across `extent` for a tile, nearest gap for an ordinary row drag of
 /// `Look.rowHeight` for a row — and is published through `side` so the target can draw its
-/// line before the button is released. Option-drag's middle band publishes `half`: which
-/// side of it the split will open on.
+/// line before the button is released. The middle band, offered once the pointer rests there
+/// (or at once with ⌥), publishes `half`: which side of it the split will open on.
 struct TabDrop: DropDelegate {
     let store: TabStore
     let target: Tab?
@@ -3099,6 +3148,7 @@ struct TabDrop: DropDelegate {
     func dropExited(info: DropInfo) {
         side = nil
         half.wrappedValue = nil
+        if let target { Dragging.shared.leaveSplitHover(target.id) }
     }
 
     func performDrop(info: DropInfo) -> Bool {
@@ -3109,7 +3159,7 @@ struct TabDrop: DropDelegate {
                                         beside: target?.id, after: after)
             return true
         }
-        return performDrop(at: info.location, splitting: NSEvent.modifierFlags.contains(.option))
+        return performDrop(at: info.location, splitting: splitting(at: info.location))
     }
 
     private func acceptsLink(_ info: DropInfo) -> Bool {
@@ -3231,7 +3281,10 @@ struct TabDrop: DropDelegate {
         if band == .onto {
             // Arc opens the split on the side you dropped on: the left half of the row puts
             // the dragged tab left (or on top, stacked), the right half puts it right.
-            guard canSplit(with: target) else { return nil }
+            // A row with no room for a split stays a plain gap, so resting there still reorders.
+            guard canSplit(with: target) else {
+                return Offer(band: Landing.band(y: location.y - verticalInset, height: Look.rowHeight))
+            }
             return Offer(band: .onto,
                          half: Landing.side(x: location.x, width: extent, rtl: rtl))
         }
@@ -3251,7 +3304,19 @@ struct TabDrop: DropDelegate {
     }
 
     private func track(_ info: DropInfo) {
-        trackHover(at: info.location, splitting: NSEvent.modifierFlags.contains(.option))
+        trackHover(at: info.location, splitting: splitting(at: info.location))
+    }
+
+    /// ⌥ offers a split at once; otherwise the pointer has to rest on the row's middle for
+    /// `Dragging.splitDwell` first, as in Arc.
+    private func splitting(at location: CGPoint) -> Bool {
+        if NSEvent.modifierFlags.contains(.option) { return true }
+        let middle = axis == .vertical && Dragging.shared.folder == nil
+            && Landing.band(y: location.y - verticalInset, height: Look.rowHeight, splitting: true) == .onto
+        return Dragging.shared.splitReady(over: middle ? target?.id : nil, at: location) {
+            guard Dragging.shared.active else { return }
+            trackHover(at: location, splitting: splitting(at: location))
+        }
     }
 
     /// Preview only: keep the original order and section until release.

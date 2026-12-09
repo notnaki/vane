@@ -255,6 +255,7 @@ enum Look {
     static let tileIcon: CGFloat = 16
     /// The line a drop will land on: before or after a tile, above or below a row.
     static let dropLine: CGFloat = 2
+    static let dropRing: CGFloat = 8
     /// The half of a row a dropped tab will take when the two go side by side. The same
     /// accent as `paneFrame` and well down from it: this one is painted behind a row's title,
     /// which still has to be readable through it, and the ring round the row is what says
