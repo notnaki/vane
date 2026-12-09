@@ -1032,6 +1032,13 @@ struct WebCard: View {
                         .transition(.opacity)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
+                if let id = store.splitFullNotice {
+                    NoticePill(text: "Cannot Add New Pane")
+                        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+                        .id(id)
+                        .transition(.opacity)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
                 if store.findOpen, let tab = store.active {
                     FindBar(tab: tab).frame(maxWidth: .infinity, alignment: .trailing)
                 }
@@ -1052,6 +1059,7 @@ struct WebCard: View {
             .padding(.horizontal, 14)
             .padding(.top, 10)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: batterySaver.notice?.id)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.splitFullNotice)
             .animation(reduceMotion || batterySaver.isActive ? nil : .easeOut(duration: 0.2),
                        value: profileManager.saveFailures)
         }

@@ -14,6 +14,18 @@ struct Split: Equatable, Sendable {
     /// Arc's ceiling, and a real one: a fifth pane on a 1280pt card is 250pt of page, which
     /// is under most sites' own minimum width.
     static let maxPanes = 4
+
+    /// Every route that tries a fifth pane says no the same way: spoken, and the green
+    /// top-right notice Battery Saver uses, in the window that asked.
+    @MainActor static func refuseFull(in store: TabStore) {
+        axAnnounce("Cannot add new pane. Split View holds up to \(maxPanes) tabs.")
+        let id = UUID()
+        store.splitFullNotice = id
+        Task { @MainActor [weak store] in
+            try? await Task.sleep(for: .seconds(3))
+            if store?.splitFullNotice == id { store?.splitFullNotice = nil }
+        }
+    }
     /// The smallest share of the card a pane can be dragged down to.
     static let minimumPane = 0.15
 
@@ -280,7 +292,7 @@ struct Split: Equatable, Sendable {
         // this is the same refusal said where every other route has to pass it too.
         guard !isLittle, let anchor = current else { return }
         guard split(containing: anchor)?.isFull != true else {
-            axAnnounce("Split view already has \(Split.maxPanes) panes.")
+            Split.refuseFull(in: self)
             return
         }
         let fresh = newBlankTab()          // appends, and takes focus
@@ -293,8 +305,7 @@ struct Split: Equatable, Sendable {
     func openLinkInSplit(_ url: URL, beside anchor: Tab.ID) {
         guard !isLittle, tabs.contains(where: { $0.id == anchor }) else { return }
         guard split(containing: anchor)?.isFull != true else {
-            axAnnounce("Split view already has \(Split.maxPanes) panes.")
-            Toasts.show("Split View already has \(Split.maxPanes) panes.")
+            Split.refuseFull(in: self)
             return
         }
         let fresh = newTabBeside(anchor, focus: false)
@@ -314,7 +325,7 @@ struct Split: Equatable, Sendable {
             // Already a pane of this very split: the ask is only to look at it.
             guard !existing.contains(id) else { focusPane(id); return }
             guard !existing.isFull else {
-                axAnnounce("Split view already has \(Split.maxPanes) panes.")
+                Split.refuseFull(in: self)
                 return
             }
             // A pane that is already in *another* split leaves that one first.

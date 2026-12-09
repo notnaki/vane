@@ -396,7 +396,8 @@ import WebKit
         if inSplit {
             guard !target.isLittle, target.tabs.contains(where: { $0.id == session.source }) else { return }
             guard target.split(containing: session.source)?.isFull != true else {
-                axAnnounce("Split view already has \(Split.maxPanes) panes.")
+                // The Peek stays up and covers the parent's card, so say it on the Peek.
+                Split.refuseFull(in: session.store)
                 return
             }
         }
@@ -544,6 +545,7 @@ private struct PeekView: View {
     @ObservedObject var shown: Peek.Shown
     @ObservedObject var contentArea: Peek.ContentArea
     @EnvironmentObject var store: TabStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -595,6 +597,13 @@ private struct PeekView: View {
         // it takes the page card's corner so the hand-off to the tab is seamless.
         .clipShape(.rect(cornerRadius: shown.expanded ? Look.pageRadius : Look.barRadius))
         .shadow(color: Look.barShadow, radius: Look.barShadowRadius, y: Look.barShadowY)
+        .overlay(alignment: .topTrailing) {
+            if let id = store.splitFullNotice {
+                NoticePill(text: "Cannot Add New Pane").shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+                    .id(id).transition(.opacity).padding(.horizontal, 14).padding(.top, 10)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.splitFullNotice)
         // A vertical rail beside the page, clear of both its content and its rounded edge.
         .overlay(alignment: .topTrailing) {
             PeekBar(origin: store.active.map {
