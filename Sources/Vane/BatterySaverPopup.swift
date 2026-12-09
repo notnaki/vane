@@ -25,7 +25,6 @@ struct BatterySaverPopup: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(buttonGreen, in: .capsule)
-                .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
                 .contentShape(.capsule)
             }
             .buttonStyle(TactileButtonStyle(scales: false))
@@ -34,6 +33,7 @@ struct BatterySaverPopup: View {
         }
         .foregroundStyle(.white)
         .frame(maxWidth: 320, alignment: .trailing)
+        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
         .vaneMotionPolicy()
         .onHover { saver.holdNotice($0, by: host) }
         .onDisappear { saver.holdNotice(false, by: host) }
@@ -60,6 +60,5 @@ struct NoticePill: View {
         .padding(.vertical, 10)
         .background(Color(red: 0.13, green: 0.30, blue: 0.13), in: .rect(cornerRadius: 12))
         .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
     }
 }

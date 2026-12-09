@@ -1034,6 +1034,7 @@ struct WebCard: View {
                 }
                 if let id = store.splitFullNotice {
                     NoticePill(text: "Cannot Add New Pane")
+                        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
                         .id(id)
                         .transition(.opacity)
                         .frame(maxWidth: .infinity, alignment: .trailing)
