@@ -2813,6 +2813,16 @@ private struct FavoriteTile: View {
         monitors = [local, global].compactMap { $0 }
     }
 
+    /// The button is up but the drag is still ours: AppKit's drag session can swallow the
+    /// mouse-up before either monitor sees it, and the ghost then stays on the cursor.
+    /// Polled from the ghost's tracking tick; a drop still lands first (see below).
+    func endIfReleased() {
+        guard active, !releasePending, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        releasePending = true
+        cancelAfterTracking()
+    }
+    private var releasePending = false
+
     private func cancelAfterTracking() {
         let ending = session
         // Dispatch's main queue also runs inside AppKit's drag tracking loop. Default
@@ -2820,7 +2830,9 @@ private struct FavoriteTile: View {
         // erase the identity while SwiftUI is still delivering it.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.active, self.session == ending else { return }
+                guard let self else { return }
+                self.releasePending = false
+                guard self.active, self.session == ending else { return }
                 self.cancel()
             }
         }
