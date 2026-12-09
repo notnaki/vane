@@ -417,6 +417,17 @@ struct Split: Equatable, Sendable {
         for id in ids { tabs.first { $0.id == id }?.lastActive = .now }
     }
 
+    /// "Convert to Horizontal/Vertical Split": side by side becomes top and bottom, and back.
+    /// Reads the split live: a menu can hold a copy from before the last turn, and toggling
+    /// that copy would turn the split back rather than over.
+    func rotateSplit(_ split: Split) {
+        guard let live = self.split(containing: split.activeTab) else { return }
+        var turned = live
+        turned.vertical.toggle()
+        replace(turned, keyedOn: split.activeTab)
+        axAnnounce(turned.vertical ? "Vertical split." : "Horizontal split.")
+    }
+
     /// "Swap": the panes change places. Named rather than assumed, so the sidebar row's own
     /// menu can swap a split the keyboard is not currently in.
     func swapPanes(_ split: Split? = nil) {
@@ -724,16 +735,17 @@ private struct SplitDivider: View {
 @MainActor final class PageDropPreview: ObservableObject {
     static let shared = PageDropPreview()
     /// The window's store it is shown in: one drag, but every window's card observes this.
-    @Published private(set) var target: (store: ObjectIdentifier, slot: Split.Slot)?
+    /// The window, the slot and the tab that a release now would land.
+    @Published private(set) var target: (store: ObjectIdentifier, slot: Split.Slot, tab: Tab.ID)?
     func slot(in store: TabStore) -> Split.Slot? {
         target.flatMap { $0.store == ObjectIdentifier(store) ? $0.slot : nil }
     }
     /// True when what is shown changed.
-    @discardableResult func show(_ slot: Split.Slot?, in store: TabStore) -> Bool {
+    @discardableResult func show(_ slot: Split.Slot?, tab: Tab.ID? = nil, in store: TabStore) -> Bool {
         // Every window's well polls during a drag; one with nothing to show only clears its own.
         guard slot != nil || target?.store == ObjectIdentifier(store),
-              target?.slot != slot else { return false }
-        target = slot.map { (ObjectIdentifier(store), $0) }
+              target?.slot != slot || target?.tab != tab else { return false }
+        target = slot.flatMap { slot in tab.map { (ObjectIdentifier(store), slot, $0) } }
         return true
     }
     /// When the tab being dragged is on screen, the page it would join is the one viewed
@@ -892,42 +904,55 @@ struct SplitDropWell: View {
 
     private func hover(_ p: CGPoint?, in size: CGSize) {
         let slot = slot(p, in: size)
-        if PageDropPreview.shared.show(slot, in: store) {
+        if PageDropPreview.shared.show(slot, tab: dragging.tab, in: store) {
             TrackpadHaptics.snap(to: slot.map { "split-\($0.vertical)-\($0.index)" })
         }
     }
 
     private func release(_ p: CGPoint?, in size: CGSize) {
-        let preview = PageDropPreview.shared
-        if let slot = slot(p, in: size), let id = Dragging.shared.take().tab {
-            // Landed: the page shown for it stays, with the tab joining it.
-            preview.returnTo = nil
-            preview.anchor = nil
-            preview.swappedIn = nil
-            if let split = store.activeSplit {
-                store.addPane(id, beside: split.tabs[max(0, slot.index - 1)],
-                              side: slot.index == 0 ? .leading : .trailing)
-            } else {
-                store.addPane(id, at: slot)
-            }
-        } else if p != nil, let split = store.activeSplit, split.isFull,
-                  let id = dragging.tab, !split.contains(id) {
+        hover(p, in: size)
+        if !land(), p != nil, let split = store.activeSplit, split.isFull,
+           let id = dragging.tab, !split.contains(id) {
             Split.refuseFull(in: store)
         }
-        end()
+        end(nil, in: size)
     }
 
-    /// The drag is over, wherever it ended: a page swapped in for the dragged tab gives way
-    /// to it again unless the drop landed it.
-    private func end() {
+    /// The tab joins the page at the slot last shown in this window, if any.
+    @discardableResult private func land() -> Bool {
         let preview = PageDropPreview.shared
+        guard let target = preview.target, target.store == ObjectIdentifier(store),
+              store.tabs.contains(where: { $0.id == target.tab }) else { return false }
+        preview.show(nil, in: store)
+        if Dragging.shared.tab == target.tab { _ = Dragging.shared.take() }
+        // Landed: the page shown for it stays, with the tab joining it.
+        preview.returnTo = nil
+        preview.anchor = nil
+        preview.swappedIn = nil
+        if let split = store.activeSplit {
+            store.addPane(target.tab, beside: split.tabs[max(0, target.slot.index - 1)],
+                          side: target.slot.index == 0 ? .leading : .trailing)
+        } else {
+            store.addPane(target.tab, at: target.slot)
+        }
+        return true
+    }
+
+    /// The drag is over, wherever it ended. `p` is where the pointer was over the page as the
+    /// well left: a release the mouse-up cancel reached before the poll still lands there.
+    /// Otherwise a page swapped in for the dragged tab gives way to it again — unless
+    /// something else (a sidebar drop) has already chosen what is on screen.
+    private func end(_ p: CGPoint?, in size: CGSize) {
+        let preview = PageDropPreview.shared
+        if p != nil, NSEvent.pressedMouseButtons & 1 == 0, preview.slot(in: store) != nil, land() { return }
         if preview.show(nil, in: store) { TrackpadHaptics.snap(to: nil) }
         guard preview.swappedIn == ObjectIdentifier(store) else { return }
+        let anchor = preview.anchor
         preview.swappedIn = nil
         preview.anchor = nil
         if let back = preview.returnTo {
             preview.returnTo = nil
-            if store.tabs.contains(where: { $0.id == back }) { store.current = back }
+            if store.current == anchor, store.tabs.contains(where: { $0.id == back }) { store.current = back }
         }
     }
 
@@ -941,7 +966,7 @@ struct SplitDropWell: View {
 private struct DropWell: NSViewRepresentable {
     let hover: (CGPoint?, CGSize) -> Void
     let release: (CGPoint?, CGSize) -> Void
-    let end: () -> Void
+    let end: (CGPoint?, CGSize) -> Void
 
     func makeNSView(context: Context) -> DropWellView {
         let view = DropWellView()
@@ -963,8 +988,15 @@ private struct DropWell: NSViewRepresentable {
 fileprivate final class DropWellView: NSView {
     var onHover: ((CGPoint?, CGSize) -> Void)?
     var onRelease: ((CGPoint?, CGSize) -> Void)?
-    var onEnd: (() -> Void)?
+    var onEnd: ((CGPoint?, CGSize) -> Void)?
     private var timer: Timer?
+    /// Where the pointer was over the page as the well was taken away.
+    private var leftAt: CGPoint?
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { leftAt = pointer() }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -973,8 +1005,9 @@ fileprivate final class DropWellView: NSView {
         guard window != nil else {
             // Unmounted: the drag ended, here or anywhere else. Next turn, not inside the
             // view update that took this view away.
-            let end = onEnd
-            DispatchQueue.main.async { MainActor.assumeIsolated { end?() } }
+            let end = onEnd, at = leftAt, size = bounds.size
+            leftAt = nil
+            DispatchQueue.main.async { MainActor.assumeIsolated { end?(at, size) } }
             return
         }
         let next = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
@@ -985,17 +1018,43 @@ fileprivate final class DropWellView: NSView {
     }
 
     /// AppKit's y runs up from the bottom; `Split.slot` is written in SwiftUI's y-down space.
+    /// Nil unless the pointer is over the page itself: in the key window (a window behind can
+    /// have its page under the same point) and with nothing above it — a peeked sidebar
+    /// floats over the card's leading edge.
+    private func pointer() -> CGPoint? {
+        guard let window, window.isKeyWindow else { return nil }
+        let inWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let p = convert(inWindow, from: nil)
+        guard bounds.contains(p), window.contentView?.superview?.hitTest(inWindow) === self else { return nil }
+        return CGPoint(x: p.x, y: bounds.height - p.y)
+    }
+
     private func poll() {
-        guard let window else { return }
-        let p = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
-        // The key window only: a window behind it can have its page under the same point.
-        let point = window.isKeyWindow && bounds.contains(p) ? CGPoint(x: p.x, y: bounds.height - p.y) : nil
+        let point = pointer()
         if NSEvent.pressedMouseButtons & 1 == 0 {
             timer?.invalidate()
             timer = nil
             onRelease?(point, bounds.size)
         } else {
             onHover?(point, bounds.size)
+        }
+    }
+}
+
+extension Split {
+    /// The menu item that turns this split the other way.
+    var rotateTitle: String { vertical ? "Convert to Horizontal Split View" : "Convert to Vertical Split View" }
+}
+
+/// "Convert to Horizontal/Vertical Split", titled from the split as it is now: the rows that
+/// hold these menus are not redrawn when only a split's orientation changes.
+struct RotateSplitButton: View {
+    @ObservedObject var store: TabStore
+    let tab: Tab.ID
+
+    var body: some View {
+        if let split = store.split(containing: tab) {
+            Button(split.rotateTitle) { store.rotateSplit(split) }
         }
     }
 }
