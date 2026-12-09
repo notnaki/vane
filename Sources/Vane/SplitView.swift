@@ -855,6 +855,9 @@ struct SplitDropWell: View {
             } else {
                 store.addPane(id, at: slot)
             }
+        } else if p != nil, let split = store.activeSplit, split.isFull,
+                  let id = dragging.tab, !split.contains(id) {
+            Split.refuseFull(in: store)
         }
         end()
     }
