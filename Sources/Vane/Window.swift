@@ -237,7 +237,7 @@ final class VaneWindow: NSWindow {
         toolbarResizePreparation = nil
         // Mid-slide the host is between heights, so no prepared height would match it.
         // A split's panes keep their strips with the pref off, so their pages don't grow.
-        guard MainToolbar.shown, store.activeSplit == nil, !MainToolbar.sliding, isVisible,
+        guard MainToolbar.shown, !store.paneStripsShown, !MainToolbar.sliding, isVisible,
               !isPreparingPageResize,
               !inLiveResize, let root = contentView, !store.isLittle, !store.libraryOpen
         else { return false }
