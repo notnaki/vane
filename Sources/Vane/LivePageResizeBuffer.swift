@@ -34,6 +34,14 @@ struct LivePageResizeAnchor {
 
     typealias FrameDriver = (@escaping @MainActor () -> Void) -> (@MainActor () -> Void)
 
+    /// A split divider drag: the window stands still and the panes trade width. Each request
+    /// carries the panes' weights; `size` maps them to a page's size, `apply` installs them.
+    struct SplitResize {
+        let weights: [Double]
+        let size: @MainActor (_ web: WKWebView, _ original: NSSize, _ weights: [Double]) -> NSSize
+        let apply: @MainActor ([Double]) -> Void
+    }
+
     /// How long a pending paint holds geometry before the native fallback lets it move
     /// unpainted. A logged-in GitHub page on a real profile measured past 0.25s for a wide
     /// jump, and that fallback is the grey strip beside a stale page. Waiting is the lesser
@@ -210,6 +218,11 @@ struct LivePageResizeAnchor {
     private struct Request {
         var frame: NSRect
         var sidebar: CGFloat?
+        var weights: [Double]? = nil
+
+        func same(_ other: Request?) -> Bool {
+            other.map { $0.frame == frame && $0.sidebar == sidebar && $0.weights == weights } ?? false
+        }
     }
 
     private weak var window: NSWindow?
@@ -227,6 +240,7 @@ struct LivePageResizeAnchor {
     private let now: @MainActor () -> TimeInterval
     private let navigation: Navigation?
     private let frameDriver: FrameDriver?
+    private let split: SplitResize?
     private var stopFrames: (@MainActor () -> Void)?
     private var inPublicationFrame = false
     private var publicationAllowed = false
@@ -281,6 +295,7 @@ struct LivePageResizeAnchor {
           now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
           frameDriver: FrameDriver? = nil,
           navigation: Navigation? = nil,
+          split: SplitResize? = nil,
           trailing: Bool = false,
           isCurrent: @escaping @MainActor () -> Bool = { true },
           apply: @escaping @MainActor (NSRect, CGFloat?) -> Void,
@@ -324,7 +339,7 @@ struct LivePageResizeAnchor {
         baselineFrame = window.frame
         baselineSize = root.bounds.size
         expectedFrame = window.frame
-        latest = Request(frame: window.frame, sidebar: navigation?.leading)
+        latest = Request(frame: window.frame, sidebar: navigation?.leading, weights: split?.weights)
         // The admitted baseline is already installed. Publishing its first
         // unchanged proposal would dirty the native window while WebKit is
         // preparing the initial buffer, without moving any visible geometry.
@@ -337,6 +352,7 @@ struct LivePageResizeAnchor {
         self.now = now
         self.navigation = navigation
         self.frameDriver = frameDriver
+        self.split = split
         lastTime = now()
         self.isCurrent = isCurrent
         self.apply = apply
@@ -385,7 +401,7 @@ struct LivePageResizeAnchor {
     }
 
     /// True means this buffer owns the proposal, even if it needs more coverage.
-    @discardableResult func request(frame: NSRect, sidebarWidth: CGFloat? = nil) -> Bool {
+    @discardableResult func request(frame: NSRect, sidebarWidth: CGFloat? = nil, weights: [Double]? = nil) -> Bool {
         guard frame.width.isFinite, frame.height.isFinite, frame.width > 0, frame.height > 0,
               sidebarWidth?.isFinite != false else { return false }
         if bypassForDrag {
@@ -396,7 +412,7 @@ struct LivePageResizeAnchor {
             return true
         }
         guard active, !ending, ownsLayout else { if active { cancel() }; return false }
-        let request = Request(frame: frame, sidebar: sidebarWidth)
+        let request = Request(frame: frame, sidebar: sidebarWidth, weights: weights ?? latest.weights)
         let size = viewportRoot(request)
         // Constructor-to-first-event time is not a pointer sample interval.
         // Admit a normal first frame before using subsequent observed intervals.
@@ -570,7 +586,7 @@ struct LivePageResizeAnchor {
 
     private func sizes(_ request: Request) -> [NSSize] {
         var desired = nominalSizes(request)
-        if frameDriver != nil, published?.frame == request.frame {
+        if frameDriver != nil, request.same(published) {
             // A split pane's installed clip can round half a point off its nominal share.
             // Fill that clip, or the seam shows a sub-point strip for the whole drag.
             desired = zip(pages, desired).map { page, size in
@@ -580,8 +596,7 @@ struct LivePageResizeAnchor {
             }
         }
         let visible = pages.map(\.currentVisibleSize)
-        guard desired != visible, published?.frame == request.frame,
-              published?.sidebar == request.sidebar, navigationParentSizesMatch(desired),
+        guard desired != visible, request.same(published), navigationParentSizesMatch(desired),
               navigationLayoutReached(request) else { return desired }
         // A split can distribute one point as114/114 rather than114.5/113.5.
         // Its total extent must already match, as well as the installed page
@@ -590,7 +605,10 @@ struct LivePageResizeAnchor {
     }
 
     private func nominalSizes(_ request: Request) -> [NSSize] {
-        pages.map { $0.size(root: viewportRoot(request), baseline: baselineSize, sidebar: request.sidebar) }
+        if let split, let weights = request.weights {
+            return pages.map { split.size($0.web, $0.originalSize, weights) }
+        }
+        return pages.map { $0.size(root: viewportRoot(request), baseline: baselineSize, sidebar: request.sidebar) }
     }
 
     private func navigationParentSizesMatch(_ desired: [NSSize]) -> Bool {
@@ -633,7 +651,7 @@ struct LivePageResizeAnchor {
     private func publish(_ request: Request? = nil) {
         guard !applying else { return }
         let request = request ?? latest
-        if let published, published.frame == request.frame, published.sidebar == request.sidebar { return }
+        if request.same(published) { return }
         // Native frame proposals can outpace the compositor. Keep every input
         // for coverage/velocity, but install only the latest covered geometry at
         // a display boundary. Release drains synchronously without another tick.
@@ -642,7 +660,8 @@ struct LivePageResizeAnchor {
         published = request
         applying = true
         expectedFrame = request.frame
-        apply(request.frame, request.sidebar)
+        if let split, let weights = request.weights { split.apply(weights) }
+        else { apply(request.frame, request.sidebar) }
         pages.forEach { $0.reanchor() }
         applying = false
     }

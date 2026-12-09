@@ -325,6 +325,46 @@ final class VaneWindow: NSWindow {
         return true
     }
 
+    /// A split divider drag, through the same paint-ahead buffer as a window drag: the pane
+    /// that grows waits for its page to paint the new width, so no grey strip opens beside
+    /// it, and the one that shrinks keeps its old paint pinned until the new one lands.
+    func beginSplitResize(_ store: TabStore, from base: [Double], extent: CGFloat, vertical: Bool) {
+        _ = cancelSidebarResize()
+        livePageResizeBuffer?.cancel()
+        resizePreparation?.cancel()
+        guard let panes = store.activeSplit?.tabs else { return }
+        let owner = UUID()
+        liveResizeOwner = owner
+        let split = LivePageResizeBuffer.SplitResize(weights: base, size: { [weak store] web, original, weights in
+            guard let store, let i = panes.firstIndex(where: { id in store.tabs.first { $0.id == id }?.web === web }),
+                  weights.indices.contains(i), base.indices.contains(i) else { return original }
+            let d = extent * CGFloat(weights[i] - base[i])
+            return vertical ? NSSize(width: original.width, height: max(1, original.height + d))
+                : NSSize(width: max(1, original.width + d), height: original.height)
+        }, apply: { [weak store] in store?.setSplitWeights($0) })
+        livePageResizeBuffer = LivePageResizeBuffer(window: self,
+            axes: vertical ? NSSize(width: 0, height: 1) : NSSize(width: 1, height: 0),
+            frameDriver: SidebarResizePublication.displayFrames(for: self),
+            split: split,
+            isCurrent: { [weak self, weak store] in
+                guard let self, let store else { return false }
+                return self.liveResizeOwner == owner && store.window === self && store.profileVisible
+                    && store.activeSplit?.tabs == panes && !store.libraryOpen
+            }, apply: { _, _ in },
+            completion: { [weak self] in
+                guard let self, self.liveResizeOwner == owner else { return }
+                self.livePageResizeBuffer = nil
+            })
+        livePageResizeBuffer?.start()
+    }
+
+    /// False when no buffer owns the drag; the caller then sets the weights directly.
+    @discardableResult func updateSplitResize(_ weights: [Double]) -> Bool {
+        livePageResizeBuffer?.request(frame: frame, weights: weights) == true
+    }
+
+    func endSplitResize() { livePageResizeBuffer?.finish() }
+
     @discardableResult func preparePageResize(frame: NSRect, display: Bool) -> Bool {
         _ = cancelSidebarResize()
         livePageResizeBuffer?.cancel()

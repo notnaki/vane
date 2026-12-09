@@ -1732,6 +1732,9 @@ struct MainToolbarBar: View {
     let tab: Tab?
     /// Whether this strip is in the window's top-leading corner, where the lights go.
     var leads = true
+    /// A split pane's strip: its bare ground carries the pane, as Arc's does — onto another
+    /// gap in the split to reorder it, or onto the sidebar to take it out of the split.
+    var pane = false
 
     var body: some View {
         MainToolbarRow(spacing: Look.inset) {
@@ -1748,12 +1751,33 @@ struct MainToolbarBar: View {
         .font(Look.icon)
         .foregroundStyle(Look.inkSecondary)
         .frame(height: MainToolbar.height)
-        .background(WindowDragArea())
-        // The card's own ground, which follows the Space's and a private window's look.
-        .background(Color(nsColor: Look.pageGround))
+        .background { if !pane { WindowDragArea() } }
+        .modifier(PaneStripDrag(tab: pane ? tab : nil))
+        // The Space's own ground, as the sidebar and Little Vane's bar stand on, so the
+        // strip reads as chrome in the Space's colour rather than a blank band of page.
+        .background { ZStack { WindowGlass(); SpaceGround() } }
         .overlay(alignment: .bottom) { Rectangle().fill(Look.hairline).frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Toolbar")
+    }
+}
+
+/// A pane's strip picks the pane up. The same payload as a sidebar row, so the sidebar and
+/// the page's drop well take it as they take any tab; `fromPane` says to move the pane alone
+/// rather than the split a sidebar row would carry.
+private struct PaneStripDrag: ViewModifier {
+    @EnvironmentObject private var store: TabStore
+    let tab: Tab?
+
+    func body(content: Content) -> some View {
+        if let tab {
+            content.onDrag {
+                let provider = dragPayload(tab, in: store)
+                // After the payload's own next-turn publication, which sets the rest.
+                DispatchQueue.main.async { Dragging.shared.fromPane = true }
+                return provider
+            }
+        } else { content }
     }
 }
 
@@ -2707,6 +2731,8 @@ private struct FavoriteTile: View {
     @Published var tabs: [Tab.ID] = []
     /// The source slot stays fixed until release, so adjacent gaps can be treated as no-ops.
     var at: Landing.Spot?
+    /// Picked up by a split pane's strip: the pane alone moves, not its whole split.
+    var fromPane = false
     /// Whether one of ours is in flight at all, which is what the drop lines and the
     /// sidebar's catch-all delegate care about.
     var active: Bool { tab != nil || folder != nil }
@@ -2733,7 +2759,7 @@ private struct FavoriteTile: View {
         if let tab { DragRelease.shared.note(tab) }
         leaveSplitHover(nil)
         Motion.list {
-            tab = nil; folder = nil; tabs = []; at = nil
+            tab = nil; folder = nil; tabs = []; at = nil; fromPane = false
             rowGhost = nil; rowGhostWidth = nil
             sourcePreview?.finishSource()
             sourcePreview = nil
@@ -3246,6 +3272,7 @@ struct TabDrop: DropDelegate {
         side = nil
         half.wrappedValue = nil
         // End the drag before any branch can refuse it, so feedback cannot outlive release.
+        let fromPane = Dragging.shared.fromPane
         let (dragged, folder) = Dragging.shared.takeAll()
         if let folder {
             guard let shape = TabStore.shape(of: target?.kind ?? into),
@@ -3297,7 +3324,9 @@ struct TabDrop: DropDelegate {
             }
             return true
         }
-        let moving = sidebarMoveTabs(dragged, in: store)
+        // A pane carried out by its strip leaves its split; a sidebar row carries the split.
+        if fromPane { dragged.forEach { store.dropPane($0) } }
+        let moving = fromPane ? dragged : sidebarMoveTabs(dragged, in: store)
         if target == nil {
             store.dropAtSectionRoot(moving, into: into, atEnd: atEnd)
             return true
