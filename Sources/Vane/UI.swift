@@ -3213,8 +3213,9 @@ struct PaneStrip: View {
         }
         .hairline(radius: Look.pillRadius, ticked && selected
                   ? chromeTheme.selectedEdge.opacity(fade) : .clear)
+        // Hover fades; selection does not. The row's highlight lands with the page, and
+        // pills that eased in after it read as the row lagging the switch.
         .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: hovering)
-        .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: selected)
         .contentShape(.rect)
         .onHover { hovering = $0 && isEnabled }
         .onChange(of: isEnabled) { _, enabled in if !enabled { hovering = false } }
@@ -3341,9 +3342,8 @@ private struct PanePill: View {
                             radius: Look.panePillRadius) { store.focusPane(tab.id) }
         .simultaneousGesture(TapGesture(count: 2).onEnded { store.renamingTab = tab.id })
         .tabTooltip(TidyTitles.title(for: tab), enabled: store.renamingTab == nil)
-        .contextMenu {
-            if !held && !previewing { SidebarTabContextMenu(store: store, tab: tab) }
-        }
+        // No menu of its own: right-clicking anywhere on the row is the split's menu, whose
+        // Tab Options hold each pane's, as in Arc.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TidyTitles.title(for: tab))
         .accessibilityValue("Pane \(index + 1) of \(of)" + (active ? ", showing" : ""))
