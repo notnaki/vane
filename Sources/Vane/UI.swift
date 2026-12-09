@@ -2720,16 +2720,19 @@ private struct FavoriteTile: View {
     private var splitTimer: Timer?
 
     /// Whether the pointer has rested on the middle of `target` long enough to split there.
-    /// The clock (re)starts whenever the pointer reaches a new target or moves on, and
+    /// The clock (re)starts whenever the pointer reaches a new target or moves on before
+    /// the split is offered, and
     /// calls `retrack` when it runs out, since AppKit sends no update while the pointer is
     /// still; `retrack` is always the latest call's, at the pointer's resting place. Nil
     /// clears the clock.
     func splitReady(over target: Tab.ID?, at location: CGPoint = .zero,
                     retrack: @escaping @MainActor () -> Void) -> Bool {
         guard let target else { leaveSplitHover(nil); return false }
-        if let hover = splitHover, hover.target == target,
-           hypot(hover.at.x - location.x, hover.at.y - location.y) <= Self.splitRestSlop {
-            return Date().timeIntervalSince(hover.since) >= Self.splitDwell - 0.02
+        if let hover = splitHover, hover.target == target {
+            // Once offered, the split stays while the pointer is on the row's middle, so
+            // moving to its other half picks that side rather than starting over.
+            if Date().timeIntervalSince(hover.since) >= Self.splitDwell - 0.02 { return true }
+            if hypot(hover.at.x - location.x, hover.at.y - location.y) <= Self.splitRestSlop { return false }
         }
         leaveSplitHover(nil)
         splitHover = (target, Date(), location)

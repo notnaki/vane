@@ -6,11 +6,12 @@ import XCTest
 /// A reorder of rows in separate native owners is played once, by Core Animation. SwiftUI
 /// also sliding the same rows doubled their travel, so they shot past their slots on drop.
 @MainActor final class SidebarReorderMotionTests: XCTestCase {
-    @Observable final class Model { var ids: [String] = [] }
+    @Observable final class Model { var ids: [String] = []; var tick = 0 }
 
     struct Rows: View {
         let model: Model
         var body: some View {
+            let _ = model.tick
             let rows = model.ids.map { SidebarRows.Row(visible: .init(entry: .init(row: .tab($0)), depth: 0), tab: nil) }
             ScrollView {
                 NativeCachedSidebarBatchSectionRows(rows: rows, modelIDs: Set(model.ids)) { row, _, _ in
@@ -55,6 +56,10 @@ import XCTest
             return keys.compactMap { (host.layer?.animation(forKey: $0) as? CABasicAnimation)?.fromValue as? CGFloat }.first
         }.sorted()
         XCTAssertEqual(travels, [-pitch, pitch])
+        // An unanimated update during the motion must not hand the rows back to SwiftUI.
+        model.tick += 1
+        run(0.03)
+        XCTAssertEqual(rowOrigins(), rest, "a refresh mid-motion must not revive SwiftUI's slide")
     }
 
     /// Rows sharing one owner travel unequally, so SwiftUI still slides them itself.

@@ -351,9 +351,12 @@ import XCTest
         RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell + 0.15))
         XCTAssertEqual(retracked, 1, "the resting row re-tracks once, without a pointer move")
         XCTAssertTrue(drag.splitReady(over: second) {})
+        XCTAssertTrue(drag.splitReady(over: second, at: CGPoint(x: 80, y: 0)) {}, "an offered split follows the pointer across")
         XCTAssertFalse(drag.splitReady(over: nil) {})
         XCTAssertFalse(drag.splitReady(over: second) {}, "leaving the middle resets it")
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell + 0.05))
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell * 0.6))
+        XCTAssertFalse(drag.splitReady(over: second, at: CGPoint(x: 40, y: 0)) {}, "moving on restarts the rest")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell * 0.6))
         XCTAssertFalse(drag.splitReady(over: second, at: CGPoint(x: 40, y: 0)) {},
                        "moving across a row is not resting on it")
     }

@@ -631,6 +631,9 @@ private final class NativeBatchMouseObservation {
         var motion: UInt64 = 0
         /// Its in-flight Core Animation keys, removed when the owner is reset.
         var animationKeys: [String] = []
+        /// Whether Core Animation carries it, until that motion settles. Later updates in
+        /// the meantime must not hand its rows back to a SwiftUI slide still running.
+        var carried = false
         let key: UUID
         init(key: UUID, host: NativeSidebarBatchHostingView<Content>, generation: UInt64,
              carrier: NativeSidebarBatchCarrier) {
@@ -1208,6 +1211,7 @@ private final class NativeBatchMouseObservation {
                 if previous.keys.contains(where: { !kept.contains($0) }) { uniform = false }
             }
             placements[key] = motion.animation
+            entry?.carried = uniform
             if uniform {
                 carriedOwners.insert(key)
                 groups[key] = slots.map { var slot = $0; slot.rollout?.native = true; return slot }
@@ -1318,6 +1322,7 @@ private final class NativeBatchMouseObservation {
         for (key, slots) in groups {
             guard let entry = cache[key], entry.motion == id else { continue }
             entry.animationKeys.removeAll()
+            entry.carried = false
             let closing = slots.filter { $0.rollout?.closing == true && $0.rollout?.native == true }
             if !closing.isEmpty {
                 let remaining = slots.filter { $0.rollout?.closing != true || $0.rollout?.native != true }
@@ -1548,7 +1553,7 @@ private final class NativeBatchMouseObservation {
         place(entry, slots: slots)
         entry.host.rootView = makeRoot(slots: slots, parked: parked[entry.key] ?? [],
                                        placement: animate ? placements[entry.key] : nil,
-                                       carried: animate && carriedOwners.contains(entry.key))
+                                       carried: animate && (carriedOwners.contains(entry.key) || entry.carried))
         batchCounts.rootUpdates += 1
     }
     private func makeRoot(slots: [NativeSidebarOwnedSlot], parked: [NativeSidebarOwnedSlot],
