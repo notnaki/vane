@@ -342,13 +342,18 @@ struct Split: Equatable, Sendable {
     /// the tab that left was the one being shown, so `close` can prefer it to its own answer.
     @discardableResult
     func dropPane(_ id: Tab.ID) -> Tab.ID? {
-        guard let i = splits.firstIndex(where: { $0.contains(id) }) else { return nil }
+        guard let i = splits.firstIndex(where: { $0.contains(id) }),
+              let gone = splits[i].tabs.firstIndex(of: id) else { return nil }
+        let vertical = splits[i].vertical
         if let shrunk = splits[i].removing(id) {
             splits[i] = shrunk
+            PageDropPreview.shared.close(Split.Slot(vertical: vertical, index: gone),
+                                         leaving: shrunk.tabs, in: self)
             return shrunk.activeTab
         }
         // One pane left: it is a plain tab again, and it has been on screen the whole time.
         let survivor = splits[i].tabs.first { $0 != id }
+        if let survivor { PageDropPreview.shared.reveal(survivor, from: splits[i], in: self) }
         splits.remove(at: i)
         touch([survivor].compactMap { $0 })
         return survivor
@@ -397,7 +402,9 @@ struct Split: Equatable, Sendable {
     /// "Separate All Tabs": the split dissolves and its panes go back to being ordinary rows.
     /// Nothing closes — this is the opposite of Remove Split, not a tidier spelling of it.
     func separateSplit(_ split: Split) {
-        splits.removeAll { $0.tabs == split.tabs }
+        if let current, split.contains(current) { PageDropPreview.shared.reveal(current, from: split, in: self) }
+        // The sidebar's split row comes apart into its rows rather than swapping at once.
+        Motion.list { splits.removeAll { $0.tabs == split.tabs } }
         touch(split.tabs)
         axAnnounce("Separated \(split.tabs.count) tabs.")
     }
@@ -489,10 +496,11 @@ struct SplitPanes: View {
     var body: some View {
         GeometryReader { geo in
             // A tab held between two panes: each side slides away from the gap it opens.
-            let gap = preview.slot(in: store).flatMap { slot in
-                slot.vertical == split.vertical && store.activeSplit == split
-                    ? DropGap(slot: slot, size: geo.size, weights: split.weights) : nil
-            }
+            let gap = (preview.slot(in: store) ?? preview.closing(in: store, tabs: split.tabs))
+                .flatMap { slot in
+                    slot.vertical == split.vertical && store.activeSplit == split
+                        ? DropGap(slot: slot, size: geo.size, weights: split.weights) : nil
+                }
             let extent = (split.vertical ? geo.size.height : geo.size.width)
                 - Look.splitGap * CGFloat(split.tabs.count - 1)
             // AnyLayout so both orientations are one expression: the alternative is the same
@@ -722,9 +730,10 @@ private struct SplitDivider: View {
     }
     /// True when what is shown changed.
     @discardableResult func show(_ slot: Split.Slot?, in store: TabStore) -> Bool {
-        let next = slot.map { (ObjectIdentifier(store), $0) }
-        guard target?.store != next?.0 || target?.slot != next?.1 else { return false }
-        target = next
+        // Every window's well polls during a drag; one with nothing to show only clears its own.
+        guard slot != nil || target?.store == ObjectIdentifier(store),
+              target?.slot != slot else { return false }
+        target = slot.map { (ObjectIdentifier(store), $0) }
         return true
     }
     /// When the tab being dragged is on screen, the page it would join is the one viewed
@@ -732,6 +741,46 @@ private struct SplitDivider: View {
     /// dragged tab, put back on screen when the drag ends anywhere but on the page.
     var anchor: Tab.ID?
     var returnTo: Tab.ID?
+    /// The window whose page `anchor` and `returnTo` swapped.
+    var swappedIn: ObjectIdentifier?
+
+    /// A pane has just left a split: the panes left behind are laid out at once, but start
+    /// where they were and slide shut over the gap it leaves — `DropGap` run backwards.
+    @Published private(set) var closing: (store: ObjectIdentifier, slot: Split.Slot, tabs: [Tab.ID])?
+    func closing(in store: TabStore, tabs: [Tab.ID]) -> Split.Slot? {
+        closing.flatMap { $0.store == ObjectIdentifier(store) && $0.tabs == tabs ? $0.slot : nil }
+    }
+    func close(_ slot: Split.Slot, leaving tabs: [Tab.ID], in store: TabStore) {
+        guard !Motion.reduced else { return }
+        let shown = (ObjectIdentifier(store), slot, tabs)
+        settle({ self.closing = shown }) { self.closing.map { $0.store == shown.0 && $0.tabs == tabs } == true ? self.closing = nil : () }
+    }
+
+    /// A split has dissolved (Separate All Tabs, or its last partner left): the page left
+    /// on screen is laid out full size at once and slides from where its pane began.
+    /// ponytail: an offset, not a growing clip — SwiftUI never re-applies an animated clip
+    /// to the WKWebView, so the page stayed cut off at its old pane. A leading pane has
+    /// nowhere to slide from and simply widens.
+    @Published private(set) var revealing: (store: ObjectIdentifier, tab: Tab.ID, from: CGRect)?
+    func revealing(in store: TabStore, tab: Tab.ID) -> CGRect? {
+        revealing.flatMap { $0.store == ObjectIdentifier(store) && $0.tab == tab ? $0.from : nil }
+    }
+    func reveal(_ tab: Tab.ID, from split: Split, in store: TabStore) {
+        guard !Motion.reduced, let i = split.tabs.firstIndex(of: tab), split.weights.indices.contains(i) else { return }
+        let start = CGFloat(split.weights.prefix(i).reduce(0, +)), share = CGFloat(split.weights[i])
+        let unit = split.vertical ? CGRect(x: 0, y: start, width: 1, height: share)
+            : CGRect(x: start, y: 0, width: share, height: 1)
+        let shown = (ObjectIdentifier(store), tab, unit)
+        settle({ self.revealing = shown }) { self.revealing.map { $0.store == shown.0 && $0.tab == tab } == true ? self.revealing = nil : () }
+    }
+
+    /// The start drawn at once, then a beat later — so it is on screen first — animated away.
+    private func settle(_ start: () -> Void, _ finish: @escaping @MainActor () -> Void) {
+        Motion.instant(start)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
+            MainActor.assumeIsolated { Motion.list(finish) }
+        }
+    }
 }
 
 /// Where the page's panes go while a tab is held over a slot, and the empty pane between.
@@ -790,6 +839,8 @@ struct PageDropGap<Content: View>: View {
             // runs under the card's clip until the drop lays the split out for real.
             content
                 .offset(split == nil ? gap?.shift(pane: 0) ?? .zero : .zero)
+                .offset(split == nil ? store.current.flatMap { preview.revealing(in: store, tab: $0) }
+                    .map { CGSize(width: $0.minX * geo.size.width, height: $0.minY * geo.size.height) } ?? .zero : .zero)
                 .overlay(alignment: .topLeading) {
                     if let gap {
                         RoundedRectangle(cornerRadius: Look.paneRadius)
@@ -824,9 +875,12 @@ struct SplitDropWell: View {
     /// Nil off the page, and wherever a drop would add nothing.
     private func slot(_ p: CGPoint?, in size: CGSize) -> Split.Slot? {
         let preview = PageDropPreview.shared
-        guard let p, let id = dragging.tab else { return nil }
+        // Only the window the tab belongs to: a drop into another window's page would make it
+        // a pane of a split in a store that does not hold it.
+        guard let p, let id = dragging.tab, store.tabs.contains(where: { $0.id == id }) else { return nil }
         if preview.anchor == nil, id == store.current || store.activeSplit?.contains(id) == true {
             guard let anchor = previous(before: id) else { return nil }
+            preview.swappedIn = ObjectIdentifier(store)
             preview.anchor = anchor
             preview.returnTo = store.current
             store.current = anchor
@@ -849,6 +903,7 @@ struct SplitDropWell: View {
             // Landed: the page shown for it stays, with the tab joining it.
             preview.returnTo = nil
             preview.anchor = nil
+            preview.swappedIn = nil
             if let split = store.activeSplit {
                 store.addPane(id, beside: split.tabs[max(0, slot.index - 1)],
                               side: slot.index == 0 ? .leading : .trailing)
@@ -866,8 +921,9 @@ struct SplitDropWell: View {
     /// to it again unless the drop landed it.
     private func end() {
         let preview = PageDropPreview.shared
-        preview.show(nil, in: store)
-        TrackpadHaptics.snap(to: nil)
+        if preview.show(nil, in: store) { TrackpadHaptics.snap(to: nil) }
+        guard preview.swappedIn == ObjectIdentifier(store) else { return }
+        preview.swappedIn = nil
         preview.anchor = nil
         if let back = preview.returnTo {
             preview.returnTo = nil
@@ -932,7 +988,8 @@ fileprivate final class DropWellView: NSView {
     private func poll() {
         guard let window else { return }
         let p = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
-        let point = bounds.contains(p) ? CGPoint(x: p.x, y: bounds.height - p.y) : nil
+        // The key window only: a window behind it can have its page under the same point.
+        let point = window.isKeyWindow && bounds.contains(p) ? CGPoint(x: p.x, y: bounds.height - p.y) : nil
         if NSEvent.pressedMouseButtons & 1 == 0 {
             timer?.invalidate()
             timer = nil
