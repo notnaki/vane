@@ -599,9 +599,6 @@ enum Spaces {
         /// False once this gesture has committed, so one swipe is one Space. A gesture can
         /// end twice (`.ended` after `.cancelled`), and both would otherwise commit.
         private(set) var armed = true
-        /// Whether releasing right now would land somewhere: the moment this flips on is
-        /// the trackpad's threshold tap. Distance only; a flick has no point to feel.
-        private(set) var pastCommit = false
 
         /// A new gesture can catch a landing between Spaces instead of starting at rest.
         private let initialTravel: CGFloat
@@ -628,14 +625,12 @@ enum Spaces {
             case .cancelled:
                 travel = 0
                 speed = 0
-                pastCommit = false
                 creationDuration = 0
                 armed = false
                 return (nil, nil, 0)
             case .began:
                 travel = initialTravel
                 speed = 0
-                pastCommit = false
                 creationDuration = 0
                 armed = true
                 return (initialTravel, nil, 0)
@@ -653,11 +648,9 @@ enum Spaces {
                 // Movement samples reflect both deliberate travel and time. A stationary
                 // hold is accounted for by the next sample, including fingers-up.
                 let pull = min(distancePull, Self.pullFull * CGFloat(creationDuration / Self.createDuration))
-                pastCommit = pull >= Self.pullFull
-                    || Self.commit(travel: travel, speed: 0, width: width, count: count, index: index) != nil
                 return (offset, nil, pull)
             case .ended:
-                defer { travel = 0; speed = 0; creationDuration = 0; pastCommit = false }
+                defer { travel = 0; speed = 0; creationDuration = 0 }
                 guard armed else { return (nil, nil, 0) }
                 armed = false
                 // AppKit sends no changed packets while the fingers are stationary.
@@ -1032,7 +1025,6 @@ enum Spaces {
         _ = once.feed(dx: 0, dt: 0, phase: .began, width: w, count: 3, index: 1)
         assert("crossing the distance threshold keeps tracking",
                once.feed(dx: -200, dt: 0.05, phase: .changed, width: w, count: 3, index: 1).commit == nil)
-        assert("the commit point is crossed once the travel is far enough", once.pastCommit)
         assert("fingers-up commits the destination exactly once",
                once.feed(dx: 0, dt: 0, phase: .ended, width: w, count: 3, index: 1).commit == 1)
         assert("a second fingers-up in the same gesture does not",
@@ -1042,13 +1034,6 @@ enum Spaces {
         assert("a new gesture re-arms it",
                once.feed(dx: 0, dt: 0, phase: .began, width: w, count: 3, index: 1).offset == 0
                    && once.armed)
-        var near = Swipe()
-        _ = near.feed(dx: 0, dt: 0, phase: .began, width: w, count: 3, index: 1)
-        _ = near.feed(dx: -10, dt: 0.05, phase: .changed, width: w, count: 3, index: 1)
-        assert("a short drag has not crossed the commit point", !near.pastCommit)
-        _ = near.feed(dx: 10, dt: 0.05, phase: .changed, width: w, count: 1, index: 0)
-        _ = near.feed(dx: -200, dt: 0.05, phase: .changed, width: w, count: 1, index: 0)
-        assert("nor has a band with no Space to land on", !near.pastCommit)
         assert("fingers up on an untouched strip springs back rather than committing",
                swipe([(0, .began), (0, .ended)]).commits.isEmpty)
         assert("travel is signed, so left then right cancels out",

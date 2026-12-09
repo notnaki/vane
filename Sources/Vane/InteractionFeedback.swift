@@ -354,8 +354,8 @@ struct Feel09FeedbackHighlight: ViewModifier {
     }
 }
 
-/// Force Touch taps for the moments the pointer snaps or crosses a threshold (HIG):
-/// a drop slot, a width stop, a Space swipe's commit point. Nothing else.
+/// Force Touch taps for the moments a drag snaps into place (HIG):
+/// a drop slot, a width stop. Nothing else.
 @MainActor enum TrackpadHaptics {
     static let preferenceKey = "trackpadHaptics"
     /// A Force Touch click sends `.pressure` events between mouse-down and mouse-up; a
