@@ -23,6 +23,7 @@ enum BrowserImport {
         enum Kind: Sendable, Equatable { case accessDenied, busy, unavailable }
         let errorDescription: String?
         let kind: Kind
+        var code: Int32 = 0
         init(_ m: String, kind: Kind = .unavailable) { errorDescription = m; self.kind = kind }
     }
 
@@ -880,9 +881,23 @@ enum BrowserImport {
 
     nonisolated static func snapshot<Value>(_ file: URL, _ read: (OpaquePointer) throws -> Value) throws -> Value {
         try guardReadable(file)
+        do { return try snapshot(file, immutable: false, read) }
+        catch let failure as Failure where failure.code & 0xff == SQLITE_CANTOPEN
+            && !FileManager.default.fileExists(atPath: file.path + "-wal") {
+            // A WAL database whose browser has quit has no -wal/-shm beside it, and a
+            // read-only open must create the -shm: the sandbox's read-only exception says
+            // no. No -wal means no writer, so the file alone is the whole database.
+            return try snapshot(file, immutable: true, read)
+        }
+    }
+
+    nonisolated private static func snapshot<Value>(_ file: URL, immutable: Bool,
+                                                    _ read: (OpaquePointer) throws -> Value) throws -> Value {
         var source: OpaquePointer?
         defer { sqlite3_close(source) }
-        let opened = sqlite3_open_v2(file.path, &source, SQLITE_OPEN_READONLY, nil)
+        let opened = immutable
+            ? sqlite3_open_v2(file.absoluteString + "?immutable=1", &source, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
+            : sqlite3_open_v2(file.path, &source, SQLITE_OPEN_READONLY, nil)
         guard opened == SQLITE_OK else {
             throw snapshotFailure(file, code: opened)
         }
@@ -907,8 +922,10 @@ enum BrowserImport {
         // READONLY/CANTOPEN can mean WAL recovery or missing shared-memory files,
         // not a live lock or a privacy denial. Only actual locking codes say busy.
         let busy = [SQLITE_BUSY, SQLITE_LOCKED].contains(code & 0xff)
-        return Failure("Could not read \(file.lastPathComponent) consistently (SQLite \(code): \(String(cString: sqlite3_errstr(code)))).",
-                       kind: busy ? .busy : .unavailable)
+        var failure = Failure("Could not read \(file.lastPathComponent) consistently (SQLite \(code): \(String(cString: sqlite3_errstr(code)))).",
+                              kind: busy ? .busy : .unavailable)
+        failure.code = code
+        return failure
     }
 
     nonisolated static func query(db: OpaquePointer, file: URL, sql: String,
@@ -1180,6 +1197,29 @@ enum BrowserImport {
                     firefoxTime(0).timeIntervalSince(chromiumTime(0)) == 11_644_473_600))
         out.append(("safari: seconds count from the 2001 reference date",
                     safariTime(0) == Date(timeIntervalSince1970: 978_307_200)))
+
+        // A WAL database left by a browser that quit (no -wal/-shm) in a folder Vane may only
+        // read, the way the sandbox's read-only exception leaves it. A read-only directory
+        // stops SQLite creating the -shm just as the sandbox does.
+        do {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vane-wal-\(UUID().uuidString)")
+            let file = dir.appendingPathComponent("spaces.sqlite")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+                try? FileManager.default.removeItem(at: dir)
+            }
+            var db: OpaquePointer?
+            sqlite3_open(file.path, &db)
+            sqlite3_exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE t(x); INSERT INTO t VALUES (7);"
+                         + "PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil)
+            sqlite3_close(db)
+            for side in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: file.path + side) }
+            try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+            var rows: [Int32] = []
+            try? query(file, "SELECT x FROM t") { rows.append(sqlite3_column_int($0, 0)) }
+            out.append(("sqlite: a quit browser's WAL database reads from a read-only folder", rows == [7]))
+        }
 
         // Discovery by shape: two Chromium forks (one reverse-DNS, one nested in User Data),
         // an Electron app that keeps History but no Sessions, and a Gecko fork.
