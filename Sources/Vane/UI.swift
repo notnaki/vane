@@ -3238,11 +3238,7 @@ struct PaneStrip: View {
                 .accessibilityLabel(TabAudio.isMuted(voice) ? "Unmute \(voice.title)" : "Mute \(voice.title)")
             }
             let closesAll = !selected && hover && !held
-            Button { store.closeSplit(split) } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .rowTarget()
-            }
+            SplitCloseButton(size: Look.rowTarget) { store.closeSplit(split) }
             .vaneTooltip("Close Split View")
             .accessibilityLabel("Close Split View")
             .frame(width: closesAll ? Look.rowTarget : 0, alignment: .trailing)
@@ -3267,6 +3263,33 @@ struct PaneStrip: View {
     /// The container wears the row's own states, exactly as `SidebarRow` does.
     private var fill: Color {
         selected || ticked ? chromeTheme.selected : (held || hovering ? chromeTheme.hovered : .clear)
+    }
+}
+
+/// A split row's ×, with the square a tab row's × lights under the pointer.
+private struct SplitCloseButton: View {
+    @Environment(\.spaceChromeTheme) private var chromeTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let size: CGFloat
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: size, height: size)
+                .background {
+                    RoundedRectangle(cornerRadius: Look.cardRadius, style: .continuous)
+                        .fill(hovering ? chromeTheme.controlFill : .clear)
+                }
+                .contentShape(.rect)
+        }
+        .buttonStyle(TactileButtonStyle())
+        .foregroundStyle(Look.inkSecondary)
+        .onHover { hovering = $0 }
+        .onDisappear { hovering = false }
+        .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: hovering)
     }
 }
 
@@ -3304,17 +3327,9 @@ private struct PanePill: View {
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
             if closable {
-                // The row's spacing is its air from the ellipsis; the glyph's own box is only
-                // as wide as the glyph, so the gap reads as one step, not two.
-                Button { store.close(tab.id) } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(height: Look.rowIcon + 4)
-                        .contentShape(.rect.inset(by: -4))
-                }
-                .buttonStyle(TactileButtonStyle())
-                .foregroundStyle(Look.inkSecondary)
-                .vaneTooltip("Close Pane", shortcut: "⌘W")
+                SplitCloseButton(size: Look.rowHeight - Look.paneInset * 4) { store.close(tab.id) }
+                    .padding(.leading, -Look.paneInset)
+                    .vaneTooltip("Close Pane", shortcut: "⌘W")
                 .accessibilityLabel("Close pane " + TidyTitles.title(for: tab))
                 .transition(.opacity)
             }
