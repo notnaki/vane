@@ -617,7 +617,7 @@ private struct GeneralPane: View {
                 }
                 SettingsRow("Trackpad haptics", icon: "hand.point.up.left.fill", tint: .orange) {
                     Toggle("Trackpad haptics", isOn: $trackpadHaptics).labelsHidden()
-                        .help("Tap a Force Touch trackpad when a drag snaps into place or a swipe will switch Spaces.")
+                        .help("Tap a Force Touch trackpad when a drag snaps into place.")
                 }
                 SettingsRow("Space icons in the footer", icon: "square.grid.2x2.fill", tint: .purple) {
                     Toggle("Show Space icons in the footer", isOn: $showSpaceIcons).labelsHidden()
