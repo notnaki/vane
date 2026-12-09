@@ -529,6 +529,8 @@ struct Split: Equatable, Sendable {
 struct SplitPanes: View {
     @EnvironmentObject var store: TabStore
     @ObservedObject private var preview = PageDropPreview.shared
+    @ObservedObject private var dragging = Dragging.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let split: Split
 
     var body: some View {
@@ -569,7 +571,13 @@ struct SplitPanes: View {
 
     @ViewBuilder private func pane(_ id: Tab.ID, size: CGFloat, leads: Bool) -> some View {
         if let tab = store.tabs.first(where: { $0.id == id }) {
+            // A pane carried by its strip shrinks away and leaves its place empty until the
+            // drop, as a sidebar row's place stays while the row is in flight.
+            let carried = dragging.fromPane && dragging.tab == id
             Pane(tab: tab, active: store.current == id, leads: leads) { store.focusPane(id) }
+                .scaleEffect(carried ? 0.9 : 1)
+                .opacity(carried ? 0 : 1)
+                .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: carried)
                 .frame(width: split.vertical ? nil : size,
                        height: split.vertical ? size : nil)
         }
@@ -592,7 +600,7 @@ private struct Pane: View {
         // View › Show Toolbar is on: a split always opens its panes' bars.
         VStack(spacing: 0) {
             if !store.isLittle {
-                MainToolbarBar(tab: tab, leads: leads, pane: true)
+                MainToolbarBar(tab: tab, leads: leads, pane: true, inactive: !active)
             }
             page
         }

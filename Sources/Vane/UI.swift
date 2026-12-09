@@ -1570,12 +1570,15 @@ struct NavButtons: View {
     let tab: Tab?
     var spacing: CGFloat = 6
     var toggleSidebar: (() -> Void)?
+    /// False on an inactive split pane's strip, which keeps only back and forward.
+    var reloads = true
 
     var body: some View {
         if let tab {
-            LiveNavButtons(tab: tab, spacing: spacing, toggleSidebar: toggleSidebar)
+            LiveNavButtons(tab: tab, spacing: spacing, toggleSidebar: toggleSidebar, reloads: reloads)
         } else {
-            NavGlyphs(tab: nil, back: false, forward: false, loading: false, spacing: spacing, toggleSidebar: toggleSidebar)
+            NavGlyphs(tab: nil, back: false, forward: false, loading: false, spacing: spacing,
+                      toggleSidebar: toggleSidebar, reloads: reloads)
         }
     }
 }
@@ -1586,9 +1589,10 @@ private struct LiveNavButtons: View {
     @ObservedObject var tab: Tab
     var spacing: CGFloat = 6
     var toggleSidebar: (() -> Void)?
+    var reloads = true
     var body: some View {
         NavGlyphs(tab: tab, back: tab.canGoBack, forward: tab.canGoForward,
-                  loading: tab.loading, spacing: spacing, toggleSidebar: toggleSidebar)
+                  loading: tab.loading, spacing: spacing, toggleSidebar: toggleSidebar, reloads: reloads)
     }
 }
 
@@ -1599,6 +1603,7 @@ private struct NavGlyphs: View {
     let loading: Bool
     var spacing: CGFloat = 6
     var toggleSidebar: (() -> Void)?
+    var reloads = true
     /// One per glyph, and kept across redraws: the AppKit view the menu hangs off is
     /// reached through it, and a new holder every frame would lose that view.
     @StateObject private var backMenu = HoldMenu()
@@ -1644,7 +1649,7 @@ private struct NavGlyphs: View {
                 .vaneTooltip("Navigation Actions", hint: "Reload and toggle sidebar")
                 .accessibilityLabel("Navigation Actions")
                 .onDisappear { dismissOverflow() }
-            } else {
+            } else if reloads {
                 Button {
                     if loading { tab?.stop() }
                     else { tab?.reload() }
@@ -1729,12 +1734,19 @@ private struct NavigationTarget: ViewModifier {
 /// One per split pane, each about its own page, as in Arc.
 struct MainToolbarBar: View {
     @EnvironmentObject private var store: TabStore
+    @Environment(\.colorScheme) private var colorScheme
     let tab: Tab?
     /// Whether this strip is in the window's top-leading corner, where the lights go.
     var leads = true
     /// A split pane's strip: its bare ground carries the pane, as Arc's does — onto another
     /// gap in the split to reorder it, or onto the sidebar to take it out of the split.
     var pane = false
+    /// A pane the keyboard is not in. Arc trims its strip to back, forward, the host and ×:
+    /// reload and the page's actions belong to the pane you are working in.
+    var inactive = false
+    /// The page's own `theme-color`, which the strip wears as Arc's does; nil for a page
+    /// that names none, which leaves the Space's ground.
+    @State private var theme: NSColor?
 
     var body: some View {
         MainToolbarRow(spacing: Look.inset) {
@@ -1742,10 +1754,11 @@ struct MainToolbarBar: View {
                 if leads && !store.sidebarShown && !store.libraryOpen {
                     TopRow(showsNavigation: false).fixedSize().transition(.opacity)
                 }
-                NavButtons(tab: tab)
+                NavButtons(tab: tab, reloads: !inactive)
             }
             // The host, then its page actions: two of the row's three parts.
-            AddressPill(tab: tab, plain: true)
+            AddressPill(tab: tab, plain: true, actions: !inactive,
+                        close: pane ? { [weak store] in if let id = tab?.id { store?.archive(id) } } : nil)
         }
         .padding(.horizontal, Look.inset)
         .font(Look.icon)
@@ -1753,12 +1766,45 @@ struct MainToolbarBar: View {
         .frame(height: MainToolbar.height)
         .background { if !pane { WindowDragArea() } }
         .modifier(PaneStripDrag(tab: pane ? tab : nil))
-        // The Space's own ground, as the sidebar and Little Vane's bar stand on, so the
-        // strip reads as chrome in the Space's colour rather than a blank band of page.
-        .background { ZStack { WindowGlass(); SpaceGround() } }
+        // Ink that reads on the page's colour: dark on a light page, light on a dark one.
+        .environment(\.colorScheme, theme.map { Self.light($0) ? .light : .dark } ?? colorScheme)
+        // The page's colour over the Space's own ground — the sidebar's and Little Vane's
+        // bar's — so a page that names none still gets chrome in the Space's colour.
+        .background {
+            ZStack {
+                WindowGlass()
+                SpaceGround()
+                if let theme { Color(nsColor: theme) }
+            }
+        }
+        .onReceive(themes) { theme = $0 }
         .overlay(alignment: .bottom) { Rectangle().fill(Look.hairline).frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Toolbar")
+    }
+}
+
+extension MainToolbarBar {
+    /// The page's `theme-color` as it changes. KVO on the live web view only, so a tab that
+    /// has none is not woken for its colour; the tab's own publications say when its web
+    /// view has come or been replaced (a suspended tab returns on a fresh one).
+    fileprivate var themes: AnyPublisher<NSColor?, Never> {
+        guard let tab else { return Just(nil).eraseToAnyPublisher() }
+        return tab.objectWillChange.receive(on: RunLoop.main).map { _ in () }.prepend(())
+            .map { [weak tab] in tab?.existingWeb }
+            .removeDuplicates { $0 === $1 }
+            .map { web -> AnyPublisher<NSColor?, Never> in
+                web.map { $0.publisher(for: \.themeColor).eraseToAnyPublisher() }
+                    ?? Just(nil).eraseToAnyPublisher()
+            }
+            .switchToLatest()
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
+    fileprivate static func light(_ color: NSColor) -> Bool {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return true }
+        return 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent > 0.55
     }
 }
 
@@ -1767,17 +1813,29 @@ struct MainToolbarBar: View {
 /// rather than the split a sidebar row would carry.
 private struct PaneStripDrag: ViewModifier {
     @EnvironmentObject private var store: TabStore
+    @Environment(\.colorScheme) private var colorScheme
     let tab: Tab?
+    /// The ghost is the pane as a sidebar row, not a picture of its strip: the strip's
+    /// buttons and address said "toolbar" under the pointer, not "this tab".
+    private static let ghostWidth: CGFloat = 240
 
     func body(content: Content) -> some View {
         if let tab {
             content.onDrag {
-                let provider = dragPayload(tab, in: store)
+                let provider = dragPayload(tab, in: store, ghost: AnyView(ghost(tab)), ghostWidth: Self.ghostWidth)
                 // After the payload's own next-turn publication, which sets the rest.
                 DispatchQueue.main.async { Dragging.shared.fromPane = true }
                 return provider
+            } preview: {
+                ghost(tab).frame(width: Self.ghostWidth)
             }
         } else { content }
+    }
+
+    private func ghost(_ tab: Tab) -> some View {
+        SidebarTabSurface(store: store, tab: tab, held: true, returnHovering: .constant(false),
+                          pr: nil, action: {})
+            .environment(\.colorScheme, colorScheme)
     }
 }
 
@@ -1816,6 +1874,10 @@ struct AddressPill: View {
     var layoutWidth: CGFloat? = nil
     /// View › Show Toolbar's face: the host as centred text, no pill, actions trailing.
     var plain = false
+    /// Plain only: whether the page's actions trail the host. An inactive pane has none.
+    var actions = true
+    /// Plain only: a split pane's ×, after everything else, as in Arc.
+    var close: (() -> Void)? = nil
     @ObservedObject private var changes = SiteChanges.shared
     @State private var tabRevision: UInt = 0
 
@@ -1825,7 +1887,8 @@ struct AddressPill: View {
         let _ = tabRevision
         let site = tab.map { SiteControlModel($0) } ?? SiteControlModel()
         PillBody(tab: tab, host: host, address: displayAddress ?? tab?.address ?? "", site: site,
-                 zoom: PillState.zoomLabel(tab?.zoom ?? 1), showsProfile: showsProfile, layoutWidth: layoutWidth, plain: plain)
+                 zoom: PillState.zoomLabel(tab?.zoom ?? 1), showsProfile: showsProfile, layoutWidth: layoutWidth, plain: plain,
+                 actions: actions, close: close)
             .onReceive(tab?.objectWillChange.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) {
                 tabRevision &+= 1
             }
@@ -1859,6 +1922,8 @@ private struct PillBody: View {
     var showsProfile = false
     var layoutWidth: CGFloat? = nil
     var plain = false
+    var actions = true
+    var close: (() -> Void)? = nil
     @State private var hovering = false
     @Environment(\.sidebarPointer) private var sidebarPointer
     @State private var showingSiteControls = false
@@ -1948,7 +2013,23 @@ private struct PillBody: View {
 
     /// The pill's own page actions, out in the open at the toolbar's trailing edge.
     private var plainActions: some View {
+        // Always present, even empty: the toolbar's row places three parts.
         HStack(spacing: Look.pillGlyphGap) {
+            if actions { pageActions }
+            if let close {
+                Button(action: close) {
+                    Image(systemName: "xmark").frame(width: Look.control, height: Look.control).contentShape(.rect)
+                }
+                .vaneTooltip("Close Tab", shortcut: "⌘W")
+                .accessibilityLabel("Close Tab")
+            }
+        }
+        .buttonStyle(TactileButtonStyle())
+        .font(Look.pillGlyph)
+        .foregroundStyle(Look.inkSecondary)
+    }
+
+    @ViewBuilder private var pageActions: some View {
             if let zoom, let tab { ZoomChip(label: zoom, tab: tab) }
             if !address.isEmpty, let tab, tab.easelID == nil {
                 Button(action: copyLink) {
@@ -1960,10 +2041,6 @@ private struct PillBody: View {
             }
             PinnedExtensions(store: store, tab: tab)
             overflowMenu.frame(width: Look.control, height: Look.control)
-        }
-        .buttonStyle(TactileButtonStyle())
-        .font(Look.pillGlyph)
-        .foregroundStyle(Look.inkSecondary)
     }
 
     @ViewBuilder private var content: some View {
@@ -2732,7 +2809,7 @@ private struct FavoriteTile: View {
     /// The source slot stays fixed until release, so adjacent gaps can be treated as no-ops.
     var at: Landing.Spot?
     /// Picked up by a split pane's strip: the pane alone moves, not its whole split.
-    var fromPane = false
+    @Published var fromPane = false
     /// Whether one of ours is in flight at all, which is what the drop lines and the
     /// sidebar's catch-all delegate care about.
     var active: Bool { tab != nil || folder != nil }
