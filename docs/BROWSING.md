@@ -29,7 +29,10 @@ Double-click a tab, favourite, or split pane to rename it. <kbd>Return</kbd> sav
 <kbd>Esc</kbd> cancels, and an empty name restores the page title.
 
 A pinned tab keeps its name as you browse inside it. Once it leaves its saved page, the
-row shows `/` before the title; choose **Back to Pinned URL** to go back.
+row shows `/` before the title; choose **Back to Pinned URL** to go back. A favourite
+that has left its saved page shows a corner button that does the same; turn it off in
+**Settings → General → Back to Pinned URL button on favourites**, and use the tile's
+right-click menu instead.
 
 ## The toolbar
 

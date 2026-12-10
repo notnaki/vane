@@ -2699,6 +2699,7 @@ private struct FavoriteTile: View {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @Environment(\.strip) private var strip
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(TabRowGlyph.favouriteGoHomeKey, store: .vane) private var favouriteGoHome = true
 
     var body: some View {
         let selected = store.current == tab.id
@@ -2791,8 +2792,8 @@ private struct FavoriteTile: View {
             // It brings its `rowTarget` square with it, so the corner is something to aim
             // at rather than a 16pt glyph sitting on top of a button that shows the tab.
             .overlay(alignment: .topTrailing) {
-                if TabRowGlyph.showsGoHome(stays: tab.stays, atHome: tab.atHome,
-                                           hovering: hovering) {
+                if favouriteGoHome, TabRowGlyph.showsGoHome(stays: tab.stays, atHome: tab.atHome,
+                                                            hovering: hovering) {
                     GoHomeGlyph(store: store, tab: tab).padding(4)
                 }
             }
@@ -5915,7 +5916,8 @@ struct SidebarTabPresentation: View {
             separating = hovering && NSEvent.modifierFlags.contains(.command)
         }
         .overlay(alignment: .topTrailing) {
-            if let morph, tab.kind == .favourite,
+            // ponytail: read once, not observed; the ghost lives only for one drag.
+            if let morph, tab.kind == .favourite, TabRowGlyph.favouriteGoHomeShown,
                TabRowGlyph.showsGoHome(stays: tab.stays, atHome: tab.atHome, hovering: true) {
                 GoHomeGlyph(store: store, tab: tab).padding(4).opacity(morph.progress)
             }
@@ -6516,6 +6518,11 @@ enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// very much got one, and unpinning *that* loses a row the user had only just clicked
     /// awake to a press that asked to unload. `Tab.hasEverLoaded` tells the two apart.
     static func unpinsWithNothingParked(hasEverLoaded: Bool) -> Bool { !hasEverLoaded }
+
+    /// Whether a wandered favourite tile shows its corner button. The menu and
+    /// accessibility actions offer going back either way.
+    static let favouriteGoHomeKey = "favouriteGoHomeButton"
+    static var favouriteGoHomeShown: Bool { UserDefaults.vane.object(forKey: favouriteGoHomeKey) as? Bool ?? true }
 
     /// The other end of the row: whether the favicon is showing the return arrow instead.
     /// A row that stays, off the page it stands for, under the pointer — Arc's go-home, and
