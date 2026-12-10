@@ -5916,7 +5916,8 @@ struct SidebarTabPresentation: View {
             separating = hovering && NSEvent.modifierFlags.contains(.command)
         }
         .overlay(alignment: .topTrailing) {
-            if let morph, tab.kind == .favourite,
+            // ponytail: read once, not observed; the ghost lives only for one drag.
+            if let morph, tab.kind == .favourite, TabRowGlyph.favouriteGoHomeShown,
                TabRowGlyph.showsGoHome(stays: tab.stays, atHome: tab.atHome, hovering: true) {
                 GoHomeGlyph(store: store, tab: tab).padding(4).opacity(morph.progress)
             }
@@ -6518,16 +6519,17 @@ enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// awake to a press that asked to unload. `Tab.hasEverLoaded` tells the two apart.
     static func unpinsWithNothingParked(hasEverLoaded: Bool) -> Bool { !hasEverLoaded }
 
+    /// Whether a wandered favourite tile shows its corner button. The menu and
+    /// accessibility actions offer going back either way.
+    static let favouriteGoHomeKey = "favouriteGoHomeButton"
+    static var favouriteGoHomeShown: Bool { UserDefaults.vane.object(forKey: favouriteGoHomeKey) as? Bool ?? true }
+
     /// The other end of the row: whether the favicon is showing the return arrow instead.
     /// A row that stays, off the page it stands for, under the pointer — Arc's go-home, and
     /// the shortest way to the trip the × takes at its middle step. It lives here rather
     /// than in the view because it is the same question `decide` asks with `atHome`, and
     /// two places disagreeing about "has this row wandered" is a row offering to go home
     /// while its × says there is nowhere to go.
-    /// Whether a wandered favourite tile shows its corner button. The menu and
-    /// accessibility actions offer going back either way.
-    static let favouriteGoHomeKey = "favouriteGoHomeButton"
-
     static func showsGoHome(stays: Bool, atHome: Bool, hovering: Bool) -> Bool {
         stays && !atHome && hovering
     }
