@@ -7,6 +7,7 @@ struct MaxPane: View {
     @AppStorage("tidyPreview", store: .vane) private var review = true
     @AppStorage("tidyDownloads", store: .vane) private var downloads = false
     @AppStorage("tidyTitles", store: .vane) private var titles = true
+    @AppStorage("askOnPage", store: .vane) private var ask = true
     @AppStorage("instantLinks", store: .vane) private var instant = true
     @AppStorage("linkPreviews", store: .vane) private var previews = true
     @AppStorage("aiSettingsRevision", store: .vane) private var revision = 0
@@ -62,6 +63,8 @@ struct MaxPane: View {
                                   image: "TidyDownloads", isOn: $downloads, disabled: unavailable(.downloads))
                     MaxFeatureRow(title: "Tidy Tab Titles", detail: "Keep favourite and pinned tab titles short and easy to scan in your sidebar.",
                                   image: "TidyTitles", isOn: $titles, disabled: unavailable(.tabTitles))
+                    MaxFeatureRow(title: "Ask on Page", detail: "When Find has no match, ask about the page instead. Also in the command bar.",
+                                  image: "", symbol: "sparkles", isOn: $ask, disabled: unavailable(.askOnPage))
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -109,14 +112,23 @@ private struct MaxFeatureRow<Extra: View>: View {
     let title: String
     let detail: String
     let image: String
+    /// No capture for this feature yet: a symbol on Max's tile stands in.
+    var symbol: String? = nil
     @Binding var isOn: Bool
     var disabled = false
     @ViewBuilder var extra: Extra
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
-            MaxArtwork.image(image)
-                .resizable().scaledToFill()
+            Group {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(MaxBanner.coral)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(MaxBanner.blue)
+                } else {
+                    MaxArtwork.image(image).resizable().scaledToFill()
+                }
+            }
                 .frame(width: 96, height: 64)
                 .clipped()
                 .clipShape(.rect(cornerRadius: 7))
@@ -139,8 +151,8 @@ private struct MaxFeatureRow<Extra: View>: View {
 }
 
 private extension MaxFeatureRow where Extra == EmptyView {
-    init(title: String, detail: String, image: String, isOn: Binding<Bool>, disabled: Bool = false) {
-        self.init(title: title, detail: detail, image: image, isOn: isOn, disabled: disabled) { EmptyView() }
+    init(title: String, detail: String, image: String, symbol: String? = nil, isOn: Binding<Bool>, disabled: Bool = false) {
+        self.init(title: title, detail: detail, image: image, symbol: symbol, isOn: isOn, disabled: disabled) { EmptyView() }
     }
 }
 

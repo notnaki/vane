@@ -27,9 +27,11 @@ offered again on a site, turn on **Offer to Translate** in Site Controls.
 
 ## Ask on Page
 
-Ask a question about the page you're reading. Press <kbd>⌘F</kbd> and click the sparkles
-button, or choose **Ask on Page** in the command bar. Ask follow-ups in the same field.
-It uses Apple's on-device model by default; see
+Ask a question about the page you're reading. When <kbd>⌘F</kbd> finds no match for what
+you typed, an **Ask** button replaces the arrows; click it or press <kbd>Return</kbd>. You
+can also choose **Ask on Page** in the command bar. Ask follow-ups in the same field.
+It's a Max feature: turn on **Settings → Max** to use it, and switch it off there with
+**Ask on Page**. It uses Apple's on-device model by default; see
 [Ask on Page](INTEGRATIONS.md#ask-on-page) for routes and privacy.
 
 ## Offline reading queue
