@@ -217,7 +217,7 @@ import XCTest
         // Proton VPN's list: ranges and <local> can't be expressed, so those hosts stay proxied.
         XCTAssertEqual(try ExtensionChromeSettings.bypass(["bypassList": ["localhost", "127.0.0.1", "127.0.0.0/8", "127.0.0.1:80", "10.0.0.0/8",
                                                                           "[::1]", "<local>", "account.proton.me"]]),
-                       ["localhost", "127.0.0.1", "127.0.0.1", "::1", "account.proton.me"])
+                       ["localhost", "127.0.0.1", "::1", "account.proton.me"])
         XCTAssertThrowsError(try ExtensionChromeSettings.bypass(["bypassList": ["http://a.example"]]))
         if ExtensionChromeSettings.systemProxyEnabled() { XCTAssertThrowsError(try check(["mode": "direct"])) }
         else { XCTAssertEqual(try check(["mode": "direct"])["mode"] as? String, "direct") }
@@ -275,7 +275,7 @@ import XCTest
               tabs: {create(properties) {
                 const query = decodeURIComponent(properties.url), op = /op=([^&]+)/.exec(query)[1], args = JSON.parse(query.split('args=')[1]);
                 if (op === 'proxyAuth.answer') { answers.push(args); return reply(null); }
-                if (op === 'proxyAuth.next') return reply(polls++ ? {idle: true} : {challenges: [{requestId: 'r1', isProxy: true, challenger: {host: 'p.example', port: 443}}]});
+                if (op === 'proxyAuth.next') return polls++ ? new Promise(() => {}) : reply({challenges: [{requestId: 'r1', isProxy: true, challenger: {host: 'p.example', port: 443}}]});
                 return reply(null);
               }},
               webRequest: {onAuthRequired: {addListener(listener) { passed.push(listener); }, removeListener() {}, hasListener: () => false}},

@@ -396,7 +396,7 @@ The extension's tabs sit next to Elements and Console.
   `fontSettings` only the minimum size and the font list. `chrome.proxy` takes a PAC
   script only when it sends each site direct or through one proxy server, and then only the
   domains the script names count. It can't use auto-detection or a different server per
-  scheme. `<local>` and address ranges in the bypass list are accepted, but those hosts still
+  scheme. `<local>`, address ranges and entries with a port in the bypass list are accepted, but those hosts still
   go through the proxy. It never fires `onProxyError`, and can't go direct while macOS has a
   proxy on. The extension that set the proxy answers its sign-in through a blocking
   `webRequest.onAuthRequired` listener (`webRequestAuthProvider`), as VPN extensions do. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera

@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import JavaScriptCore
+import os
 import Network
 import WebKit
 
@@ -99,6 +100,7 @@ import WebKit
         entries = entries.filter { !$0.value.isEmpty }
         save(profileID, entries, user)
         changed.fire()
+        challenged.fire()
     }
 
     static func loaded(owner: String, profileID: UUID) {
@@ -299,7 +301,8 @@ import WebKit
             var domain = entry.lowercased()
             if domain == "<local>" || domain.wholeMatch(of: /[0-9a-f:.\[\]]+\/\d{1,3}/) != nil { return nil }
             if domain.hasPrefix("[") { domain = String(domain.dropFirst().prefix { $0 != "]" }) }
-            else if let port = domain.wholeMatch(of: /([^:]+):\d{1,5}/) { domain = String(port.1) }
+            // A port can't be expressed; the host on every port would skip the proxy.
+            else if domain.wholeMatch(of: /[^:]+:\d{1,5}/) != nil { return nil }
             if domain.hasPrefix("*.") { domain.removeFirst(2) } else if domain.hasPrefix(".") { domain.removeFirst() }
             guard !domain.isEmpty, domain.allSatisfy({ $0.isLetter || $0.isNumber || "-.:".contains($0) }) else {
                 throw ExtensionHost.Failure("Vane cannot use the proxy bypass rule \"\(entry)\".")
@@ -317,6 +320,8 @@ import WebKit
     // ponytail: rules beyond named domains (address ranges, plain host names) can't be expressed;
     // those hosts get the unknown site's answer.
     nonisolated static func pacRoute(_ data: String) throws -> ProxyRoute {
+        // Once per script: applying it, or a sign-in, never runs it again (nor fails open).
+        if let known = pacRoutes.withLock({ $0[data] }) { return known }
         let refused = ExtensionHost.Failure("Vane can only use a PAC script that sends each site direct or through one proxy server.")
         let literals = Set(data.matches(of: /["']([^"'\\\n]{1,253})["']/).map { String($0.1) })
         var domains: [(name: String, probe: String)] = []
@@ -341,12 +346,18 @@ import WebKit
               routes.allSatisfy({ $0 == nil || $0! == server }) else { throw refused }
         let direct = try answers.dropFirst().map { try route($0) == nil }
         let excluded = zip(domains, direct).filter(\.1).map(\.0.name).sorted()
-        guard try route(answers[0]) == nil else { return (server, excluded, []) }
+        guard try route(answers[0]) == nil else {
+            pacRoutes.withLock { if $0.count >= 16 { $0 = [:] }; $0[data] = (server, excluded, []) }
+            return (server, excluded, [])
+        }
         let matched = zip(domains, direct).filter { !$0.1 }.map(\.0.name).sorted()
         // An empty match list would send every site through the proxy.
         guard !matched.isEmpty else { throw refused }
+        // ponytail: a few scripts per launch at most; clear wholesale past 16.
+        pacRoutes.withLock { if $0.count >= 16 { $0 = [:] }; $0[data] = (server, excluded, matched) }
         return (server, excluded, matched)
     }
+    private nonisolated static let pacRoutes = OSAllocatedUnfairLock<[String: ProxyRoute]>(initialState: [:])
 
     /// `FindProxyForURL` for each host, or nil when the script fails or runs past a second.
     // ponytail: a script that never returns keeps its thread until Vane quits.
@@ -486,8 +497,8 @@ import WebKit
         }
     }
 
-    /// `proxyAuth.next`: the challenges waiting for this extension, held up to 25 s; `idle` once it
-    /// doesn't hold the profile's proxy. `proxyAuth.answer`: a listener's `BlockingResponse`.
+    /// `proxyAuth.next`: the challenges waiting for this extension, held up to 25 s (none while it
+    /// doesn't hold the profile's proxy). `proxyAuth.answer`: a listener's `BlockingResponse`.
     static func proxyAuth(_ operation: String, _ arguments: [String: Any], owner: String, profileID: UUID) async -> Any {
         if operation == "answer" {
             guard let id = arguments["id"] as? String, let pending = proxyChallenges[id],
@@ -498,12 +509,9 @@ import WebKit
         }
         let key = "\(profileID)/\(owner)", deadline = ContinuousClock.now + .seconds(25)
         while true {
-            guard winner("proxy.settings", profileID)?.first as? String == owner else {
-                proxyListeners[key] = nil
-                return ["idle": true]
-            }
-            proxyListeners[key] = .now
-            let ids = proxyChallenges.filter { !$0.value.sent && $0.value.owner == owner && $0.value.profileID == profileID }.map(\.key)
+            let holds = winner("proxy.settings", profileID)?.first as? String == owner
+            proxyListeners[key] = holds ? .now : nil
+            let ids = !holds ? [] : proxyChallenges.filter { !$0.value.sent && $0.value.owner == owner && $0.value.profileID == profileID }.map(\.key)
             if !ids.isEmpty || ContinuousClock.now >= deadline {
                 for id in ids { proxyChallenges[id]?.sent = true }
                 return ["challenges": ids.compactMap { proxyChallenges[$0]?.details }]
@@ -564,13 +572,15 @@ import WebKit
               polling = true;
               try {
                 while (blocking.size) {
-                  // Idle while another extension's proxy, or none, is in use; a set starts it again.
-                  const {challenges = [], idle} = await ask('proxyAuth.next');
-                  if (idle) break;
-                  for (const details of challenges) respond(details);
+                  try {
+                    const {challenges = []} = await ask('proxyAuth.next');
+                    for (const details of challenges) respond(details);
+                  } catch (error) {
+                    console.error(error);
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                  }
                 }
-              } catch (error) { console.error(error); }
-              polling = false;
+              } finally { polling = false; }
             };
             Object.defineProperty(auth, 'addListener', {configurable: true, value: (listener, filter, extra) => {
               const options = Array.isArray(extra) ? extra : [];
