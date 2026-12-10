@@ -32,7 +32,9 @@ struct GitHubQuery: Codable, Equatable, Sendable {
         /// search. What Arc's "pull requests from you and your team" actually means: a
         /// folder that only held review requests sat empty for anyone whose own pull
         /// requests were the ones open.
-        case involved, reviewRequested, assigned, created, mentioned
+        /// `onMyRepos` is the one `involves:` misses: a stranger's pull request on your own
+        /// repository involves you in nothing until you touch it.
+        case involved, reviewRequested, assigned, created, mentioned, onMyRepos
 
         var id: String { rawValue }
 
@@ -43,6 +45,7 @@ struct GitHubQuery: Codable, Equatable, Sendable {
             case .assigned: "Assigned to Me"
             case .created: "Created by Me"
             case .mentioned: "Mentioning Me"
+            case .onMyRepos: "On My Repos"
             }
         }
 
@@ -55,6 +58,7 @@ struct GitHubQuery: Codable, Equatable, Sendable {
             case .assigned: "assignee:@me"
             case .created: "author:@me"
             case .mentioned: "mentions:@me"
+            case .onMyRepos: "user:@me"
             }
         }
     }
@@ -1954,7 +1958,7 @@ extension GitHub {
                terms(GitHubQuery()) == "is:pr is:open involves:@me")
         assert("each filter is one qualifier",
                GitHubQuery.Filter.allCases.map { terms(GitHubQuery(filter: $0)).split(separator: " ").last! }
-                   == ["involves:@me", "review-requested:@me", "assignee:@me", "author:@me", "mentions:@me"])
+                   == ["involves:@me", "review-requested:@me", "assignee:@me", "author:@me", "mentions:@me", "user:@me"])
         assert("a repository narrows it",
                terms(GitHubQuery(repo: "apple/swift")) == "is:pr is:open involves:@me repo:apple/swift")
         assert("the search url escapes the spaces rather than sending them",
