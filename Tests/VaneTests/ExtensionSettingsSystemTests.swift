@@ -216,7 +216,7 @@ import XCTest
         XCTAssertThrowsError(try check(["mode": "fixed_servers", "rules": ["singleProxy": ["host": "a.example", "port": "80"]]]))
         // Proton VPN's list: ranges and <local> can't be expressed, so those hosts stay proxied.
         XCTAssertEqual(try ExtensionChromeSettings.bypass(["bypassList": ["localhost", "127.0.0.1", "127.0.0.0/8", "127.0.0.1:80", "10.0.0.0/8",
-                                                                          "[::1]", "<local>", "account.proton.me"]]),
+                                                                          "[::1]", "[::1]:8080", "<local>", "account.proton.me"]]),
                        ["localhost", "127.0.0.1", "::1", "account.proton.me"])
         XCTAssertThrowsError(try ExtensionChromeSettings.bypass(["bypassList": ["http://a.example"]]))
         if ExtensionChromeSettings.systemProxyEnabled() { XCTAssertThrowsError(try check(["mode": "direct"])) }

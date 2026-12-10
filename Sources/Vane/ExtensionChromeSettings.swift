@@ -300,7 +300,7 @@ import WebKit
         return try list.compactMap { entry in
             var domain = entry.lowercased()
             if domain == "<local>" || domain.wholeMatch(of: /[0-9a-f:.\[\]]+\/\d{1,3}/) != nil { return nil }
-            if domain.hasPrefix("[") { domain = String(domain.dropFirst().prefix { $0 != "]" }) }
+            if domain.hasPrefix("[") { guard domain.hasSuffix("]") else { return nil }; domain = String(domain.dropFirst().dropLast()) }
             // A port can't be expressed; the host on every port would skip the proxy.
             else if domain.wholeMatch(of: /[^:]+:\d{1,5}/) != nil { return nil }
             if domain.hasPrefix("*.") { domain.removeFirst(2) } else if domain.hasPrefix(".") { domain.removeFirst() }
