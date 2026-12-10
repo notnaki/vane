@@ -393,10 +393,13 @@ The extension's tabs sit next to Elements and Console.
   Like uBlock Origin, `set-constant` locks its property, so a page script that later
   declares that name (`function x(){}`, `let x`) fails to run.
 - **Settings and system APIs:** `chrome.privacy` has only the two settings above, and
-  `fontSettings` only the minimum size and the font list. `chrome.proxy` can't use PAC
-  scripts, auto-detection, a different server per scheme, or `<local>` and address ranges
-  in the bypass list, never fires `onProxyError`, and can't go direct while macOS has a
-  proxy on. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
+  `fontSettings` only the minimum size and the font list. `chrome.proxy` takes a PAC
+  script only when it sends each site direct or through one proxy server, and then only the
+  domains the script names count. It can't use auto-detection or a different server per
+  scheme. `<local>` and address ranges in the bypass list are accepted, but those hosts still
+  go through the proxy. It never fires `onProxyError`, and can't go direct while macOS has a
+  proxy on. The extension that set the proxy answers its sign-in through a blocking
+  `webRequest.onAuthRequired` listener (`webRequestAuthProvider`), as VPN extensions do. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
   already on. `system.storage.ejectDevice` always fails, and `accessibilityFeatures` is
   missing.
 - **Embedded frames** can't use the camera, microphone, location or notifications.
