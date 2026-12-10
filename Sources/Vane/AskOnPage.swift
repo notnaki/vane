@@ -261,8 +261,12 @@ struct AskPill: View {
                 .background(.white, in: .rect(cornerRadius: 6))
         }
         .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.35)
+        // Arc's pill only shows when there is something to ask: a dimmed white block on the
+        // dark bar reads as broken, not as disabled. Hidden, not removed, so nothing shifts.
+        .opacity(enabled ? 1 : 0)
+        .animation(Motion.reduced ? nil : Look.quick, value: enabled)
         .disabled(!enabled)
+        .accessibilityHidden(!enabled)
         .help("Ask on Page").accessibilityLabel("Ask on Page")
     }
 }
