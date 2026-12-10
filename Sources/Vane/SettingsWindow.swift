@@ -594,6 +594,7 @@ private struct GeneralPane: View {
     @AppStorage(TrackpadHaptics.preferenceKey) private var trackpadHaptics = true
     @AppStorage(SpaceFooterPreferences.showIconsKey) private var showSpaceIcons = true
     @AppStorage(Look.interfaceStyleKey) private var interfaceStyle = "default"
+    @AppStorage(TabRowGlyph.favouriteGoHomeKey, store: .vane) private var favouriteGoHome = true
     @State private var isDefault = URLHandling.isDefaultBrowser
 
     var body: some View {
@@ -622,6 +623,10 @@ private struct GeneralPane: View {
                 SettingsRow("Space icons in the footer", icon: "square.grid.2x2.fill", tint: .purple) {
                     Toggle("Show Space icons in the footer", isOn: $showSpaceIcons).labelsHidden()
                         .help("Show every Space’s icon. Turn off to use dots for inactive Spaces.")
+                }
+                SettingsRow("Back to Pinned URL button on favourites", icon: "arrow.uturn.backward", tint: .purple) {
+                    Toggle("Show the Back to Pinned URL button on favourites", isOn: $favouriteGoHome).labelsHidden()
+                        .help("Show a corner button on a favourite that has left its saved page. Back to Pinned URL stays in its right-click menu.")
                 }
                 SettingsRow("Interface style", icon: "rectangle.compress.vertical", tint: .gray) {
                     Picker("Interface style", selection: $interfaceStyle) {

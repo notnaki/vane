@@ -2699,6 +2699,7 @@ private struct FavoriteTile: View {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @Environment(\.strip) private var strip
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(TabRowGlyph.favouriteGoHomeKey, store: .vane) private var favouriteGoHome = true
 
     var body: some View {
         let selected = store.current == tab.id
@@ -2791,8 +2792,8 @@ private struct FavoriteTile: View {
             // It brings its `rowTarget` square with it, so the corner is something to aim
             // at rather than a 16pt glyph sitting on top of a button that shows the tab.
             .overlay(alignment: .topTrailing) {
-                if TabRowGlyph.showsGoHome(stays: tab.stays, atHome: tab.atHome,
-                                           hovering: hovering) {
+                if favouriteGoHome, TabRowGlyph.showsGoHome(stays: tab.stays, atHome: tab.atHome,
+                                                            hovering: hovering) {
                     GoHomeGlyph(store: store, tab: tab).padding(4)
                 }
             }
@@ -6523,6 +6524,10 @@ enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// than in the view because it is the same question `decide` asks with `atHome`, and
     /// two places disagreeing about "has this row wandered" is a row offering to go home
     /// while its × says there is nowhere to go.
+    /// Whether a wandered favourite tile shows its corner button. The menu and
+    /// accessibility actions offer going back either way.
+    static let favouriteGoHomeKey = "favouriteGoHomeButton"
+
     static func showsGoHome(stays: Bool, atHome: Bool, hovering: Bool) -> Bool {
         stays && !atHome && hovering
     }
