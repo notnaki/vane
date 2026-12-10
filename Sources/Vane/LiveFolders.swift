@@ -32,7 +32,9 @@ struct GitHubQuery: Codable, Equatable, Sendable {
         /// search. What Arc's "pull requests from you and your team" actually means: a
         /// folder that only held review requests sat empty for anyone whose own pull
         /// requests were the ones open.
-        case involved, reviewRequested, assigned, created, mentioned
+        /// `onMyRepos` is the one `involves:` misses: a stranger's pull request on your own
+        /// repository involves you in nothing until you touch it.
+        case involved, reviewRequested, assigned, created, mentioned, onMyRepos
 
         var id: String { rawValue }
 
@@ -43,6 +45,7 @@ struct GitHubQuery: Codable, Equatable, Sendable {
             case .assigned: "Assigned to Me"
             case .created: "Created by Me"
             case .mentioned: "Mentioning Me"
+            case .onMyRepos: "On My Repos"
             }
         }
 
@@ -55,6 +58,7 @@ struct GitHubQuery: Codable, Equatable, Sendable {
             case .assigned: "assignee:@me"
             case .created: "author:@me"
             case .mentioned: "mentions:@me"
+            case .onMyRepos: "user:@me"
             }
         }
     }
@@ -90,6 +94,31 @@ struct GitHubQuery: Codable, Equatable, Sendable {
     var repo: String?
     /// How recently the pull request was touched, or nil for any time.
     var age: Age? = nil
+}
+
+/// Written by hand for one reason: a filter added after a build shipped must not reach that
+/// build as a raw value it cannot read, because iCloud carries folders to every Mac and an
+/// unreadable filter takes the folder, the Space and the whole Pinned section down with it.
+/// So `onMyRepos` goes out as `involved` plus a key older builds ignore — they show
+/// "Involving Me" instead of nothing — and an unknown filter coming in reads as `involved`.
+extension GitHubQuery {
+    private enum Keys: String, CodingKey { case filter, repo, age, onMyRepos }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        filter = (try? c.decode(Filter.self, forKey: .filter)) ?? .involved
+        if try c.decodeIfPresent(Bool.self, forKey: .onMyRepos) == true { filter = .onMyRepos }
+        repo = try c.decodeIfPresent(String.self, forKey: .repo)
+        age = try c.decodeIfPresent(Age.self, forKey: .age)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(filter == .onMyRepos ? .involved : filter, forKey: .filter)
+        if filter == .onMyRepos { try c.encode(true, forKey: .onMyRepos) }
+        try c.encodeIfPresent(repo, forKey: .repo)
+        try c.encodeIfPresent(age, forKey: .age)
+    }
 }
 
 // MARK: - The wire, and the reconcile
@@ -1954,7 +1983,7 @@ extension GitHub {
                terms(GitHubQuery()) == "is:pr is:open involves:@me")
         assert("each filter is one qualifier",
                GitHubQuery.Filter.allCases.map { terms(GitHubQuery(filter: $0)).split(separator: " ").last! }
-                   == ["involves:@me", "review-requested:@me", "assignee:@me", "author:@me", "mentions:@me"])
+                   == ["involves:@me", "review-requested:@me", "assignee:@me", "author:@me", "mentions:@me", "user:@me"])
         assert("a repository narrows it",
                terms(GitHubQuery(repo: "apple/swift")) == "is:pr is:open involves:@me repo:apple/swift")
         assert("the search url escapes the spaces rather than sending them",
@@ -2268,6 +2297,17 @@ extension GitHub {
                (try? JSONDecoder().decode(GitHubQuery.self,
                                           from: Data(#"{"filter": "assigned"}"#.utf8)))?.filter
                    == .assigned)
+        let mine = try? JSONEncoder().encode(GitHubQuery(filter: .onMyRepos, repo: "a/b", age: .week))
+        assert("On My Repos survives the trip to disk",
+               mine.flatMap { try? JSONDecoder().decode(GitHubQuery.self, from: $0) }
+                   == GitHubQuery(filter: .onMyRepos, repo: "a/b", age: .week))
+        assert("…and reaches an older build as a filter it already knows",
+               (mine.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["filter"]
+                   as? String == "involved")
+        assert("a filter from a newer build reads as Involving Me, not as a broken Space",
+               (try? JSONDecoder().decode(GitHubQuery.self,
+                                          from: Data(#"{"filter": "fromTheFuture"}"#.utf8)))?.filter
+                   == .involved)
         assert("an age survives the trip to disk",
                (try? JSONDecoder().decode(GitHubQuery.self, from: JSONEncoder()
                    .encode(GitHubQuery(age: .quarter))))?.age == .quarter)
