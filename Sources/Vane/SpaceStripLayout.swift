@@ -3,6 +3,10 @@ import SwiftUI
 
 enum SpaceFooterPreferences {
     static let showIconsKey = "showSpaceIconsInFooter"
+    /// How large the footer's Space icons and dots are drawn, as a multiple of the default.
+    static let iconScaleKey = "spaceFooterIconScale"
+    /// Up to the size where the largest icon still fits its 28pt button.
+    static let iconScales: ClosedRange<Double> = 0.8...1.6
 }
 
 /// Where each footer Space icon is drawn, in window coordinates, per window. The command
@@ -32,7 +36,9 @@ struct SpaceStripLayout: Equatable {
     let showsAllIcons: Bool
     var buttonSize: CGFloat { min(itemWidth, Look.spaceDotHit) }
 
-    init(count: Int, availableWidth: CGFloat, showIcons: Bool = true) {
+    init(count: Int, availableWidth: CGFloat, showIcons: Bool = true, iconScale: Double = 1) {
+        let scale = CGFloat(min(SpaceFooterPreferences.iconScales.upperBound,
+                                max(SpaceFooterPreferences.iconScales.lowerBound, iconScale)))
         let count = max(0, count)
         self.count = count
         let width = max(0, availableWidth)
@@ -42,8 +48,8 @@ struct SpaceStripLayout: Equatable {
         itemWidth = min(showsButtonBackground ? 34 : 28,
                         max(showsButtonBackground ? 16 : 13, width / visibleCount))
         let compression = CGFloat(min(5, max(0, count - 5))) / 5
-        dotSize = 8 - compression * 4
-        iconSize = showsButtonBackground ? 12 : 10
+        dotSize = ((8 - compression * 4) * scale).rounded()
+        iconSize = ((showsButtonBackground ? 12 : 10) * scale).rounded()
         // At the minimum sidebar width, preserve distinct targets even if that means
         // scrolling sooner. At the standard width, all ten Spaces fit without scrolling.
         scrolls = count > 10 || itemWidth * CGFloat(count) > width + 0.5

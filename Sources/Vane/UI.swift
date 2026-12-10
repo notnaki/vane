@@ -7084,6 +7084,7 @@ struct BottomRow: View {
 
 private struct BottomRowContent: View {
     @AppStorage(SpaceFooterPreferences.showIconsKey, store: .vane) private var showSpaceIcons = true
+    @AppStorage(SpaceFooterPreferences.iconScaleKey, store: .vane) private var spaceIconScale = 1.0
     @ChromeObserved var store: TabStore
     @ObservedObject var downloadsHover: DownloadsHover
     let hasPreviewItems: Bool
@@ -7103,7 +7104,7 @@ private struct BottomRowContent: View {
                 GeometryReader { geometry in
                     let count = store.swipeStrip.count + (store.creatingSpace || gesture.pull > 0 ? 1 : 0)
                     let layout = SpaceStripLayout(count: count, availableWidth: geometry.size.width,
-                                                  showIcons: showSpaceIcons)
+                                                  showIcons: showSpaceIcons, iconScale: spaceIconScale)
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal) {
                             SpaceDots(layout: layout, footer: gesture.footer, store: store)

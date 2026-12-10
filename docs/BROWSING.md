@@ -123,7 +123,8 @@ name, profile, and appearance. Right-click the Space to edit its theme or choose
 **Switch Spaces** by swiping horizontally over the sidebar, clicking a footer button, or
 pressing <kbd>⌃1</kbd>–<kbd>⌃9</kbd> or <kbd>⌥⌘←</kbd>/<kbd>⌥⌘→</kbd>. Pull past the last
 Space until the ring fills to start a new one. To show dots instead of icons in the
-footer, turn off **Settings → General → Space icons in the footer**.
+footer, turn off **Settings → General → Space icons in the footer**. To draw them larger
+or smaller, use **Space icon size** just below it.
 
 Click the Space card at the top of the sidebar to collapse its pinned tabs; double-click
 its name to rename it.
