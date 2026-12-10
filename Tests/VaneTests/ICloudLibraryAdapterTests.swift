@@ -187,6 +187,8 @@ import SQLite3
             (["https://example.com", "https://example.com"], []),
             ([], ["https://example.com", "https://example.com"]),
             ([], ["https://example.com", "file:///tmp/page.html"]),
+            // A leading file tab must not shift the rest of the pinned list out of line.
+            (["file:///tmp/page.html", "https://a.example", "https://b.example"], []),
         ]
         for (pinned, today) in cases {
             let (_, defaults, manager, adapter) = try fixture()
@@ -203,6 +205,11 @@ import SQLite3
             }
             do { _ = try await adapter.capture([.spaces, .pinnedTabs, .sidebarFolders]) }
             catch { XCTFail("pinned \(pinned), today \(today): \(error.localizedDescription)") }
+            let saved = try XCTUnwrap(manager.spaces(for: profile.id).first { $0.id == space.id })
+            // Saving reconciles a layout against its URL lists, so lists that kept the file
+            // tab would put it back in the layout under a fresh identity.
+            XCTAssertTrue(saved.layout?.tabs.allSatisfy { TabAddress.restorable($0.savedURL) } == true,
+                          "pinned \(pinned), today \(today): \(String(describing: saved.layout?.tabs.map(\.savedURL)))")
         }
     }
 

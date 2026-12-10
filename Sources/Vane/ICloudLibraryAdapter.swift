@@ -222,12 +222,14 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         if original.layout != nil { return original }
         var space = original
         let pinShape = try shape(.pinned, space: space), todayShape = try shape(.today, space: space)
-        var layout = SpaceLayout(tabs: [], pins: Pins(), today: Pins(), splits: [], selected: nil).reconciled(with: space)
         // Like a layout saved from the tab strip, blank, file and local document tabs are
-        // left out and counted, so the rest of the Space can still sync.
-        let restorable = layout.tabs.filter { TabAddress.restorable($0.url) && TabAddress.restorable($0.savedURL) }
-        layout.omitted += layout.tabs.count - restorable.count
-        layout.tabs = restorable
+        // left out and counted, so the rest of the Space can still sync. The URL lists
+        // drop them too: capture pairs pinned pages with `pinnedTabURLs` by position.
+        let before = space.tabURLs.count + (space.pinnedTabURLs?.count ?? 0)
+        space.tabURLs = space.tabURLs.filter { TabAddress.restorable($0) }
+        space.pinnedTabURLs = space.pinnedTabURLs?.filter { TabAddress.restorable($0) }
+        var layout = SpaceLayout(tabs: [], pins: Pins(), today: Pins(), splits: [], selected: nil).reconciled(with: space)
+        layout.omitted += before - layout.tabs.count
         // Legacy shapes name tabs by URL. Each section hands out its own pages in order,
         // so a URL listed twice, or both pinned and open, names a distinct page each time.
         func rename(_ shape: Pins, _ kind: TabKind) -> Pins {
