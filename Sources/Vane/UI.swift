@@ -2572,7 +2572,7 @@ private struct ZoomChip: View {
 /// tile and seven are a 4-wide grid, never two fixed slots.
 /// Empty, it is nothing at all — Arc's fresh space is the pill and then the space's name,
 /// no placeholder. Approaching the empty area reveals the first favourite's landing tile.
-private struct Favorites: View {
+struct Favorites: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @Environment(\.sidebarDropMarker) private var dropMarker
     @SidebarObserved var store: TabStore
@@ -2713,7 +2713,9 @@ private struct FavoriteTile: View {
             .modifier(TabArrivalFeedback(feedback: store.feedback, id: tab.id))
             .modifier(Feel02PressFeedback(enabled: store.renamingTab != tab.id))
             .lifted(tab.id)
-            .contentShape(.rect)
+            // The target reaches halfway across the grid gap on every side, so a click
+            // just outside the drawn tile still lands on the nearest tile.
+            .contentShape(.rect.inset(by: -Look.inset / 2))
             .onHover { hovering = $0 }
             .onTapGesture { InteractionSounds.play(.press); store.selection.clear(); store.current = tab.id }
             .vaneKeyboardAction(enabled: store.renamingTab != tab.id, requestFocus: $previewFocusRequested,
