@@ -115,6 +115,26 @@ import XCTest
         XCTAssertEqual(store.tabs.map(\.id), [incoming.id, last.id, first.id])
     }
 
+    func testDraggedTileTakesNeighbourSlotOnEntry() {
+        let ids = (0..<4).map { _ in UUID() }
+        let columns = 4, frame = CGRect(x: 0, y: 0, width: 4 * 50 + 3 * Look.inset, height: Look.tileHeight)
+        let pitch = 50 + Look.inset, y = Look.tileHeight / 2
+        func index(_ moving: UUID, overSlot slot: Int, fraction: CGFloat) -> Int? {
+            FavouriteLanding.reorderIndex(at: CGPoint(x: CGFloat(slot) * pitch + 50 * fraction, y: y), frame: frame,
+                                          displayed: ids, moving: [moving], columns: columns)
+        }
+        // Tile 0 just inside its right neighbour already lands in that neighbour's place.
+        XCTAssertEqual(index(ids[0], overSlot: 1, fraction: 0.1), 1)
+        XCTAssertEqual(index(ids[0], overSlot: 0, fraction: 0.9), 0)
+        XCTAssertEqual(index(ids[0], overSlot: 3, fraction: 0.1), 3)
+        // And the same going back.
+        XCTAssertEqual(index(ids[3], overSlot: 2, fraction: 0.9), 2)
+        XCTAssertEqual(index(ids[3], overSlot: 0, fraction: 0.5), 0)
+        // A row from the lists is not in the grid yet and keeps the nearest-gap rule.
+        XCTAssertNil(FavouriteLanding.reorderIndex(at: CGPoint(x: 10, y: y), frame: frame,
+                                                   displayed: ids, moving: [UUID()], columns: columns))
+    }
+
     func testIncomingLinkRejectsExecutableAndProfileLocalAddresses() {
         TestEnvironment.prepare()
         let store = makeStore()
