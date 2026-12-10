@@ -63,7 +63,7 @@ struct MaxPane: View {
                                   image: "TidyDownloads", isOn: $downloads, disabled: unavailable(.downloads))
                     MaxFeatureRow(title: "Tidy Tab Titles", detail: "Keep favourite and pinned tab titles short and easy to scan in your sidebar.",
                                   image: "TidyTitles", isOn: $titles, disabled: unavailable(.tabTitles))
-                    MaxFeatureRow(title: "Ask on Page", detail: "Ask a question about the page you’re reading. Open it from the command bar.",
+                    MaxFeatureRow(title: "Ask on Page", detail: "When Find has no match, ask about the page instead. Also in the command bar.",
                                   image: "", symbol: "sparkles", isOn: $ask, disabled: unavailable(.askOnPage))
                 }
 

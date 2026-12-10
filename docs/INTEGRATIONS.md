@@ -257,8 +257,9 @@ even from a private window. See the [privacy policy](../PRIVACY.md#ai-features).
 
 ### Ask on Page
 
-Type **Ask on Page** in the command bar. It's listed only while Max and its **Ask on Page**
-switch are on. Type a question and press <kbd>Return</kbd>; ask follow-ups in the same field.
+When <kbd>⌘F</kbd> finds no match, the find bar's **Ask** button (or <kbd>Return</kbd>) asks
+the query as a question; **Ask on Page** in the command bar opens it empty. Both appear only
+while Max and its **Ask on Page** switch are on. Type a question and press <kbd>Return</kbd>; ask follow-ups in the same field.
 <kbd>⌘F</kbd> or <kbd>⌘G</kbd> switch to Find; <kbd>Esc</kbd> closes it
 and clears the conversation, as does switching tabs or loading a new page.
 

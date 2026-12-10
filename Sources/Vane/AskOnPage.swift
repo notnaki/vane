@@ -85,8 +85,8 @@ import WebKit
 
 // MARK: - The panel
 
-/// Ask on Page, opened from the command bar into the find bar's floating slot. Find has no
-/// way in, and Ask none back to Find: ⌘F swaps it for the find bar. Return asks, Escape closes.
+/// Ask on Page, in the find bar's floating slot: from the command bar, or from Find's Ask
+/// pill once a query has no match. ⌘F goes back to Find. Return asks, Escape closes.
 struct AskPanel: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @EnvironmentObject var store: TabStore
@@ -100,71 +100,80 @@ struct AskPanel: View {
     /// Keychain-backed, so computed on appear and settings changes rather than per body —
     /// the body redraws on every streamed snapshot.
     @State private var blocker: String?
+    /// The find row's width: the conversation above it wraps to this.
+    @State private var rowWidth: CGFloat?
+    private var hasBody: Bool { blocker != nil || !ask.turns.isEmpty }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Look.inset) {
-            HStack(spacing: Look.inset) {
-                Image(systemName: "sparkles").font(Look.caption).foregroundStyle(.secondary)
-                ZStack {
-                    Color.clear
-                    if ready {
-                        CommandField(text: $text, prompt: ask.turns.isEmpty ? "Ask about this page" : "Ask a follow-up",
-                                     selectAll: true, label: "Ask on Page",
-                                     hint: "Return asks the question. Escape closes the bar.",
-                                     font: Look.Typography.secondary.native,
-                                     focusRequest: session.focusRequest, onKey: key)
+        VStack(alignment: .leading, spacing: 0) {
+            // Laid out once the row has been measured, so the text never wraps to a guess.
+            if let rowWidth { Group {
+                if let blocker {
+                    VStack(alignment: .leading, spacing: Look.inset) {
+                        Text(blocker).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Button("Open Max Settings") { SettingsWindow.show(tab: "max") }
+                            .buttonStyle(.link)
                     }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: Look.control)
-                Button { close() } label: { Image(systemName: "xmark") }
-                    .help("Close").accessibilityLabel("Close Ask on Page")
-            }
-            if let blocker {
-                VStack(alignment: .leading, spacing: Look.inset) {
-                    Text(blocker).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button("Open Max Settings") { SettingsWindow.show(tab: "max") }
-                        .buttonStyle(.link)
-                }
-                .transition(.opacity)
-            } else if !ask.turns.isEmpty {
-                Divider().opacity(0.5)
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            ForEach(ask.turns) { turn in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(turn.question).foregroundStyle(.secondary).lineLimit(2)
-                                    if turn.failed {
-                                        Text("No answer. The page may have too little text, or AI is busy. Try again.")
-                                            .foregroundStyle(.secondary)
-                                    } else if turn.answer.isEmpty {
-                                        Text("Reading the page…").foregroundStyle(.tertiary)
-                                    } else {
-                                        Text(Self.rendered(turn.answer))
-                                            .font(Look.Typography.secondary.font).lineSpacing(3)
-                                            .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.opacity)
+                } else if !ask.turns.isEmpty {
+                    // Arc's answer card: the question as its heading, the answer under it.
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 16) {
+                                ForEach(ask.turns) { turn in
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text(turn.question).fontWeight(.semibold).foregroundStyle(.primary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        if turn.failed {
+                                            Text("No answer. The page may have too little text, or AI is busy. Try again.")
+                                                .foregroundStyle(.secondary)
+                                        } else if turn.answer.isEmpty {
+                                            AskSkeleton()
+                                        } else {
+                                            Text(Self.rendered(turn.answer))
+                                                .font(Look.Typography.secondary.font).lineSpacing(3)
+                                                .foregroundStyle(.primary.opacity(0.85))
+                                                .textSelection(.enabled)
+                                        }
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id(turn.id)
+                                    .transition(.opacity)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(turn.id)
-                                .transition(.opacity)
                             }
                         }
+                        .frame(maxHeight: 280)
+                        .fixedSize(horizontal: false, vertical: true)
+                        // Every streamed token lands here: follow it without animating the scroll.
+                        .onChange(of: ask.turns) { Motion.instant { proxy.scrollTo(ask.turns.last?.id, anchor: .bottom) } }
                     }
-                    .frame(maxHeight: 280)
-                    .fixedSize(horizontal: false, vertical: true)
-                    // Every streamed token lands here: follow it without animating the scroll.
-                    .onChange(of: ask.turns) { Motion.instant { proxy.scrollTo(ask.turns.last?.id, anchor: .bottom) } }
+                    .transition(.opacity)
                 }
-                .transition(.opacity)
             }
+            // Never wider than the find row below it, so the card is the find bar grown taller.
+            .frame(width: rowWidth - 2 * Look.rowTrailingInset, alignment: .leading)
+            .padding(.horizontal, Look.rowTrailingInset).padding(.top, hasBody ? 10 : 0) }
+            // The find bar's own row, slot for slot: icon, field, the Ask pill where the count
+            // and arrows sit, close. Same frames and padding, so swapping bars moves nothing.
+            HStack(spacing: Look.inset) {
+                ZStack {
+                    Image(systemName: "magnifyingglass").hidden()
+                    Image(systemName: "sparkles")
+                }
+                .font(Look.caption).foregroundStyle(.secondary)
+                field
+                askButton
+                    .frame(width: Look.findCountWidth + 2 * Look.control + 2 * Look.inset, alignment: .trailing)
+                closeButton
+            }
+            .padding(.horizontal, Look.rowTrailingInset).padding(.vertical, Look.rowPadding)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         }
-        .frame(width: 420)
+        .fixedSize()
         .animation(Motion.reduced ? nil : Look.quick, value: phases)
         .animation(Motion.reduced ? nil : Look.quick, value: blocker)
         .buttonStyle(CompactControlStyle(bar: true)).font(Look.caption).foregroundStyle(Look.barText)
-        .padding(.horizontal, Look.rowTrailingInset + 4).padding(.vertical, Look.rowPadding + 2)
         .background(chromeTheme.barFill, in: .rect(cornerRadius: Look.cardRadius))
         .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
         .hairline(radius: Look.cardRadius)
@@ -172,7 +181,11 @@ struct AskPanel: View {
         .environment(\.colorScheme, .dark)
         .onAppear {
             blocker = AskOnPage.blocker(isPrivate: tab.isPrivate)
+            // Arrived from the find bar's Ask pill: the query is the question.
+            text = session.askDraft
+            session.askDraft = ""
             ready = true
+            if !text.isEmpty { submit() }
         }
         .onChange(of: revision) { blocker = AskOnPage.blocker(isPrivate: tab.isPrivate) }
         .onChange(of: enabled) { blocker = AskOnPage.blocker(isPrivate: tab.isPrivate) }
@@ -198,6 +211,29 @@ struct AskPanel: View {
         if ask.ask(question, in: tab) { text = "" }
     }
 
+    private var field: some View {
+        ZStack {
+            Color.clear
+            if ready {
+                CommandField(text: $text, prompt: "Ask a question…",
+                             selectAll: true, label: "Ask on Page",
+                             hint: "Return asks the question. Escape closes the bar.",
+                             font: Look.Typography.secondary.native,
+                             focusRequest: session.focusRequest, onKey: key)
+            }
+        }
+        .frame(width: Look.findFieldWidth, height: Look.control)
+    }
+
+    private var askButton: some View {
+        AskPill(enabled: blocker == nil && !ask.busy && !text.trimmingCharacters(in: .whitespaces).isEmpty) { submit() }
+    }
+
+    private var closeButton: some View {
+        Button { close() } label: { Image(systemName: "xmark") }
+            .help("Close").accessibilityLabel("Close Ask on Page")
+    }
+
     /// Models answer in Markdown: bold, code and links render; block syntax stays as text.
     private static func rendered(_ answer: String) -> AttributedString {
         (try? AttributedString(markdown: answer, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
@@ -213,11 +249,46 @@ struct AskPanel: View {
     }
 }
 
+/// Arc's filled Ask pill: the one loud thing on the card, and in the find bar on a miss.
+struct AskPill: View {
+    let enabled: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text("Ask").font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(.white, in: .rect(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.35)
+        .disabled(!enabled)
+        .help("Ask on Page").accessibilityLabel("Ask on Page")
+    }
+}
+
+/// Arc's placeholder while an answer is on its way: a short grey bar that breathes.
+private struct AskSkeleton: View {
+    @State private var dim = false
+    var body: some View {
+        RoundedRectangle(cornerRadius: 3).fill(.white.opacity(0.14))
+            .frame(width: 104, height: 8)
+            .opacity(dim ? 0.45 : 1)
+            .padding(.vertical, 4)
+            .onAppear {
+                guard !Motion.reduced else { return }
+                withAnimation(.easeInOut(duration: 0.8).repeatForever()) { dim = true }
+            }
+            .accessibilityLabel("Reading the page")
+    }
+}
+
 extension TabStore {
     /// The command bar's "Ask on Page": the find bar, opened straight into Ask mode.
     func openAsk() {
         guard BrowserAI.askOnPage, Find.searchable(active) else { return }
         let session = Find.session(for: self)
+        session.askDraft = ""
         session.asking = true
         findOpen = true
         session.requestFocus()
