@@ -1081,6 +1081,16 @@ struct TitleReveal: Equatable, Sendable {
         web.allowsMagnification = true
         web.uiDelegate = self
         web.navigationDelegate = self
+        // A fresh view's first document paints WebKit's white over the whole card until
+        // the real page draws — measured: the ground `WebHost` gives it does not survive
+        // the WebContent process attaching. Not drawing until the first load settles lets
+        // the card's ground (the Space's light or dark, as Arc's loading card wears it)
+        // show instead. Drawing comes back on below, so a page with no background of its
+        // own (text/plain, JSON) is opaque again once it has loaded.
+        // ponytail: back on at the first `isLoading` false, not at commit, because a tab
+        // woken through `interactionState` gets no didCommit. Ceiling: a page that never
+        // finishes its first load and paints no background stays see-through until it does.
+        web.setValue(false, forKey: "drawsBackground")
         obs = [
             web.observe(\.title, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
@@ -1090,6 +1100,9 @@ struct TitleReveal: Equatable, Sendable {
             web.observe(\.isLoading, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
                     guard let self, self.existingWeb === w, !w.isLoading else { return }
+                    if w.value(forKey: "drawsBackground") as? Bool == false {
+                        w.setValue(true, forKey: "drawsBackground")
+                    }
                     self.reconcileIdleDocument(in: w)
                     self.scheduleTitleSettle(for: w)
                 }
