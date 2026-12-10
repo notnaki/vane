@@ -35,7 +35,7 @@ enum FavouriteLanding {
 
     /// The landing index for tiles already shown in the grid, by the slot under the pointer:
     /// entering a neighbour takes its place at once, rather than only past its middle.
-    /// Nil when none of `moving` is displayed, so an incoming row keeps the nearest gap.
+    /// Nil when none of `moving` is displayed. Callers use it only for favourites already in the grid.
     static func reorderIndex(at point: CGPoint, frame: CGRect, displayed: [Tab.ID],
                              moving: Set<Tab.ID>, columns: Int) -> Int? {
         guard let first = displayed.firstIndex(where: moving.contains) else { return nil }
@@ -218,8 +218,12 @@ enum FavouriteLanding {
                                                     index: destination?.index)
         let physicalColumns = SidebarWidth.favouriteColumns(max(1, displayed.count),
                                                              width: SidebarWidth.inWindow(store))
-        let index = FavouriteLanding.reorderIndex(at: point, frame: frame, displayed: displayed,
-                                                   moving: moving, columns: physicalColumns)
+        // Only a reorder takes the slot under the pointer. A row from the lists shows in
+        // `displayed` once it has a destination, but keeps the nearest-gap rule throughout.
+        let reorder = favourites.contains(where: moving.contains)
+            ? FavouriteLanding.reorderIndex(at: point, frame: frame, displayed: displayed,
+                                            moving: moving, columns: physicalColumns) : nil
+        let index = reorder
             ?? FavouriteLanding.remainingIndex(gap: FavouriteLanding.index(at: point, frame: frame,
                                                    count: displayed.count, columns: physicalColumns),
                                                favourites: displayed, moving: moving)
