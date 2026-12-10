@@ -4124,6 +4124,7 @@ private struct SpaceDots: View {
     /// Which dot a drag is over, so only that one lights up.
     @State private var dropTarget: UUID?
     @State private var hovered: UUID?
+    @ObservedObject private var spaceDrag = SpaceDragging.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
 
@@ -4132,11 +4133,12 @@ private struct SpaceDots: View {
     var body: some View {
         // Share the gesture's captured strip with the tint and preview. Reading the
         // profile files here would decode them again on every icon-blend frame.
-        let list = store.swipeStrip
+        let strip = store.swipeStrip
+        let list = SpaceDragging.arranged(strip, by: spaceDrag.order)
         let origin = gesture.outgoing?.space.id ?? store.currentSpaceID
         let current = list.contains(where: { $0.id == origin }) ? origin : nil
         HStack(spacing: 0) {
-            ForEach(list) { dot($0, origin: current).id($0.id) }
+            ForEach(list) { dot($0, origin: current, strip: strip.map(\.id)).id($0.id) }
             // The Space a pull is making gets a dot of its own before it exists: it fills
             // with the pull, and on the form it is simply the one you are on.
             if store.creatingSpace || gesture.pull > 0 {
@@ -4145,6 +4147,7 @@ private struct SpaceDots: View {
         }
         .animation(animation, value: store.creatingSpace)
         .animation(animation, value: layout)
+        .animation(animation, value: spaceDrag.order)
         .onChange(of: list.map(\.id), initial: true) {
             presentation?.retain(Set(list.map(\.id)), owner: store)
         }
@@ -4168,7 +4171,7 @@ private struct SpaceDots: View {
 
     /// Both shapes stay in the tree. A live swipe hands emphasis between visible icons,
     /// or cross-fades dot and icon when the strip needs compact markers.
-    @ViewBuilder private func dot(_ space: Space, origin: UUID?) -> some View {
+    @ViewBuilder private func dot(_ space: Space, origin: UUID?, strip: [UUID]) -> some View {
         let here = store.currentSpaceID == space.id
         let icon = space.icon ?? "cloud"
         let over = Binding(get: { dropTarget == space.id },
@@ -4210,7 +4213,7 @@ private struct SpaceDots: View {
         }
         .onDisappear { [store] in SpaceFooterTargets.set(nil, for: space.id, in: store.window) }
         .onDrag { spaceDragPayload(space) }
-        .onDrop(of: [.plainText], delegate: SpaceDrop(store: store, space: space, over: over))
+        .onDrop(of: [.plainText], delegate: SpaceDrop(store: store, space: space, strip: strip, over: over))
         .vaneTooltip(space.name, hint: "Click to switch · Right-click to customize", enabled: icons == nil && theme == nil && live == nil)
         .contextMenu {
             SpaceMenu(store: store, space: space, icons: showIcons, theme: showTheme,
