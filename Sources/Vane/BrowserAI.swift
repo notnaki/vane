@@ -16,6 +16,8 @@ import SwiftUI
         return decoded
     }
     static var enabled: Bool { UserDefaults.vane.object(forKey: "appleAI") as? Bool ?? false }
+    /// Ask on Page is a Max feature: off with Max, and its own switch in the Max pane.
+    static var askOnPage: Bool { enabled && (UserDefaults.vane.object(forKey: "askOnPage") as? Bool ?? true) }
     /// Invalidate synchronously on each master-switch edge; SwiftUI may coalesce an
     /// off→on sequence before an onChange observer runs, reopening stale admission.
     static var enabledBinding: Binding<Bool> {

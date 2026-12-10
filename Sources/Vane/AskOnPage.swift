@@ -85,8 +85,8 @@ import WebKit
 
 // MARK: - The panel
 
-/// The find bar's Ask mode: a question field above the conversation. Escape closes the bar
-/// exactly as it does in find mode; the magnifying glass goes back to find.
+/// Ask on Page, opened from the command bar into the find bar's floating slot. Find has no
+/// way in, and Ask none back to Find: ⌘F swaps it for the find bar. Return asks, Escape closes.
 struct AskPanel: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @EnvironmentObject var store: TabStore
@@ -115,12 +115,8 @@ struct AskPanel: View {
                                      focusRequest: session.focusRequest, onKey: key)
                     }
                 }
-                .frame(width: Look.findFieldWidth + Look.findCountWidth, height: Look.control)
-                Button { submit() } label: { Image(systemName: "arrow.up") }
-                    .help("Ask").accessibilityLabel("Ask")
-                    .disabled(blocker != nil || ask.busy || text.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button { session.asking = false } label: { Image(systemName: "magnifyingglass") }
-                    .help("Find on Page").accessibilityLabel("Find on Page")
+                .frame(maxWidth: .infinity)
+                .frame(height: Look.control)
                 Button { close() } label: { Image(systemName: "xmark") }
                     .help("Close").accessibilityLabel("Close Ask on Page")
             }
@@ -132,19 +128,22 @@ struct AskPanel: View {
                 }
                 .transition(.opacity)
             } else if !ask.turns.isEmpty {
+                Divider().opacity(0.5)
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 14) {
                             ForEach(ask.turns) { turn in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(turn.question).fontWeight(.semibold)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(turn.question).foregroundStyle(.secondary).lineLimit(2)
                                     if turn.failed {
                                         Text("No answer. The page may have too little text, or AI is busy. Try again.")
                                             .foregroundStyle(.secondary)
                                     } else if turn.answer.isEmpty {
-                                        ProgressView().controlSize(.small)
+                                        Text("Reading the page…").foregroundStyle(.tertiary)
                                     } else {
-                                        Text(turn.answer).textSelection(.enabled)
+                                        Text(Self.rendered(turn.answer))
+                                            .font(Look.Typography.secondary.font).lineSpacing(3)
+                                            .textSelection(.enabled)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -161,11 +160,11 @@ struct AskPanel: View {
                 .transition(.opacity)
             }
         }
-        .frame(width: Look.findFieldWidth + Look.findCountWidth + 3 * Look.control + 4 * Look.inset + 16)
+        .frame(width: 420)
         .animation(Motion.reduced ? nil : Look.quick, value: phases)
         .animation(Motion.reduced ? nil : Look.quick, value: blocker)
         .buttonStyle(CompactControlStyle(bar: true)).font(Look.caption).foregroundStyle(Look.barText)
-        .padding(.horizontal, Look.rowTrailingInset).padding(.vertical, Look.rowPadding)
+        .padding(.horizontal, Look.rowTrailingInset + 4).padding(.vertical, Look.rowPadding + 2)
         .background(chromeTheme.barFill, in: .rect(cornerRadius: Look.cardRadius))
         .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
         .hairline(radius: Look.cardRadius)
@@ -173,11 +172,7 @@ struct AskPanel: View {
         .environment(\.colorScheme, .dark)
         .onAppear {
             blocker = AskOnPage.blocker(isPrivate: tab.isPrivate)
-            // Arrived from the find bar's Ask button with a query typed: that is the question.
-            text = session.askDraft
-            session.askDraft = ""
             ready = true
-            if !text.isEmpty { submit() }
         }
         .onChange(of: revision) { blocker = AskOnPage.blocker(isPrivate: tab.isPrivate) }
         .onChange(of: enabled) { blocker = AskOnPage.blocker(isPrivate: tab.isPrivate) }
@@ -203,6 +198,12 @@ struct AskPanel: View {
         if ask.ask(question, in: tab) { text = "" }
     }
 
+    /// Models answer in Markdown: bold, code and links render; block syntax stays as text.
+    private static func rendered(_ answer: String) -> AttributedString {
+        (try? AttributedString(markdown: answer, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(answer)
+    }
+
     /// What the panel animates: turns arriving and settling, not each streamed token.
     private var phases: [Bool] { ask.turns.flatMap { [$0.pending, $0.failed] } }
 
@@ -215,9 +216,8 @@ struct AskPanel: View {
 extension TabStore {
     /// The command bar's "Ask on Page": the find bar, opened straight into Ask mode.
     func openAsk() {
-        guard Find.searchable(active) else { return }
+        guard BrowserAI.askOnPage, Find.searchable(active) else { return }
         let session = Find.session(for: self)
-        session.askDraft = ""
         session.asking = true
         findOpen = true
         session.requestFocus()

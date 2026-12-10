@@ -101,9 +101,11 @@ extension PaletteCommand {
                 PaletteCommand(.reload, icon: "arrow.clockwise"),
                 PaletteCommand(.hardReload, icon: "arrow.clockwise.circle"),
                 PaletteCommand(.find, icon: "magnifyingglass", title: "Find in Page"),
-                PaletteCommand("Ask on Page", icon: "sparkles") { store.openAsk() },
                 PaletteCommand(.closeTab, icon: "archivebox"),
             ]
+            if BrowserAI.askOnPage {
+                out.append(PaletteCommand("Ask on Page", icon: "sparkles") { store.openAsk() })
+            }
             if PageCapture.available(tab) {
                 out.append(PaletteCommand(.capturePage, icon: "camera.viewfinder"))
                 out.append(PaletteCommand(.captureFullPage, icon: "rectangle.expand.vertical"))

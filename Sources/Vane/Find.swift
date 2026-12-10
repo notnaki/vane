@@ -25,8 +25,6 @@ import WebKit
     func requestFocus() { focusRequest &+= 1 }
     /// The bar shows Ask on Page instead of find. Reset whenever the bar closes.
     @Published var asking = false
-    /// The question Ask mode opens with: the find query, when the bar's Ask button was used.
-    var askDraft = ""
     let ask = AskOnPage()
     /// Total matches on the page, 0 when there are none (or nothing typed).
     @Published private(set) var count = 0
@@ -325,9 +323,6 @@ private struct FindBarBody: View {
                 .help("Next Match (\(Keybindings.binding(for: .findNext).display))")
                 .accessibilityLabel("Next Match")
                 .disabled(session.count == 0)
-            // Arc's ⌘F → Ask: the query typed so far becomes the question.
-            Button { session.askDraft = text; session.asking = true } label: { Image(systemName: "sparkles") }
-                .help("Ask on Page").accessibilityLabel("Ask on Page")
             Button { close() } label: { Image(systemName: "xmark") }
                 .help("Close Find Bar").accessibilityLabel("Close Find Bar")
         }
