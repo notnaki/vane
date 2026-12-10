@@ -4190,6 +4190,10 @@ private struct SpaceDots: View {
         }
         .onTapGesture { gesture.monitor.select(space, in: store) }
         .vaneKeyboardAction { gesture.monitor.select(space, in: store) }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [store] frame in
+            store.spaceFooterTargets[space.id] = frame
+        }
+        .onDisappear { [store] in store.spaceFooterTargets[space.id] = nil }
         .onDrag { spaceDragPayload(space) }
         .onDrop(of: [.plainText], delegate: SpaceDrop(store: store, space: space, over: over))
         .vaneTooltip(space.name, hint: "Click to switch · Right-click to customize", enabled: icons == nil && theme == nil && live == nil)
