@@ -322,6 +322,12 @@ extension Release {
                     releaseNotesURL(tag: "v0.2.7-nightly.20261201.1")?.absoluteString
                         == "https://github.com/notnaki/vane/releases/tag/v0.2.7-nightly.20261201.1"))
 
+        out.append(("the update card names a nightly a nightly",
+                    Updater.cardTitle(tag: "v0.2.7-nightly.20261211.1") == "New Vane Nightly Available"))
+        out.append(("...and a stable a version, even on the Nightly channel",
+                    Updater.cardTitle(tag: "v0.2.6") == "New Vane Version Available"
+                        && Updater.cardTitle(tag: nil) == "New Vane Version Available"))
+
         out.append(("a higher patch is newer", v("0.1.1", "0.1.0")))
         out.append(("a higher minor is newer", v("0.2.0", "0.1.9")))
         out.append(("ten beats nine, it is not a string compare", v("0.10.0", "0.9.0")))
@@ -679,6 +685,9 @@ extension Release {
 
     private(set) var phase: Phase?
     private var pending: (tag: String, asset: URL, fallback: URL?)?
+    /// The release the card is about, kept through download, install and relaunch (unlike
+    /// `pending`), so its title says what is being installed rather than which channel is on.
+    private var offered: String?
     /// Where the new copy went — the same path, or /Applications when it was installed.
     private var installed: URL?
     private var working = false
@@ -935,6 +944,7 @@ extension Release {
         // the same release, and neither must one this copy has already refused.
         guard Self.mayArm(tag: tag, over: phase, working: working, manual: !silent) else { return }
         pending = (tag, asset, fallback)
+        offered = tag
         set(.available(tag))
     }
 
@@ -1292,7 +1302,7 @@ extension Release {
     private func set(_ p: Phase) {
         phase = p
         Toasts.stick(Self.text(for: p), id: toastID, action: Self.action(for: p),
-                     updateReady: true, status: Self.status(for: p))
+                     updateReady: true, status: Self.status(for: p), title: Self.cardTitle(tag: offered))
     }
 
     /// Every phase lives in the one "New Vane Version Available" card. Its status line is
@@ -1302,6 +1312,12 @@ extension Release {
         case .available, .ready: return nil
         case .downloading, .installing, .failed, .downloadFailed: return text(for: phase)
         }
+    }
+
+    /// The card's title: what is on offer, not which channel is selected. The Nightly
+    /// channel offers stable releases too, and those are not nightlies.
+    nonisolated static func cardTitle(tag: String?) -> String {
+        tag?.contains("-nightly.") == true ? "New Vane Nightly Available" : "New Vane Version Available"
     }
 
     /// What the pill says, as a function of the phase — so the wording is provable without

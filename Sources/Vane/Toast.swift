@@ -38,6 +38,9 @@ import SwiftUI
         var status: String? = nil
         /// The first launch after an update: Arc's "Update Complete" card, whose verb shimmers.
         var updateComplete = false
+        /// The update card's title ("New Vane Nightly Available"), set by the updater from
+        /// the release on offer.
+        var title: String? = nil
         /// The window it happened in, so only that window draws it. On the toast
         /// rather than the store: a toast from a second window must not drag the one
         /// already showing into the wrong sidebar. `nil` means every window, which is what a
@@ -123,10 +126,11 @@ import SwiftUI
     /// caller's, so the same pill can be rewritten as its news changes.
     static func stick(_ text: String, id: UUID,
                       action: (title: String, run: @MainActor () -> Void)? = nil,
-                      updateReady: Bool = false, updateComplete: Bool = false, status: String? = nil) {
+                      updateReady: Bool = false, updateComplete: Bool = false, status: String? = nil,
+                      title: String? = nil) {
         if let previous = shared.queue.sticky, previous.id != id { shared.dismiss(previous) }
         shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady,
-                                 status: status, updateComplete: updateComplete))
+                                 status: status, updateComplete: updateComplete, title: title))
     }
 
     /// Only the toast that put it there can take it back, by id — a stale caller must not
@@ -454,10 +458,7 @@ struct UpdateReadyPill: View {
     @ObservedObject private var toasts = Toasts.shared
     // The same store `Prefs.checkForUpdates` reads; the main window sets no `defaultAppStorage`.
     @AppStorage("checkForUpdates", store: .vane) private var autoUpdate = true
-    @AppStorage(UpdateChannel.preferenceKey, store: .vane) private var channel = UpdateChannel.stable.rawValue
-    private var title: String {
-        UpdateChannel.stored(channel) == .nightly ? "New Vane Nightly Available" : "New Vane Version Available"
-    }
+    private var title: String { toast.title ?? "New Vane Version Available" }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     @State private var expanded: Bool
