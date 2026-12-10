@@ -28,6 +28,10 @@ import WebKit
     /// The question Ask opens with: the find query, when the bar's Ask pill was used.
     var askDraft = ""
     let ask = AskOnPage()
+    /// The last query WebKit searched and found nothing for. A count of 0 can also mean "not
+    /// searched yet" (a reopened bar, a tab switch), so only this says Ask may be offered.
+    /// Keyed to the document it was searched in: a navigation leaves it behind.
+    @Published private(set) var missed: (query: String, document: UUID)?
     /// Total matches on the page, 0 when there are none (or nothing typed).
     @Published private(set) var count = 0
     /// Which match is showing, 1-based. 0 means "none" — nothing typed, or no match.
@@ -172,8 +176,10 @@ import WebKit
             // WebKit found nothing, so whatever the counter said, there is nothing to be on.
             count = 0
             index = 0
+            missed = (text, document)
             return
         }
+        missed = nil
         let answer = await Self.measure(text, in: web)
         guard current() else { return }
         guard let measured = answer, measured.count > 0 else {
@@ -214,6 +220,7 @@ import WebKit
     /// clearing the selection alone leaves the active text-match marker painted.
     func clearHighlight(in tab: Tab?) {
         generation += 1
+        missed = nil
         count = 0
         index = 0
         guard let web = tab?.existingWeb else { return }
@@ -367,7 +374,13 @@ private struct FindBarBody: View {
     /// for everybody else.
     private var miss: Bool { !text.isEmpty && session.count == 0 }
     /// Ask on Page is a Max feature with its own switch; with either off, Find is only Find.
-    private var offersAsk: Bool { miss && maxOn && askOn && !text.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// Only on a confirmed miss: WebKit found nothing for this query, or for a start of it (a
+    /// longer query cannot match where its prefix did not, so typing on keeps the pill steady).
+    private var offersAsk: Bool {
+        guard maxOn, askOn, miss, let missed = session.missed, !missed.query.isEmpty,
+              missed.document == tab.readingDocumentGeneration else { return false }
+        return text.hasPrefix(missed.query) && !text.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     /// The query typed so far becomes the question.
     private func askAboutQuery() {
