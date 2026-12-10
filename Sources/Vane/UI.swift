@@ -4305,15 +4305,34 @@ struct SidebarScrollCutoffs: Equatable {
 /// Short content still fills the scroll viewport. Only this frame observes the
 /// viewport's height: as state of the layout it rebuilt the header and every
 /// section on each frame of a vertical window resize.
-private final class SidebarViewportHeight: ObservableObject {
+final class SidebarViewportHeight: ObservableObject {
     @Published var height: CGFloat = 0
+    /// While the pointer is over the sidebar, content keeps the tallest height it has had.
+    /// Scrolled to the bottom, a closed tab would otherwise shrink it, the offset would
+    /// clamp, and every row above would jump down instead of the rows below moving up
+    /// (the next close button would no longer sit under the pointer). Chrome holds tab
+    /// widths the same way; leaving the sidebar lets the slack go.
+    @Published var held: CGFloat = 0
+    var natural: CGFloat = 0
+    var hovering = false
+
+    func measure(_ height: CGFloat) {
+        natural = height
+        if hovering, height > held { held = height }
+    }
+
+    func hover(_ inside: Bool) {
+        hovering = inside
+        let next = inside ? natural : 0
+        if held != next { held = next }
+    }
 }
 
 private struct SidebarViewportMinimumHeight: ViewModifier {
     @ObservedObject var viewport: SidebarViewportHeight
 
     func body(content: Content) -> some View {
-        content.frame(minHeight: viewport.height, alignment: .top)
+        content.frame(minHeight: max(viewport.height, viewport.held), alignment: .top)
     }
 }
 
@@ -4342,6 +4361,7 @@ struct SpaceSectionsLayout<Header: View, Rows: View>: View {
             header()
             ScrollView {
                 rowStack
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport.measure($0) }
                     .modifier(SidebarViewportMinimumHeight(viewport: viewport))
                     .background {
                         if allowsWindowDrag { WindowDragArea() }
@@ -4370,6 +4390,8 @@ struct SpaceSectionsLayout<Header: View, Rows: View>: View {
             .overlay(alignment: .top) { cutoffLine(visible: cutoffs.top) }
             .overlay(alignment: .bottom) { cutoffLine(visible: cutoffs.bottom) }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport.height = $0 }
+            .onHover { viewport.hover($0) }
+            .onChange(of: resetIdentity) { viewport.held = 0 }
         }
     }
 
