@@ -48,27 +48,7 @@ struct SpaceChromeTheme: Equatable {
     private static let accents = OSAllocatedUnfairLock<[ThemeColor: Color]>(initialState: [:])
 
     private static func accent(for primary: ThemeColor) -> Color {
-        let luminance = Self.luminance(primary)
-        guard luminance < 0.16 || luminance > 0.22 else { return primary.color }
-        let target = luminance < 0.16 ? 0.16 : 0.22
-        let hsl = primary.hsl
-        var low = 0.0, high = 1.0
-        for _ in 0..<14 {
-            let mid = (low + high) / 2
-            if Self.luminance(.hsl(h: hsl.h, s: hsl.s, l: mid)) < target { low = mid }
-            else { high = mid }
-        }
-        return ThemeColor.hsl(h: hsl.h, s: hsl.s, l: (low + high) / 2).color
-    }
-
-    private static func luminance(_ color: ThemeColor) -> Double {
-        let rgb = color.nsColor.usingColorSpace(.sRGB)!
-        func linear(_ value: Double) -> Double {
-            let value = min(max(value, 0), 1)
-            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent)
-            + 0.0722 * linear(rgb.blueComponent)
+        primary.bounded(luminance: 0.16...0.22).color
     }
     var hovered: Color { Look.hovered }
     var selected: Color { Look.selected }

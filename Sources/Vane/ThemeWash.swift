@@ -5,7 +5,7 @@ import SwiftUI
 struct ThemeWash: VectorArithmetic {
     private var values: [Double]
 
-    init(colors: [ThemeColor], strength: Double, opacity: Double, grain: Double, dark: Bool = false) {
+    init(colors: [ThemeColor], strength: Double, opacity: Double, grain: Double, dark: Bool? = nil) {
         let colors = colors.isEmpty ? [ThemeColor(red: 0.5, green: 0.5, blue: 0.5)] : colors
         values = []
         // Preserve the same evenly spaced gradient for one, two, or three colours.
