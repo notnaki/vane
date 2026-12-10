@@ -73,12 +73,47 @@ struct ThemeColor: Codable, Equatable, Hashable, Sendable {
         return ThemeColor(red: rgb.0 + m, green: rgb.1 + m, blue: rgb.2 + m)
     }
 
-    func ground(strength: Double, dark: Bool = false) -> ThemeColor {
+    /// `dark` nil paints the raw colour (preset swatches). An appearance bounds the ground's
+    /// luminance so the ink stays readable: black-on-near-black in Light, white-on-pale in Dark.
+    func ground(strength: Double, dark: Bool? = nil) -> ThemeColor {
         let v = min(max(strength, 0), 1)
-        let shade = dark ? 1 - 0.075 * ThemeIntensity.boost(v) : 1
-        return ThemeColor(red: (0.5 + (red - 0.5) * v) * shade,
-                          green: (0.5 + (green - 0.5) * v) * shade,
-                          blue: (0.5 + (blue - 0.5) * v) * shade)
+        let shade = dark == true ? 1 - 0.075 * ThemeIntensity.boost(v) : 1
+        let mixed = ThemeColor(red: (0.5 + (red - 0.5) * v) * shade,
+                               green: (0.5 + (green - 0.5) * v) * shade,
+                               blue: (0.5 + (blue - 0.5) * v) * shade)
+        guard let dark else { return mixed }
+        return mixed.bounded(luminance: dark ? 0...Self.darkGroundCeiling : Self.lightGroundFloor...1)
+    }
+
+    // ponytail: fixed bounds tuned by eye against Look.ink; contrast against the actual
+    // vibrancy material behind the wash would be exact if these ever read wrong.
+    static let lightGroundFloor = 0.25
+    static let darkGroundCeiling = 0.25
+
+    /// WCAG relative luminance, in sRGB.
+    var luminance: Double {
+        let rgb = nsColor.usingColorSpace(.sRGB)!
+        func linear(_ value: Double) -> Double {
+            let value = min(max(value, 0), 1)
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent)
+            + 0.0722 * linear(rgb.blueComponent)
+    }
+
+    /// The same hue and saturation, with HSL lightness moved just far enough to bring
+    /// luminance into `range`.
+    func bounded(luminance range: ClosedRange<Double>) -> ThemeColor {
+        let current = luminance
+        guard !range.contains(current) else { return self }
+        let target = current < range.lowerBound ? range.lowerBound : range.upperBound
+        let hsl = self.hsl
+        var low = 0.0, high = 1.0
+        for _ in 0..<14 {
+            let mid = (low + high) / 2
+            if ThemeColor.hsl(h: hsl.h, s: hsl.s, l: mid).luminance < target { low = mid } else { high = mid }
+        }
+        return .hsl(h: hsl.h, s: hsl.s, l: (low + high) / 2)
     }
 }
 
