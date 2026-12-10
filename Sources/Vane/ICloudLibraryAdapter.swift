@@ -222,9 +222,26 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         if original.layout != nil { return original }
         var space = original
         let pinShape = try shape(.pinned, space: space), todayShape = try shape(.today, space: space)
+        // Like a layout saved from the tab strip, blank, file and local document tabs are
+        // left out and counted, so the rest of the Space can still sync. The URL lists
+        // drop them too: capture pairs pinned pages with `pinnedTabURLs` by position.
+        let before = space.tabURLs.count + (space.pinnedTabURLs?.count ?? 0)
+        space.tabURLs = space.tabURLs.filter { TabAddress.restorable($0) }
+        space.pinnedTabURLs = space.pinnedTabURLs?.filter { TabAddress.restorable($0) }
         var layout = SpaceLayout(tabs: [], pins: Pins(), today: Pins(), splits: [], selected: nil).reconciled(with: space)
-        let lookup = Dictionary(layout.tabs.map { ($0.savedURL.absoluteString, $0.id.uuidString) }, uniquingKeysWith: { first, _ in first })
-        layout.pins = pinShape.mapped { lookup[$0] }; layout.today = todayShape.mapped { lookup[$0] }
+        layout.omitted += before - layout.tabs.count
+        // Legacy shapes name tabs by URL. Each section hands out its own pages in order,
+        // so a URL listed twice, or both pinned and open, names a distinct page each time.
+        func rename(_ shape: Pins, _ kind: TabKind) -> Pins {
+            var queues = Dictionary(grouping: layout.tabs.filter { $0.kind == kind }, by: { $0.savedURL.absoluteString })
+                .mapValues { $0.map(\.id.uuidString) }
+            return shape.mapped { name in
+                guard var queue = queues[name], !queue.isEmpty else { return nil }
+                let id = queue.removeFirst(); queues[name] = queue
+                return id
+            }
+        }
+        layout.pins = rename(pinShape, .pinned); layout.today = rename(todayShape, .today)
         layout.pins.sync(tabs: layout.tabs.filter { $0.kind == .pinned }.map { $0.id.uuidString })
         layout.today.sync(tabs: layout.tabs.filter { $0.kind == .today }.map { $0.id.uuidString })
         try layout.validate(); space.layout = layout

@@ -181,6 +181,38 @@ import SQLite3
         XCTAssertGreaterThan(manager.spacesRevision, revision, "a synced folder lock must invalidate cached Space cards")
     }
 
+    func testLegacySpaceLayoutBuildsForRepeatedAndUnrestorableURLs() async throws {
+        let cases: [(pinned: [String], today: [String])] = [
+            (["https://example.com"], ["https://example.com"]),
+            (["https://example.com", "https://example.com"], []),
+            ([], ["https://example.com", "https://example.com"]),
+            ([], ["https://example.com", "file:///tmp/page.html"]),
+            // A leading file tab must not shift the rest of the pinned list out of line.
+            (["file:///tmp/page.html", "https://a.example", "https://b.example"], []),
+        ]
+        for (pinned, today) in cases {
+            let (_, defaults, manager, adapter) = try fixture()
+            let profile = manager.create(name: "Imported")
+            var space = manager.createSpace(name: "Work", in: profile.id)
+            space.pinnedTabURLs = pinned.map { URL(string: $0)! }
+            space.tabURLs = today.map { URL(string: $0)! }
+            space.layout = nil
+            XCTAssertTrue(manager.updateSpace(space))
+            // Older builds saved each section's order by URL, one row per tab.
+            for (kind, urls) in [(TabKind.pinned, pinned), (.today, today)] {
+                let shape = Pins(entries: urls.map { Pins.Entry(row: .tab($0), parent: nil) })
+                defaults.set(try JSONEncoder().encode(shape), forKey: TabStore.shapeKey(kind, space: space.id, profileID: profile.id))
+            }
+            do { _ = try await adapter.capture([.spaces, .pinnedTabs, .sidebarFolders]) }
+            catch { XCTFail("pinned \(pinned), today \(today): \(error.localizedDescription)") }
+            let saved = try XCTUnwrap(manager.spaces(for: profile.id).first { $0.id == space.id })
+            // Saving reconciles a layout against its URL lists, so lists that kept the file
+            // tab would put it back in the layout under a fresh identity.
+            XCTAssertTrue(saved.layout?.tabs.allSatisfy { TabAddress.restorable($0.savedURL) } == true,
+                          "pinned \(pinned), today \(today): \(String(describing: saved.layout?.tabs.map(\.savedURL)))")
+        }
+    }
+
     func testIncomingPinIdentitySurvivesCaptureAndDisabledParentDeletion() async throws {
         let (_, _, manager, adapter) = try fixture()
         let profile = manager.create(name: "Other")
