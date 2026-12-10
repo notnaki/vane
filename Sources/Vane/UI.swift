@@ -2714,7 +2714,9 @@ private struct FavoriteTile: View {
             .modifier(TabArrivalFeedback(feedback: store.feedback, id: tab.id))
             .modifier(Feel02PressFeedback(enabled: store.renamingTab != tab.id))
             .lifted(tab.id)
-            .contentShape(.rect)
+            // The target reaches halfway across the grid gap on every side, so a click
+            // just outside the drawn tile still lands on the nearest tile.
+            .contentShape(.rect.inset(by: -Look.inset / 2))
             .onHover { hovering = $0 }
             .onTapGesture { InteractionSounds.play(.press); store.selection.clear(); store.current = tab.id }
             .vaneKeyboardAction(enabled: store.renamingTab != tab.id, requestFocus: $previewFocusRequested,
