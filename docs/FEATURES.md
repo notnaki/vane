@@ -161,7 +161,7 @@ more than a quarter of the Mac's memory.
 default. When on, Vane learns which tabs and Spaces you keep returning to and gets them
 ready before you click:
 
-- Tabs you visit three or more times in eight hours stay loaded past the idle timeout, and
+- Tabs you visit three or more times in eight hours (for at least five seconds each) stay loaded past the idle timeout, and
   so does the tab (and its split) a Space you keep switching to was left on. Swiping
   through a Space doesn't count as a visit.
 - Resting the pointer on a sleeping tab's sidebar row starts waking it.
