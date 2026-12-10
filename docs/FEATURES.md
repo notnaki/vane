@@ -157,6 +157,22 @@ popup shows when Battery Saver turns on or off.
 Idle tabs also sleep after five minutes, with the same protections, while open pages use
 more than a quarter of the Mac's memory.
 
+**Settings → Advanced → Performance → Predictive loading (Experimental)** is off by
+default. When on, Vane learns which tabs and Spaces you keep returning to and gets them
+ready before you click:
+
+- Tabs you visit three or more times in eight hours (for at least five seconds each) stay loaded past the idle timeout, and
+  so does the tab (and its split) a Space you keep switching to was left on. Swiping
+  through a Space doesn't count as a visit.
+- Resting the pointer on a sleeping tab's sidebar row starts waking it.
+- Resting on a link, or selecting a history or bookmark row in the command bar, warms the
+  connection to that site. Only the connection is opened: no page loads, and no request,
+  cookie or path is sent. Only public HTTPS sites on the default port are warmed.
+
+Private windows are never learned from and never warm connections. What it learns stays
+in memory, is never saved or sent anywhere, and starts over at each launch. It pauses with
+Battery Saver and while pages are over their memory budget.
+
 Web pages animate at your display's full refresh rate, including ProMotion, unless Battery
 Saver or Reduce Motion is on.
 
