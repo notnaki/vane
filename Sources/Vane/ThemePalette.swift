@@ -88,7 +88,7 @@ struct ThemeColor: Codable, Equatable, Hashable, Sendable {
     // ponytail: fixed bounds tuned by eye against Look.ink; contrast against the actual
     // vibrancy material behind the wash would be exact if these ever read wrong.
     static let lightGroundFloor = 0.25
-    static let darkGroundCeiling = 0.12
+    static let darkGroundCeiling = 0.25
 
     /// WCAG relative luminance, in sRGB.
     var luminance: Double {
