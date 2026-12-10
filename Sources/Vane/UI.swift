@@ -2572,7 +2572,7 @@ private struct ZoomChip: View {
 /// tile and seven are a 4-wide grid, never two fixed slots.
 /// Empty, it is nothing at all — Arc's fresh space is the pill and then the space's name,
 /// no placeholder. Approaching the empty area reveals the first favourite's landing tile.
-struct Favorites: View {
+private struct Favorites: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @Environment(\.sidebarDropMarker) private var dropMarker
     @SidebarObserved var store: TabStore
