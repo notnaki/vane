@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WebKit
 
 /// The sidebar's bare ground, as a place to pick the window up by.
 ///
@@ -46,10 +47,37 @@ import SwiftUI
            !NSRect(origin: .zero, size: window.frame.size).insetBy(dx: 5, dy: 5).contains(point) {
             return false
         }
-        return patches.allObjects.contains { patch in
+        let onPatch = patches.allObjects.contains { patch in
             patch.hovered && patch.window === window && !patch.isHiddenOrHasHiddenAncestor
                 && patch.bounds.intersection(patch.visibleRect).contains(patch.convert(point, from: nil))
         }
+        guard onPatch, let content = window.contentView else { return onPatch }
+        // A hidden sidebar is slid away by a render offset and faded, not removed: its
+        // patch keeps its native frame over the page's left edge, and SwiftUI need not
+        // send it a hover exit. Ask AppKit what the click actually lands on (#988).
+        return !Self.landsOnPage(content.hitTest(content.superview?.convert(point, from: nil) ?? point))
+    }
+
+    /// Whether a hit view is the page or inside it. Ground is never over a web view.
+    static func landsOnPage(_ hit: NSView?, page: AnyClass = WKWebView.self) -> Bool {
+        var view = hit
+        while let current = view {
+            if current.isKind(of: page) { return true }
+            view = current.superview
+        }
+        return false
+    }
+
+    static func check() -> [(String, Bool)] {
+        final class Page: NSView {}
+        let page = Page(), inner = NSView(), sidebar = NSView()
+        page.addSubview(inner)
+        return [
+            ("a click on the page is not window ground", landsOnPage(page, page: Page.self)),
+            ("a click inside the page is not window ground", landsOnPage(inner, page: Page.self)),
+            ("a click on the sidebar can be window ground", !landsOnPage(sidebar, page: Page.self)),
+            ("a click on nothing can be window ground", !landsOnPage(nil, page: Page.self)),
+        ]
     }
 }
 
