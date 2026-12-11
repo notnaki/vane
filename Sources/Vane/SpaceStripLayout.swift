@@ -5,7 +5,7 @@ enum SpaceFooterPreferences {
     static let showIconsKey = "showSpaceIconsInFooter"
     /// How large the footer's Space icons and dots are drawn, as a multiple of the default.
     static let iconScaleKey = "spaceFooterIconScale"
-    /// Up to the size where the largest icon still fits its 28pt button.
+    /// Capped per slot in `SpaceStripLayout`, so narrow strips keep icons inside their targets.
     static let iconScales: ClosedRange<Double> = 0.8...1.6
 }
 
@@ -48,8 +48,11 @@ struct SpaceStripLayout: Equatable {
         itemWidth = min(showsButtonBackground ? 34 : 28,
                         max(showsButtonBackground ? 16 : 13, width / visibleCount))
         let compression = CGFloat(min(5, max(0, count - 5))) / 5
-        dotSize = ((8 - compression * 4) * scale).rounded()
-        iconSize = ((showsButtonBackground ? 12 : 10) * scale).rounded()
+        // Keep a 2pt gap inside each slot so scaled markers never spill onto a neighbour
+        // when many Spaces narrow the slots. At the default scale the cap never binds.
+        let fit = (min(itemWidth, Look.spaceDotHit) - 2).rounded(.down)
+        dotSize = min((8 - compression * 4) * scale, fit)
+        iconSize = min(((showsButtonBackground ? 12 : 10) * scale).rounded(), fit)
         // At the minimum sidebar width, preserve distinct targets even if that means
         // scrolling sooner. At the standard width, all ten Spaces fit without scrolling.
         scrolls = count > 10 || itemWidth * CGFloat(count) > width + 0.5
