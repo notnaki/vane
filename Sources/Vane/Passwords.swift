@@ -1226,7 +1226,6 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("https-only", HTTPSOnly.check),
             ("bangs", Bangs.check),
             ("air traffic control", AirTraffic.check),
-            ("window drag ground", WindowDragGround.check),
             ("self-update", Release.check),
             ("quit question", QuitAsk.check),
             ("bundle replacement", BundleReplacement.check),

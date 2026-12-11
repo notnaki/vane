@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import WebKit
 
 /// The sidebar's bare ground, as a place to pick the window up by.
 ///
@@ -47,44 +46,25 @@ import WebKit
            !NSRect(origin: .zero, size: window.frame.size).insetBy(dx: 5, dy: 5).contains(point) {
             return false
         }
-        let onPatch = patches.allObjects.contains { patch in
-            patch.hovered && patch.window === window && !patch.isHiddenOrHasHiddenAncestor
+        return patches.allObjects.contains { patch in
+            patch.hovered && patch.live && patch.window === window && !patch.isHiddenOrHasHiddenAncestor
                 && patch.bounds.intersection(patch.visibleRect).contains(patch.convert(point, from: nil))
         }
-        guard onPatch, let content = window.contentView else { return onPatch }
-        // A hidden sidebar is slid away by a render offset and faded, not removed: its
-        // patch keeps its native frame over the page's left edge, and SwiftUI need not
-        // send it a hover exit. Ask AppKit what the click actually lands on (#988).
-        return !Self.landsOnPage(content.hitTest(content.superview?.convert(point, from: nil) ?? point))
     }
+}
 
-    /// Whether a hit view is the page or inside it. Ground is never over a web view.
-    static func landsOnPage(_ hit: NSView?, page: AnyClass = WKWebView.self) -> Bool {
-        var view = hit
-        while let current = view {
-            if current.isKind(of: page) { return true }
-            view = current.superview
-        }
-        return false
-    }
-
-    static func check() -> [(String, Bool)] {
-        final class Page: NSView {}
-        let page = Page(), inner = NSView(), sidebar = NSView()
-        page.addSubview(inner)
-        return [
-            ("a click on the page is not window ground", landsOnPage(page, page: Page.self)),
-            ("a click inside the page is not window ground", landsOnPage(inner, page: Page.self)),
-            ("a click on the sidebar can be window ground", !landsOnPage(sidebar, page: Page.self)),
-            ("a click on nothing can be window ground", !landsOnPage(nil, page: Page.self)),
-        ]
-    }
+extension EnvironmentValues {
+    /// False under a hidden sidebar. It is slid away by a render offset and faded, not
+    /// removed, so its ground keeps its native frame over the page's left edge and may
+    /// never hear a hover exit; claiming clicks there swallowed them (#988).
+    @Entry var windowDragGroundLive = true
 }
 
 /// A passive native anchor gives hover state the same lifetime as its actual window
 /// attachment. SwiftUI does not always call onDisappear when a cached host is parked.
 @MainActor final class WindowDragPatch: NSView, ObservableObject {
     var hovered = false
+    var live = true
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -94,8 +74,9 @@ import WebKit
 
 private struct WindowDragAnchor: NSViewRepresentable {
     let patch: WindowDragPatch
+    let live: Bool
     func makeNSView(context: Context) -> WindowDragPatch { patch }
-    func updateNSView(_ view: WindowDragPatch, context: Context) {}
+    func updateNSView(_ view: WindowDragPatch, context: Context) { view.live = live }
     static func dismantleNSView(_ view: WindowDragPatch, coordinator: ()) { view.hovered = false }
 }
 
@@ -103,11 +84,12 @@ private struct WindowDragAnchor: NSViewRepresentable {
 /// anything interactive above it takes the pointer first.
 struct WindowDragArea: View {
     @StateObject private var patch = WindowDragPatch()
+    @Environment(\.windowDragGroundLive) private var live
 
     var body: some View {
         Color.clear
             .contentShape(.rect)
-            .background(WindowDragAnchor(patch: patch))
+            .background(WindowDragAnchor(patch: patch, live: live))
             .onHover { WindowDragGround.shared.hover($0, patch: patch) }
             .onDisappear { WindowDragGround.shared.hover(false, patch: patch) }
             // Decoration. "Move window" is what the window's own accessibility offers; a
