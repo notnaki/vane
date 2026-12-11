@@ -1,5 +1,7 @@
 import AppKit
 import CryptoKit
+import JavaScriptCore
+import os
 import Network
 import WebKit
 
@@ -98,6 +100,7 @@ import WebKit
         entries = entries.filter { !$0.value.isEmpty }
         save(profileID, entries, user)
         changed.fire()
+        challenged.fire()
     }
 
     static func loaded(owner: String, profileID: UUID) {
@@ -223,8 +226,8 @@ import WebKit
 
     private static var proxies: [UUID: [String: Any]] = [:]
 
-    /// Chrome's `ProxyConfig`, checked, as Vane keeps it. PAC scripts and auto-detection need a
-    /// resolver WebKit's proxy list cannot take; per-scheme servers need routing it lacks.
+    /// Chrome's `ProxyConfig`, checked, as Vane keeps it. Auto-detection and most PAC scripts need
+    /// a resolver WebKit's proxy list cannot take; per-scheme servers need routing it lacks.
     nonisolated static func proxy(_ value: Any) throws -> Any {
         guard let config = value as? [String: Any], let mode = config["mode"] as? String else {
             throw ExtensionHost.Failure("Invalid proxy configuration.")
@@ -238,7 +241,13 @@ import WebKit
                 throw ExtensionHost.Failure("Vane cannot bypass the proxy set in macOS System Settings.")
             }
             return ["mode": "direct"]
-        case "pac_script", "auto_detect":
+        case "pac_script":
+            guard let pac = config["pacScript"] as? [String: Any], pac["url"] == nil, let data = pac["data"] as? String else {
+                throw ExtensionHost.Failure("Vane can run a PAC script given as data, not by URL.")
+            }
+            _ = try pacRoute(data)
+            return ["mode": "pac_script", "pacScript": ["data": data]]
+        case "auto_detect":
             throw ExtensionHost.Failure("Vane does not support the \(mode) proxy mode.")
         case "fixed_servers":
             guard let rules = config["rules"] as? [String: Any] else { throw ExtensionHost.Failure("Proxy rules are missing.") }
@@ -281,18 +290,125 @@ import WebKit
         return first
     }
 
-    /// `bypassList` as domains. Chrome's `<local>`, address ranges and ports have no equivalent.
+    /// `bypassList` as domains and addresses, ports dropped. Chrome's `<local>` and address
+    /// ranges have no equivalent, so those hosts still go through the proxy: VPN extensions list
+    /// them as a matter of course, and a page that can't reach the network is safer than a leak.
     // ponytail: macOS may match a listed domain's subdomains too, where Chrome needs `*.`.
     nonisolated static func bypass(_ rules: [String: Any]) throws -> [String] {
         guard let raw = rules["bypassList"] else { return [] }
         guard let list = raw as? [String] else { throw ExtensionHost.Failure("Invalid bypassList.") }
-        return try list.map { entry in
+        return try list.compactMap { entry in
             var domain = entry.lowercased()
+            if domain == "<local>" || domain.wholeMatch(of: /[0-9a-f:.\[\]]+\/\d{1,3}/) != nil { return nil }
+            if domain.hasPrefix("[") { guard domain.hasSuffix("]") else { return nil }; domain = String(domain.dropFirst().dropLast()) }
+            // A port can't be expressed; the host on every port would skip the proxy.
+            else if domain.wholeMatch(of: /[^:]+:\d{1,5}/) != nil { return nil }
             if domain.hasPrefix("*.") { domain.removeFirst(2) } else if domain.hasPrefix(".") { domain.removeFirst() }
-            guard !domain.isEmpty, domain.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." }) else {
+            guard !domain.isEmpty, domain.allSatisfy({ $0.isLetter || $0.isNumber || "-.:".contains($0) }) else {
                 throw ExtensionHost.Failure("Vane cannot use the proxy bypass rule \"\(entry)\".")
             }
             return domain
+        }
+    }
+
+    typealias ProxyRoute = (server: (scheme: String, host: String, port: Int), excluded: [String], matched: [String])
+
+    /// A PAC script whose only answers are DIRECT and one proxy server, as VPN extensions such as
+    /// Proton's write for split tunnelling, as one server with the domains it skips or, when
+    /// unknown sites go direct, the only ones it takes. The script runs in a bare JavaScriptCore
+    /// context (no network, no DNS) and is asked about each domain it names and an unknown one.
+    // ponytail: rules beyond named domains (address ranges, plain host names) can't be expressed;
+    // those hosts get the unknown site's answer.
+    nonisolated static func pacRoute(_ data: String) throws -> ProxyRoute {
+        // Once per script: applying it, or a sign-in, never runs it again (nor fails open).
+        if let known = pacRoutes.withLock({ $0[data] }) { return known }
+        let refused = ExtensionHost.Failure("Vane can only use a PAC script that sends each site direct or through one proxy server.")
+        let literals = Set(data.matches(of: /["']([^"'\\\n]{1,253})["']/).map { String($0.1) })
+        var domains: [(name: String, probe: String)] = []
+        for literal in literals.sorted() {
+            let lower = literal.lowercased(), name = lower.hasPrefix("*.") ? String(lower.dropFirst(2)) : lower.hasPrefix(".") ? String(lower.dropFirst()) : lower
+            guard name.wholeMatch(of: /[a-z0-9-]+(\.[a-z0-9-]+)+/) != nil, name.contains(where: \.isLetter) else { continue }
+            domains.append((name, name == lower ? name : "vane-pac-probe." + name))
+        }
+        let unknown = "vane-pac-probe.invalid"
+        guard let answers = runPAC(data, hosts: [unknown] + domains.map(\.probe)) else { throw refused }
+        func route(_ answer: String) throws -> (scheme: String, host: String, port: Int)? {
+            let parts = answer.split(separator: " ", omittingEmptySubsequences: true)
+            if parts.count == 1, parts[0].uppercased() == "DIRECT" { return nil }
+            guard parts.count == 2, let scheme = ["PROXY": "http", "HTTPS": "https", "SOCKS5": "socks5"][parts[0].uppercased()],
+                  let colon = parts[1].lastIndex(of: ":"), let port = Int(parts[1][parts[1].index(after: colon)...]) else { throw refused }
+            return try server(["singleProxy": ["scheme": scheme, "host": String(parts[1][..<colon]), "port": port]])
+        }
+        // Answers the probes never reached count too, so no second server hides in a branch.
+        let written = literals.filter { $0.uppercased().wholeMatch(of: /\s*(DIRECT\s*|(PROXY|HTTPS?|SOCKS[45]?|QUIC)\s+\S.*)/) != nil }
+        let routes = try (answers + written).map(route)
+        guard let server = routes.compactMap({ $0 }).first,
+              routes.allSatisfy({ $0 == nil || $0! == server }) else { throw refused }
+        let direct = try answers.dropFirst().map { try route($0) == nil }
+        let excluded = zip(domains, direct).filter(\.1).map(\.0.name).sorted()
+        guard try route(answers[0]) == nil else {
+            pacRoutes.withLock { if $0.count >= 16 { $0 = [:] }; $0[data] = (server, excluded, []) }
+            return (server, excluded, [])
+        }
+        let matched = zip(domains, direct).filter { !$0.1 }.map(\.0.name).sorted()
+        // An empty match list would send every site through the proxy.
+        guard !matched.isEmpty else { throw refused }
+        // ponytail: a few scripts per launch at most; clear wholesale past 16.
+        pacRoutes.withLock { if $0.count >= 16 { $0 = [:] }; $0[data] = (server, excluded, matched) }
+        return (server, excluded, matched)
+    }
+    private nonisolated static let pacRoutes = OSAllocatedUnfairLock<[String: ProxyRoute]>(initialState: [:])
+
+    /// `FindProxyForURL` for each host, or nil when the script fails or runs past a second.
+    // ponytail: a script that never returns keeps its thread until Vane quits.
+    nonisolated private static func runPAC(_ data: String, hosts: [String]) -> [String]? {
+        final class Box: @unchecked Sendable { var answers: [String]? }
+        let box = Box(), done = DispatchSemaphore(value: 0)
+        Thread {
+            defer { done.signal() }
+            guard let context = JSContext(virtualMachine: JSVirtualMachine()) else { return }
+            context.evaluateScript(pacHelpers + data)
+            guard context.exception == nil, let find = context.objectForKeyedSubscript("FindProxyForURL") else { return }
+            var answers: [String] = []
+            for host in hosts {
+                guard let answer = find.call(withArguments: ["https://\(host)/", host]), context.exception == nil, answer.isString
+                else { return }
+                answers.append(answer.toString())
+            }
+            box.answers = answers
+        }.start()
+        return done.wait(timeout: .now() + 1) == .success ? box.answers : nil
+    }
+
+    /// Chrome's PAC helpers, answered without DNS: only address literals resolve.
+    private nonisolated static let pacHelpers = #"""
+        function isPlainHostName(h) { return h.indexOf('.') < 0; }
+        function dnsDomainIs(h, d) { return h.length >= d.length && h.slice(-d.length) === d; }
+        function localHostOrDomainIs(h, d) { return h === d || h.indexOf('.') < 0 && d.indexOf(h + '.') === 0; }
+        function dnsResolve(h) { return /^\d+(\.\d+){3}$/.test(h) ? h : null; }
+        function isResolvable(h) { return dnsResolve(h) !== null; }
+        function myIpAddress() { return '127.0.0.1'; }
+        function dnsDomainLevels(h) { return h.split('.').length - 1; }
+        function shExpMatch(s, p) {
+          return new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$').test(s);
+        }
+        function isInNet(h, pattern, mask) {
+          const ip = dnsResolve(h), n = a => a.split('.').reduce((x, y) => x * 256 + Number(y), 0);
+          return ip !== null && ((n(ip) & n(mask)) >>> 0) === ((n(pattern) & n(mask)) >>> 0);
+        }
+
+        """#
+
+    /// The server, skipped domains and (when unknown sites go direct) the only proxied ones.
+    nonisolated static func route(_ value: [String: Any]) -> ProxyRoute? {
+        switch value["mode"] as? String {
+        case "fixed_servers":
+            guard let rules = value["rules"] as? [String: Any], let server = try? server(rules) else { return nil }
+            return (server, (try? bypass(rules)) ?? [], [])
+        case "pac_script":
+            return ((value["pacScript"] as? [String: Any])?["data"] as? String).flatMap { try? pacRoute($0) }
+        default:
+            return nil
         }
     }
 
@@ -303,15 +419,15 @@ import WebKit
     }
 
     nonisolated static func configurations(_ value: [String: Any]) -> [ProxyConfiguration] {
-        guard value["mode"] as? String == "fixed_servers", let rules = value["rules"] as? [String: Any],
-              let server = try? server(rules), let port = NWEndpoint.Port(rawValue: UInt16(server.port)) else { return [] }
+        guard let (server, excluded, matched) = route(value), let port = NWEndpoint.Port(rawValue: UInt16(server.port)) else { return [] }
         let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(server.host), port: port)
         var configuration = switch server.scheme {
         case "socks5": ProxyConfiguration(socksv5Proxy: endpoint)
         case "https": ProxyConfiguration(httpCONNECTProxy: endpoint, tlsOptions: NWProtocolTLS.Options())
         default: ProxyConfiguration(httpCONNECTProxy: endpoint)
         }
-        configuration.excludedDomains = (try? bypass(rules)) ?? []
+        configuration.excludedDomains = excluded
+        configuration.matchDomains = matched
         return [configuration]
     }
 
@@ -322,6 +438,86 @@ import WebKit
         let value = value as? [String: Any] ?? ["mode": "system"]
         proxies[profileID] = value["mode"] as? String == "system" ? nil : value
         ProfileManager.dataStore(for: profileID).proxyConfigurations = configurations(value)
+    }
+
+    // MARK: proxy sign-in, answered by the extension that set the proxy
+
+    private struct ProxyChallenge {
+        let owner: String, profileID: UUID, details: [String: Any]
+        var sent = false
+        let reply: CheckedContinuation<ProxyAnswer, Never>
+    }
+    /// A listener's `BlockingResponse`: credentials, a cancel, or nothing (the user is asked).
+    private enum ProxyAnswer: Sendable {
+        case credential(user: String, password: String), cancel, none
+
+        init(_ response: [String: Any]?) {
+            if let credentials = response?["authCredentials"] as? [String: Any],
+               let user = credentials["username"] as? String, let password = credentials["password"] as? String {
+                self = .credential(user: user, password: password)
+            } else { self = response?["cancel"] as? Bool == true ? .cancel : .none }
+        }
+    }
+    private static var proxyChallenges: [String: ProxyChallenge] = [:]
+    /// When each extension last asked for challenges (`profileID/owner`): only a listening one is asked.
+    private static var proxyListeners: [String: ContinuousClock.Instant] = [:]
+    private static let challenged = ExtensionSignal()
+
+    /// A challenge from the proxy an extension set, answered by its blocking
+    /// `webRequest.onAuthRequired` listener as in Chrome. Nil when no listener has an answer,
+    /// so the user is asked. Other proxies' challenges never reach an extension.
+    static func proxySignIn(_ challenge: URLAuthenticationChallenge, profileID: UUID, url: URL?) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?)? {
+        let space = challenge.protectionSpace
+        guard space.isProxy(), let owner = winner("proxy.settings", profileID)?.first as? String,
+              let host = proxies[profileID].flatMap(route)?.server.host, host.caseInsensitiveCompare(space.host) == .orderedSame,
+              let heard = proxyListeners["\(profileID)/\(owner)"], ContinuousClock.now - heard < .seconds(40) else { return nil }
+        // A new request id each time, so an extension can't tell a retry and would offer a
+        // rejected credential for ever. The second rejection fails the request.
+        guard challenge.previousFailureCount < 2 else { return (.cancelAuthenticationChallenge, nil) }
+        let id = UUID().uuidString
+        let details: [String: Any] = [
+            "requestId": id, "url": url?.absoluteString ?? "", "method": "GET", "frameId": 0, "parentFrameId": -1, "tabId": -1,
+            "type": "main_frame", "timeStamp": Date().timeIntervalSince1970 * 1000, "isProxy": true, "statusCode": 407,
+            "statusLine": "HTTP/1.1 407 Proxy Authentication Required", "realm": space.realm ?? "",
+            "scheme": space.authenticationMethod == NSURLAuthenticationMethodHTTPDigest ? "digest" : "basic",
+            "challenger": ["host": space.host, "port": space.port]]
+        let answer = await withCheckedContinuation { reply in
+            proxyChallenges[id] = ProxyChallenge(owner: owner, profileID: profileID, details: details, reply: reply)
+            challenged.fire()
+            Task {
+                try? await Task.sleep(for: .seconds(30))
+                proxyChallenges.removeValue(forKey: id)?.reply.resume(returning: .cancel)
+            }
+        }
+        switch answer {
+        case let .credential(user, password): return (.useCredential, URLCredential(user: user, password: password, persistence: .none))
+        case .cancel: return (.cancelAuthenticationChallenge, nil)
+        case .none: return nil
+        }
+    }
+
+    /// `proxyAuth.next`: the challenges waiting for this extension, held up to 25 s (none while it
+    /// doesn't hold the profile's proxy). `proxyAuth.answer`: a listener's `BlockingResponse`.
+    static func proxyAuth(_ operation: String, _ arguments: [String: Any], owner: String, profileID: UUID) async -> Any {
+        if operation == "answer" {
+            guard let id = arguments["id"] as? String, let pending = proxyChallenges[id],
+                  pending.owner == owner, pending.profileID == profileID else { return NSNull() }
+            proxyChallenges[id] = nil
+            pending.reply.resume(returning: ProxyAnswer(arguments["response"] as? [String: Any]))
+            return NSNull()
+        }
+        let key = "\(profileID)/\(owner)", deadline = ContinuousClock.now + .seconds(25)
+        while true {
+            let holds = winner("proxy.settings", profileID)?.first as? String == owner
+            proxyListeners[key] = holds ? .now : nil
+            let ids = !holds ? [] : proxyChallenges.filter { !$0.value.sent && $0.value.owner == owner && $0.value.profileID == profileID }.map(\.key)
+            if !ids.isEmpty || ContinuousClock.now >= deadline {
+                for id in ids { proxyChallenges[id]?.sent = true }
+                return ["challenges": ids.compactMap { proxyChallenges[$0]?.details }]
+            }
+            await challenged.next(within: deadline - .now)
+        }
     }
 
     // MARK: fontSettings' minimum size, a WebKit preference
@@ -351,9 +547,54 @@ import WebKit
         {
           \#(watched)
           const plain = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+          // Proxy sign-in (`ExtensionChromeSettings.proxySignIn`). WebKit's webRequest never blocks,
+          // so Vane calls blocking onAuthRequired listeners itself, for the proxy this extension set.
+          const signIn = {poll() {}};
+          const auth = api.webRequest?.onAuthRequired;
+          if (declared.has('proxy') && declared.has('webRequestAuthProvider') && typeof auth?.addListener === 'function') {
+            owners.push(auth);
+            const blocking = new Map(), add = auth.addListener.bind(auth), remove = auth.removeListener.bind(auth), has = auth.hasListener.bind(auth);
+            let polling = false;
+            const respond = details => {
+              let left = blocking.size, done = false;
+              // The first listener with credentials or a cancel decides; all silent, the user is asked.
+              const settle = response => {
+                if (done || !(response?.authCredentials || response?.cancel || --left <= 0)) return;
+                done = true;
+                ask('proxyAuth.answer', {id: details.requestId, response: plain(response ?? {})}).catch(error => console.error(error));
+              };
+              for (const [listener, later] of [...blocking]) {
+                try { later ? listener(details, settle) : settle(listener(details)); } catch (error) { console.error(error); settle({}); }
+              }
+            };
+            signIn.poll = async () => {
+              if (polling || !blocking.size) return;
+              polling = true;
+              try {
+                while (blocking.size) {
+                  try {
+                    const {challenges = []} = await ask('proxyAuth.next');
+                    for (const details of challenges) respond(details);
+                  } catch (error) {
+                    console.error(error);
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                  }
+                }
+              } finally { polling = false; }
+            };
+            Object.defineProperty(auth, 'addListener', {configurable: true, value: (listener, filter, extra) => {
+              const options = Array.isArray(extra) ? extra : [];
+              if (!options.includes('blocking') && !options.includes('asyncBlocking')) return add(listener, filter, extra);
+              if (typeof listener !== 'function') throw new TypeError('Listener must be a function');
+              blocking.set(listener, options.includes('asyncBlocking'));
+              signIn.poll();
+            }});
+            Object.defineProperty(auth, 'removeListener', {configurable: true, value: listener => { blocking.delete(listener); remove(listener); }});
+            Object.defineProperty(auth, 'hasListener', {configurable: true, value: listener => blocking.has(listener) || has(listener)});
+          }
           const setting = name => Object.freeze({
             get: (details, callback) => answer(ask('settings.get', {name, details: plain(details)}), callback),
-            set: (details, callback) => answer(ask('settings.set', {name, details: plain(details)}).then(() => {}), callback),
+            set: (details, callback) => answer(ask('settings.set', {name, details: plain(details)}).then(() => { signIn.poll(); }), callback),
             clear: (details, callback) => answer(ask('settings.clear', {name, details: plain(details)}).then(() => {}), callback),
             onChange: watched('settings.watch', () => ({name}), (listener, value) => listener(value))
           });

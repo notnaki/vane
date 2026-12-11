@@ -199,6 +199,7 @@ import XCTest
         func check(_ value: [String: Any]) throws -> [String: Any] { try ExtensionChromeSettings.proxy(value) as? [String: Any] ?? [:] }
         XCTAssertEqual(try check(["mode": "system"])["mode"] as? String, "system")
         for mode in ["pac_script", "auto_detect", "nonsense"] { XCTAssertThrowsError(try check(["mode": mode]), mode) }
+        XCTAssertThrowsError(try check(["mode": "pac_script", "pacScript": ["url": "https://a.example/proxy.pac"]]))
         let single: [String: Any] = ["mode": "fixed_servers", "rules": ["singleProxy": ["scheme": "socks5", "host": "127.0.0.1", "port": 9050],
                                                                         "bypassList": ["*.internal.example", "localhost"]]]
         XCTAssertEqual(ExtensionChromeSettings.configurations(try check(single)).count, 1)
@@ -213,10 +214,93 @@ import XCTest
                       == ("http", "a.example", 80), "https falls back to the same server")
         XCTAssertThrowsError(try check(["mode": "fixed_servers", "rules": ["singleProxy": ["scheme": "quic", "host": "a.example"]]]))
         XCTAssertThrowsError(try check(["mode": "fixed_servers", "rules": ["singleProxy": ["host": "a.example", "port": "80"]]]))
-        XCTAssertThrowsError(try check(["mode": "fixed_servers", "rules": ["singleProxy": ["host": "a.example"], "bypassList": ["<local>"]]]))
-        XCTAssertThrowsError(try check(["mode": "fixed_servers", "rules": ["singleProxy": ["host": "a.example"], "bypassList": ["10.0.0.0/8"]]]))
+        // Proton VPN's list: ranges and <local> can't be expressed, so those hosts stay proxied.
+        XCTAssertEqual(try ExtensionChromeSettings.bypass(["bypassList": ["localhost", "127.0.0.1", "127.0.0.0/8", "127.0.0.1:80", "10.0.0.0/8",
+                                                                          "[::1]", "[::1]:8080", "<local>", "account.proton.me"]]),
+                       ["localhost", "127.0.0.1", "::1", "account.proton.me"])
+        XCTAssertThrowsError(try ExtensionChromeSettings.bypass(["bypassList": ["http://a.example"]]))
         if ExtensionChromeSettings.systemProxyEnabled() { XCTAssertThrowsError(try check(["mode": "direct"])) }
         else { XCTAssertEqual(try check(["mode": "direct"])["mode"] as? String, "direct") }
+    }
+
+    func testASingleProxyPACScriptBecomesItsServerAndDomains() throws {
+        // Proton VPN's include-only script (`getPacScript`), as it writes it.
+        func proton(_ condition: String) -> String { #"""
+            function FindProxyForURL(url, host) {
+              var isLocal = /^\d+(\.\d+){3}$/.test(host) && (
+                isInNet(host, "192.0.2.0", "255.255.255.0")
+                || /^(0|10|127|192\.168|172\.1[6789]|172\.2[0-9]|172\.3[01]|169\.254|192\.88\.99)\.[0-9.]+$/.test(host)
+              );
+              if (isLocal || isPlainHostName(host)) { return "DIRECT"; }
+              if (\#(condition)) { return "HTTPS node-ch-01.protonvpn.net:4453"; }
+              return "DIRECT";
+            }
+            """# }
+        let include = try ExtensionChromeSettings.pacRoute(proton(
+            #"!((host === "account.proton.me")) && ((host === "example.com") || host.endsWith(".protonvpn.net"))"#))
+        XCTAssertTrue(include.server == ("https", "node-ch-01.protonvpn.net", 4453))
+        XCTAssertEqual(include.matched, ["example.com", "protonvpn.net"])
+        XCTAssertEqual(include.excluded, ["account.proton.me"])
+        let exclude = try ExtensionChromeSettings.pacRoute(proton(#"!((host === "bank.example") || isInNet(host, "10.0.0.0", "255.0.0.0"))"#))
+        XCTAssertEqual(exclude.matched, [], "unknown sites go through the proxy, so every site does but those skipped")
+        XCTAssertEqual(exclude.excluded, ["bank.example"])
+        let value: [String: Any] = ["mode": "pac_script", "pacScript": ["data": proton("host.endsWith(\".protonvpn.net\")")]]
+        XCTAssertEqual(ExtensionChromeSettings.configurations(try ExtensionChromeSettings.proxy(value) as! [String: Any]).first?.matchDomains,
+                       ["protonvpn.net"])
+
+        for script in [proton("false"), // nothing proxied: an empty match list would proxy everything
+                       proton("host === 'a.example') { return 'PROXY b.example:80'; } if (true"),
+                       #"function FindProxyForURL() { return "HTTPS a.example:443; DIRECT"; }"#,
+                       #"function FindProxyForURL() { return "SOCKS a.example:1080"; }"#,
+                       #"function FindProxyForURL(url, host) { if (host === "x.example") return "DIRECT"; while (true) {} }"#,
+                       "function FindProxyForURL() { return dnsResolveEx('a'); }"] {
+            XCTAssertThrowsError(try ExtensionChromeSettings.pacRoute(script), script)
+        }
+    }
+
+    /// A blocking onAuthRequired listener answers Vane's proxy challenges through the bridge.
+    func testBlockingAuthListenersAnswerProxyChallenges() throws {
+        let context = try XCTUnwrap(JSContext())
+        let manifest = try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "VPN", "version": "1",
+                                                                   "permissions": ["proxy", "webRequest", "webRequestAuthProvider"]])
+        context.evaluateScript("""
+            globalThis.console = {error() {}, log() {}};
+            globalThis.URLSearchParams = class { constructor(o) { this.o = o; } toString() {
+              return Object.entries(this.o).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&'); } };
+            globalThis.answers = []; globalThis.passed = [];
+            let polls = 0;
+            const reply = value => Promise.reject(new Error('\(ExtensionChromiumGaps.marker)' + JSON.stringify({value})));
+            globalThis.chrome = {
+              runtime: {getManifest: () => (\(String(decoding: manifest, as: UTF8.self))), getURL: path => 'webkit-extension://abc' + path, id: 'abc'},
+              tabs: {create(properties) {
+                const query = decodeURIComponent(properties.url), op = /op=([^&]+)/.exec(query)[1], args = JSON.parse(query.split('args=')[1]);
+                if (op === 'proxyAuth.answer') { answers.push(args); return reply(null); }
+                if (op === 'proxyAuth.next') return polls++ ? new Promise(() => {}) : reply({challenges: [{requestId: 'r1', isProxy: true, challenger: {host: 'p.example', port: 443}}]});
+                return reply(null);
+              }},
+              webRequest: {onAuthRequired: {addListener(listener) { passed.push(listener); }, removeListener() {}, hasListener: () => false}},
+              storage: {local: {}},
+              i18n: {getMessage: () => ''}
+            };
+            """)
+        context.evaluateScript(ExtensionChromiumGaps.script)
+        XCTAssertNil(context.exception, context.exception?.toString() ?? "")
+        context.evaluateScript("""
+            const silent = () => {}, signer = (details, callback) => callback({authCredentials: {username: 'u', password: details.requestId}});
+            chrome.webRequest.onAuthRequired.addListener(silent, {urls: ['<all_urls>']});
+            chrome.webRequest.onAuthRequired.addListener(signer, {urls: ['<all_urls>']}, ['asyncBlocking']);
+            """)
+        let done = expectation(description: "answered")
+        func check() {
+            if context.evaluateScript("answers.length")?.toInt32() == 1 { done.fulfill() }
+            else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: check) }
+        }
+        check()
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(context.evaluateScript("JSON.stringify(answers[0])")?.toString(),
+                       #"{"id":"r1","response":{"authCredentials":{"username":"u","password":"r1"}}}"#)
+        XCTAssertEqual(context.evaluateScript("passed.length")?.toInt32(), 1, "only the non-blocking listener goes to WebKit")
+        XCTAssertEqual(context.evaluateScript("chrome.webRequest.onAuthRequired.hasListener(signer)")?.toBool(), true)
     }
 
     func testSpeechOptionsAreCheckedAsChromeChecksThem() throws {

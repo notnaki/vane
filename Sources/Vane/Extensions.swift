@@ -2607,6 +2607,12 @@ import WebKit
             }
             return try ExtensionContentSettings.answer(String(operation.dropFirst("settings.content.".count)), arguments,
                                                        owner: context.uniqueIdentifier, profileID: profileID)
+        case let operation where operation.hasPrefix("proxyAuth."):
+            guard ExtensionDownloadsAPI.declared(context.webExtension.manifest, "webRequestAuthProvider") else {
+                throw Failure("This extension has not requested the webRequestAuthProvider permission.")
+            }
+            return await ExtensionChromeSettings.proxyAuth(String(operation.dropFirst("proxyAuth.".count)), arguments,
+                                                           owner: context.uniqueIdentifier, profileID: profileID)
         case let operation where operation.hasPrefix("settings."):
             return try await ExtensionChromeSettings.answer(String(operation.dropFirst("settings.".count)), arguments,
                 manifest: context.webExtension.manifest, owner: context.uniqueIdentifier, profileID: profileID)

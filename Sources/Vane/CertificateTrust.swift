@@ -508,6 +508,8 @@ import WebKit
     private static func login(_ challenge: URLAuthenticationChallenge, tab: Tab, web: WKWebView) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
+        if let answer = await ExtensionChromeSettings.proxySignIn(challenge, profileID: tab.profileID,
+                                                                  url: tab.certificateNavigationURL ?? web.url) { return answer }
         guard shouldOfferLogin(space, navigationURL: tab.certificateNavigationURL ?? web.url) else {
             return (.cancelAuthenticationChallenge, nil)
         }
