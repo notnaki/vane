@@ -86,6 +86,10 @@ import XCTest
             let missing = try await limitations(extra)
             XCTAssertTrue(missing.contains(where: ExtensionDiagnostics.isUnsupported), "\(extra): \(missing)")
         }
+        // Vane answers clipboardRead permission checks in MV3, and reads go through the paste prompt.
+        let clipboard = try await limitations(["manifest_version": 3, "optional_permissions": ["clipboardRead"]])
+        XCTAssertEqual(clipboard, ["clipboardRead: macOS asks you to confirm each paste, as in Safari."])
+        XCTAssertFalse(clipboard.contains(where: ExtensionDiagnostics.isUnsupported))
         // Vane provides side panels itself, though WebKit does not know the permission.
         let sidePanel = try await limitations(["permissions": ["sidePanel"], "side_panel": ["default_path": "panel.html"]])
         XCTAssertEqual(sidePanel.count, 1, "\(sidePanel)")

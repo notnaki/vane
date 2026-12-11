@@ -29,9 +29,12 @@ import WebKit
         let mv3 = manifest["manifest_version"] as? Int == 3
         let required = mv3 ? Set(manifest["permissions"] as? [String] ?? []) : []
         var issues = missing.subtracting([ExtensionSidePanelAPI.permission, ExtensionIdentityAPI.permission, ExtensionDebuggerAPI.permission]
-                                          + (mv3 ? ["management", ExtensionUserScriptsAPI.permission, ExtensionTabGroupsAPI.permission] : []))
+                                          + (mv3 ? ["management", "clipboardRead", ExtensionUserScriptsAPI.permission, ExtensionTabGroupsAPI.permission] : []))
             .subtracting(ExtensionAccess.vaneProvided(by: manifest)).subtracting(required.intersection(["offscreen"])).sorted().map {
             "\($0): \(unrecognized)"
+        }
+        if mv3, missing.contains("clipboardRead") {
+            issues.append("clipboardRead: macOS asks you to confirm each paste, as in Safari.")
         }
         if mv3, missing.contains("management") {
             issues.append(required.contains("management")
