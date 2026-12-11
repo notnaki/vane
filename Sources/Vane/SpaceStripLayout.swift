@@ -5,6 +5,22 @@ enum SpaceFooterPreferences {
     static let showIconsKey = "showSpaceIconsInFooter"
 }
 
+/// Where each footer Space icon is drawn, in window coordinates, per window. The command
+/// bar's click-off scrim covers the sidebar and has its own hosting view, so it reads these
+/// to pass a click on an icon on to that Space.
+@MainActor enum SpaceFooterTargets {
+    private static var frames: [ObjectIdentifier: [UUID: CGRect]] = [:]
+
+    static func set(_ frame: CGRect?, for space: UUID, in window: NSWindow?) {
+        guard let window else { return }
+        frames[ObjectIdentifier(window), default: [:]][space] = frame
+    }
+
+    static func space(at point: CGPoint, in window: NSWindow) -> UUID? {
+        frames[ObjectIdentifier(window)]?.first { $0.value.contains(point) }?.key
+    }
+}
+
 /// Density of the footer's Space targets, within the gap between Library and Create.
 struct SpaceStripLayout: Equatable {
     let count: Int

@@ -1221,7 +1221,13 @@ private struct PaletteSuggestionWatch: View, Equatable {
                             .allowsHitTesting(false)
                     }
                     .contentShape(.rect)
-                    .onTapGesture { close() }
+                    // A click on a footer Space icon closes the bar and switches Space, as it
+                    // would with the bar closed, rather than only closing the bar.
+                    .onTapGesture(coordinateSpace: .global) { point in
+                        let target = store.spaceFooterTarget(at: point)
+                        close()
+                        if let target { store.spaceGesture.monitor.select(target, in: store) }
+                    }
                     .accessibilityHidden(true)
 
                 bar(listHeight: sizing.listHeight)
