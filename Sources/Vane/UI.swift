@@ -718,7 +718,7 @@ private struct BrowserWindowContent: View {
             // otherwise removes one native view per control and re-adds it on the way back.
             .environment(\.sidebarRetainsControls, true)
             // Hidden, its window-drag ground still sits over the page's left edge (#988).
-            .environment(\.windowDragGroundLive, visible && !store.libraryOpen)
+            .environment(\.windowDragGroundInSidebar, true)
             // Covered by the Library once its slide has landed; see LibrarySidebarCover.
             .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover, hidden: !interactive,
                                               blocked: store.palette != nil))
