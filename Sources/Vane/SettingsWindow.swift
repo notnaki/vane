@@ -593,6 +593,7 @@ private struct GeneralPane: View {
     @AppStorage(InteractionSounds.preferenceKey) private var interactionSounds = false
     @AppStorage(TrackpadHaptics.preferenceKey) private var trackpadHaptics = true
     @AppStorage(SpaceFooterPreferences.showIconsKey) private var showSpaceIcons = true
+    @AppStorage(SpaceFooterPreferences.iconScaleKey) private var spaceIconScale = 1.0
     @AppStorage(Look.interfaceStyleKey) private var interfaceStyle = "default"
     @AppStorage(TabRowGlyph.favouriteGoHomeKey, store: .vane) private var favouriteGoHome = true
     @State private var isDefault = URLHandling.isDefaultBrowser
@@ -623,6 +624,17 @@ private struct GeneralPane: View {
                 SettingsRow("Space icons in the footer", icon: "square.grid.2x2.fill", tint: .purple) {
                     Toggle("Show Space icons in the footer", isOn: $showSpaceIcons).labelsHidden()
                         .help("Show every Space’s icon. Turn off to use dots for inactive Spaces.")
+                }
+                SettingsRow("Space icon size", icon: "textformat.size", tint: .purple) {
+                    Slider(value: $spaceIconScale, in: SpaceFooterPreferences.iconScales, step: 0.1) {
+                        Text("Space icon size")
+                    } minimumValueLabel: {
+                        Image(systemName: "circle.fill").font(.system(size: 6))
+                    } maximumValueLabel: {
+                        Image(systemName: "circle.fill").font(.system(size: 11))
+                    }
+                    .labelsHidden().frame(width: Look.settingsPicker)
+                    .help("How large the Space icons and dots at the foot of the sidebar are drawn.")
                 }
                 SettingsRow("Back to Pinned URL button on favourites", icon: "arrow.uturn.backward", tint: .purple) {
                     Toggle("Show the Back to Pinned URL button on favourites", isOn: $favouriteGoHome).labelsHidden()
