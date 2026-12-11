@@ -124,11 +124,6 @@ import os
         // VANE_UI_SETTLE_MS: how long the woken pages get to settle before anything is timed.
         try await Task.sleep(for: .milliseconds(Int(ProcessInfo.processInfo.environment["VANE_UI_SETTLE_MS"] ?? "") ?? 800))
 
-        // A test runner is a background app, which macOS may nap and clock down mid-run;
-        // the browser being timed is the frontmost app, which it never naps.
-        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical],
-                                                             reason: "Timing animations")
-        defer { ProcessInfo.processInfo.endActivity(activity) }
         let probe = Probe()
         let interval: Double
         var ticker: (link: CADisplayLink?, timer: Timer?) = (nil, nil)

@@ -5413,8 +5413,8 @@ struct Stash {
         saveShape()                        // and the folders those urls are arranged in
         if space.layout != nil { space.layout = workspaceLayout() }
         let savedSpace = ProfileManager.shared.updateSpace(space)
-        UserDefaults.vane.set(urls { $0.kind == .favourite }.map(\.absoluteString),
-                                  forKey: TabStore.defaultsKey(.favourite, profileID))
+        UserDefaults.vaneState.set(urls { $0.kind == .favourite }.map(\.absoluteString),
+                                   forKey: TabStore.defaultsKey(.favourite, profileID))
         // Scroll position and back/forward list, in a sidecar — `Space` is another file's
         // Codable struct and is not mine to widen. One entry per tab, keyed by `pinnedURL`
         // exactly as the two lists above are: that is the url the rebuild hands `restore`,
