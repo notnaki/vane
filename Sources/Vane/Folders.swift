@@ -1575,7 +1575,7 @@ extension TabStore {
     /// defaults for the life of the profile, waiting for a Space id that will never come back.
     static func forgetShape(space: UUID, profileID: UUID) {
         for kind in [TabKind.pinned, .today] {
-            UserDefaults.vane.removeObject(forKey: shapeKey(kind, space: space,
+            UserDefaults.vaneState.removeObject(forKey: shapeKey(kind, space: space,
                                                             profileID: profileID))
         }
     }
@@ -1641,7 +1641,7 @@ extension TabStore {
         if shape.entries.isEmpty {
             if ownsSection || TabStore.clearsShape(saved: TabStore.savedShape(kind, space: space,
                                                                               profileID: profileID)) {
-                UserDefaults.vane.removeObject(forKey: key)
+                UserDefaults.vaneState.removeObject(forKey: key)
             }
             return
         }
@@ -1652,10 +1652,10 @@ extension TabStore {
         // Nothing but loose tabs is nothing worth writing: an empty shape is what a fresh
         // profile has, and leaving the key absent keeps `savedShape` honest about that.
         guard named.entries.contains(where: { $0.folder != nil }) else {
-            UserDefaults.vane.removeObject(forKey: key)
+            UserDefaults.vaneState.removeObject(forKey: key)
             return
         }
-        UserDefaults.vane.set(try? JSONEncoder().encode(named), forKey: key)
+        UserDefaults.vaneState.set(try? JSONEncoder().encode(named), forKey: key)
     }
 
     /// The pinned urls in the order the saved shape draws them, with anything the shape has

@@ -360,6 +360,7 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
     /// Core Animation carries the owner whole: its rows land at their new places at once,
     /// while rows that come or go still fade where they are.
     let carried: Bool
+    let placement: Animation?
     let finished: (UUID) -> Void
     let content: Content
     var body: some View {
@@ -375,11 +376,14 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
             // Parked rows rest beneath the section's first row, inert under the live row there.
             // A row just parked still travels there as it fades, as it always has.
             // Core Animation already carries this owner's layer from where it was drawn; a
-            // SwiftUI slide of the same offset on top doubled every reorder's travel. A
-            // transaction scoped to the offset did not reach it, and an unscoped one would
-            // also stop the row's fades, so the offset itself refuses to interpolate.
-            .modifier(NativeSidebarSlotOffset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap),
-                                              animates: !carried || slot.parked))
+            // SwiftUI slide of the same offset on top doubled every reorder's travel. The
+            // offset refuses to interpolate, and is not animated at all: an animation it
+            // ignored still updated every row of the owner each frame, about 300 ms of main
+            // thread per folder toggle. An unscoped transaction would also stop the fades.
+            .animation(carried && !slot.parked ? nil : placement) {
+                $0.modifier(NativeSidebarSlotOffset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap),
+                                                    animates: !carried || slot.parked))
+            }
     }
 }
 
@@ -430,7 +434,7 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(slots + parked) { slot in
-                NativeSidebarPlacedSlot(slot: slot, carried: carried, finished: { finishedClosing(slot.id, $0) },
+                NativeSidebarPlacedSlot(slot: slot, carried: carried, placement: placement, finished: { finishedClosing(slot.id, $0) },
                                         content: slotContent(slot))
                     .environment(\.bufferedSidebarFocus, BufferedSidebarFocus(row: slot.id, viewport: viewport))
                     .environment(\.nativeSidebarNavigationRow, NativeSidebarNavigationRow(row: slot.id, navigation: navigation))
@@ -558,7 +562,13 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
         let origin = NSPoint(x: 0, y: top - offset)
         if bounds.origin != origin { setBoundsOrigin(origin) }
         if clipsToBounds != (edge != nil) { clipsToBounds = edge != nil }
-        if owner.frame.size != size || owner.frame.origin != .zero { owner.frame = NSRect(origin: .zero, size: size) }
+        // The owner's height only bounds where its rows take hits: SwiftUI places them by
+        // offset. A hosting view resized inside an animated update springs its root to the
+        // new size, laying every row out again each frame, so it only grows, in steps.
+        var hostSize = size
+        hostSize.height = owner.frame.height >= size.height ? owner.frame.height
+            : pow(2, (log2(max(size.height, 1024))).rounded(.up))
+        if owner.frame.size != hostSize || owner.frame.origin != .zero { owner.frame = NSRect(origin: .zero, size: hostSize) }
         if owner.superview !== self { addSubview(owner) }
     }
 }
@@ -977,9 +987,15 @@ private final class NativeBatchMouseObservation {
         lockedRowIDs = lockedRows
         self.readinessSection = readinessSection
         readinessRowIDs = rows.map(\.id)
+        // As in `refreshEnvironment`: a box write invalidates every cached root, about 7 ms
+        // per folder toggle, so only a change the rows read is written.
+        let rowsSeeSame = self.content != nil
+            && (environment.isEnabled || environment.libraryCoversSidebar)
+                == (inherited.isEnabled || inherited.libraryCoversSidebar)
+            && NativeSidebarPublicEnvironment.sameRowValues(environment, inherited)
         self.content = content
         inherited = environment
-        withTransaction(\.animation, nil) { sharedEnvironment.values = environment }
+        if !rowsSeeSame { withTransaction(\.animation, nil) { sharedEnvironment.values = environment } }
         let reduced = environment.accessibilityReduceMotion || Motion.reduced
         let reorderedOnly = previousOrder.count == rows.count && Set(previousOrder.map(\.id)) == authorizedRowIDs
             && previousOrder.map(\.id) != rows.map(\.id)
