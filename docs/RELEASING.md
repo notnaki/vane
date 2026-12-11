@@ -40,8 +40,8 @@ not renumber history or require an immediate release.
 
 | Number or control | Meaning / when to change it |
 | --- | --- |
-| `PATCH`, the third number | Routine fixes, security fixes, polish, and small compatible improvements. This is the default release bump. `0.0.39` → `0.0.40`. |
-| `MINOR`, the second number | A meaningful feature milestone or a substantial group of compatible improvements. Resets patch to zero: `0.0.39` → `0.1.0`. |
+| `PATCH`, the third number | Only fixes, security fixes, polish, and small tweaks to existing features (a new setting, filter, or option on something users already have). No headline feature. `0.2.6` → `0.2.7`. |
+| `MINOR`, the second number | Required when the release ships at least one headline feature: something a user would name in “what's new” as a new thing Vane can do, such as a new sync, import source, web platform API, system integration, panel, or interface style. Resets patch to zero: `0.2.6` → `0.3.0`. |
 | `MAJOR`, the first number | A deliberately declared major milestone or incompatible change. Resets minor and patch to zero: `0.8.4` → `1.0.0`. Moving to `1.0.0` is a separate readiness decision, never a date or commit-count threshold. |
 | Leading `0` | Vane is still before its `1.0` milestone. No number of patches automatically rolls it to the next minor or major; `0.0.99` → `0.0.100` is valid. |
 | `channel=stable` / `channel=nightly` | Selects what the release workflow publishes. Defaults to Stable on manual dispatch; scheduled runs select Nightly. This does not change anyone's in-app channel preference. |
@@ -66,6 +66,22 @@ revision that day uses `.2`; an unchanged revision produces nothing. A new date
 starts at `.1`. A deliberate Stable patch publishes `v0.0.40`, which outranks all
 `0.0.40-nightly.…` versions; subsequent nightlies use `0.0.41-nightly.…`. Choosing
 minor instead publishes `v0.1.0` and subsequent nightlies use `0.1.1-nightly.…`.
+
+### Choosing the Stable bump
+
+Before dispatching, list the user-facing changes since the last stable tag
+(`git log --format=%s vLAST..main`) and choose:
+
+1. Any headline feature (see `MINOR` above) → `minor`. Size is not the test: one
+   headline feature is enough, and many fixes are not.
+2. Otherwise → `patch`. Commit count does not matter; a large batch of fixes and
+   polish is still a patch.
+3. `major` only by explicit maintainer decision.
+
+When in doubt between patch and minor, choose minor. The headline features become
+the top of the release notes. A minor bump is also the place to catch up: 0.2.4
+(Ask on Page, Streamlined style) and 0.2.6 (WebUSB/Web Bluetooth, Shortcuts and
+Siri, new browser imports) shipped headline features as patches.
 
 ## Publish a release
 
