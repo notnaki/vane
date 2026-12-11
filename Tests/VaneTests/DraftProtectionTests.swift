@@ -156,6 +156,34 @@ import XCTest
         }
     }
 
+    private func held(_ web: WKWebView) async -> Int? {
+        await withCheckedContinuation { continuation in
+            web.evaluateJavaScript("globalThis.__vaneDraft.held()", in: nil, in: DraftProtection.world) { result in
+                continuation.resume(returning: (try? result.get()) as? Int)
+            }
+        }
+    }
+
+    /// A background tab gets no animation frames. Elements a page adds and removes there
+    /// must still be let go, or a long-lived SPA tab holds every page it has replaced.
+    func testHiddenPageReleasesAddedElements() async throws {
+        let tab = try await fixture("<title>Draft fixture</title><div id=box></div>")
+        let hidden = try await tab.web.evaluateJavaScript("document.hidden") as? Bool
+        XCTAssertEqual(hidden, true)
+        try await edit(tab, "for (let i = 0; i < 300; i++) box.append(document.createElement('div')); box.replaceChildren()")
+        try await compatibilityWait { await held(tab.web) == 0 }
+    }
+
+    func testRemovedFieldStaysWorkOnlyIfAnEditReachedIt() async throws {
+        let tab = try await fixture("<title>Draft fixture</title><input id=script><input id=typed>")
+        try await edit(tab, "script.value='filled by the page'")
+        await expectDraft(tab, true)
+        try await edit(tab, "script.remove()")
+        await expectDraft(tab, false)
+        try await edit(tab, "typed.value='draft'; typed.dispatchEvent(new Event('input',{bubbles:true})); typed.remove()")
+        await expectDraft(tab, true)
+    }
+
     func testDetectionFailureDefersSuspensionAndNextSuccessfulProbeCanSleep() async throws {
         let (_, tab) = try await backgroundFixture()
         await isolated(tab.web, "globalThis.__fixtureDraft=globalThis.__vaneDraft; globalThis.__vaneDraft=null")

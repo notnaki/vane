@@ -5243,6 +5243,11 @@ struct Stash {
     /// sidebar reads it, which is what makes the strip follow the fingers instead of waiting
     /// for them to finish. See `Spaces.Swipe`.
     let spaceGesture = SpaceGesture()
+    /// The Space whose footer icon contains `point`, in window coordinates.
+    func spaceFooterTarget(at point: CGPoint) -> Space? {
+        guard let window, let id = SpaceFooterTargets.space(at: point, in: window) else { return nil }
+        return swipeStrip.first { $0.id == id }
+    }
     var spaceDrag: CGFloat {
         get { spaceGesture.nativeDrag ?? spaceGesture.drag }
         set {

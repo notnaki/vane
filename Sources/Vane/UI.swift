@@ -717,6 +717,8 @@ private struct BrowserWindowContent: View {
             // Press anchors stay mounted, inert, through a disable: covering the sidebar
             // otherwise removes one native view per control and re-adds it on the way back.
             .environment(\.sidebarRetainsControls, true)
+            // Hidden, its window-drag ground still sits over the page's left edge (#988).
+            .environment(\.windowDragGroundLive, visible && !store.libraryOpen)
             // Covered by the Library once its slide has landed; see LibrarySidebarCover.
             .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover, hidden: !interactive,
                                               blocked: store.palette != nil))
@@ -4203,6 +4205,10 @@ private struct SpaceDots: View {
         }
         .onTapGesture { gesture.monitor.select(space, in: store) }
         .vaneKeyboardAction { gesture.monitor.select(space, in: store) }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [store] frame in
+            SpaceFooterTargets.set(frame, for: space.id, in: store.window)
+        }
+        .onDisappear { [store] in SpaceFooterTargets.set(nil, for: space.id, in: store.window) }
         .onDrag { spaceDragPayload(space) }
         .onDrop(of: [.plainText], delegate: SpaceDrop(store: store, space: space, over: over))
         .vaneTooltip(space.name, hint: "Click to switch · Right-click to customize", enabled: icons == nil && theme == nil && live == nil)
@@ -7098,6 +7104,7 @@ struct BottomRow: View {
 
 private struct BottomRowContent: View {
     @AppStorage(SpaceFooterPreferences.showIconsKey, store: .vane) private var showSpaceIcons = true
+    @AppStorage(SpaceFooterPreferences.iconScaleKey, store: .vane) private var spaceIconScale = 1.0
     @ChromeObserved var store: TabStore
     @ObservedObject var downloadsHover: DownloadsHover
     let hasPreviewItems: Bool
@@ -7117,7 +7124,7 @@ private struct BottomRowContent: View {
                 GeometryReader { geometry in
                     let count = store.swipeStrip.count + (store.creatingSpace || gesture.pull > 0 ? 1 : 0)
                     let layout = SpaceStripLayout(count: count, availableWidth: geometry.size.width,
-                                                  showIcons: showSpaceIcons)
+                                                  showIcons: showSpaceIcons, iconScale: spaceIconScale)
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal) {
                             SpaceDots(layout: layout, footer: gesture.footer, store: store)
