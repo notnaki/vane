@@ -77,6 +77,12 @@ struct SidebarSlideDriver: NSViewRepresentable {
         let now = (shown: shown, peeking: peeking)
         defer { context.coordinator.last = now }
         guard let last = context.coordinator.last, last != now else { return }
+        // Hidden, the rows are not disabled (`libraryCoversSidebar`), and a row that has
+        // the keyboard would keep it offscreen: a rename field still typing, say. Take it
+        // out of them, as an opening Library does.
+        if !shown, !peeking, let window = view.window {
+            DispatchQueue.main.async { Self.releaseRowFocus(in: window) }
+        }
         let state = store.sidebarSlideState
         guard let slide = context.transaction.sidebarServerSlide, store.profileVisible else {
             state.land()
@@ -90,6 +96,13 @@ struct SidebarSlideDriver: NSViewRepresentable {
             store?.sidebarSlideState.land()
         }
         if !started { state.land() }
+    }
+
+    private static func releaseRowFocus(in window: NSWindow) {
+        guard LibrarySidebarCover.hidesSidebar(in: window), let responder = window.firstResponder,
+              let view = ((responder as? NSTextView)?.delegate as? NSView) ?? (responder as? NSView),
+              NativeSidebarNavigation.owns(view) else { return }
+        window.makeFirstResponder(nil)
     }
 }
 

@@ -3715,7 +3715,10 @@ struct Stash {
         // Hold a sliding-out sidebar before SwiftUI's update hides it at its destination.
         let holding = sidebarServerSlide.map { !$0.shown } ?? false
         if sidebarSlideState.holdingOut != holding { sidebarSlideState.holdingOut = holding }
-        let docked = if case .docked = sidebarServerSlide { true } else { false }
+        // A peek over a docked hide still playing keeps the page's cut until both land.
+        let docked = if case .docked = sidebarServerSlide { true } else {
+            sidebarServerSlide != nil && sidebarSlideState.dockedSliding
+        }
         if sidebarSlideState.dockedSliding != docked { sidebarSlideState.dockedSliding = docked }
         let entering = sidebarServerSlide?.shown ?? false
         if sidebarSlideState.slidingIn != entering { sidebarSlideState.slidingIn = entering }

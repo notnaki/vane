@@ -177,13 +177,16 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         // The command bar would stay drawn over the Library and keep every click (⇧⌘L, the
         // Archive menu and toasts can open it under the bar; the swipe clears it the same way).
         if store.palette != nil { store.palette = nil }
+        // Before the cover's own transaction below: bumped after it, the token's change
+        // forced SwiftUI to flush that transaction on the spot, about 8 ms of each open.
+        // A field mounted by this open takes the keyboard whatever the token says.
+        shared.focusSearch()
         if !store.libraryOpen {
             store.libraryOpen = true
             // The render server is sliding already: cover the sidebar in this same
             // update rather than with a stall of its own as the slide lands.
             if led { store.librarySidebarCover.settle() }
         }
-        shared.focusSearch()
     }
 
     /// ⇧⌘L and the footer glyph: the same keystroke that opened it closes it again.

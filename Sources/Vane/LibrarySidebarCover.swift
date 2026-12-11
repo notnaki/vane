@@ -20,13 +20,12 @@ import SwiftUI
     private var generation = 0
     private var input: Any?
 
-    /// Whether `window`'s sidebar is under an open Library, applied or not, or away
-    /// offscreen (hidden, not peeking and not sliding out).
+    /// Whether `window`'s sidebar is under an open Library, applied or not, or hidden
+    /// (sliding out included: it goes inert as the toggle lands, as it did when disabled).
     static func hidesSidebar(in window: NSWindow?) -> Bool {
         guard let window else { return false }
         return TabStore.all.contains {
-            $0.window === window && $0.profileVisible && ($0.libraryOpen
-                || !$0.sidebarShown && !$0.sidebarPeeking && !$0.sidebarSlideState.holdingOut)
+            $0.window === window && $0.profileVisible && ($0.libraryOpen || !$0.sidebarShown && !$0.sidebarPeeking)
         }
     }
 
