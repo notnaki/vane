@@ -81,8 +81,8 @@ Before dispatching, list the user-facing changes since the last stable tag
 When in doubt between patch and minor, choose minor. The headline features become
 the top of the release notes. For context only: 0.2.4 (Ask on Page, Streamlined
 style) and 0.2.6 (WebUSB/Web Bluetooth, Shortcuts and Siri, new browser imports)
-shipped headline features as patches. Those tags stay as they are, like the
-pre-0.0.39 history.
+shipped headline features as patches. Those tags stay as they are; do not
+renumber them.
 
 ## Publish a release
 
