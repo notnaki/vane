@@ -11,6 +11,12 @@ import WebKit
 /// close is what the user saw as "the traffic lights aren't in the same place as the others".
 /// So the buttons are moved back onto the line after every layout pass, whatever AppKit did.
 final class VaneWindow: NSWindow {
+    #if DEBUG
+    /// Test-only: a window never ordered in reports itself visible, so a benchmark can run
+    /// the app's real motion paths (which skip hidden windows) without showing anything.
+    var visibleForTesting = false
+    override var isVisible: Bool { visibleForTesting || super.isVisible }
+    #endif
     /// Whether the pointer is over the sidebar. Per window, not per profile store: a Space
     /// switch across profiles swaps the sidebar's store under a pointer that never moved.
     let sidebarPointer = SidebarPointer()
@@ -1673,6 +1679,8 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     private var wasAttachedToWindow = false
     private let requiresNativePopulation: Bool
     private let outgoingReadinessScope: SidebarNativeReadinessScope
+    /// The deepest live scroll offset the outgoing capture has rows for.
+    let outgoingCoveredOffset: CGFloat
     private let incomingReadinessScope: SidebarNativeReadinessScope
     private var sidebarAcknowledgements: [ObjectIdentifier: (spaceID: UUID?, atRest: Bool)] = [:]
     var offset: CGFloat { (outgoing.layer?.presentation()?.frame.minX ?? outgoing.frame.minX) - contentInset }
@@ -1681,6 +1689,7 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     init(frame: NSRect, outgoing: SpacePreviewList, incoming: SpacePreviewList,
          drag: CGFloat, direction: Int, source: TabStore, includesFavorites: Bool, travelWidth: CGFloat) {
         requiresNativePopulation = NativeCachedSidebarBatchesExperiment.enabled
+        outgoingCoveredOffset = outgoing.coveredOffset
         let outgoingScope = SidebarNativeReadinessScope(store: source, spaceID: outgoing.space.id, surfaceID: UUID())
         let incomingScope = SidebarNativeReadinessScope(store: source, spaceID: incoming.space.id, surfaceID: UUID())
         outgoingReadinessScope = outgoingScope
@@ -2098,6 +2107,14 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
 
     /// An unused idle surface has never owned the gesture's visibility state.
     func discardPreparation() {
+        revokePreparation()
+        removeFromSuperview()
+    }
+
+    /// Everything `discardPreparation` does but leave the window: taking a hidden capture's
+    /// hosting trees out of the window is the costly part (a few milliseconds in the
+    /// action a tab switch or tab open makes), so that waits for idle and it hides now.
+    func revokePreparation() {
         finished = true
         releaseDestinationGround()
         finishGround?(source?.swipeSpace)
@@ -2106,7 +2123,7 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
         progressLink = nil
         if let motionObserver { NSWorkspace.shared.notificationCenter.removeObserver(motionObserver) }
         motionObserver = nil
-        removeFromSuperview()
+        isHidden = true
     }
 
     func finish() {

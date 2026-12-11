@@ -638,6 +638,12 @@ struct SpacePreviewList: View, Equatable {
     let pinnedCollapsed: Bool
     let eagerlyMountsVisibleRows: Bool
     private let tracksNativePopulation: Bool
+    /// Eager rows past the tallest screen below `scrollOffset` can never show in a swipe
+    /// (it moves layers, not the scroll). A full Space mounted all of them: ~100 rows
+    /// per tree, four trees, 50–80 ms of main thread after every tab change. A spacer
+    /// keeps the full extent; `coveredOffset` is how far the outgoing list may scroll.
+    private let rowBudget: Int
+    let coveredOffset: CGFloat
 
     /// Capture once, before the preview moves. Decoding interaction states and rebuilding
     /// folders in body would repeat disk work on every frame of a populated Space swipe.
@@ -730,6 +736,10 @@ struct SpacePreviewList: View, Equatable {
         eagerlyMountsVisibleRows = Feel02SidebarRowsCache.usesBoundedEagerRows(
             tabCount: tabCount, folderCount: folderCount)
         rows = (pinnedCollapsed ? [] : pinned.rows, today.rows)
+        let screen = NSScreen.screens.map(\.frame.height).max() ?? 1600
+        let pitch = Look.rowHeight + Look.rowGap
+        rowBudget = Int(((scrollOffset + 2 * screen) / pitch).rounded(.up))
+        coveredOffset = scrollOffset + screen
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
@@ -781,24 +791,28 @@ struct SpacePreviewList: View, Equatable {
                 .padding(.bottom, pinnedCollapsed || !pinnedAvailable ? 0 : Look.sectionGap / 2 - Look.rowGap)
             } rows: {
                 if pinnedAvailable {
-                    sectionRows(rows.pinned, section: "pinned")
+                    sectionRows(rows.pinned, section: "pinned", budget: rowBudget)
                     .padding(.bottom, pinnedCollapsed ? -Look.rowGap : 0)
                 }
                 if todayCount > 0 { tidy }
                 newTab
-                sectionRows(rows.today, section: "today")
+                sectionRows(rows.today, section: "today", budget: rowBudget - rows.pinned.count)
                 Color.clear.frame(maxWidth: .infinity, minHeight: Look.rowHeight)
             }
         }
         .environment(\.feel02PressFeedbackEnabled, false)
     }
 
-    private func sectionRows(_ rows: [Row], section: String) -> some View {
+    private func sectionRows(_ rows: [Row], section: String, budget: Int) -> some View {
         Group {
             if eagerlyMountsVisibleRows {
+                let shown = max(0, min(rows.count, budget))
                 VStack(spacing: Look.rowGap) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, entry in
+                    ForEach(Array(rows.prefix(shown).enumerated()), id: \.offset) { index, entry in
                         previewRow(entry, index: index, section: section)
+                    }
+                    if shown < rows.count {
+                        Color.clear.frame(height: CGFloat(rows.count - shown) * (Look.rowHeight + Look.rowGap) - Look.rowGap)
                     }
                 }
             } else {
@@ -1228,7 +1242,9 @@ private struct SpaceSwipe: ViewModifier {
         // ownership until idle so the input event does not also destroy SwiftUI's
         // focus/hover/layout graphs for every captured row.
         let retired = Array(preparedSlides.values)
-        discardPreparation()
+        preparedSlides.removeAll()
+        // Out of the window at idle (`discardStalePreparation`), not in this input's turn.
+        for slide in retired { slide.revokePreparation() }
         stalePreparedSlides.append(contentsOf: retired)
     }
 
@@ -1273,6 +1289,7 @@ private struct SpaceSwipe: ViewModifier {
         guard slide.follows(target, direction: direction),
               slide.preparedFor(origin: origin, target: target, frame: frame, width: width) else { return nil }
         guard slide.preparedPopulationReady,
+              store.spaceGesture.sidebarOffset <= slide.outgoingCoveredOffset,
               slide.updatePreparedScrollOffset(store.spaceGesture.sidebarOffset),
               slide.preparedPopulationReady else {
             invalidatePreparation()
@@ -1298,8 +1315,9 @@ private struct SpaceSwipe: ViewModifier {
             guard let target = strip.first(where: { $0.id == id }),
                   let anchor = target.profileID != store.profileID
                     ? store.spaceGesture.stripView : store.spaceGesture.sectionsView else { return false }
-            return slide.preparedFor(origin: origin, target: target,
-                frame: anchor.convert(anchor.bounds, to: host), width: SidebarWidth.inWindow(store))
+            return store.spaceGesture.sidebarOffset <= slide.outgoingCoveredOffset
+                && slide.preparedFor(origin: origin, target: target,
+                    frame: anchor.convert(anchor.bounds, to: host), width: SidebarWidth.inWindow(store))
         }
     }
 
@@ -1645,7 +1663,7 @@ private struct SpaceSwipe: ViewModifier {
     private func observePreparation(in store: TabStore) {
         // Search owns the input/animation thread until its dismissal fade ends.
         // Read the publisher's new value: @Published sends before the store changes.
-        preparationObservers.append(store.$palette.removeDuplicates().dropFirst().sink { [weak self, weak store] mode in
+        preparationObservers.append(store.palettePublisher.removeDuplicates().dropFirst().sink { [weak self, weak store] mode in
             guard let self else { return }
             self.preparation?.cancel()
             self.preparation = nil

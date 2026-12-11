@@ -85,10 +85,24 @@ extension Prefs {
             .flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
     }
 
+    private static let encoder = DispatchQueue(label: "vane.archive.encode", qos: .utility)
+    private var saveGeneration = 0
+
+    /// Encoding up to two thousand entries took milliseconds of the archiving action's own
+    /// frame. Encode off the main thread; only the newest snapshot is written, and never
+    /// after `forget` (a deleted profile must not get its list back).
     private func save() {
         guard profileID != Profile.incognito.id else { return }
-        guard let data = try? JSONEncoder().encode(entries) else { return }
-        UserDefaults.vane.set(data, forKey: ProfileManager.defaultsKey("archivedTabs", profileID))
+        saveGeneration &+= 1
+        let snapshot = entries, generation = saveGeneration
+        let key = ProfileManager.defaultsKey("archivedTabs", profileID), profileID = profileID
+        Self.encoder.async { [weak self] in
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, saveGeneration == generation, Archive.caches[profileID] === self else { return }
+                UserDefaults.vane.set(data, forKey: key)
+            }
+        }
     }
 
     func add(url: URL, title: String, at: Date = .now,

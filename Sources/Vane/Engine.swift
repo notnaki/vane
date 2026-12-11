@@ -3686,12 +3686,54 @@ struct Stash {
         }
     }
     /// Per window: hiding the sidebar in one window must not hide it in the next.
-    @Published var sidebarShown = true {
-        didSet {
-            if sidebarShown != oldValue {
-                if sidebarShown { sidebarFloatingChrome = false }
-                sidebarPeeking = false
-            }
+    /// In `windowChrome`, like `libraryOpen`: a toggle re-evaluates only the views that
+    /// read it, where publishing it redrew every view observing the store in the update
+    /// that starts the slide.
+    var sidebarShown: Bool {
+        get { windowChrome.sidebarShown }
+        set {
+            guard newValue != windowChrome.sidebarShown else { return }
+            windowChrome.sidebarShown = newValue
+            // Docked to and from hidden only: ⌘S while peeking turns the floating
+            // panel into the docked one, which SwiftUI still interpolates.
+            requestSidebarServerSlide(sidebarPeeking ? nil : .docked(shown: sidebarShown))
+            if sidebarShown { sidebarFloatingChrome = false }
+            sidebarPeeking = false
+        }
+    }
+    /// The sidebar slide written this run-loop turn, played on the render server
+    /// (`SidebarServerSlide`). Read by the window's update that publishes it.
+    private(set) var sidebarServerSlide: SidebarServerSlide?
+    private var sidebarServerSlideTurn = 0
+    let sidebarSlideState = SidebarSlideState()
+
+    private func requestSidebarServerSlide(_ slide: SidebarServerSlide?) {
+        let allowed = slide != nil && !Motion.reduced && !Motion.isInstant && !libraryOpen
+            && libraryGesture.progress == nil && profileVisible && window?.isVisible == true
+            && UIAnimation.sidebar.duration(0.2) > 0
+        sidebarServerSlide = allowed ? slide : nil
+        // Hold a sliding-out sidebar before SwiftUI's update hides it at its destination.
+        let holding = sidebarServerSlide.map { !$0.shown } ?? false
+        if sidebarSlideState.holdingOut != holding { sidebarSlideState.holdingOut = holding }
+        let docked = if case .docked = sidebarServerSlide { true } else { false }
+        if sidebarSlideState.dockedSliding != docked { sidebarSlideState.dockedSliding = docked }
+        let entering = sidebarServerSlide?.shown ?? false
+        if sidebarSlideState.slidingIn != entering { sidebarSlideState.slidingIn = entering }
+        // SwiftUI rebuilds the key-view loop on every update a focusable view moves in.
+        if let slide = sidebarServerSlide {
+            (window as? VaneWindow)?.noteChromeMotion(through: slide.timing.duration + 0.1)
+        }
+        sidebarServerSlideTurn &+= 1
+        let turn = sidebarServerSlideTurn
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.sidebarServerSlideTurn == turn else { return }
+            self.sidebarServerSlide = nil
+        }
+        // The animator lets go when the slide lands; should it never start, let go anyway.
+        guard holding || docked || entering, let duration = slide?.timing.duration else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.5) { [weak self] in
+            guard let self, self.sidebarServerSlideTurn == turn else { return }
+            self.sidebarSlideState.land()
         }
     }
     /// Library occupies the sidebar: hiding it also ends that visit, so the next
@@ -3710,15 +3752,22 @@ struct Stash {
         }
     }
     /// Transient hover reveal that follows the window across Spaces and profiles.
-    @Published var sidebarPeeking = false {
-        didSet {
+    var sidebarPeeking: Bool {
+        get { windowChrome.sidebarPeeking }
+        set {
+            let oldValue = windowChrome.sidebarPeeking
+            if newValue != oldValue { windowChrome.sidebarPeeking = newValue }
             if sidebarPeeking && !sidebarShown { sidebarFloatingChrome = true }
+            if sidebarPeeking != oldValue, !sidebarShown { requestSidebarServerSlide(.peek(shown: sidebarPeeking)) }
         }
     }
     /// Retain the last visible surface while sliding offscreen. Inferring floating
     /// chrome from !sidebarShown makes a collapsing docked sidebar acquire a dark
     /// material, shadow and inset before it has left the window.
-    @Published private(set) var sidebarFloatingChrome = false
+    private(set) var sidebarFloatingChrome: Bool {
+        get { windowChrome.sidebarFloatingChrome }
+        set { if newValue != windowChrome.sidebarFloatingChrome { windowChrome.sidebarFloatingChrome = newValue } }
+    }
     /// Cached profile hosts may process visibility changes only when reattached.
     /// A changed revision marks that update as restoration, rather than a fresh toggle.
     @Published var sidebarPresentationRevision: UInt = 0
@@ -3749,14 +3798,23 @@ struct Stash {
     /// The command bar. Set to open it in a mode, nil to close. Per window: two windows can
     /// each have their own open. `.address` is what ⌘L, ⌘T and clicking the address pill
     /// open — the place to type a url or a search.
-    @Published var palette: PaletteMode? {
-        didSet {
+    /// In `windowChrome`, like `libraryOpen`: opening it re-evaluates only the views that
+    /// read it, not every view observing the store.
+    var palette: PaletteMode? {
+        get { windowChrome.palette }
+        set {
+            let oldValue = windowChrome.palette
+            windowChrome.palettePublisher.send(newValue)
+            if newValue != oldValue { windowChrome.palette = newValue }
             if palette != nil { librarySwipeMonitor.cancelPendingActivation() }
             if palette != oldValue, !Motion.reduced {
                 (window as? VaneWindow)?.deferKeyViewLoop(through: Look.appearDuration + 0.15)
             }
         }
     }
+    /// What `$palette` was: the current value on subscription, then every set, sent
+    /// before the store changes.
+    var palettePublisher: AnyPublisher<PaletteMode?, Never> { windowChrome.palettePublisher.eraseToAnyPublisher() }
     /// Little Vane and Peek with the toolbar auto-hidden: each bump brings the bar back for
     /// a moment (a shortcut acted on it), and a nonzero hold keeps it up while its Open in
     /// menu, an extension popup or a permission prompt is open. See `CompactBar`.
@@ -4269,7 +4327,7 @@ struct Stash {
         // Into its own section, not onto the end of the strip: the sections are contiguous
         // runs (see `clampedDestination`), and a pinned row appended past the Today tabs
         // breaks ⌘1…9, ⌃⇥ and the next drag's clamp.
-        Motion.list {
+        func insert() {
             tabs.insert(t, at: TabStore.clampedDestination(others: tabs.map(\.kind),
                                                            moving: kind, to: tabs.count))
             // Today is drawn from its shape, so a tab the shape has never heard of would be
@@ -4277,6 +4335,9 @@ struct Stash {
             // where the strip has just put it, and outside every folder.
             syncShapes()
         }
+        // Shown, the row and the selection go in one transaction: see `listSelecting`.
+        if focus, Motion.listSelecting({ insert(); current = t.id; extensions.sync() }) { return t }
+        Motion.list { insert() }
         if focus { current = t.id }
         extensions.sync()
         return t
@@ -5894,7 +5955,12 @@ struct Stash {
 /// the store's forwarding properties and SwiftUI tracks just those reads.
 @MainActor @Observable final class WindowChrome {
     var libraryOpen = false
+    var sidebarShown = true
+    var sidebarPeeking = false
+    var sidebarFloatingChrome = false
+    var palette: PaletteMode?
     @ObservationIgnored let libraryOpenPublisher = CurrentValueSubject<Bool, Never>(false)
+    @ObservationIgnored let palettePublisher = CurrentValueSubject<PaletteMode?, Never>(nil)
 }
 
 /// A tab's high-frequency page state, observed only by the views that draw it.

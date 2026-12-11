@@ -74,6 +74,7 @@ import SwiftUI
         animation.beginTime = begin
         animation.fillMode = .both
         if hold { animation.isRemovedOnCompletion = false }
+        animation.pinToDisplayRate(of: nil)
         return animation
     }
 

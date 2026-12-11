@@ -469,14 +469,23 @@ struct TabPreviewCard: View {
     @MainActor static let settingWatch = SettingWatch()
     @MainActor final class SettingWatch {
         private var token: NSObjectProtocol?
+        private var checking = false
         func activate() {
             guard token == nil else { return }
             token = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
-                                                           object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated {
-                    guard !TabPreviewCard.enabled else { return }
-                    for store in TabStore.all { for tab in store.everyTab { tab.previewSnapshot = nil } }
-                }
+                                                           object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleCheck() }
+            }
+        }
+        /// Every defaults write in the app posts this, dozens in a Space switch, and each
+        /// read of the suite costs: check once, after the turn that wrote them.
+        private func scheduleCheck() {
+            guard !checking else { return }
+            checking = true
+            DispatchQueue.main.async { [weak self] in
+                self?.checking = false
+                guard !TabPreviewCard.enabled else { return }
+                for store in TabStore.all { for tab in store.everyTab { tab.previewSnapshot = nil } }
             }
         }
     }

@@ -37,6 +37,8 @@ struct LibraryNavigationLayout<Page: View, Sidebar: View, Panel: View>: View {
     let libraryOpen: Bool
     let sidebarShown: Bool
     let floating: Bool
+    /// A docked sidebar show/hide playing on the render server (`SidebarSlideState`).
+    let sidebarServerSliding: Bool
     @WindowSidebarWidth private var sidebarWidth
     let panelWidth: CGFloat
     let palettePresented: Bool
@@ -50,6 +52,7 @@ struct LibraryNavigationLayout<Page: View, Sidebar: View, Panel: View>: View {
     var body: some View {
         PaintedLibraryNavigation(gesture: gesture, targetProgress: progress,
             libraryOpen: libraryOpen, sidebarShown: sidebarShown, floating: floating,
+            sidebarServerSliding: sidebarServerSliding,
             sidebarWidth: sidebarWidth, panelWidth: panelWidth, palettePresented: palettePresented,
             monitor: monitor, page: page, sidebar: sidebar, panel: panel)
     }
@@ -63,6 +66,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     let libraryOpen: Bool
     let sidebarShown: Bool
     let floating: Bool
+    let sidebarServerSliding: Bool
     let sidebarWidth: CGFloat
     let panelWidth: CGFloat
     let palettePresented: Bool
@@ -92,10 +96,11 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     }
 
     init(gesture: LibraryGesture, targetProgress: CGFloat, libraryOpen: Bool, sidebarShown: Bool,
-         floating: Bool, sidebarWidth: CGFloat, panelWidth: CGFloat, palettePresented: Bool,
+         floating: Bool, sidebarServerSliding: Bool, sidebarWidth: CGFloat, panelWidth: CGFloat, palettePresented: Bool,
          monitor: LibrarySwipeMonitor, page: Page, sidebar: Sidebar, panel: Panel) {
         self.gesture = gesture; self.targetProgress = targetProgress
         self.libraryOpen = libraryOpen; self.sidebarShown = sidebarShown; self.floating = floating
+        self.sidebarServerSliding = sidebarServerSliding
         self.sidebarWidth = sidebarWidth; self.panelWidth = panelWidth; self.palettePresented = palettePresented
         self.monitor = monitor; self.page = page; self.sidebar = sidebar; self.panel = panel
         sidebarLeading = sidebarShown ? sidebarWidth : Look.cardGap
@@ -140,7 +145,10 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
         // once as an open lands, not every frame. A close's wide paint is prepared first.
         // Only with the Library fully closed: a Library phase in flight (⌘S or F6 closing
         // it with the sidebar) keeps its own layout and waits for its paint.
-        let sidebarSliding = !sliding && progress == 0 && targetProgress == 0
+        // On the render server (`SidebarServerSlide`) SwiftUI lays out the destination at
+        // once, keeping the page on that widest edge and cut at the card until it lands.
+        let serverSidebarSliding = !sliding && progress == 0 && targetProgress == 0 && sidebarServerSliding
+        let sidebarSliding = serverSidebarSliding || !sliding && progress == 0 && targetProgress == 0
             && abs(sidebarLeading - (sidebarShown ? sidebarWidth : Look.cardGap)) > 0.01
         let laidOut = sidebarSliding ? Look.cardGap
             : sliding ? min(pageLeading(at: 0), pageLeading(at: 1)) : layoutLeading(at: progress)
@@ -176,15 +184,14 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
             // Offset from its laid-out edge, the card's trailing gap and corners hang past
             // the window, so the page ran to the window's edge for the whole slide. Cut it
             // where the card's trailing edge sits at rest, with the card's own corner.
+            // One structure either way: a render-server slide's layers must survive the
+            // update that starts it. Uncut, the plain rectangle covers the rounded one.
             .mask {
-                if leading - laidOut > 0.5 {
-                    ZStack {
-                        Rectangle().padding(.trailing, Look.cardGap + Look.pageRadius)
-                        RoundedRectangle(cornerRadius: Look.pageRadius)
-                            .padding([.vertical, .trailing], Look.cardGap)
-                    }
-                } else {
-                    Rectangle()
+                ZStack {
+                    Rectangle().padding(.trailing, leading - laidOut > 0.5 || serverSidebarSliding
+                                        ? Look.cardGap + Look.pageRadius : 0)
+                    RoundedRectangle(cornerRadius: Look.pageRadius)
+                        .padding([.vertical, .trailing], Look.cardGap)
                 }
             }
             // The edge and offset above are already interpolated; animating them

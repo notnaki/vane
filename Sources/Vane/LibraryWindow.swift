@@ -147,6 +147,9 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
             return
         }
         guard let store else { return }
+        // Like the command bar's: the slide moves every focusable view, and SwiftUI would
+        // rebuild the whole window's key-view loop for it (10–15 ms with a full sidebar).
+        (store.window as? VaneWindow)?.deferKeyViewLoop(through: Look.appearDuration + 0.15)
         // Another section while a close waits for its paint: the user wants it open.
         if let window = store.window as? VaneWindow, window.libraryClosePending { window.cancelLibraryClosePreparation() }
         // First, before anything else here changes state: the flush that hands the slide
@@ -208,6 +211,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     /// (`VaneWindow.prepareLibraryClose`). Every other close goes at once, taking over any
     /// close still waiting; `toggled` (a second ⇧⌘L or glyph click) takes it back instead.
     static func close(_ store: TabStore, paintFirst: Bool = false, toggled: Bool = false) {
+        (store.window as? VaneWindow)?.deferKeyViewLoop(through: Look.appearDuration + 0.15)  // see `open`
         if let window = store.window as? VaneWindow, !window.isCommittingLibraryClose {
             if window.libraryClosePending {
                 window.cancelLibraryClosePreparation()

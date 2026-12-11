@@ -98,6 +98,7 @@ private struct TrafficLightPlacement: NSViewRepresentable {
         view.stayingOffset = stayingOffset
         view.peeking = peeking
         view.following = swiping && context.transaction.animation == nil
+        view.sidebarGlide = context.transaction.sidebarServerSlide?.timing
         view.place()
     }
 }
@@ -123,8 +124,12 @@ final class TrafficLightPlacementView: NSView {
     var peeking = false
     var library: CGFloat = 0
     var following = false
+    /// A sidebar slide on the render server (`SidebarServerSlide`): the lights glide with it.
+    var sidebarGlide: LayerSlide.Timing?
     /// The Library share the lights were last placed at.
     private var placedLibrary: CGFloat?
+    /// Where they were last placed, for a sidebar slide's glide.
+    private var placedOffset: CGPoint?
     /// Measured on Arc: its Library lights sit 4pt right of the sidebar's and centred on
     /// the Library's search field.
     static let libraryLift = CGPoint(x: 4, y: Look.libraryHead + Look.libraryField / 2 - Look.lightsCentre)
@@ -173,15 +178,21 @@ final class TrafficLightPlacementView: NSView {
         // Not on a full-screen change: the lights snap there, in macOS's own strip.
         let moved = !fullScreen && placedLibrary.map { abs($0 - library) > 0.01 } ?? false
         placedLibrary = library
+        let sidebarGlide = self.sidebarGlide
+        self.sidebarGlide = nil
+        let slid = !fullScreen && sidebarGlide != nil && placedOffset.map {
+            abs($0.x - place.offset.x) > 0.01 || abs($0.y - place.offset.y) > 0.01
+        } ?? false
+        placedOffset = place.offset
         // A change of Library share off a finger glides on the render server, so a main
         // thread busy with the Library's own update cannot step it.
         // The Library slide's own glide (`begin` set) keeps moving in Battery Saver, as the slide does.
         let still = begin != 0 ? Motion.spaceReduced : Motion.reduced || BatterySaver.shared.isActive
-        guard moved, !following, !still, !Motion.isInstant else {
+        guard moved || slid, !following, !still, !Motion.isInstant else {
             window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
             return
         }
-        window.glideTrafficLights(begin: begin, timing: timing) {
+        window.glideTrafficLights(begin: begin, timing: moved ? timing : sidebarGlide ?? timing) {
             window.placeTrafficLights(offset: place.offset, visibility: place.visibility, peeking: peeking)
         }
     }

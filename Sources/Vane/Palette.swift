@@ -1251,7 +1251,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             if store.palette == nil { store.clearSuggestions() }
         }
         .onExitCommand { close() }
-        .onReceive(store.$palette) { presented in
+        .onReceive(store.palettePublisher) { presented in
             guard let presented else {
                 acceptingInput = false
                 spaceCatalog.cancel()

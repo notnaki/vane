@@ -26,6 +26,24 @@ import SwiftUI
         return try instant(body)
     }
 
+    /// A list change that also moves the selection, as one transaction: the list's spring
+    /// goes straight to the native sidebar sections, which play it on layers, and nothing
+    /// SwiftUI draws animates — the selection included. Separately the two writes look the
+    /// same: `nativeSidebarFlipMotion` takes the spring out of the sidebar's own content,
+    /// and the selection is written unanimated. Written as two transactions in one
+    /// turn, SwiftUI has to flush the first synchronously, a whole extra window update.
+    /// False, without running `body`, where SwiftUI still draws the list's motion itself;
+    /// use `list` and write the selection after it then.
+    static func listSelecting(_ body: () -> Void) -> Bool {
+        guard !reduced, NativeCachedSidebarBatchesExperiment.enabled,
+              let flip = NativeSidebarFlip(list: Look.list) else { return false }
+        VaneWindow.deferKeyViewLoops(through: keyViewLoopDeferral)
+        var transaction = Transaction(animation: nil)
+        transaction.nativeSidebarFlip = flip
+        withTransaction(transaction, body)
+        return true
+    }
+
     /// Acknowledgement and policy cancellation must also override an inherited spring.
     static func instant<T>(_ body: () throws -> T) rethrows -> T {
         var transaction = Transaction(animation: nil)

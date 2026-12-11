@@ -588,6 +588,7 @@ private struct BrowserWindowContent: View {
             LibraryNavigationLayout(gesture: store.libraryGesture,
                 libraryOpen: store.libraryOpen, sidebarShown: store.sidebarShown,
                 floating: store.sidebarFloatingChrome,
+                sidebarServerSliding: store.sidebarSlideState.dockedSliding,
                 panelWidth: libraryWidth, palettePresented: store.palette != nil,
                 monitor: store.librarySwipeMonitor,
                 page: WebCard()
@@ -613,6 +614,8 @@ private struct BrowserWindowContent: View {
         // safe area at the top. Without this the sidebar's first row sits *below* the
         // traffic lights instead of beside them, and the card loses its top inset.
         .ignoresSafeArea()
+        // Inside the sidebar animations below: a slide on the render server lands at once here.
+        .sidebarServerSlide(store)
         .modifier(PeekContentTracking(area: store.peekContent))
         .modifier(SidebarToastPresentation(store: store))
         .modifier(DownloadFeedbackPresentation(store: store, chrome: chrome))
@@ -707,18 +710,26 @@ private struct BrowserWindowContent: View {
         // the reveal transaction stalls the slide partway through its first frames.
         let visible = store.sidebarShown || peeking
         let floating = store.sidebarFloatingChrome
+        // A render-server slide flips the rows' enabled state as it lands (`SidebarSlideState`).
+        let slide = store.sidebarSlideState
+        let interactive = visible ? !slide.slidingIn : slide.holdingOut
         return Sidebar(store: store)
             // Press anchors stay mounted, inert, through a disable: covering the sidebar
             // otherwise removes one native view per control and re-adds it on the way back.
             .environment(\.sidebarRetainsControls, true)
             // Covered by the Library once its slide has landed; see LibrarySidebarCover.
-            .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover,
-                                              blocked: !visible || store.palette != nil))
-            .accessibilityHidden(!visible || store.palette != nil || store.libraryOpen)
+            .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover, hidden: !interactive,
+                                              blocked: store.palette != nil))
+            .accessibilityHidden(!interactive || store.palette != nil || store.libraryOpen)
             .modifier(SidebarSurfaceLayout(store: store, visible: visible, floating: floating,
                 libraryOpen: store.libraryOpen, peeking: !store.sidebarShown && peeking,
                 toolbar: (showsToolbar || splitShown) && !store.isLittle))
-            .allowsHitTesting(visible && !store.libraryOpen)
+            .allowsHitTesting(interactive && !store.libraryOpen)
+            .background {
+                SidebarSlideDriver(store: store, shown: store.sidebarShown, peeking: peeking)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
             // Above the page during edge reveal and dismissal; below the resize handle.
             .zIndex(1)
             .onHover { hovering in
@@ -790,7 +801,9 @@ private struct SidebarSurfaceLayout: ViewModifier {
                 // Lights that stay follow the peeking panel only while it is out: the panel
                 // keeps its gap while it slides away, but the lights go back to the row.
                 lightsInset: (toolbar ? peeking : floating) ? Look.floatingSidebarGap : 0,
-                visibility: visible ? 1 : 0, libraryOpen: libraryOpen, peeking: peeking,
+                // Sliding out on the render server, it stays drawn while its layer leaves.
+                visibility: visible || store.sidebarSlideState.holdingOut ? 1 : 0,
+                libraryOpen: libraryOpen, peeking: peeking,
                 stay: toolbar ? 1 : 0))
             // With the strip's own slide, so the lights arrive and leave with it.
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
@@ -5359,6 +5372,11 @@ struct NativeSidebarPublicEnvironment: ViewModifier {
             .environment(\.legibilityWeight, inherited.legibilityWeight)
             .environment(\.controlSize, inherited.controlSize)
             .environment(\.isEnabled, inherited.isEnabled || inherited.libraryCoversSidebar)
+            // A nested hosting view inherits the whole environment above it, so the
+            // cover's own flag would reach every row's views however `isEnabled` is
+            // pinned: each one updated, 20–30 ms whenever a slide landed. The rows
+            // never read it.
+            .environment(\.libraryCoversSidebar, false)
             .environment(\.multilineTextAlignment, inherited.multilineTextAlignment)
             .environment(\.lineSpacing, inherited.lineSpacing)
             .environment(\.lineLimit, inherited.lineLimit)

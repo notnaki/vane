@@ -442,14 +442,27 @@ extension SiteControlModel {
 @MainActor final class SiteChanges: ObservableObject {
     static let shared = SiteChanges()
     @Published private(set) var revision = 0
+    private var bumping = false
 
     private init() {
         // `assumeIsolated` would trap if this ever arrived off the main queue; a hop costs
-        // nothing here, since all it does is invalidate two small views. Weak self rather
-        // than `SiteChanges.shared`, which is still being assigned while this init runs.
+        // nothing here. Weak self rather than `SiteChanges.shared`, which is still being
+        // assigned while this init runs.
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in Task { @MainActor in self?.revision &+= 1 } }
+        ) { [weak self] _ in Task { @MainActor in self?.coalescedBump() } }
+    }
+
+    /// Every defaults write in the app posts the notification, dozens of them in a Space
+    /// switch: one bump for the lot, after them, rather than an update each.
+    private func coalescedBump() {
+        guard !bumping else { return }
+        bumping = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            bumping = false
+            revision &+= 1
+        }
     }
 
     func bump() { revision &+= 1 }

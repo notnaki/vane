@@ -58,6 +58,21 @@ import SwiftUI
         markers[role] = { [weak view] in view }
     }
 
+    /// The sidebar slide in flight (`slideSidebar`).
+    struct SidebarSlides {
+        var generation = 0
+        /// Holds a sliding-out sidebar's fade at zero until it lands.
+        weak var faded: CALayer?
+    }
+    var sidebarSlides = SidebarSlides()
+
+    /// The sidebar's and page card's moving layers. Unlike the Library slide, a sidebar
+    /// slide needs neither the panel's nor all three.
+    func sidebarLayers() -> (sidebar: CALayer?, page: CALayer?)? {
+        guard let layers = movingLayers() else { return nil }
+        return (layers[.sidebar], layers[.page])
+    }
+
     private func movingLayers() -> [Role: CALayer]? {
         let views = Role.allCases.compactMap { markers[$0]?() }
         guard views.count == Role.allCases.count, let layers = LayerSlide.movingLayers(for: views) else { return nil }
@@ -258,6 +273,71 @@ import SwiftUI
         // In one turn, so SwiftUI's clip and its landing layout commit together.
         restore()
         settle?(target)
+    }
+}
+
+extension LibrarySlideAnimator {
+    /// Plays `slide`, whose destination SwiftUI lays out in this same transaction without
+    /// animation (`SidebarServerSlide`): the sidebar's layer travels `distance` back from
+    /// where it was and fades, and a docked slide moves the page card by `pageDelta`.
+    /// `land` runs in the turn the last slide lands, to let go of the sliding layout.
+    /// False when the surfaces are not on a window: land at once then.
+    func slideSidebar(_ slide: SidebarServerSlide, distance: CGFloat, pageDelta: CGFloat,
+                      land: @escaping @MainActor () -> Void) -> Bool {
+        guard let layers = sidebarLayers(), let sidebar = layers.sidebar else { return false }
+        let timing = slide.timing
+        sidebarSlides.generation &+= 1
+        let generation = sidebarSlides.generation
+        // Each surface's model has already moved by this much toward the destination.
+        let sign: CGFloat = slide.shown ? -1 : 1
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.sidebarSlides.generation == generation else { return }
+                self.landSidebar(land)
+            }
+        }
+        // Begin 0: at this transaction's commit, the destination's first frame.
+        LayerSlide.add(LayerSlide.animation(from: sign * distance, to: 0, begin: 0, timing: timing), to: sidebar)
+        if case .docked = slide, let page = layers.page, abs(pageDelta) > 0.01 {
+            LayerSlide.add(LayerSlide.animation(from: sign * pageDelta, to: 0, begin: 0, timing: timing), to: page)
+        }
+        // SwiftUI fades the sidebar with its slide; a hidden one is held drawn while it leaves.
+        let fadeKey = "sidebarSlideFade"
+        let fading = sidebar.animation(forKey: fadeKey) != nil
+        let fade: CABasicAnimation
+        if case .spring(let duration, let bounce) = timing {
+            let spring = CASpringAnimation(perceptualDuration: duration, bounce: bounce)
+            spring.duration = spring.settlingDuration
+            fade = spring
+        } else {
+            fade = CABasicAnimation()
+            fade.duration = timing.duration
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        }
+        fade.keyPath = "opacity"
+        fade.fromValue = fading ? sidebar.presentation()?.opacity ?? 0 : (slide.shown ? 0 : 1)
+        fade.toValue = slide.shown ? 1 : 0
+        fade.fillMode = .both
+        fade.isRemovedOnCompletion = slide.shown
+        fade.pinToDisplayRate(of: nil)
+        sidebar.add(fade, forKey: fadeKey)
+        sidebarSlides.faded = slide.shown ? nil : sidebar
+        CATransaction.commit()
+        // A window ordered out mid slide may never report completion: land anyway.
+        DispatchQueue.main.asyncAfter(deadline: .now() + timing.duration + 0.5) { [weak self] in
+            guard let self, self.sidebarSlides.generation == generation else { return }
+            self.landSidebar(land)
+        }
+        return true
+    }
+
+    private func landSidebar(_ land: @MainActor () -> Void) {
+        sidebarSlides.generation &+= 1
+        // With SwiftUI's own hide, in this turn's commit.
+        sidebarSlides.faded?.removeAnimation(forKey: "sidebarSlideFade")
+        sidebarSlides.faded = nil
+        land()
     }
 }
 

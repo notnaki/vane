@@ -20,10 +20,14 @@ import SwiftUI
     private var generation = 0
     private var input: Any?
 
-    /// Whether `window`'s sidebar is under an open Library, applied or not.
+    /// Whether `window`'s sidebar is under an open Library, applied or not, or away
+    /// offscreen (hidden, not peeking and not sliding out).
     static func hidesSidebar(in window: NSWindow?) -> Bool {
         guard let window else { return false }
-        return TabStore.all.contains { $0.window === window && $0.profileVisible && $0.libraryOpen }
+        return TabStore.all.contains {
+            $0.window === window && $0.profileVisible && ($0.libraryOpen
+                || !$0.sidebarShown && !$0.sidebarPeeking && !$0.sidebarSlideState.holdingOut)
+        }
     }
 
     /// AppKit is about to hand `responder` the keyboard in `window`; false refuses it.
@@ -137,17 +141,20 @@ import SwiftUI
 /// The one observer of the cover, so applying it re-evaluates nothing but the sidebar.
 struct LibrarySidebarCoverGate: ViewModifier {
     @ObservedObject var cover: LibrarySidebarCover
+    /// Hidden (offscreen): disabled the same way as under the Library.
+    let hidden: Bool
     let blocked: Bool
     func body(content: Content) -> some View {
-        content.disabled(blocked || cover.covered)
-            .environment(\.libraryCoversSidebar, cover.covered && !blocked)
+        content.disabled(blocked || hidden || cover.covered)
+            .environment(\.libraryCoversSidebar, (cover.covered || hidden) && !blocked)
     }
 }
 
 extension EnvironmentValues {
-    /// The sidebar is disabled only because the Library covers it. Its native rows skip
-    /// that disable: they refuse focus, hits and key views under the Library themselves
-    /// (`LibrarySidebarCover.hidesSidebar`), and handing it to them re-rendered every
-    /// row, 40–60 ms with a few hundred tabs, just as a Library slide landed.
+    /// The sidebar is disabled only because the Library covers it or it is hidden. Its
+    /// native rows skip that disable: they refuse focus, hits and key views there
+    /// themselves (`LibrarySidebarCover.hidesSidebar`), and handing it to them re-rendered
+    /// every row, 40–60 ms with a few hundred tabs, just as a Library slide landed or a
+    /// sidebar slide started.
     @Entry var libraryCoversSidebar = false
 }
