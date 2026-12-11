@@ -72,6 +72,7 @@ struct NativeSidebarFlip: Equatable {
         animation.fromValue = from
         animation.toValue = 0
         animation.isAdditive = true
+        animation.pinToDisplayRate(of: nil)
         return animation
     }
 }
@@ -360,6 +361,7 @@ struct NativeSidebarDecoration<Content: View>: NSViewRepresentable {
                     animation.timingFunction = CAMediaTimingFunction(controlPoints: Float(curve.x1), Float(curve.y1),
                                                                      Float(curve.x2), Float(curve.y2))
                     animation.duration = UIAnimation.feedback.duration(curve.duration)
+                    animation.pinToDisplayRate(of: window?.screen)
                     outline.add(animation, forKey: "vane.folder")
                 }
                 CATransaction.commit()
@@ -382,6 +384,7 @@ struct NativeSidebarDecoration<Content: View>: NSViewRepresentable {
                 animation.isAdditive = true
                 animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 animation.duration = Look.quickSeconds
+                animation.pinToDisplayRate(of: window?.screen)
                 layer.add(animation, forKey: "vane.turn.\(CACurrentMediaTime())")
             }
         }

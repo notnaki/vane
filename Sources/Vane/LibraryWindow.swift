@@ -147,6 +147,9 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
             return
         }
         guard let store else { return }
+        // Like the command bar's: the slide moves every focusable view, and SwiftUI would
+        // rebuild the whole window's key-view loop for it (10–15 ms with a full sidebar).
+        (store.window as? VaneWindow)?.deferKeyViewLoop(through: Look.appearDuration + 0.15)
         // Another section while a close waits for its paint: the user wants it open.
         if let window = store.window as? VaneWindow, window.libraryClosePending { window.cancelLibraryClosePreparation() }
         // First, before anything else here changes state: the flush that hands the slide
@@ -174,13 +177,16 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         // The command bar would stay drawn over the Library and keep every click (⇧⌘L, the
         // Archive menu and toasts can open it under the bar; the swipe clears it the same way).
         if store.palette != nil { store.palette = nil }
+        // Before the cover's own transaction below: bumped after it, the token's change
+        // forced SwiftUI to flush that transaction on the spot, about 8 ms of each open.
+        // A field mounted by this open takes the keyboard whatever the token says.
+        shared.focusSearch()
         if !store.libraryOpen {
             store.libraryOpen = true
             // The render server is sliding already: cover the sidebar in this same
             // update rather than with a stall of its own as the slide lands.
             if led { store.librarySidebarCover.settle() }
         }
-        shared.focusSearch()
     }
 
     /// ⇧⌘L and the footer glyph: the same keystroke that opened it closes it again.
@@ -208,6 +214,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     /// (`VaneWindow.prepareLibraryClose`). Every other close goes at once, taking over any
     /// close still waiting; `toggled` (a second ⇧⌘L or glyph click) takes it back instead.
     static func close(_ store: TabStore, paintFirst: Bool = false, toggled: Bool = false) {
+        (store.window as? VaneWindow)?.deferKeyViewLoop(through: Look.appearDuration + 0.15)  // see `open`
         if let window = store.window as? VaneWindow, !window.isCommittingLibraryClose {
             if window.libraryClosePending {
                 window.cancelLibraryClosePreparation()

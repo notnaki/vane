@@ -1360,14 +1360,15 @@ private final class NativeBatchMouseObservation {
               environment.sidebarNativeReadinessScope == inherited.sidebarNativeReadinessScope,
               environment.sidebarNativeReadinessOwnerID == inherited.sidebarNativeReadinessOwnerID,
               environment.accessibilityReduceMotion == inherited.accessibilityReduceMotion else { return false }
-        // The Library covering or uncovering the sidebar flips `isEnabled` above the rows
-        // and nothing they read: handing every cached root that update cost 20–30 ms.
-        let coverOnly = environment.libraryCoversSidebar != inherited.libraryCoversSidebar
-            && (environment.isEnabled || environment.libraryCoversSidebar)
+        // Most updates here change nothing the rows read: the Library covering the
+        // sidebar flips `isEnabled` and `libraryCoversSidebar` together, and a slide
+        // landing or a sibling's state changes keys the rows never see. Handing every
+        // cached root such an update cost 20–30 ms with a few hundred tabs.
+        let unchanged = (environment.isEnabled || environment.libraryCoversSidebar)
                 == (inherited.isEnabled || inherited.libraryCoversSidebar)
             && NativeSidebarPublicEnvironment.sameRowValues(environment, inherited)
         inherited = environment
-        if coverOnly { return true }
+        if unchanged { return true }
         // As a replaced root took it: no animation of its own.
         withTransaction(\.animation, nil) { sharedEnvironment.values = environment }
         return true
@@ -1505,6 +1506,9 @@ private final class NativeBatchMouseObservation {
             } else {
                 let host = NativeSidebarBatchHostingView(rootView: makeRoot(slots: slots, parked: parked[key] ?? []))
                 host.sizingOptions = []
+                // Rows take no safe area. A host that tracks the window's recomputes its
+                // whole root each time a disclosure or slide moves it within the window.
+                host.safeAreaRegions = []
                 entry = Entry(key: key, host: host, generation: generation, carrier: NativeSidebarBatchCarrier(frame: .zero))
                 cache[key] = entry
                 batchCounts.coldGraphCreates += 1
