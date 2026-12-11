@@ -45,7 +45,7 @@ not renumber history or require an immediate release.
 | `MAJOR`, the first number | A deliberately declared major milestone or incompatible change. Resets minor and patch to zero: `0.8.4` → `1.0.0`. Moving to `1.0.0` is a separate readiness decision, never a date or commit-count threshold. |
 | Leading `0` | Vane is still before its `1.0` milestone. No number of patches automatically rolls it to the next minor or major; `0.0.99` → `0.0.100` is valid. |
 | `channel=stable` / `channel=nightly` | Selects what the release workflow publishes. Defaults to Stable on manual dispatch; scheduled runs select Nightly. This does not change anyone's in-app channel preference. |
-| `bump=patch` / `minor` / `major` | Controls the next Stable version on manual dispatch. Defaults to patch and is ignored for Nightly or a pushed tag. Calculation starts from the numerically highest exact `vMAJOR.MINOR.PATCH` tag, including a tag without a published release; prerelease tags do not count. With no stable tags, patch starts at `v0.0.1`. |
+| `bump=patch` / `minor` / `major` | Controls the next Stable version on manual dispatch; choose it with [Choosing the Stable bump](#choosing-the-stable-bump). Defaults to patch and is ignored for Nightly or a pushed tag. Calculation starts from the numerically highest exact `vMAJOR.MINOR.PATCH` tag, including a tag without a published release; prerelease tags do not count. With no stable tags, patch starts at `v0.0.1`. |
 | `v` in `v0.0.40` | Git tag prefix. The release build strips it before stamping the app version. |
 | `-nightly.YYYYMMDD.N` | Marks a Nightly prerelease. The core is the next patch after the highest stable tag; the date is the workflow run's original UTC creation date, not its eventual publication date. `N` is the next available numeric counter for that core and date, normally starting at 1. |
 | Workflow run ID / attempt | GitHub execution identifiers, not the current public nightly counter. The run ID is stored in the annotated tag as `vane-release-run:ID` so a publication retry can reuse its tag and source. Legacy nightlies used the run ID as their last number. |
@@ -79,9 +79,10 @@ Before dispatching, list the user-facing changes since the last stable tag
 3. `major` only by explicit maintainer decision.
 
 When in doubt between patch and minor, choose minor. The headline features become
-the top of the release notes. A minor bump is also the place to catch up: 0.2.4
-(Ask on Page, Streamlined style) and 0.2.6 (WebUSB/Web Bluetooth, Shortcuts and
-Siri, new browser imports) shipped headline features as patches.
+the top of the release notes. For context only: 0.2.4 (Ask on Page, Streamlined
+style) and 0.2.6 (WebUSB/Web Bluetooth, Shortcuts and Siri, new browser imports)
+shipped headline features as patches. Those tags stay as they are, like the
+pre-0.0.39 history.
 
 ## Publish a release
 
