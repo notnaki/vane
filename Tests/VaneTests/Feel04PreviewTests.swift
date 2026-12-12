@@ -64,7 +64,7 @@ import XCTest
 
 @MainActor final class Feel04SessionTests: XCTestCase {
     private func settle(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(15)  // CI runners can starve background-priority preparation (#1002)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), file: file, line: line)
     }
@@ -140,7 +140,7 @@ import XCTest
 @MainActor final class Feel04AccountProofTests: XCTestCase {
     private func settle(_ condition: () -> Bool, diagnostics: () -> String = { "" },
                         file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(15)  // CI runners can starve background-priority preparation (#1002)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), diagnostics(), file: file, line: line)
     }
@@ -316,7 +316,7 @@ import XCTest
 
 @MainActor final class Feel04RetryProofTests: XCTestCase {
     private func settle(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(15)  // CI runners can starve background-priority preparation (#1002)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), file: file, line: line)
     }

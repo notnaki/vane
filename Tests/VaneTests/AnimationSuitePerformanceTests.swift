@@ -121,7 +121,8 @@ import os
             try await compatibilityWait { live.existingWeb.map { !$0.isLoading && $0.url != nil } ?? false }
         }
         store.current = tab.id
-        try await Task.sleep(for: .milliseconds(800))
+        // VANE_UI_SETTLE_MS: how long the woken pages get to settle before anything is timed.
+        try await Task.sleep(for: .milliseconds(Int(ProcessInfo.processInfo.environment["VANE_UI_SETTLE_MS"] ?? "") ?? 800))
 
         let probe = Probe()
         let interval: Double

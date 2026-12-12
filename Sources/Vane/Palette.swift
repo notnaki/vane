@@ -1828,7 +1828,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 let strongFlags = tabs.map { isStrong($0.tab.title, $0.tab.address) }
                 let strong = zip(tabs, strongFlags).filter(\.1).map(\.0)
                 let weak = zip(tabs, strongFlags).filter { !$0.1 }.map(\.0)
-                let lead = min(strong.count, 1)
+                // Not in a Little Vane (#996): its bar is a search for *this* window, and a
+                // leading tab from the main window would make Return leave instead of searching.
+                let lead = store.isLittle ? 0 : min(strong.count, 1)
                 // Nothing past the lead and the 24-row tail is ever shown.
                 let ordered = (strong + weak).prefix(lead + 24).map(tabRow)
                 let commands = Palette.commandSections(typed, commands: commandRows(), title: \.title)

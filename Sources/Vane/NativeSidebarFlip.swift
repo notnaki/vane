@@ -161,7 +161,9 @@ extension View {
 
     /// `edge` is the section's old bottom and `from` how far below their rest the
     /// followers were drawn, both in the section's points.
-    static func slide(below section: NSView, edge: CGFloat, from: CGFloat, _ motion: NativeSidebarFlip) {
+    /// `travel` is how far they rise or fall when that is less than the section's change
+    /// in height (`from`): below a fold, from just under its strip.
+    static func slide(below section: NSView, edge: CGFloat, from: CGFloat, travel: CGFloat? = nil, _ motion: NativeSidebarFlip) {
         guard abs(from) > 0.01, let scroll = section.enclosingScrollView, let document = scroll.documentView,
               let root = document.layer, let own = section.layer else { return }
         let slides = Self.slides(of: scroll)
@@ -179,7 +181,7 @@ extension View {
         for layer in followers {
             guard let parent = layer.superlayer else { continue }
             let scale = parent.convert(CGPoint(x: 0, y: 1), from: own).y - parent.convert(CGPoint.zero, from: own).y
-            slides.play(motion.animation(keyPath: "position.y", from: from * scale), on: layer,
+            slides.play(motion.animation(keyPath: "position.y", from: (travel ?? from) * scale), on: layer,
                         key: "vane.sidebarFlip.follow.\(count)")
         }
         followClamp(scroll, slides, document: document, shrink: from, motion)

@@ -49,6 +49,15 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Publishes what an open update has staged so far; later writes stay staged for its
+    /// end, as before.
+    func publishPendingPresentation() {
+        guard let next = pendingPresentation, next != presentation, !publishingPresentation else { return }
+        publishingPresentation = true
+        defer { publishingPresentation = false }
+        presentation = next
+    }
+
     func withPresentationUpdate<Result>(_ body: () throws -> Result) rethrows -> Result {
         beginPresentationUpdate()
         defer { endPresentationUpdate() }
@@ -2192,6 +2201,10 @@ private struct SpaceSwipe: ViewModifier {
                 // A flush after the switch would run AppKit's display cycle, laying the
                 // whole window out before the travel was committed.
                 guard let host, let window = store.window, host.window === window else { slide.cancel(); return }
+                // The covered live rows hide in the commit that starts the travel. Flushed
+                // first, the travel slid over them, still drawn, until the switch's layout.
+                store.spaceGesture.publishPendingPresentation()
+                host.layoutDisplayedProfile()
                 slide.start(duration: duration, completion: finish)
                 CATransaction.flush()
                 _ = self.activate(destination, in: store)

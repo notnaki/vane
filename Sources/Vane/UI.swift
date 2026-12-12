@@ -2706,6 +2706,9 @@ private struct FavoriteTile: View {
     @EnvironmentObject var dragPreview: SidebarDragPreview
     @ObservedObject var tab: Tab
     @State private var hovering = false
+    /// True once the pointer has rested on the tile for `Look.goHomeBadgeDelay`, so a quick
+    /// pass across the grid doesn't flash the go-home badge.
+    @State private var lingering = false
     @State private var previewFocusRequested = false
     @StateObject private var favouriteHover = FavouritePreviewHover()
     @State private var side: Landing.Band?
@@ -2723,6 +2726,7 @@ private struct FavoriteTile: View {
                 DropLine(on: side != nil, axis: .horizontal)
             }
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: hovering)
+            .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: lingering)
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: selected)
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: tab.favicon)
             .inStrip(tab.id, strip)
@@ -2733,6 +2737,11 @@ private struct FavoriteTile: View {
             // just outside the drawn tile still lands on the nearest tile.
             .contentShape(.rect.inset(by: -Look.inset / 2))
             .onHover { hovering = $0 }
+            .task(id: hovering) {
+                lingering = false
+                guard hovering, (try? await Task.sleep(for: Look.goHomeBadgeDelay)) != nil else { return }
+                lingering = true
+            }
             .onTapGesture { InteractionSounds.play(.press); store.selection.clear(); store.current = tab.id }
             .vaneKeyboardAction(enabled: store.renamingTab != tab.id, requestFocus: $previewFocusRequested,
                 previewAction: {
@@ -2803,15 +2812,14 @@ private struct FavoriteTile: View {
             .background {
                 FavoriteTileBackground(selected: selected, hovering: hovering, icon: tab.favicon)
             }
-            // The same go-home a wandered pinned row wears, in the corner rather than in
-            // the icon's place: a tile *is* its icon, and trading that for an arrow would
-            // leave nothing on screen saying which favourite you are about to send home.
-            // It brings its `rowTarget` square with it, so the corner is something to aim
-            // at rather than a 16pt glyph sitting on top of a button that shows the tab.
+            // The same go-home a wandered pinned row wears, as a small badge in the corner
+            // rather than in the icon's place: a tile *is* its icon, and trading that for an
+            // arrow would leave nothing on screen saying which favourite you are about to
+            // send home. The badge stays clear of the tile's middle, where clicks open it.
             .overlay(alignment: .topTrailing) {
                 if favouriteGoHome, TabRowGlyph.showsGoHome(stays: tab.stays, atHome: tab.atHome,
-                                                            hovering: hovering) {
-                    GoHomeGlyph(store: store, tab: tab).padding(4)
+                                                            hovering: lingering) {
+                    GoHomeGlyph(store: store, tab: tab, badge: true).padding(Look.goHomeBadgeInset)
                 }
             }
     }
@@ -5970,7 +5978,7 @@ struct SidebarTabPresentation: View {
             // ponytail: read once, not observed; the ghost lives only for one drag.
             if let morph, tab.kind == .favourite, TabRowGlyph.favouriteGoHomeShown,
                TabRowGlyph.showsGoHome(stays: tab.stays, atHome: tab.atHome, hovering: true) {
-                GoHomeGlyph(store: store, tab: tab).padding(4).opacity(morph.progress)
+                GoHomeGlyph(store: store, tab: tab, badge: true).padding(Look.goHomeBadgeInset).opacity(morph.progress)
             }
         }
         // Arc's hazard tape: a Developer Mode tab is marked on its row, not on the page.
@@ -6896,6 +6904,8 @@ private struct GoHomeGlyph: View {
     let store: TabStore
     let tab: Tab
     var tiled = false
+    /// A favourite tile's corner badge: a small disc, not a row-sized target.
+    var badge = false
     var returnHovering: Binding<Bool> = .constant(false)
     var rowSelected = false
     var separating = false
@@ -6934,6 +6944,14 @@ private struct GoHomeGlyph: View {
                     if !enabled { returnHovering.wrappedValue = false }
                 }
                 .onDisappear { returnHovering.wrappedValue = false }
+            } else if badge {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: Look.goHomeBadgeGlyph, weight: .semibold))
+                    .foregroundStyle(Look.inkSecondary)
+                    .frame(width: Look.goHomeBadge, height: Look.goHomeBadge)
+                    .background(.regularMaterial, in: .circle)
+                    .overlay { Circle().strokeBorder(Look.inkQuiet, lineWidth: 0.5) }
+                    .contentShape(.circle)
             } else {
                 Image(systemName: "arrow.uturn.backward")
                     .font(Look.rowGlyph)
