@@ -720,8 +720,7 @@ private struct BrowserWindowContent: View {
             // Hidden, its window-drag ground still sits over the page's left edge (#988).
             .environment(\.windowDragGroundInSidebar, true)
             // Covered by the Library once its slide has landed; see LibrarySidebarCover.
-            .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover, hidden: !interactive,
-                                              blocked: store.palette != nil))
+            .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover, hidden: !interactive))
             .accessibilityHidden(!interactive || store.palette != nil || store.libraryOpen)
             .modifier(SidebarSurfaceLayout(store: store, visible: visible, floating: floating,
                 libraryOpen: store.libraryOpen, peeking: !store.sidebarShown && peeking,

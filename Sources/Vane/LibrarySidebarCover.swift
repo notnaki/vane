@@ -142,11 +142,10 @@ struct LibrarySidebarCoverGate: ViewModifier {
     @ObservedObject var cover: LibrarySidebarCover
     /// Hidden (offscreen): disabled the same way as under the Library.
     let hidden: Bool
-    let blocked: Bool
     func body(content: Content) -> some View {
-        // Search (`blocked`) does not disable: see `BrowserHostingView.searchOwnsInput`.
+        // Open search neither disables nor uncovers the sidebar: see `SearchCover`.
         content.disabled(hidden || cover.covered)
-            .environment(\.libraryCoversSidebar, (cover.covered || hidden) && !blocked)
+            .environment(\.libraryCoversSidebar, cover.covered || hidden)
     }
 }
 

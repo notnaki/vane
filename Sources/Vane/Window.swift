@@ -1410,9 +1410,12 @@ final class TrafficLightRest: NSView {
         sequence(first: view, next: \.superview).contains { ($0 as? SearchCoveredHost)?.searchOwnsInput == true }
     }
 
-    /// For SwiftUI hover, which has no view: the key window's search, unless `surface` is search itself.
+    /// For SwiftUI hover, which has no view: search open in the window under the pointer,
+    /// unless `surface` is search itself.
     static func blocksHover(onSearchSurface surface: Bool) -> Bool {
-        guard !surface, let window = NSApp.keyWindow else { return false }
+        guard !surface else { return false }
+        let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+        guard let window = NSApp.window(withWindowNumber: number) else { return false }
         return TabStore.all.contains { $0.window === window && $0.profileVisible && $0.palette != nil }
     }
 }
