@@ -2337,26 +2337,28 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
         if host != nil {
             isHidden = true
             Self.retired.append(self)
-            Self.scheduleBurial(in: window)
+            // Held ⌥⌘→ retires a slide per key repeat while motion never ends: keep
+            // only a few waiting, the rest leave as they used to.
+            while Self.retired.count > 3 { Self.retired.removeFirst().removeFromSuperview() }
+            Self.scheduleBurial()
         } else {
             removeFromSuperview()
         }
         host?.didFinishSpaceSlide(self)
     }
 
-    /// Retired slides waiting, hidden, to leave the window: one per idle turn.
+    /// Retired slides waiting, hidden, to leave the window: one per idle turn, each once
+    /// its own window has stopped moving.
     private static var retired: [ProfileSpaceSlide] = []
     private static var burial: DispatchWorkItem?
-    private static func scheduleBurial(in window: NSWindow?) {
+    private static func scheduleBurial() {
         burial?.cancel()
-        let work = DispatchWorkItem { [weak window] in
+        let work = DispatchWorkItem {
             burial = nil
-            if let window = window as? VaneWindow, window.motionRemaining > 0 {
-                scheduleBurial(in: window)
-                return
+            if let index = retired.lastIndex(where: { ($0.window as? VaneWindow)?.motionRemaining ?? 0 == 0 }) {
+                retired.remove(at: index).removeFromSuperview()
             }
-            retired.popLast()?.removeFromSuperview()
-            if !retired.isEmpty { scheduleBurial(in: window) }
+            if !retired.isEmpty { scheduleBurial() }
         }
         burial = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)

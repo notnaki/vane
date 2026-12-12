@@ -13,5 +13,9 @@ import XCTest
         XCTAssertEqual(targets(2), ["S1-1", "S0-1"])
         XCTAssertEqual(SwipeMonitor.preparationTargets(around: 0, in: Array(strip.prefix(2))).map(\.space.name), ["S1"])
         XCTAssertTrue(SwipeMonitor.preparationTargets(around: 0, in: Array(strip.prefix(1))).isEmpty)
+        // Wrapping into another profile is a hop, which never slides.
+        let other = strip + [Space(name: "P", profileID: UUID())]
+        XCTAssertEqual(SwipeMonitor.preparationTargets(around: 0, in: other).map(\.space.name), ["S1"])
+        XCTAssertEqual(SwipeMonitor.preparationTargets(around: 3, in: other).map(\.space.name), ["S2"])
     }
 }

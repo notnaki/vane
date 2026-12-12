@@ -1419,13 +1419,16 @@ private struct SpaceSwipe: ViewModifier {
     /// The Spaces either side, wrapping at the ends as ⌃Tab cycling does: with three or
     /// more Spaces the wrapped target replaces the missing neighbour at no extra cost,
     /// so cycling past the last Space no longer builds its slide in the key press.
+    /// A wrap into another profile is a hop, which never slides: nothing to prepare.
     static func preparationTargets(around index: Int, in strip: [Space]) -> [(space: Space, direction: Int)] {
         guard strip.count > 1 else { return [] }
         let ids = strip.map(\.id)
         var seen = Set<UUID>()
         return [-1, 1].compactMap { step in
+            let wraps = !strip.indices.contains(index + step)
             let target = strip[(index + step + strip.count) % strip.count]
-            guard seen.insert(target.id).inserted else { return nil }
+            guard !wraps || target.profileID == strip[index].profileID,
+                  seen.insert(target.id).inserted else { return nil }
             return (target, Spaces.direction(from: strip[index].id, to: target.id, in: ids))
         }
     }
