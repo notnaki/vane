@@ -1301,6 +1301,10 @@ private struct SpaceSwipe: ViewModifier {
     private var preparationNotBefore: TimeInterval = 0
     private static let preparationQuietInterval: TimeInterval = 0.35
     private var stalePreparedSlides: [ProfileSpaceSlide] = []
+    /// Slides part-way through their idle steps; not offered until complete.
+    private var buildingSlides: [ProfileSpaceSlide] = []
+    /// A schedule request that arrived while preparation was already pending or running.
+    private var preparationRequested = false
     private var preparationObservers: [AnyCancellable] = []
     private var preparationPeers: [ObjectIdentifier: AnyCancellable] = [:]
     private var preparationProfiles: Set<UUID> = []
@@ -1322,9 +1326,18 @@ private struct SpaceSwipe: ViewModifier {
         }
     }
 
-    private func invalidatePreparation() {
+    /// Stops idle preparation; half-built slides leave the window at idle, like stale ones.
+    private func cancelPreparation() {
         preparation?.cancel()
         preparation = nil
+        preparationRequested = false
+        for slide in buildingSlides { slide.revokePreparation() }
+        stalePreparedSlides.append(contentsOf: buildingSlides)
+        buildingSlides.removeAll()
+    }
+
+    private func invalidatePreparation() {
+        cancelPreparation()
         // Detach and revoke immediately, including protected peer changes. Keep
         // ownership until idle so the input event does not also destroy SwiftUI's
         // focus/hover/layout graphs for every captured row.
@@ -1338,16 +1351,14 @@ private struct SpaceSwipe: ViewModifier {
     private func extendPreparationQuietInterval() {
         preparationNotBefore = max(preparationNotBefore,
             ProcessInfo.processInfo.systemUptime + Self.preparationQuietInterval)
-        preparation?.cancel()
-        preparation = nil
+        cancelPreparation()
     }
 
     /// Hidden hosting trees share the UI thread with visible travel and scrolling.
     /// Keep their work behind a quiet interval, even if another publisher reschedules it.
     func postponePreparation(in store: TabStore, by delay: TimeInterval, preservingSurfaces: Bool = false) {
         preparationNotBefore = max(preparationNotBefore, ProcessInfo.processInfo.systemUptime + delay)
-        preparation?.cancel()
-        preparation = nil
+        cancelPreparation()
         // Invalidate reuse immediately, but retain the hidden trees until idle: their
         // AppKit/SwiftUI teardown is also expensive on the first scroll event.
         if !preservingSurfaces {
@@ -1383,8 +1394,7 @@ private struct SpaceSwipe: ViewModifier {
             return nil
         }
         preparedSlides.removeValue(forKey: target.id)
-        preparation?.cancel()
-        preparation = nil
+        cancelPreparation()
         return slide
     }
 
@@ -1413,7 +1423,7 @@ private struct SpaceSwipe: ViewModifier {
     func schedulePreparation(in store: TabStore) {
         guard monitor != nil, self.store === store, !store.spaceSwiping, !landing,
               store.palette == nil, !store.creatingSpace, !store.libraryOpen, store.librarySwipeProgress == nil else { return }
-        guard preparation == nil else { return }
+        guard preparation == nil else { preparationRequested = true; return }
         // The geometry anchor can acknowledge the same layout several times. Store
         // and peer mutations already invalidate synchronously through the observers;
         // keep ready captures when only an unchanged acknowledgement arrives.
@@ -1423,12 +1433,9 @@ private struct SpaceSwipe: ViewModifier {
         }
         let work = DispatchWorkItem { [weak self, weak store] in
             self?.preparation = nil
-            guard let self, let store, self.monitor != nil, self.store === store,
-                  !store.spaceSwiping, !self.landing, store.palette == nil,
-                  !store.creatingSpace, !store.libraryOpen, store.librarySwipeProgress == nil else { return }
+            guard let self, let store, self.preparationIdle(in: store) else { return }
             // Building two hidden hosting trees mid-animation drops its frames.
-            guard ProcessInfo.processInfo.systemUptime >= self.preparationNotBefore,
-                  (store.window as? VaneWindow)?.motionRemaining ?? 0 == 0 else {
+            guard self.preparationQuiet(in: store) else {
                 self.schedulePreparation(in: store)
                 return
             }
@@ -1447,21 +1454,53 @@ private struct SpaceSwipe: ViewModifier {
                 strip.indices.contains(index + direction) ? strip[index + direction] : nil
             }
             self.observePreparationPeers(for: Set(adjacent.map(\.profileID) + [origin.profileID]), in: store)
+            // Two slides of two hosting trees each were one block of main thread (tens of
+            // milliseconds on a full profile, past 200 at worst) that froze any input arriving
+            // in it. One tree per turn instead; any change between turns cancels the rest.
+            var steps: [() -> Void] = []
             for direction in [-1, 1] where strip.indices.contains(index + direction) {
                 let target = strip[index + direction]
                 let favorites = target.profileID != store.profileID
                 guard let anchor = favorites ? store.spaceGesture.stripView : store.spaceGesture.sectionsView,
                       anchor.bounds.width > 0, anchor.bounds.height > 0 else { continue }
-                let slide = ProfileSpaceSlide(frame: anchor.convert(anchor.bounds, to: host),
-                    outgoing: store.swipePreview(in: origin, includingFavorites: favorites),
-                    incoming: store.swipePreview(in: target), drag: 0, direction: direction,
-                    source: store, includesFavorites: favorites, travelWidth: SidebarWidth.inWindow(store))
-                slide.isHidden = true
-                // Claim this surface in place; moving it above live rows on the first
-                // finger sample would detach its compositor layer until a later frame.
-                host.mountSpaceSlide(slide)
-                slide.prepare()
-                self.preparedSlides[target.id] = slide
+                var slide: ProfileSpaceSlide?
+                steps.append { [unowned self] in
+                    let built = ProfileSpaceSlide(frame: anchor.convert(anchor.bounds, to: host),
+                        outgoing: store.swipePreview(in: origin, includingFavorites: favorites),
+                        incoming: store.swipePreview(in: target), drag: 0, direction: direction,
+                        source: store, includesFavorites: favorites, travelWidth: SidebarWidth.inWindow(store))
+                    built.isHidden = true
+                    // Listed before mounting, so a cancel the mount provokes revokes it too.
+                    self.buildingSlides.append(built)
+                    slide = built
+                    // Claim this surface in place; moving it above live rows on the first
+                    // finger sample would detach its compositor layer until a later frame.
+                    host.mountSpaceSlide(built)
+                }
+                steps.append { slide?.prepareOutgoing() }
+                steps.append { [unowned self] in
+                    guard let built = slide, self.buildingSlides.contains(where: { $0 === built }) else { return }
+                    built.prepareIncoming()
+                    // A cancel during the layout already retired it.
+                    guard self.buildingSlides.contains(where: { $0 === built }) else { return }
+                    self.buildingSlides.removeAll { $0 === built }
+                    self.preparedSlides[target.id] = built
+                }
+            }
+            // Requests the chain held off: once, and only when every neighbour has a capture
+            // that no longer fits (a neighbour with no anchor would never match and loop).
+            let adjacentIDs = Set(adjacent.map(\.id))
+            steps.append { [unowned self] in
+                guard self.preparationRequested else { return }
+                self.preparationRequested = false
+                if Set(self.preparedSlides.keys) == adjacentIDs, !self.preparedGeometryMatches(in: store) {
+                    self.schedulePreparation(in: store)
+                }
+            }
+            let currentSpace = store.currentSpaceID
+            self.runPreparation(steps[...], in: store) {
+                store.swipeSpace?.id == origin.id && store.currentSpaceID == currentSpace
+                    && store.window?.contentView === host
             }
         }
         preparation = work
@@ -1474,6 +1513,39 @@ private struct SpaceSwipe: ViewModifier {
         let delay = max(revealDelay, preparationNotBefore - ProcessInfo.processInfo.systemUptime,
                         motion > 0 ? motion + 0.3 : 0)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func preparationIdle(in store: TabStore) -> Bool {
+        monitor != nil && self.store === store && !store.spaceSwiping && !landing && store.palette == nil
+            && !store.creatingSpace && !store.libraryOpen && store.librarySwipeProgress == nil
+    }
+
+    private func preparationQuiet(in store: TabStore) -> Bool {
+        ProcessInfo.processInfo.systemUptime >= preparationNotBefore
+            && (store.window as? VaneWindow)?.motionRemaining ?? 0 == 0
+    }
+
+    private func runPreparation(_ steps: ArraySlice<() -> Void>, in store: TabStore, still valid: @escaping () -> Bool) {
+        guard let step = steps.first else { return }
+        let rest = steps.dropFirst()
+        guard !rest.isEmpty else { step(); return }
+        let work = DispatchWorkItem { [weak self, weak store] in
+            guard let self, let store else { return }
+            self.preparation = nil
+            guard valid(), self.preparationIdle(in: store), self.preparationQuiet(in: store), !Motion.spaceReduced,
+                  store.sidebarShown || (store.window as? VaneWindow)?.peekingSidebar == true else {
+                self.cancelPreparation()
+                self.schedulePreparation(in: store)
+                return
+            }
+            self.runPreparation(rest, in: store, still: valid)
+        }
+        // Claimed before the step: a reschedule the step's mount provokes waits for the chain.
+        preparation = work
+        step()
+        // A frame apart, so the display cycle runs between trees. Unless the step was cancelled.
+        guard preparation === work else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: work)
     }
 
     private func discardPreparation() {
@@ -1752,8 +1824,7 @@ private struct SpaceSwipe: ViewModifier {
         // Read the publisher's new value: @Published sends before the store changes.
         preparationObservers.append(store.palettePublisher.removeDuplicates().dropFirst().sink { [weak self, weak store] mode in
             guard let self else { return }
-            self.preparation?.cancel()
-            self.preparation = nil
+            self.cancelPreparation()
             guard mode == nil else { return }
             let delay = Motion.reduced ? 0 : Look.appearDuration
             self.preparationNotBefore = max(self.preparationNotBefore,
@@ -1913,8 +1984,7 @@ private struct SpaceSwipe: ViewModifier {
     /// Hiding chrome ends its input lifetime, but not the content of its idle captures.
     /// Structural and protection observers remain live while the sidebar is hidden.
     func suspend() {
-        preparation?.cancel()
-        preparation = nil
+        cancelPreparation()
         removeInput()
         if let store, !store.sidebarShown, !store.sidebarPeeking {
             (store.window?.contentView as? BrowserWindowHost)?.spaceSlide?.sidebarDidDisappear(store)
@@ -1942,8 +2012,7 @@ private struct SpaceSwipe: ViewModifier {
         preparationObservers.removeAll()
         preparationPeers.removeAll()
         preparationProfiles.removeAll()
-        preparation?.cancel()
-        preparation = nil
+        cancelPreparation()
         preparationNotBefore = 0
         discardPreparation()
         discardStalePreparation()

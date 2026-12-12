@@ -463,6 +463,67 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     }
 }
 
+/// Scroll views live-scrolling. Each scroll tick re-renders SwiftUI's scroll
+/// view, and every row host then relaid out and re-ran its hover hit test: most of each
+/// frame. A host already drawn at its size holds that until the scroll ends, as browsers
+/// leave hover where it was; a host given new rows or reattached still draws at once.
+@MainActor enum NativeSidebarLiveScroll {
+    private final class Weak { weak var scroll: NSScrollView?; init(_ scroll: NSScrollView) { self.scroll = scroll } }
+    /// Weak: a window closed mid-momentum never posts the end.
+    private static var scrolling: [Weak] = []
+    private static var observers: [NSObjectProtocol] = []
+    static func install() {
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        for (name, on) in [(NSScrollView.willStartLiveScrollNotification, true), (NSScrollView.didEndLiveScrollNotification, false)] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: nil) { note in
+                nonisolated(unsafe) let object = note.object  // posted on the main thread
+                MainActor.assumeIsolated {
+                    guard let scroll = object as? NSScrollView else { return }
+                    scrolling.removeAll { $0.scroll == nil || $0.scroll === scroll }
+                    if on { scrolling.append(Weak(scroll)) } else { release() }
+                }
+            })
+        }
+    }
+
+    private final class Held { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
+    private static var held: [Held] = []
+    /// True when `view`'s relayout waits for the scroll to end.
+    // ponytail: a row whose title, selection or state changes mid-scroll shows it when the
+    // scroll ends, as does a fresh root's second layout pass; release on input if that shows.
+    static func hold(_ view: NSView, laidOut: Bool) -> Bool {
+        guard laidOut, scrolls(view) else { return false }
+        if !held.contains(where: { $0.view === view }) { held.append(Held(view)) }
+        return true
+    }
+    static func scrolls(_ view: NSView) -> Bool {
+        guard !scrolling.isEmpty, let scroll = view.enclosingScrollView, scroll.window != nil else { return false }
+        return scrolling.contains { $0.scroll === scroll }
+    }
+    /// Hover hit tests while the list moves under the pointer; never a click or drag.
+    static func skipsHitTest(_ view: NSView) -> Bool {
+        // A held button is a click or a drag, whose drop target must stay.
+        guard scrolls(view), NSEvent.pressedMouseButtons == 0 else { return false }
+        switch NSApp.currentEvent?.type {
+        case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
+             .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .pressure: return false
+        default: return true
+        }
+    }
+    /// A scroll view leaving its window mid-momentum may never post the end.
+    static func forget(_ scroll: NSScrollView) {
+        guard scrolling.contains(where: { $0.scroll === scroll }) else { return }
+        scrolling.removeAll { $0.scroll == nil || $0.scroll === scroll }
+        release()
+    }
+    private static func release() {
+        let views = held.compactMap(\.view)
+        held.removeAll()
+        views.forEach { $0.needsLayout = true }
+    }
+}
+
 /// Immutable ownership can produce interleaved roots after a reorder. Empty
 /// slots are not controls and must pass pointer/drop hits to the actual row root.
 @MainActor private final class NativeSidebarBatchHostingView<Content: View>: NSHostingView<NativeSidebarBatchRoot<Content>> {
@@ -477,9 +538,25 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     /// No stale-size relayout inside a buffered window commit; see `BufferedResizeLayout`.
     override var needsLayout: Bool {
         get { super.needsLayout }
-        set { if !newValue || !BufferedResizeLayout.hold(self) { super.needsLayout = newValue } }
+        set { if !newValue || !(BufferedResizeLayout.hold(self) || NativeSidebarLiveScroll.hold(self, laidOut: laidOutSize == bounds.size)) { super.needsLayout = newValue } }
     }
-    override func layout() { if !BufferedResizeLayout.hold(self) { super.layout() } }
+    private var laidOutSize: NSSize?
+    /// New rows or a reattachment must draw even mid-scroll.
+    func needsFreshLayout() { laidOutSize = nil; needsLayout = true }
+    override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); laidOutSize = nil }
+    override func layout() {
+        if BufferedResizeLayout.hold(self) || NativeSidebarLiveScroll.hold(self, laidOut: laidOutSize == bounds.size) { return }
+        super.layout()
+        laidOutSize = bounds.size
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // A carrier back in view may hold changes it missed while detached.
+        laidOutSize = nil
+        if window == nil, let scroll = enclosingScrollView { NativeSidebarLiveScroll.forget(scroll) }
+        if window != nil, NativeSidebarLiveScroll.scrolls(self) { needsLayout = true }
+        NativeSidebarLiveScroll.install()
+    }
     func record(_ anchor: NativeSidebarRowLayoutView) {
         guard occupiedRows[anchor.rowID] != nil else { return }
         rowAnchors[anchor.rowID] = WeakRow(anchor)
@@ -512,8 +589,9 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
         // Under the Library the rows keep their enabled environment (see
-        // `libraryCoversSidebar`); nothing there may be hovered or hit.
-        if LibrarySidebarCover.hidesSidebar(in: window) { return nil }
+        // `libraryCoversSidebar`); nothing there may be hovered or hit. Nor hovered while
+        // the list scrolls under the pointer.
+        if LibrarySidebarCover.hidesSidebar(in: window) || NativeSidebarLiveScroll.skipsHitTest(self) { return nil }
         let local = convert(point, from: superview)
         // Destinations and reveal edges are the section's; during a disclosure the
         // carrier may present this owner some way from the section's origin.
@@ -1597,6 +1675,7 @@ private final class NativeBatchMouseObservation {
         entry.host.rootView = makeRoot(slots: slots, parked: parked[entry.key] ?? [],
                                        placement: animate ? placements[entry.key] : nil,
                                        carried: animate && (carriedOwners.contains(entry.key) || entry.carried))
+        entry.host.needsFreshLayout()
         batchCounts.rootUpdates += 1
     }
     private func makeRoot(slots: [NativeSidebarOwnedSlot], parked: [NativeSidebarOwnedSlot],
