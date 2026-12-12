@@ -519,11 +519,12 @@ import CryptoKit
         INSERT INTO moz_cookies \(cols) VALUES ('^userContextId=2', 'work', 'v', 'example.invalid', '/', \(later), 1, 0, 1, 0);
         INSERT INTO moz_cookies \(cols) VALUES ('^privateBrowsingId=1', 'private', 'v', 'example.invalid', '/', \(later), 1, 0, 1, 0);
         INSERT INTO moz_cookies \(cols) VALUES ('', 'chips', 'v', 'example.invalid', '/', \(later), 1, 0, 0, 1);
+        INSERT INTO moz_cookies \(cols) VALUES ('', 'y9999', 'v', 'example.invalid', '/', 253402300799, 1, 0, 1, 0);
         INSERT INTO moz_cookies \(cols) VALUES ('', 'old', 'v', 'example.invalid', '/', 1000, 1, 0, 1, 0);
         INSERT INTO moz_cookies \(cols) VALUES ('', 'odd', 'v', 'example.invalid', '/', \(later), 1, 0, 7, 0);
         """)
         let opened = try FirefoxCookies.open(at: folder)
-        XCTAssertEqual(opened.cookies.map(\.name), ["sid", "ms"])
+        XCTAssertEqual(opened.cookies.map(\.name), ["sid", "ms", "y9999"])
         XCTAssertEqual(opened.skipped, 5)
         let sid = opened.cookies[0]
         XCTAssertEqual(sid.value, "fixture-session")
@@ -535,6 +536,7 @@ import CryptoKit
         XCTAssertEqual(sid.expiresDate?.timeIntervalSince1970, TimeInterval(later))
         XCTAssertNil(opened.cookies[1].sameSitePolicy)
         XCTAssertEqual(opened.cookies[1].expiresDate?.timeIntervalSince1970, TimeInterval(later))
+        XCTAssertLessThan(try XCTUnwrap(opened.cookies[2].expiresDate), Date().addingTimeInterval(400 * 86_400))
     }
 
     func testZenSessionsOnlyImportSkipsLibraryAndKeepsExistingCookies() async throws {

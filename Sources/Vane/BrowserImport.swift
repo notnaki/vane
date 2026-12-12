@@ -1098,6 +1098,10 @@ enum BrowserImport {
         let includeSessions = review.includeSessions
         let includeTabs = tabs.isEnabled && tabs.state == .on
         let includeLibrary = library.state == .on
+        guard includeLibrary || includeTabs || includeSessions else {
+            if scoped { chosen.path.stopAccessingSecurityScopedResource() }
+            return
+        }
         let hadOwner = owner != nil
         let validate: @MainActor () -> Bool = { [weak owner] in
             ChromiumCookies.destinationAllowed(profileID: profileID, currentProfileID: ProfileManager.activeProfileID,

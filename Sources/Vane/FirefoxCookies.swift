@@ -55,9 +55,12 @@ enum FirefoxCookies {
         let sameSite: Int? = switch sqlite3_column_int64(st, 7) { case 0, 256: -1; case 1: 1; case 2: 2; default: nil }
         let expiry = sqlite3_column_int64(st, 4)
         guard sqlite3_column_type(st, 4) == SQLITE_INTEGER, expiry > 0, let sameSite else { return nil }
-        // Firefox stored seconds until it switched to milliseconds; 1e11 seconds is year 5138.
-        let seconds = expiry > 100_000_000_000 ? expiry / 1000 : expiry
-        guard seconds < Int64.max / 1_000_000 - 11_644_473_600 else { return nil }
+        // Firefox stored seconds until it switched to milliseconds. Old uncapped seconds reach
+        // year 9999 (2.5e11); any unexpired millisecond value is past 1e12 (year 2001).
+        // Older Firefox kept uncapped lifetimes; Foundation caps at 400 days and the strict
+        // round trip in `cookie` would then skip the row. Clamp just inside, as Firefox now does.
+        let seconds = min(expiry > 1_000_000_000_000 ? expiry / 1000 : expiry,
+                          Int64(Date().timeIntervalSince1970) + 399 * 86_400)
         return .init(host: text(st, 0), name: text(st, 1), path: text(st, 2), value: Data(),
                      expires: (seconds + 11_644_473_600) * 1_000_000,
                      secure: sqlite3_column_int64(st, 5) == 1, httpOnly: sqlite3_column_int64(st, 6) == 1,
