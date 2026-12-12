@@ -4,9 +4,8 @@ import SwiftUI
 /// Diagnostic only until offscreen keyboard and accessibility navigation are
 /// bridged. Keep this separate from the production lazy/retained policies.
 @MainActor enum BufferedSidebarRowsExperiment {
-    static var enabled: Bool {
-        ProcessInfo.processInfo.environment["VANE_EXPERIMENT_BUFFERED_SIDEBAR"] == "1"
-    }
+    // Read once: every section's init asks, and `environment` copies the whole thing.
+    static let enabled = ProcessInfo.processInfo.environment["VANE_EXPERIMENT_BUFFERED_SIDEBAR"] == "1"
 }
 
 /// Fixed row geometry lets us remove offscreen responder nodes without asking a

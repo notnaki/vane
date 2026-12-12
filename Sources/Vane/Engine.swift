@@ -3593,16 +3593,16 @@ struct Stash {
     /// What every mounted row's accessibility value looks up on each sidebar update, a tab
     /// switch included: built once per change to the tabs or a shape, not once per row.
     struct RowLookup {
-        let position: [ObjectIdentifier: Int]
+        let position: [Tab.ID: Int]
         let pinnedFolder: [String: Folder]
         let todayFolder: [String: Folder]
     }
     private var rowLookup: RowLookup?
     var rowLookups: RowLookup {
         if let rowLookup { return rowLookup }
-        var position: [ObjectIdentifier: Int] = [:]
-        for (index, tab) in tabs.enumerated() where position[ObjectIdentifier(tab)] == nil {
-            position[ObjectIdentifier(tab)] = index
+        var position: [Tab.ID: Int] = [:]
+        for (index, tab) in tabs.enumerated() where position[tab.id] == nil {
+            position[tab.id] = index
         }
         let lookup = RowLookup(position: position, pinnedFolder: pins.foldersByRow(),
                                todayFolder: todayShape.foldersByRow())

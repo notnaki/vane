@@ -7,7 +7,9 @@ import Foundation
 @MainActor final class Feel02SidebarRowsCache {
     final class Snapshot {
         let rows: [SidebarRows.Row]
-        let todayCount: Int
+        /// Not part of `sameRows`: a section keeps its snapshot, and so its native
+        /// owners, when only another section's count moved.
+        var todayCount: Int
         /// Small outlines retain their unlocked, collapsed children so scrolling and
         /// disclosure reuse native controls. Large outlines keep viewport-only mounting.
         let retainedRows: [SidebarRows.Row]?
@@ -27,6 +29,22 @@ import Foundation
             self.retainedRows = retainedRows
             self.eagerlyMountsVisibleRows = eagerlyMountsVisibleRows
             self.structuralRowIDs = structuralRowIDs ?? Set(rows.map(\.id))
+        }
+
+        func sameRows(as other: Snapshot) -> Bool {
+            func same(_ a: [SidebarRows.Row], _ b: [SidebarRows.Row]) -> Bool {
+                a.count == b.count && zip(a, b).allSatisfy {
+                    $0.tab === $1.tab && $0.visible.depth == $1.visible.depth && $0.visible.entry == $1.visible.entry
+                }
+            }
+            let retained: Bool
+            switch (retainedRows, other.retainedRows) {
+            case (nil, nil): retained = true
+            case let (a?, b?): retained = same(a, b)
+            default: retained = false
+            }
+            return retained && same(rows, other.rows) && eagerlyMountsVisibleRows == other.eagerlyMountsVisibleRows
+                && structuralRowIDs == other.structuralRowIDs && lockedRowIDs == other.lockedRowIDs
         }
     }
 
@@ -110,6 +128,12 @@ import Foundation
             structuralRowIDs: Set(shape.entries.map(\.id)))
         result.lockedRowIDs = Self.lockedRowIDs(in: shape)
         key = next
+        // The key names every tab, so a Today tab opening re-resolves Pinned too. Its rows
+        // are the same: keep the snapshot, which keeps every Pinned owner from rebuilding.
+        if let snapshot, snapshot.sameRows(as: result) {
+            snapshot.todayCount = result.todayCount
+            return snapshot
+        }
         snapshot = result
         return result
     }

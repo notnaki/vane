@@ -2827,10 +2827,9 @@ private struct FavoriteTile: View {
 /// Everything a tab row says with a picture, a position or a colour instead of words.
 @MainActor private func tabState(_ tab: Tab, in store: TabStore) -> String {
     var bits: [String] = []
-    // Every mounted row asks this on every outline publication. A row holds the window's
-    // own tab, so find the object first: comparing ids loads each tab in turn.
+    // Every mounted row asks this on every outline publication: one lookup, never a scan.
     let lookup = store.rowLookups
-    if let i = lookup.position[ObjectIdentifier(tab)] ?? store.tabs.firstIndex(where: { $0.id == tab.id }) {
+    if let i = lookup.position[tab.id] {
         bits.append("tab \(i + 1) of \(store.tabs.count)")
     }
     switch tab.kind {
@@ -2899,8 +2898,6 @@ private struct FavoriteTile: View {
     /// one-tab drag, so `tab` — the row actually grabbed, and the one the drag preview and
     /// every existing reader is about — keeps meaning exactly what it did.
     @Published var tabs: [Tab.ID] = []
-    /// The source slot stays fixed until release, so adjacent gaps can be treated as no-ops.
-    var at: Landing.Spot?
     /// Picked up by a split pane's strip: the pane alone moves, not its whole split.
     @Published var fromPane = false
     /// Whether one of ours is in flight at all, which is what the drop lines and the
@@ -2931,7 +2928,7 @@ private struct FavoriteTile: View {
         if let tab { DragRelease.shared.note(tab) }
         leaveSplitHover(nil)
         let clear = {
-            self.tab = nil; self.folder = nil; self.tabs = []; self.at = nil; self.fromPane = false
+            self.tab = nil; self.folder = nil; self.tabs = []; self.fromPane = false
             self.rowGhost = nil; self.rowGhostWidth = nil
             self.sourcePreview?.finishSource()
             self.sourcePreview = nil
@@ -3076,11 +3073,8 @@ private struct FavoriteTile: View {
 /// ponytail: `.onDrag`/`.onDrop` with a delegate rather than `.draggable`/`.dropDestination`.
 /// The Transferable pair cannot say which side of the target the pointer is on, so it can
 /// only ever drop *onto* a tab, never before or after it; this one gets the location.
-/// `at` is the row's own place in its section — the one place a drop cannot move it to, and
-/// the source slot throughout the drag. The favourites grid passes none: a
-/// tile is not a row in a section's list.
 @MainActor func dragPayload(_ tab: Tab, in store: TabStore,
-                                    at spot: Landing.Spot? = nil, ghost: AnyView? = nil,
+                                    ghost: AnyView? = nil,
                                     ghostWidth: CGFloat? = nil, fromPane: Bool = false) -> NSItemProvider {
     // Published on the next turn, not now: a state change inside the drag's own start
     // re-renders the row under the pointer, and SwiftUI drops the drag with it.
@@ -3102,7 +3096,6 @@ private struct FavoriteTile: View {
             Dragging.shared.tab = id
             Dragging.shared.folder = nil
             Dragging.shared.tabs = set
-            Dragging.shared.at = spot
             // In the same turn as `tab`, so a pane carried by its strip empties as it lifts.
             Dragging.shared.fromPane = fromPane
         }
@@ -3436,12 +3429,6 @@ struct TabDrop: DropDelegate {
     var marker: SidebarDropMarker? = nil
     var markerTarget: String? = nil
     @Binding var side: Landing.Band?
-    /// This row's place in its section, used to recognize gaps adjacent to the source.
-    /// Nil for a tile in the
-    /// favourites grid and for the two placeholder targets, which stand for a section rather
-    /// than a row in one.
-    var row: Int?
-    var rows = 0
     /// Which half of the row the pointer is in while it is offering a split, so the row can
     /// show the side the dragged tab will take before the button comes up. A plain
     /// `Binding` rather than a `@Binding` property: only a strip row has a half to draw, and
@@ -4598,8 +4585,7 @@ private struct PinnedSection: View {
         // Drawn from `store.pins`, not from the strip: a folder is not a tab, and the order
         // the rows are in is the folders’, which is what `Pins` is for. Only the entries that
         // actually draw a row are counted — a pinned pane that is not its split's lead, and
-        // an entry whose tab has gone, draw nothing, and a place in the list counted in
-        // entries rather than rows lands beside the wrong one. See `OpenTabs`.
+        // an entry whose tab has gone, draw nothing. See `OpenTabs`.
         let available = snapshot.rows
         // Empty is nothing, as in Arc: the divider follows the space’s name, and this
         // section draws no row at all — not even an empty one while a drag is in flight,
@@ -4609,8 +4595,8 @@ private struct PinnedSection: View {
         Group {
             if !available.isEmpty {
                 SidebarSectionRows(store: store, snapshot: snapshot, readinessSection: "pinned", collapsed: store.pinnedSectionCollapsed,
-                                   pullRequests: pullRequests(of: available), transition: .rowCollapse) { row, index, count in
-                    ShapeRow(store: store, row: row.visible, tab: row.tab, index: index, rows: count,
+                                   pullRequests: pullRequests(of: available), transition: .rowCollapse) { row, _, _ in
+                    ShapeRow(store: store, row: row.visible, tab: row.tab,
                              shape: \.pins, pr: presentation(of: row.visible))
                 }
                 .padding(.bottom, store.pinnedSectionCollapsed ? -Look.rowGap : 0)
@@ -4655,9 +4641,6 @@ private struct ShapeRow: View {
     @SidebarObserved var store: TabStore
     let row: Pins.Visible
     let tab: Tab?
-    /// Its place among the section's rows, and how many there are — see `TabDrop.row`.
-    let index: Int
-    let rows: Int
     let shape: ReferenceWritableKeyPath<TabStore, Pins>
     /// The pull request this row stands for, when a live folder owns it. Through the
     /// environment rather than through `StripRow` and `TabRow`'s signatures: only the Pinned
@@ -4677,7 +4660,7 @@ private struct ShapeRow: View {
                 // out here: this view hears every outline publication, and the row's drop
                 // target and overlays are rebuilt only when the answer changes.
                 let split = store.split(containing: tab.id)
-                StripRow(store: store, tab: tab, index: index, rows: rows, split: split,
+                StripRow(store: store, tab: tab, split: split,
                          lead: split.map { store.leadPane($0) == tab.id } ?? false)
             }
         }
@@ -5093,7 +5076,6 @@ private struct FolderMenu: View {
             Dragging.shared.folder = id
             Dragging.shared.tab = nil
             Dragging.shared.tabs = []
-            Dragging.shared.at = nil
         }
     }
     return NSItemProvider(object: id.uuidString as NSString)
@@ -5552,8 +5534,8 @@ private struct OpenTabs: View {
         // actually draw a row are counted — a pane that is not its split's lead, and an
         // entry whose tab has gone, draw nothing. See `PinnedSection`.
         SidebarSectionRows(store: store, snapshot: snapshot, readinessSection: "today", pullRequests: [],
-                           transition: .todayRow) { row, index, count in
-            ShapeRow(store: store, row: row.visible, tab: row.tab, index: index, rows: count, shape: \.todayShape)
+                           transition: .todayRow) { row, _, _ in
+            ShapeRow(store: store, row: row.visible, tab: row.tab, shape: \.todayShape)
         }
         // A container of rows, so VoiceOver reads this as a tab list and steps through the
         // tabs instead of announcing an anonymous stack.
@@ -5574,14 +5556,9 @@ private struct StripRow: View {
     @Environment(\.sidebarDropMarker) private var dropMarker
     let store: TabStore
     let tab: Tab
-    /// Its place in the section it is drawn in, and how many rows that section draws — see
-    /// `TabDrop.row`.
-    var index: Int?
-    var rows = 0
     /// The split this tab is a pane of, and whether it is the pane that draws the row.
     let split: Split?
     let lead: Bool
-    private var spot: Landing.Spot? { index.map { Landing.Spot(kind: tab.kind, index: $0) } }
     @State private var side: Landing.Band?
     /// Which half of the row a split would open on, while the pointer is over its middle.
     @State private var half: Landing.Side?
@@ -5601,11 +5578,11 @@ private struct StripRow: View {
                 // The transition stays on the row, not on the Group: a pane that is not the
                 // lead draws nothing, and a height pinned around nothing is a phantom row.
                 if lead {
-                    SplitRow(store: store, split: split, lead: tab, spot: spot)
+                    SplitRow(store: store, split: split, lead: tab)
                         .transition(tab.kind == .today ? .todayRow : .rowCollapse)
                 }
             } else {
-                TabRow(store: store, tab: tab, spot: spot)
+                TabRow(store: store, tab: tab)
                     .transition(tab.kind == .today ? .todayRow : .rowCollapse)
             }
         }
@@ -5649,7 +5626,7 @@ private struct StripRow: View {
         .onDrop(of: [.plainText],
                 delegate: TabDrop(store: store, target: tab, into: tab.kind,
                                   axis: .vertical, extent: width, verticalInset: Look.rowGap / 2,
-                                  marker: dropMarker, markerTarget: tab.id.uuidString, side: $side, row: index, rows: rows, half: $half,
+                                  marker: dropMarker, markerTarget: tab.id.uuidString, side: $side, half: $half,
                                   rtl: direction == .rightToLeft))
         .padding(.vertical, -Look.rowGap / 2)
     }
@@ -5668,8 +5645,6 @@ private struct SplitRow: View {
     /// The pane whose place in the strip this row stands in — what a drag of the row moves
     /// and what a drop beside it lands next to.
     let lead: Tab
-    /// Its place in the strip, so a drag can say where it started — see `Landing`.
-    var spot: Landing.Spot?
     @State private var dragWidth = Look.sidebarWidth - Look.inset * 2
     @Environment(\.strip) private var strip
     @Environment(\.colorScheme) private var colorScheme
@@ -5691,7 +5666,7 @@ private struct SplitRow: View {
         .inStrip(lead.id, strip)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dragWidth = $0 }
         .onDrag {
-            dragPayload(lead, in: store, at: spot,
+            dragPayload(lead, in: store,
                         ghost: AnyView(PaneStrip(store: store, split: split, panes: panes,
                                                 selected: selected, ticked: ticked, held: true)
                             .environment(\.colorScheme, colorScheme)), ghostWidth: dragWidth)
@@ -5997,30 +5972,30 @@ private struct TabRow: View {
     @SidebarObserved var store: TabStore
     @ObservedObject var tab: Tab
     @ObservedObject private var release = DragRelease.shared
-    /// Its place in the strip, so a drag can say where it started — see `Landing`.
-    var spot: Landing.Spot?
     /// Part of the spoken state; read here so a refreshed live folder still reaches it.
     @Environment(\.livePR) private var pr
 
     var body: some View {
         let ticked = store.selection.contains(tab.id)
-        TabRowContent(store: store, tab: tab, spot: spot,
+        TabRowContent(store: store, tab: tab,
                       selected: store.current == tab.id, ticked: ticked,
                       // Only a ticked row says or draws how many others are ticked with it.
                       selectionCount: ticked ? store.selection.count : 0,
                       renaming: store.renamingTab != nil, renamingThis: store.renamingTab == tab.id,
-                      facts: SidebarTabFacts(tab), state: tabState(tab, in: store),
+                      facts: SidebarTabFacts(tab),
                       pane: store.split(containing: tab.id) != nil,
                       muted: TabAudio.isMuted(tab),
                       nativeDragPreview: store.sidebarDragPreview != nil,
                       released: release.count(for: tab.id))
+        // Out here, not an input of the row: "tab 3 of 21" changes on every row whenever one
+        // tab opens or closes, and as an input it redrew the whole list each time.
+        .accessibilityValue(tabState(tab, in: store) + selectionSuffix(ticked, ticked ? store.selection.count : 0))
     }
 }
 
 private struct TabRowContent: View {
     let store: TabStore
     @ObservedObject var tab: Tab
-    var spot: Landing.Spot?
     let selected: Bool
     let ticked: Bool
     let selectionCount: Int
@@ -6028,7 +6003,6 @@ private struct TabRowContent: View {
     /// Whether this row is the one being renamed, rather than whether any is.
     let renamingThis: Bool
     let facts: SidebarTabFacts
-    let state: String
     let pane: Bool
     let muted: Bool
     let nativeDragPreview: Bool
@@ -6041,8 +6015,7 @@ private struct TabRowContent: View {
     @Environment(\.livePR) private var pr
     @State private var returnHovering = false
     /// One closure for the row's lifetime. A closure made in `body` is new every time, and
-    /// a new action makes the whole surface under it look changed when only the spoken
-    /// state did — "tab 3 of 21" becomes "of 22" on every row when one tab opens.
+    /// a new action makes the whole surface under it look changed on every pass.
     @State private var click = TabRowClick()
 
     var body: some View {
@@ -6055,7 +6028,7 @@ private struct TabRowContent: View {
         .tabTooltip(title, enabled: !renaming, preview: tab, in: store)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dragWidth = $0 }
         .onDrag {
-            dragPayload(tab, in: store, at: spot,
+            dragPayload(tab, in: store,
                         ghost: AnyView(surface(held: true).environmentObject(store)
                             .environment(\.colorScheme, colorScheme).environment(\.livePR, pr)),
                         ghostWidth: dragWidth)
@@ -6080,7 +6053,6 @@ private struct TabRowContent: View {
         // element the user has to find and then guess the meaning of.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(state + selectionSuffix(ticked, selectionCount))
         .accessibilityAddTraits(selected || ticked ? [.isButton, .isSelected] : .isButton)
         .accessibilityHint("Activate to show this tab. Rename and other commands are in Actions.")
         .accessibilityAction { store.selection.clear(); store.current = tab.id }
