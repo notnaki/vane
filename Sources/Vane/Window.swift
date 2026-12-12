@@ -1687,7 +1687,8 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     private var motionObserver: NSObjectProtocol?
 
     init(frame: NSRect, outgoing: SpacePreviewList, incoming: SpacePreviewList,
-         drag: CGFloat, direction: Int, source: TabStore, includesFavorites: Bool, travelWidth: CGFloat) {
+         drag: CGFloat, direction: Int, source: TabStore, includesFavorites: Bool, travelWidth: CGFloat,
+         attachesTrees: Bool = true) {
         requiresNativePopulation = NativeCachedSidebarBatchesExperiment.enabled
         outgoingCoveredOffset = outgoing.coveredOffset
         let outgoingScope = SidebarNativeReadinessScope(store: source, spaceID: outgoing.space.id, surfaceID: UUID())
@@ -1728,8 +1729,12 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
         self.incoming.wantsLayer = true
         self.outgoing.frame = NSRect(origin: NSPoint(x: drag + contentInset, y: 0), size: frame.size)
         self.incoming.frame = NSRect(origin: NSPoint(x: drag + CGFloat(direction) * travelWidth + contentInset, y: 0), size: frame.size)
-        addSubview(self.outgoing)
-        addSubview(self.incoming)
+        // Idle preparation attaches each tree in its own turn: mounted together, the
+        // window's next layout pass laid both out in one block.
+        if attachesTrees {
+            addSubview(self.outgoing)
+            addSubview(self.incoming)
+        }
         motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: nil, queue: .main) { [weak self] _ in
@@ -1909,8 +1914,14 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
         prepareIncoming()
     }
     /// Each side is a whole hosting tree: idle preparation lays them out a turn apart.
-    func prepareOutgoing() { outgoing.layoutSubtreeIfNeeded() }
-    func prepareIncoming() { incoming.layoutSubtreeIfNeeded() }
+    func prepareOutgoing() {
+        if outgoing.superview !== self { addSubview(outgoing, positioned: .below, relativeTo: nil) }
+        outgoing.layoutSubtreeIfNeeded()
+    }
+    func prepareIncoming() {
+        if incoming.superview !== self { addSubview(incoming) }
+        incoming.layoutSubtreeIfNeeded()
+    }
 
     /// Scrolling changes the viewport, not the captured row structure. Bring the
     /// existing outgoing clip view to the live offset when the gesture claims it.

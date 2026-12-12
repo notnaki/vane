@@ -1468,7 +1468,8 @@ private struct SpaceSwipe: ViewModifier {
                     let built = ProfileSpaceSlide(frame: anchor.convert(anchor.bounds, to: host),
                         outgoing: store.swipePreview(in: origin, includingFavorites: favorites),
                         incoming: store.swipePreview(in: target), drag: 0, direction: direction,
-                        source: store, includesFavorites: favorites, travelWidth: SidebarWidth.inWindow(store))
+                        source: store, includesFavorites: favorites, travelWidth: SidebarWidth.inWindow(store),
+                        attachesTrees: false)
                     built.isHidden = true
                     // Listed before mounting, so a cancel the mount provokes revokes it too.
                     self.buildingSlides.append(built)
@@ -1477,7 +1478,10 @@ private struct SpaceSwipe: ViewModifier {
                     // finger sample would detach its compositor layer until a later frame.
                     host.mountSpaceSlide(built)
                 }
-                steps.append { slide?.prepareOutgoing() }
+                steps.append { [unowned self] in
+                    guard let built = slide, self.buildingSlides.contains(where: { $0 === built }) else { return }
+                    built.prepareOutgoing()
+                }
                 steps.append { [unowned self] in
                     guard let built = slide, self.buildingSlides.contains(where: { $0 === built }) else { return }
                     built.prepareIncoming()
