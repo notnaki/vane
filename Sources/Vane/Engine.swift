@@ -989,6 +989,10 @@ struct TitleReveal: Equatable, Sendable {
         c.addUserScript(
             WKUserScript(source: StatusBar.script, injectionTime: .atDocumentEnd,
                          forMainFrameOnly: true, in: StatusBar.world))
+        // After load: `Favicons.load` reads the first icon, this follows later changes.
+        c.addUserScript(
+            WKUserScript(source: LiveFavicon.script, injectionTime: .atDocumentEnd,
+                         forMainFrameOnly: true, in: LiveFavicon.world))
         // Document *start* and every frame: the listeners have to be in place before a page
         // can autofocus its search box, and a comment box is as often in an iframe as not.
         c.addUserScript(
@@ -1064,6 +1068,7 @@ struct TitleReveal: Equatable, Sendable {
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: TabAudio.world, name: TabAudio.messageName)
         web.configuration.userContentController.add(WeakHandler(self), name: MediaTray.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: StatusBar.world, name: StatusBar.messageName)
+        web.configuration.userContentController.add(WeakHandler(self), contentWorld: LiveFavicon.world, name: LiveFavicon.messageName)
         web.configuration.userContentController.add(WeakHandler(self),
                                                     contentWorld: PageFocus.world,
                                                     name: PageFocus.messageName)
@@ -1553,6 +1558,8 @@ struct TitleReveal: Equatable, Sendable {
         old.configuration.userContentController.removeScriptMessageHandler(forName: TabAudio.messageName, contentWorld: TabAudio.world)
         old.configuration.userContentController.removeScriptMessageHandler(forName: MediaTray.messageName)
         old.configuration.userContentController.removeScriptMessageHandler(forName: StatusBar.messageName, contentWorld: StatusBar.world)
+        old.configuration.userContentController.removeScriptMessageHandler(forName: LiveFavicon.messageName, contentWorld: LiveFavicon.world)
+        LiveFavicon.forget(self)
         old.configuration.userContentController.removeScriptMessageHandler(
             forName: PageFocus.messageName, contentWorld: PageFocus.world)
         if let host = old.superview as? WebHost { host.remove(old) }
@@ -2923,6 +2930,7 @@ struct TitleReveal: Equatable, Sendable {
             return
         }
         if m.name == TabAudio.messageName { TabAudio.handle(m.body, for: self); return }
+        if m.name == LiveFavicon.messageName { LiveFavicon.receive(m, tab: self); return }
         if m.name == MeetCall.messageName { MeetCall.receive(m, tab: self); return }
         if m.name == MediaTray.messageName {
             MediaState.shared.handle(m.body, for: self, from: m.frameInfo)
