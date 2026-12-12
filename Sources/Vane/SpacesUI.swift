@@ -1478,7 +1478,10 @@ private struct SpaceSwipe: ViewModifier {
                     // finger sample would detach its compositor layer until a later frame.
                     host.mountSpaceSlide(built)
                 }
-                steps.append { slide?.prepareOutgoing() }
+                steps.append { [unowned self] in
+                    guard let built = slide, self.buildingSlides.contains(where: { $0 === built }) else { return }
+                    built.prepareOutgoing()
+                }
                 steps.append { [unowned self] in
                     guard let built = slide, self.buildingSlides.contains(where: { $0 === built }) else { return }
                     built.prepareIncoming()

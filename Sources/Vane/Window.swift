@@ -1915,7 +1915,7 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     }
     /// Each side is a whole hosting tree: idle preparation lays them out a turn apart.
     func prepareOutgoing() {
-        if outgoing.superview !== self { addSubview(outgoing, positioned: .below, relativeTo: incoming.superview === self ? incoming : nil) }
+        if outgoing.superview !== self { addSubview(outgoing, positioned: .below, relativeTo: nil) }
         outgoing.layoutSubtreeIfNeeded()
     }
     func prepareIncoming() {
