@@ -197,7 +197,8 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
             // The edge and offset above are already interpolated; animating them
             // again would resize the page every frame.
             .transaction(value: sidebarShown) { $0.animation = nil }
-            .disabled(palettePresented)
+            // Not `.disabled`: flipping it re-renders every control under it, a 40 ms stall
+            // as search opens and closes. `BrowserHostingView` holds keys and focus instead.
             .accessibilityHidden(palettePresented)
             // Adjacent surfaces follow the same translation, clipped at the page seam.
             // Laid out at its resting width, so its rows never reflow as it moves.
@@ -235,7 +236,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                 .opacity(libraryOpen || gesture.progress != nil || progress > 0 || serverSlide ? 1 : 0)
                 // Disabled at the close itself, even while still visible: that is what takes
                 // keyboard focus out of a Library closed by a path that cleared libraryOpen first.
-                .disabled(palettePresented || (!libraryOpen && gesture.progress == nil))
+                .disabled(!libraryOpen && gesture.progress == nil)
                 .allowsHitTesting(libraryOpen && !palettePresented)
                 .accessibilityHidden(!libraryOpen || palettePresented)
                 .zIndex(1)

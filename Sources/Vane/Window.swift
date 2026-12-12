@@ -700,6 +700,7 @@ final class VaneWindow: NSWindow {
     /// sliding over a sidebar that has not been disabled yet.
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         guard MainActor.assumeIsolated({ LibrarySidebarCover.admits(responder, in: self) }) else { return false }
+        if let view = responder as? NSView, MainActor.assumeIsolated({ SearchCover.covers(view) }) { return false }
         return super.makeFirstResponder(responder)
     }
 
@@ -1397,8 +1398,65 @@ final class TrafficLightRest: NSView {
 /// SwiftUI immediately so WebKit receives its viewport before the next commit.
 /// Only update the hosting root here; walking every native descendant's layout
 /// during the resize also reflows the sidebar's retained controls unnecessarily.
-@MainActor final class BrowserHostingView<Content: View>: NSHostingView<Content> {
+/// Open search owns its window. Nothing behind it takes a shortcut, focus, hover or a
+/// tooltip. Not `.disabled` on the browser: flipping that re-renders every control in the
+/// window, a 40 ms stall each time search opens and closes.
+@MainActor enum SearchCover {
+    /// Posted as search opens, so hover lit behind it clears.
+    static let opened = Notification.Name("VaneSearchOpened")
+
+    /// True for a view inside a browser host whose search is open (not search's own surface).
+    static func covers(_ view: NSView) -> Bool {
+        sequence(first: view, next: \.superview).contains { ($0 as? SearchCoveredHost)?.searchOwnsInput == true }
+    }
+
+    /// For SwiftUI hover, which has no view: search open in the window under the pointer,
+    /// unless `surface` is search itself.
+    static func blocksHover(onSearchSurface surface: Bool) -> Bool {
+        guard !surface else { return false }
+        let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+        guard let window = NSApp.window(withWindowNumber: number) else { return false }
+        return TabStore.all.contains { $0.window === window && $0.profileVisible && $0.palette != nil }
+    }
+}
+
+@MainActor protocol SearchCoveredHost: AnyObject { var searchOwnsInput: Bool { get } }
+
+extension EnvironmentValues {
+    /// Set on search's own surface, whose controls stay live while it is open.
+    @Entry var searchSurface = false
+}
+
+extension View {
+    /// `onHover` into `hovering`, held off behind open search and cleared as it opens.
+    func searchGatedHover(_ hovering: Binding<Bool>, enabled: Bool = true) -> some View {
+        modifier(SearchGatedHover(hovering: hovering, enabled: enabled))
+    }
+}
+
+private struct SearchGatedHover: ViewModifier {
+    @Binding var hovering: Bool
+    let enabled: Bool
+    @Environment(\.searchSurface) private var surface
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering = $0 && enabled && !SearchCover.blocksHover(onSearchSurface: surface) }
+            .onReceive(NotificationCenter.default.publisher(for: SearchCover.opened)) { _ in
+                if hovering, !surface { Motion.instant { hovering = false } }
+            }
+    }
+}
+
+@MainActor final class BrowserHostingView<Content: View>: NSHostingView<Content>, SearchCoveredHost {
     private var applyingFrame = false
+    weak var store: TabStore?
+
+    var searchOwnsInput: Bool { store?.palette != nil }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        searchOwnsInput ? false : super.performKeyEquivalent(with: event)
+    }
 
     override var needsLayout: Bool {
         get { super.needsLayout }
@@ -1412,6 +1470,7 @@ final class TrafficLightRest: NSView {
     /// focusability mid-slide, so answer as the motion began.
     private var focusAnswerDuringMotion: (motion: Int, answer: Bool)?
     override var acceptsFirstResponder: Bool {
+        if searchOwnsInput { return false }
         guard let window = window as? VaneWindow, window.isChromeMoving else {
             focusAnswerDuringMotion = nil
             return super.acceptsFirstResponder
@@ -1587,6 +1646,7 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         // The outer native container supplies the frame; do not separately
         // measure minimum, ideal and maximum sizes on each resize.
         content.sizingOptions = []
+        content.store = store
         let palette = BrowserPaletteHost(rootView: AnyView(BrowserPaletteOverlay()
             .environmentObject(store)
             .environmentObject(ProfileManager.shared)

@@ -213,7 +213,7 @@ struct CompactControlStyle: ButtonStyle {
                     // hover fade without replacing the button or its keyboard focus.
                     .id(reduced)
             }
-            .onHover { hovering = $0 && enabled }
+            .searchGatedHover($hovering, enabled: enabled)
             .onChange(of: enabled) { _, enabled in
                 if !enabled { Motion.instant { hovering = false } }
             }

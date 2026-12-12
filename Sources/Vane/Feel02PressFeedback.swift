@@ -25,7 +25,7 @@ extension NSHostingView: Feel02PressHostingContainer {}
     private var origin = CGPoint.zero
     private var pointerPosition: CGPoint?
     private var monitor: Any?
-    private var resignation: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
 
     func register(_ anchor: Feel02PressAnchorView) {
         anchors.add(anchor)
@@ -38,11 +38,17 @@ extension NSHostingView: Feel02PressHostingContainer {}
             .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .mouseMoved, .mouseExited, .scrollWheel]) {
             [weak self] event in self?.handle(event) ?? event
         }
-        resignation = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
+        observers = [NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
             object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated {
                 self?.release()
                 self?.releaseHover()
-            } }
+            } },
+            // Search opens over a still pointer by keyboard (⌘T, ⌘L): what it covers unlights.
+            NotificationCenter.default.addObserver(forName: SearchCover.opened, object: nil, queue: .main) {
+                [weak self] _ in MainActor.assumeIsolated {
+                    self?.release(afterLayout: true)
+                    self?.releaseHover(afterLayout: true)
+                } }]
     }
 
     /// Modal entry can be keyboard-only, with no pointer event to clear decoration.
@@ -66,8 +72,8 @@ extension NSHostingView: Feel02PressHostingContainer {}
         guard anchors.allObjects.isEmpty else { return }
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        if let resignation { NotificationCenter.default.removeObserver(resignation) }
-        resignation = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
     }
 
     private func removePlacement(_ anchor: Feel02PressAnchorView) {

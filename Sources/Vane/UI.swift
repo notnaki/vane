@@ -720,8 +720,7 @@ private struct BrowserWindowContent: View {
             // Hidden, its window-drag ground still sits over the page's left edge (#988).
             .environment(\.windowDragGroundInSidebar, true)
             // Covered by the Library once its slide has landed; see LibrarySidebarCover.
-            .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover, hidden: !interactive,
-                                              blocked: store.palette != nil))
+            .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover, hidden: !interactive))
             .accessibilityHidden(!interactive || store.palette != nil || store.libraryOpen)
             .modifier(SidebarSurfaceLayout(store: store, visible: visible, floating: floating,
                 libraryOpen: store.libraryOpen, peeking: !store.sidebarShown && peeking,
@@ -1709,7 +1708,7 @@ private struct NavigationTarget: ViewModifier {
             .background(enabled && hovering ? chromeTheme.hovered : .clear,
                         in: .rect(cornerRadius: Look.cardRadius))
             .contentShape(.rect)
-            .onHover { hovering = $0 }
+            .searchGatedHover($hovering)
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: enabled && hovering)
             .vaneMotionPolicy()
     }
@@ -3254,7 +3253,7 @@ struct PaneStrip: View {
         // pills that eased in after it read as the row lagging the switch.
         .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: hovering)
         .contentShape(.rect)
-        .onHover { hovering = $0 && isEnabled }
+        .searchGatedHover($hovering, enabled: isEnabled)
         .onChange(of: isEnabled) { _, enabled in if !enabled { hovering = false } }
         .onTapGesture { store.focusPane(split.activeTab) }
         .environment(\.rowHovering, isEnabled && hover)
@@ -6939,7 +6938,7 @@ private struct GoHomeGlyph: View {
                 .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick,
                            value: returnHovering.wrappedValue)
                 .contentShape(.rect(cornerRadius: Look.pillRadius))
-                .onHover { returnHovering.wrappedValue = $0 && isEnabled }
+                .searchGatedHover(returnHovering, enabled: isEnabled)
                 .onChange(of: isEnabled) { _, enabled in
                     if !enabled { returnHovering.wrappedValue = false }
                 }
