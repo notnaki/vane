@@ -1399,6 +1399,15 @@ final class TrafficLightRest: NSView {
 /// during the resize also reflows the sidebar's retained controls unnecessarily.
 @MainActor final class BrowserHostingView<Content: View>: NSHostingView<Content> {
     private var applyingFrame = false
+    weak var store: TabStore?
+
+    /// Open search owns the window: nothing behind it takes a shortcut or focus. Done here
+    /// rather than with `.disabled`, which re-renders every control in the window.
+    private var searchOwnsInput: Bool { store?.palette != nil }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        searchOwnsInput ? false : super.performKeyEquivalent(with: event)
+    }
 
     override var needsLayout: Bool {
         get { super.needsLayout }
@@ -1412,6 +1421,7 @@ final class TrafficLightRest: NSView {
     /// focusability mid-slide, so answer as the motion began.
     private var focusAnswerDuringMotion: (motion: Int, answer: Bool)?
     override var acceptsFirstResponder: Bool {
+        if searchOwnsInput { return false }
         guard let window = window as? VaneWindow, window.isChromeMoving else {
             focusAnswerDuringMotion = nil
             return super.acceptsFirstResponder
@@ -1587,6 +1597,7 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         // The outer native container supplies the frame; do not separately
         // measure minimum, ideal and maximum sizes on each resize.
         content.sizingOptions = []
+        content.store = store
         let palette = BrowserPaletteHost(rootView: AnyView(BrowserPaletteOverlay()
             .environmentObject(store)
             .environmentObject(ProfileManager.shared)

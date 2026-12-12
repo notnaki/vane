@@ -144,7 +144,8 @@ struct LibrarySidebarCoverGate: ViewModifier {
     let hidden: Bool
     let blocked: Bool
     func body(content: Content) -> some View {
-        content.disabled(blocked || hidden || cover.covered)
+        // Search (`blocked`) does not disable: see `BrowserHostingView.searchOwnsInput`.
+        content.disabled(hidden || cover.covered)
             .environment(\.libraryCoversSidebar, (cover.covered || hidden) && !blocked)
     }
 }
