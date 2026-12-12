@@ -489,6 +489,83 @@ import CryptoKit
         XCTAssertFalse(ChromiumCookies.destinationAllowed(profileID: id, currentProfileID: id, isPrivate: true, profiles: [id]))
         XCTAssertFalse(ChromiumCookies.destinationAllowed(profileID: id, currentProfileID: id, isPrivate: false, profiles: []))
     }
+
+    private func firefoxFixture(rows: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vane-firefox-cookie-fixture-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        // Marks the folder as Firefox-family; the library itself is not read in these tests.
+        FileManager.default.createFile(atPath: directory.appendingPathComponent("places.sqlite").path, contents: Data())
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(directory.appendingPathComponent("cookies.sqlite").path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let sql = """
+        CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, originAttributes TEXT NOT NULL DEFAULT '', name TEXT,
+          value TEXT, host TEXT, path TEXT, expiry INTEGER, lastAccessed INTEGER, creationTime INTEGER,
+          isSecure INTEGER, isHttpOnly INTEGER, inBrowserElement INTEGER DEFAULT 0, sameSite INTEGER DEFAULT 0,
+          rawSameSite INTEGER DEFAULT 0, schemeMap INTEGER DEFAULT 0, isPartitionedAttributeSet INTEGER DEFAULT 0);
+        \(rows)
+        """
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK, String(cString: sqlite3_errmsg(db)))
+        return directory
+    }
+
+    func testFirefoxCookiesKeepAttributesAndSkipContainersPrivatePartitionedAndExpired() throws {
+        let later = Int64(Date().timeIntervalSince1970) + 3600
+        let cols = "(originAttributes, name, value, host, path, expiry, isSecure, isHttpOnly, sameSite, isPartitionedAttributeSet)"
+        let folder = try firefoxFixture(rows: """
+        INSERT INTO moz_cookies \(cols) VALUES ('', 'sid', 'fixture-session', '.example.invalid', '/account', \(later), 1, 1, 2, 0);
+        INSERT INTO moz_cookies \(cols) VALUES ('', 'ms', 'v', 'example.invalid', '/', \(later * 1000), 0, 0, 0, 0);
+        INSERT INTO moz_cookies \(cols) VALUES ('^userContextId=2', 'work', 'v', 'example.invalid', '/', \(later), 1, 0, 1, 0);
+        INSERT INTO moz_cookies \(cols) VALUES ('^privateBrowsingId=1', 'private', 'v', 'example.invalid', '/', \(later), 1, 0, 1, 0);
+        INSERT INTO moz_cookies \(cols) VALUES ('', 'chips', 'v', 'example.invalid', '/', \(later), 1, 0, 0, 1);
+        INSERT INTO moz_cookies \(cols) VALUES ('', 'y9999', 'v', 'example.invalid', '/', 253402300799, 1, 0, 1, 0);
+        INSERT INTO moz_cookies \(cols) VALUES ('', 'old', 'v', 'example.invalid', '/', 1000, 1, 0, 1, 0);
+        INSERT INTO moz_cookies \(cols) VALUES ('', 'odd', 'v', 'example.invalid', '/', \(later), 1, 0, 7, 0);
+        """)
+        let opened = try FirefoxCookies.open(at: folder)
+        XCTAssertEqual(opened.cookies.map(\.name), ["sid", "ms", "y9999"])
+        XCTAssertEqual(opened.skipped, 5)
+        let sid = opened.cookies[0]
+        XCTAssertEqual(sid.value, "fixture-session")
+        XCTAssertEqual(sid.domain, ".example.invalid")
+        XCTAssertEqual(sid.path, "/account")
+        XCTAssertTrue(sid.isSecure)
+        XCTAssertTrue(sid.isHTTPOnly)
+        XCTAssertEqual(sid.sameSitePolicy?.rawValue, "strict")
+        XCTAssertEqual(sid.expiresDate?.timeIntervalSince1970, TimeInterval(later))
+        XCTAssertNil(opened.cookies[1].sameSitePolicy)
+        XCTAssertEqual(opened.cookies[1].expiresDate?.timeIntervalSince1970, TimeInterval(later))
+        XCTAssertLessThan(try XCTUnwrap(opened.cookies[2].expiresDate), Date().addingTimeInterval(400 * 86_400))
+    }
+
+    func testZenSessionsOnlyImportSkipsLibraryAndKeepsExistingCookies() async throws {
+        _ = NSApplication.shared
+        TestEnvironment.prepare()
+        let later = Int64(Date().timeIntervalSince1970) + 3600
+        let folder = try firefoxFixture(rows: """
+        INSERT INTO moz_cookies (name, value, host, path, expiry, isSecure, isHttpOnly, sameSite)
+          VALUES ('sid', 'fixture-session', 'example.invalid', '/', \(later), 1, 1, 1);
+        INSERT INTO moz_cookies (name, value, host, path, expiry, isSecure, isHttpOnly, sameSite)
+          VALUES ('existing', 'imported', 'example.invalid', '/', \(later), 1, 1, 1);
+        """)
+        let source = BrowserProfile(browser: "Zen", profile: "Synthetic", path: folder, hasHistory: true, hasBookmarks: true)
+        XCTAssertTrue(BrowserImport.SessionReview(source: source).option.isEnabled)
+        let id = UUID()
+        addTeardownBlock { await MainActor.run { Store.forget(id) } }
+        var stored = [try cookie("existing", value: "kept")]
+        let result = try await BrowserImport.importReviewed(from: source, profileID: id, includeSessions: true,
+            includeLibrary: false, validateDestination: { true },
+            readKey: { _ in XCTFail("Firefox cookies need no key"); return nil },
+            cookieAccess: { .init(fetch: { stored }, set: { stored.append($0) }) })
+        XCTAssertEqual(result.sessions?.imported, 1)
+        XCTAssertEqual(result.sessions?.skipped, 1)
+        XCTAssertNil(result.sessionsIssue)
+        XCTAssertEqual(result.history + result.bookmarks, 0)
+        XCTAssertEqual(stored.map(\.value), ["kept", "fixture-session"])
+        XCTAssertFalse(BrowserImport.resultRows(result, includeSessions: true, includeLibrary: false)
+            .contains { $0.text.contains("history") })
+    }
 }
 
 private final class CookieSecretGate: @unchecked Sendable {

@@ -400,18 +400,22 @@ enum BrowserImport {
     /// One lifecycle admission covers the source worker, atomic library transaction and
     /// optional cookie publication. Cookies are a separately reported best-effort category.
     @MainActor static func importReviewed(from source: BrowserProfile, profileID: UUID, includeSessions: Bool = false,
-        includeTabs: Bool = false,
+        includeTabs: Bool = false, includeLibrary: Bool = true,
         validateDestination: @escaping @MainActor () -> Bool,
         readKey: @escaping @Sendable (ChromiumCookies.Identity) -> Data? = { ChromiumCookies.key(identity: $0) },
         cookieAccess: (@MainActor () -> ChromiumCookies.Access)? = nil) async throws -> ReviewedResult {
         try await ImportOperations.run { admission in
             guard profileID != Profile.incognito.id, validateDestination() else { throw CancellationError() }
-            let data = try await ImportWork.run { try readSource(from: source) }
-            try Task.checkCancellation()
-            guard validateDestination() else { throw CancellationError() }
             let destination = Store.store(for: profileID)
-            let committed = try await destination.importBrowserDataAsync(visits: data.visits, bookmarks: data.bookmarks, admission: admission)
-            var result = ReviewedResult(history: committed.history, bookmarks: committed.bookmarks.imported)
+            var result = ReviewedResult()
+            if includeLibrary {
+                let data = try await ImportWork.run { try readSource(from: source) }
+                try Task.checkCancellation()
+                guard validateDestination() else { throw CancellationError() }
+                let committed = try await destination.importBrowserDataAsync(visits: data.visits, bookmarks: data.bookmarks, admission: admission)
+                result.history = committed.history
+                result.bookmarks = committed.bookmarks.imported
+            }
             if includeTabs, let readTabs = tabReader(for: source) {
                 var sidebar: ArcSidebar?
                 do { sidebar = try await ImportWork.run(readTabs) } catch is CancellationError {
@@ -433,6 +437,11 @@ enum BrowserImport {
                 }
             }
             guard includeSessions else { return result }
+            if family(of: source).isFirefox {
+                await importFirefoxSessions(from: source, into: profileID, destination: destination,
+                    admission: admission, validateDestination: validateDestination, cookieAccess: cookieAccess, result: &result)
+                return result
+            }
             guard let identity = ChromiumCookies.identity(browser: source.browser) else {
                 result.sessionsIssue = "Session import is not supported for this source browser."
                 return result
@@ -484,6 +493,28 @@ enum BrowserImport {
                 result.sessionsIssue = "Cookies were not imported. " + error.localizedDescription
             }
             return result
+        }
+    }
+
+    /// Firefox-family cookies are plaintext: no key, so one read, then the shared publisher.
+    @MainActor private static func importFirefoxSessions(from source: BrowserProfile, into profileID: UUID,
+        destination: Store, admission: ImportOperations.Admission, validateDestination: @escaping @MainActor () -> Bool,
+        cookieAccess: (@MainActor () -> ChromiumCookies.Access)?, result: inout ReviewedResult) async {
+        do {
+            let opened = try await ImportWork.run { try FirefoxCookies.open(at: source.path) }
+            guard !Task.isCancelled, validateDestination(), !destination.isRetired else {
+                result.sessions = .init(skipped: opened.cookies.count + opened.skipped, stopped: true); return
+            }
+            let access = cookieAccess?() ?? ChromiumCookies.Access(store: ProfileManager.dataStore(for: profileID).httpCookieStore)
+            var report = await ChromiumCookies.publish(opened.cookies, validate: {
+                validateDestination() && !destination.isRetired && ImportOperations.isActive(admission)
+            }, fetch: access.fetch, set: access.set, remove: access.remove)
+            report.skipped += opened.skipped
+            result.sessions = report
+        } catch is CancellationError {
+            result.sessions = .init(stopped: true)
+        } catch {
+            result.sessionsIssue = "Cookies were not imported. " + error.localizedDescription
         }
     }
 
@@ -955,11 +986,13 @@ enum BrowserImport {
         var includeSessions: Bool { option.isEnabled && option.state == .on }
         init(source: BrowserProfile) {
             option.state = .off
-            option.isEnabled = ChromiumCookies.identity(browser: source.browser) != nil
-                && ChromiumCookies.file(at: source.path) != nil
-            option.toolTip = option.isEnabled
-                ? "Optional. macOS may ask to read this browser's Safe Storage key. Existing Vane cookies are kept."
-                : "Session import requires a supported Chromium browser and its cookie database."
+            let firefox = family(of: source).isFirefox
+            option.isEnabled = firefox ? FirefoxCookies.file(at: source.path) != nil
+                : ChromiumCookies.identity(browser: source.browser) != nil && ChromiumCookies.file(at: source.path) != nil
+            option.toolTip = !option.isEnabled
+                ? "Session import requires a supported Chromium or Firefox-based browser and its cookie database."
+                : firefox ? "Optional. Container and private-window cookies are skipped. Existing Vane cookies are kept."
+                : "Optional. macOS may ask to read this browser's Safe Storage key. Existing Vane cookies are kept."
         }
     }
 
@@ -994,7 +1027,7 @@ enum BrowserImport {
             var parts: [String] = []
             if p.hasHistory { parts.append("History") }
             if p.hasBookmarks { parts.append(parts.isEmpty ? "Bookmarks" : "bookmarks") }
-            if ChromiumCookies.file(at: p.path) != nil { parts.append("optional sessions") }
+            if ChromiumCookies.file(at: p.path) != nil || FirefoxCookies.file(at: p.path) != nil { parts.append("optional sessions") }
             return .init(title: "\(p.browser) — \(p.profile)", detail: parts.joined(separator: " · "))
         }
 
@@ -1016,10 +1049,10 @@ enum BrowserImport {
 
     /// What the review card says is and is not copied, as rows.
     static let reviewFacts: [StyledAlertRows.Row] = [
-        .init("checkmark", "History and bookmarks are copied together"),
+        .init("checkmark", "History and bookmarks are copied together, or left out for a sessions-only import"),
         .init("checkmark", "Existing Vane cookies are kept"),
         .init("minus", "Site storage, passkeys and device-bound credentials are not copied"),
-        .init("minus", "Unsupported encryption, expired and partitioned cookies are skipped"),
+        .init("minus", "Unsupported encryption, expired, partitioned and Firefox container cookies are skipped"),
     ]
 
     /// Shared by detected and explicitly identified folder imports. The checkbox starts
@@ -1045,9 +1078,13 @@ enum BrowserImport {
             target: nil, action: nil)
         tabs.isEnabled = tabReader(for: chosen) != nil
         tabs.state = tabs.isEnabled ? .on : .off
+        // Off for a sessions-only import after the library already came across.
+        let library = NSButton(checkboxWithTitle: "History and bookmarks", target: nil, action: nil)
+        library.state = .on
         alert.informativeText = "Destination: \(profile.name)"
         alert.accessory = AnyView(VStack(alignment: .leading, spacing: 10) {
             StyledAlertRows(rows: reviewFacts)
+            OptionToggle(option: library)
             OptionToggle(option: tabs)
             OptionToggle(option: review.option,
                          caption: "Cookies may carry sessions, but do not guarantee a completed sign-in.")
@@ -1060,6 +1097,11 @@ enum BrowserImport {
         }
         let includeSessions = review.includeSessions
         let includeTabs = tabs.isEnabled && tabs.state == .on
+        let includeLibrary = library.state == .on
+        guard includeLibrary || includeTabs || includeSessions else {
+            if scoped { chosen.path.stopAccessingSecurityScopedResource() }
+            return
+        }
         let hadOwner = owner != nil
         let validate: @MainActor () -> Bool = { [weak owner] in
             ChromiumCookies.destinationAllowed(profileID: profileID, currentProfileID: ProfileManager.activeProfileID,
@@ -1073,10 +1115,12 @@ enum BrowserImport {
             let done = StyledAlert()
             do {
                 let result = try await importReviewed(from: chosen, profileID: profileID,
-                    includeSessions: includeSessions, includeTabs: includeTabs, validateDestination: validate)
+                    includeSessions: includeSessions, includeTabs: includeTabs, includeLibrary: includeLibrary,
+                    validateDestination: validate)
                 done.symbol = "checkmark.circle"
                 done.messageText = "Imported from \(chosen.browser)"
-                done.accessory = AnyView(StyledAlertRows(rows: resultRows(result, includeSessions: includeSessions)))
+                done.accessory = AnyView(StyledAlertRows(rows: resultRows(result, includeSessions: includeSessions,
+                    includeLibrary: includeLibrary)))
                 if result.sessionsIssue != nil || result.layoutIssue != nil || (result.sessions?.failed ?? 0) > 0 {
                     done.symbol = "exclamationmark.triangle"
                 }
@@ -1098,11 +1142,11 @@ enum BrowserImport {
     }
 
     /// The result card's rows: counts first, then what went wrong, then the sign-in caveat.
-    static func resultRows(_ result: ReviewedResult, includeSessions: Bool) -> [StyledAlertRows.Row] {
-        var rows: [StyledAlertRows.Row] = [
+    static func resultRows(_ result: ReviewedResult, includeSessions: Bool, includeLibrary: Bool = true) -> [StyledAlertRows.Row] {
+        var rows: [StyledAlertRows.Row] = includeLibrary ? [
             .init("clock.arrow.circlepath", "\(result.history.formatted()) history \(result.history == 1 ? "entry" : "entries")"),
             .init("bookmark", "\(result.bookmarks.formatted()) bookmark\(result.bookmarks == 1 ? "" : "s")"),
-        ]
+        ] : []
         if let sessions = result.sessions {
             rows.append(.init("checkmark", "\(sessions.imported.formatted()) cookies imported"))
             if sessions.skipped > 0 { rows.append(.init("minus", "\(sessions.skipped.formatted()) cookies skipped")) }

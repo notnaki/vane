@@ -77,10 +77,10 @@ What each browser brings with **Import History & Bookmarks…**:
 
 | Browser | Found automatically | History | Bookmarks (with folders) | Open and pinned tabs | Favourites | Cookies / sessions | Passwords |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Zen | ✓ every profile | ✓ | ✓ | ✓ each Zen Space becomes a Vane Space (name, emoji icon, theme colour) with its pinned tabs and folders, and open tabs | ✓ from Essentials | — | CSV |
+| Zen | ✓ every profile | ✓ | ✓ | ✓ each Zen Space becomes a Vane Space (name, emoji icon, theme colour) with its pinned tabs and folders, and open tabs | ✓ from Essentials | ✓ optional | CSV |
 | Chrome, Edge, Brave, Vivaldi, Opera, Chromium | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | ✓ optional | CSV |
 | Dia, Thorium, Helium | ✓ every profile | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
-| Firefox, Floorp, LibreWolf, Waterfox | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | — | CSV |
+| Firefox, Floorp, LibreWolf, Waterfox | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | ✓ optional | CSV |
 | Opera GX, Comet | Only with **Choose Profile Folder…** in release builds | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
 | Arc | ✓ every profile | ✓ | ✓ | use **Import from Arc…** | use **Import from Arc…** | ✓ optional | use **Import from Arc…** |
 | Safari | ✓ | ✓ | ✓ | — | — | — | CSV from the Passwords app |
@@ -94,6 +94,14 @@ pages come across; `chrome://` and `about:` pages are skipped. Chromium tabs are
 the profile's `Sessions` folder and Firefox-family tabs from `sessionstore.jsonlz4`, so quit
 the browser first for its latest tabs. Importing again skips a Space whose name you already
 have.
+
+**Also copy cookies / sessions** is off by default. For Zen and other Firefox-based
+browsers, Vane reads `cookies.sqlite` (plaintext, so no Keychain prompt). Cookies from
+containers, private windows, first-party isolation and partitioned storage are skipped,
+because a Vane profile has one cookie jar shared by its Spaces. Firefox keeps session
+cookies only in memory, so only persistent cookies come across. To copy sessions without
+importing the library again, turn off **History and bookmarks** and **Also bring … tabs**
+on the review card. Existing Vane cookies are always kept; the import never overwrites one.
 
 #### Arc replacements
 
