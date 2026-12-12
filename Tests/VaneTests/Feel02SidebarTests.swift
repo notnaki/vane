@@ -24,6 +24,27 @@ import XCTest
         return store
     }
 
+    /// A Today tab opening re-resolves Pinned (the key names every tab), but Pinned's rows
+    /// did not change: the same snapshot keeps every Pinned native owner from rebuilding.
+    func testPinnedSnapshotSurvivesATodayTabOpening() {
+        let store = fixture(count: 4), cache = Feel02SidebarRowsCache(), today = Feel02SidebarRowsCache()
+        store.tabs[0].kind = .pinned
+        store.tabs[1].kind = .pinned
+        store.syncShapes()
+        let pinned = cache.resolve(in: store, shape: store.pins)
+        let before = today.resolve(in: store, shape: store.todayShape)
+        XCTAssertEqual(pinned.rows.count, 2)
+        store.tabs.append(Tab(isPrivate: true, profileID: store.profileID))
+        store.syncShapes()
+        XCTAssertTrue(cache.resolve(in: store, shape: store.pins) === pinned)
+        let after = today.resolve(in: store, shape: store.todayShape)
+        XCTAssertFalse(after === before)
+        XCTAssertEqual(after.rows.count, before.rows.count + 1)
+        store.tabs[1].kind = .today
+        store.syncShapes()
+        XCTAssertEqual(cache.resolve(in: store, shape: store.pins).rows.count, 1)
+    }
+
     func testFolderCollapseReversalAndLockGrantInvalidateSnapshot() throws {
         let store = fixture(), cache = Feel02SidebarRowsCache()
         var folder = Folder(name: "Private")

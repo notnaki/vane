@@ -3,14 +3,6 @@ import CoreGraphics
 /// A normal sidebar drag picks the nearest gap. Resting on the middle of a row (or ⌥ at once)
 /// additionally offers a split there; ordinary reordering never has to aim at a narrow edge.
 enum Landing {
-    /// A place in one section's rows, counted as they are drawn: `index` 0 is the first row.
-    /// The section is part of it because Today and Pinned are two lists whose indices would
-    /// otherwise collide.
-    struct Spot: Equatable, Sendable {
-        var kind: TabKind
-        var index: Int
-    }
-
     /// Which part of a row the pointer is in.
     enum Band: Equatable, Sendable { case before, onto, after }
 
