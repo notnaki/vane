@@ -468,7 +468,9 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
 /// frame. A host already drawn at its size holds that until the scroll ends, as browsers
 /// leave hover where it was; a host given new rows or reattached still draws at once.
 @MainActor enum NativeSidebarLiveScroll {
-    private static var scrolling = Set<ObjectIdentifier>()
+    private final class Weak { weak var scroll: NSScrollView?; init(_ scroll: NSScrollView) { self.scroll = scroll } }
+    /// Weak: a window closed mid-momentum never posts the end.
+    private static var scrolling: [Weak] = []
     private static var observers: [NSObjectProtocol] = []
     static func install() {
         guard observers.isEmpty else { return }
@@ -478,7 +480,8 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
                 nonisolated(unsafe) let object = note.object  // posted on the main thread
                 MainActor.assumeIsolated {
                     guard let scroll = object as? NSScrollView else { return }
-                    if on { scrolling.insert(ObjectIdentifier(scroll)) } else { scrolling.remove(ObjectIdentifier(scroll)); release() }
+                    scrolling.removeAll { $0.scroll == nil || $0.scroll === scroll }
+                    if on { scrolling.append(Weak(scroll)) } else { release() }
                 }
             })
         }
@@ -487,19 +490,21 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     private final class Held { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
     private static var held: [Held] = []
     /// True when `view`'s relayout waits for the scroll to end.
-    // ponytail: a row whose title or state changes mid-scroll shows it when the scroll ends.
+    // ponytail: a row whose title, selection or state changes mid-scroll shows it when the
+    // scroll ends, as does a fresh root's second layout pass; release on input if that shows.
     static func hold(_ view: NSView, laidOut: Bool) -> Bool {
         guard laidOut, scrolls(view) else { return false }
         if !held.contains(where: { $0.view === view }) { held.append(Held(view)) }
         return true
     }
     static func scrolls(_ view: NSView) -> Bool {
-        guard !scrolling.isEmpty, let scroll = view.enclosingScrollView else { return false }
-        return scrolling.contains(ObjectIdentifier(scroll))
+        guard !scrolling.isEmpty, let scroll = view.enclosingScrollView, scroll.window != nil else { return false }
+        return scrolling.contains { $0.scroll === scroll }
     }
     /// Hover hit tests while the list moves under the pointer; never a click or drag.
     static func skipsHitTest(_ view: NSView) -> Bool {
-        guard scrolls(view) else { return false }
+        // A held button is a click or a drag, whose drop target must stay.
+        guard scrolls(view), NSEvent.pressedMouseButtons == 0 else { return false }
         switch NSApp.currentEvent?.type {
         case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
              .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .pressure: return false
@@ -540,6 +545,9 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // A carrier back in view may hold changes it missed while detached.
+        laidOutSize = nil
+        if window != nil { needsLayout = true }
         NativeSidebarLiveScroll.install()
     }
     func record(_ anchor: NativeSidebarRowLayoutView) {
