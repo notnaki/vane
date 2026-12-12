@@ -511,6 +511,12 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
         default: return true
         }
     }
+    /// A scroll view leaving its window mid-momentum may never post the end.
+    static func forget(_ scroll: NSScrollView) {
+        guard scrolling.contains(where: { $0.scroll === scroll }) else { return }
+        scrolling.removeAll { $0.scroll == nil || $0.scroll === scroll }
+        release()
+    }
     private static func release() {
         let views = held.compactMap(\.view)
         held.removeAll()
@@ -547,7 +553,8 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
         super.viewDidMoveToWindow()
         // A carrier back in view may hold changes it missed while detached.
         laidOutSize = nil
-        if window != nil { needsLayout = true }
+        if window == nil, let scroll = enclosingScrollView { NativeSidebarLiveScroll.forget(scroll) }
+        if window != nil, NativeSidebarLiveScroll.scrolls(self) { needsLayout = true }
         NativeSidebarLiveScroll.install()
     }
     func record(_ anchor: NativeSidebarRowLayoutView) {
