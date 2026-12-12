@@ -1468,7 +1468,8 @@ private struct SpaceSwipe: ViewModifier {
                     let built = ProfileSpaceSlide(frame: anchor.convert(anchor.bounds, to: host),
                         outgoing: store.swipePreview(in: origin, includingFavorites: favorites),
                         incoming: store.swipePreview(in: target), drag: 0, direction: direction,
-                        source: store, includesFavorites: favorites, travelWidth: SidebarWidth.inWindow(store))
+                        source: store, includesFavorites: favorites, travelWidth: SidebarWidth.inWindow(store),
+                        attachesTrees: false)
                     built.isHidden = true
                     // Listed before mounting, so a cancel the mount provokes revokes it too.
                     self.buildingSlides.append(built)
