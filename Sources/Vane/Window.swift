@@ -201,7 +201,10 @@ final class VaneWindow: NSWindow {
     /// (`_findAnySubviewNeedingAutoLayoutEngine`), which made sidebar scrolling drop frames.
     /// One hidden, zero-size constrained view keeps the engine alive and skips that walk.
     private func keepLayoutEngine(in view: NSView) {
+        let id = NSUserInterfaceItemIdentifier("VaneLayoutEngineAnchor")
+        guard !view.subviews.contains(where: { $0.identifier == id }) else { return }  // first launch swaps the browser back
         let anchor = NSView(frame: .zero)
+        anchor.identifier = id
         anchor.translatesAutoresizingMaskIntoConstraints = false
         anchor.isHidden = true
         view.addSubview(anchor)
