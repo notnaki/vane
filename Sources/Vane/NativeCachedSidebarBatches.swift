@@ -1121,7 +1121,10 @@ private final class NativeBatchMouseObservation {
                     // moved up into its place, until the strip went.
                     let visibleRows = (max(pitch, disclosureViewport.maxY - CGFloat(index + 1) * pitch) / pitch).rounded(.up)
                     let distance = min(CGFloat(hiddenCount), visibleRows) * pitch
-                    if let header = rowIndexByID[row.id] {
+                    // Only from rest: rows still carried down by an unfold are drawn above
+                    // where they were laid out, and starting them higher would lift them over
+                    // the header. ponytail: an interrupted fold keeps the old overtaking.
+                    if motionCount == settledMotion, let header = rowIndexByID[row.id] {
                         foldExcess.append((header, CGFloat(hiddenCount) * pitch - distance))
                     }
                     closingFolders.append((row.visible.depth, index, row.id, distance,
