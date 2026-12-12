@@ -518,7 +518,9 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
                         }
                     }
                     .opacity(showsOutgoingPreview ? 0 : 1)
-                    .allowsHitTesting(!gesture.swiping)
+                    // Not `allowsHitTesting`: flipping it moved every sidebar row view out of the
+                    // window and back twice per switch (~40 ms each, at start and landing).
+                    .hitBlocked(gesture.swiping)
                     .accessibilityHidden(gesture.swiping)
                 if showsOutgoingPreview, !gesture.profileSliding, let outgoing = gesture.outgoing {
                     outgoing.equatable()
@@ -1404,9 +1406,7 @@ private struct SpaceSwipe: ViewModifier {
               let origin = store.swipeSpace else { return false }
         let strip = store.strip
         guard let index = strip.firstIndex(where: { $0.id == store.currentSpaceID }) else { return false }
-        let adjacent = [-1, 1].compactMap { direction in
-            strip.indices.contains(index + direction) ? strip[index + direction].id : nil
-        }
+        let adjacent = Self.preparationTargets(around: index, in: strip).map(\.space.id)
         guard Set(preparedSlides.keys) == Set(adjacent) else { return false }
         return preparedSlides.allSatisfy { id, slide in
             guard let target = strip.first(where: { $0.id == id }),
@@ -1415,6 +1415,23 @@ private struct SpaceSwipe: ViewModifier {
             return store.spaceGesture.sidebarOffset <= slide.outgoingCoveredOffset
                 && slide.preparedFor(origin: origin, target: target,
                     frame: anchor.convert(anchor.bounds, to: host), width: SidebarWidth.inWindow(store))
+        }
+    }
+
+    /// The Spaces either side, wrapping at the ends as ⌃Tab cycling does: with three or
+    /// more Spaces the wrapped target replaces the missing neighbour at no extra cost,
+    /// so cycling past the last Space no longer builds its slide in the key press.
+    /// A wrap into another profile is a hop, which never slides: nothing to prepare.
+    static func preparationTargets(around index: Int, in strip: [Space]) -> [(space: Space, direction: Int)] {
+        guard strip.count > 1 else { return [] }
+        let ids = strip.map(\.id)
+        var seen = Set<UUID>()
+        return [-1, 1].compactMap { step in
+            let wraps = !strip.indices.contains(index + step)
+            let target = strip[(index + step + strip.count) % strip.count]
+            guard !wraps || target.profileID == strip[index].profileID,
+                  seen.insert(target.id).inserted else { return nil }
+            return (target, Spaces.direction(from: strip[index].id, to: target.id, in: ids))
         }
     }
 
@@ -1450,16 +1467,14 @@ private struct SpaceSwipe: ViewModifier {
             let strip = store.strip
             guard let index = strip.firstIndex(where: { $0.id == store.currentSpaceID }),
                   let origin = store.swipeSpace else { return }
-            let adjacent = [-1, 1].compactMap { direction in
-                strip.indices.contains(index + direction) ? strip[index + direction] : nil
-            }
+            let targets = Self.preparationTargets(around: index, in: strip)
+            let adjacent = targets.map(\.space)
             self.observePreparationPeers(for: Set(adjacent.map(\.profileID) + [origin.profileID]), in: store)
             // Two slides of two hosting trees each were one block of main thread (tens of
             // milliseconds on a full profile, past 200 at worst) that froze any input arriving
             // in it. One tree per turn instead; any change between turns cancels the rest.
             var steps: [() -> Void] = []
-            for direction in [-1, 1] where strip.indices.contains(index + direction) {
-                let target = strip[index + direction]
+            for (target, direction) in targets {
                 let favorites = target.profileID != store.profileID
                 guard let anchor = favorites ? store.spaceGesture.stripView : store.spaceGesture.sectionsView,
                       anchor.bounds.width > 0, anchor.bounds.height > 0 else { continue }

@@ -386,3 +386,15 @@ struct Feel09FeedbackHighlight: ViewModifier {
         NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
     }
 }
+
+extension View {
+    /// `.allowsHitTesting(!blocked)` without its cost. Flipping that modifier moves every
+    /// native view beneath it into a new container and back: each leaves and rejoins the
+    /// window, with a hover update and a full graph update per hosting view (40 ms for a
+    /// Space's sidebar rows). A clear cover takes the hits instead and nothing moves.
+    /// Unlike `allowsHitTesting(false)`, the covered area absorbs a click rather than
+    /// passing it to whatever lies beneath: use it where nothing interactive does.
+    func hitBlocked(_ blocked: Bool) -> some View {
+        overlay { Color.clear.contentShape(Rectangle()).allowsHitTesting(blocked) }
+    }
+}
