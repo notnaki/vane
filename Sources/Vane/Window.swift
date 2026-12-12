@@ -1905,9 +1905,12 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     }
 
     func prepare() {
-        outgoing.layoutSubtreeIfNeeded()
-        incoming.layoutSubtreeIfNeeded()
+        prepareOutgoing()
+        prepareIncoming()
     }
+    /// Each side is a whole hosting tree: idle preparation lays them out a turn apart.
+    func prepareOutgoing() { outgoing.layoutSubtreeIfNeeded() }
+    func prepareIncoming() { incoming.layoutSubtreeIfNeeded() }
 
     /// Scrolling changes the viewport, not the captured row structure. Bring the
     /// existing outgoing clip view to the live offset when the gesture claims it.
