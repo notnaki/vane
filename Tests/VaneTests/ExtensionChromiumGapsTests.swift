@@ -130,4 +130,39 @@ import XCTest
             """)
         XCTAssertEqual(js.evaluateScript("evals.join(',')")?.toString(), "ok|||,thrown|true|boom|,|||true")
     }
+
+    func testClipboardReadPermissionIsAnsweredInsteadOfRejected() throws {
+        // WebKit's permissions API throws for a name it does not know, as it does for clipboardRead.
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            const check = request => {
+              if ((request.permissions ?? []).includes('clipboardRead')) throw new Error("'clipboardRead' is not a valid permission.");
+              return Promise.resolve((request.permissions ?? []).every(name => name === 'storage'));
+            };
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3, permissions: ['storage']}), getURL: path => 'webkit-extension://abc' + path, id: 'abc'},
+              tabs: {create: () => Promise.reject(new Error('unused'))},
+              permissions: {contains: check, request: check, remove: check}
+            };
+            globalThis.results = [];
+            globalThis.queueMicrotask ??= task => Promise.resolve().then(task);
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        js.evaluateScript("""
+            (async () => {
+              results.push(await chrome.permissions.contains({permissions: ['clipboardRead']}));
+              results.push(await chrome.permissions.request({permissions: ['clipboardRead']}));
+              results.push(await chrome.permissions.remove({permissions: ['clipboardRead']}));
+              results.push(await chrome.permissions.contains({permissions: ['clipboardRead', 'storage']}));
+              results.push(await chrome.permissions.contains({permissions: ['clipboardRead', 'tabs']}));
+              chrome.permissions.contains({permissions: ['clipboardRead']}, value => results.push('callback:' + value));
+            })();
+            """)
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while js.evaluateScript("results.length")?.toInt32() ?? 0 < 6, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        XCTAssertEqual(js.evaluateScript("results.join(',')")?.toString(), "true,true,false,true,false,callback:true")
+    }
 }

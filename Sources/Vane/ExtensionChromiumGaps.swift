@@ -449,7 +449,28 @@ import WebKit
                   set: readOnly, remove: readOnly, clear: readOnly, setAccessLevel: readOnly, onChanged: event()
                 }));
               }
-              // Chrome answers getSelf without the `management` permission.
+              // WebKit rejects `clipboardRead` by name. Reading goes through WebKit's own paste
+              // confirmation, as in Safari, so answer it as granted instead of throwing.
+              const permissions = api.permissions;
+              if (!safari && permissions && !permissions[Symbol.for('vane.clipboardRead')]) {
+                const strip = request => {
+                  const names = Array.isArray(request?.permissions) ? request.permissions : [];
+                  return names.includes('clipboardRead') ? {...request, permissions: names.filter(name => name !== 'clipboardRead')} : null;
+                };
+                const empty = request => !request.permissions.length && !(request.origins ?? []).length;
+                for (const [key, alone] of [['contains', true], ['request', true], ['remove', false]]) {
+                  const original = permissions[key];
+                  if (typeof original !== 'function') continue;
+                  Object.defineProperty(permissions, key, {configurable: true, value: (request, callback) => {
+                    const rest = strip(request);
+                    if (!rest) return original.call(permissions, request, callback);
+                    if (empty(rest)) return reply(callback, alone);
+                    return answer(Promise.resolve(original.call(permissions, rest)), callback);
+                  }});
+                }
+                Object.defineProperty(permissions, Symbol.for('vane.clipboardRead'), {value: true});
+              }
+              // Chrome answers getSelf without the `management` permission.              // Chrome answers getSelf without the `management` permission.
               define(api, 'management', namespace());
               define(api.management, 'getSelf', callback => reply(callback, {
                 id: api.runtime.id, name: localized(manifest.name), shortName: localized(manifest.short_name ?? manifest.name),
