@@ -369,18 +369,19 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
         // move unequally still rolls its strip in SwiftUI.
         SidebarFolderRolloutRow(geometry: slot.rollout?.native == true ? nil : slot.rollout, finished: finished) { content }
             // Modifiers, never a branch: a parked row must keep its identity to stay warm.
-            .opacity(slot.parked ? 0 : 1)
+            // It goes at once: a row a fold hides without rolling was out of view, and fading
+            // on its way to its rest it was drawn over the rows of the rolling strip.
+            .animation(slot.parked ? nil : placement) { $0.opacity(slot.parked ? 0 : 1) }
             .allowsHitTesting(!inert)
             .disabled(inert)
             .accessibilityHidden(inert)
             // Parked rows rest beneath the section's first row, inert under the live row there.
-            // A row just parked still travels there as it fades, as it always has.
             // Core Animation already carries this owner's layer from where it was drawn; a
             // SwiftUI slide of the same offset on top doubled every reorder's travel. The
             // offset refuses to interpolate, and is not animated at all: an animation it
             // ignored still updated every row of the owner each frame, about 300 ms of main
             // thread per folder toggle. An unscoped transaction would also stop the fades.
-            .animation(carried && !slot.parked ? nil : placement) {
+            .animation(carried || slot.parked ? nil : placement) {
                 $0.modifier(NativeSidebarSlotOffset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap),
                                                     animates: !carried || slot.parked))
             }
@@ -706,6 +707,10 @@ private final class NativeBatchMouseObservation {
     private var placements: [UUID: Animation] = [:]
     /// Owners Core Animation carries whole in the current update.
     private var carriedOwners = Set<UUID>()
+    /// Per fold in the current motion, by the header's new index: how much less the rows
+    /// below travel than the rows it hides. Its strip only rolls the rows that were in
+    /// view; what follows rises the same distance, so it stays joined to the strip.
+    private var foldExcess: [(header: Int, excess: CGFloat)] = []
     /// When the latest running motion comes to rest, in `CACurrentMediaTime`.
     private var motionEnd: CFTimeInterval = 0
     private var rowWindow = NativeSidebarResidentWindow()
@@ -1084,6 +1089,7 @@ private final class NativeBatchMouseObservation {
                 groups[owner, default: []].append(NativeSidebarOwnedSlot(row: row, index: index, rollout: rollouts[index]))
             }
         }
+        foldExcess.removeAll()
         if let motion {
             // Rows a fold hides roll up beneath their header before they go.
             var closingFolders: [(depth: Int, index: Int, id: String, distance: CGFloat, start: NativeSidebarRolloutStart)] = []
@@ -1110,9 +1116,15 @@ private final class NativeBatchMouseObservation {
                         $0.visible.depth <= row.visible.depth
                     } ?? previousOrder.endIndex
                     let hiddenCount = previousOrder[(index + 1)..<end].filter { !authorizedRowIDs.contains($0.id) }.count
-                    let visibleTravel = max(pitch, disclosureViewport.maxY - CGFloat(index + 1) * pitch)
-                    closingFolders.append((row.visible.depth, index, row.id,
-                        min(CGFloat(hiddenCount) * pitch, visibleTravel),
+                    // Whole rows: every row the strip rolls (each one in view) ends above the
+                    // reveal edge. A part of a row left below it was drawn over the row that
+                    // moved up into its place, until the strip went.
+                    let visibleRows = (max(pitch, disclosureViewport.maxY - CGFloat(index + 1) * pitch) / pitch).rounded(.up)
+                    let distance = min(CGFloat(hiddenCount), visibleRows) * pitch
+                    if let header = rowIndexByID[row.id] {
+                        foldExcess.append((header, CGFloat(hiddenCount) * pitch - distance))
+                    }
+                    closingFolders.append((row.visible.depth, index, row.id, distance,
                         NativeSidebarRolloutStart(animation: motion.animation)))
                 }
             }
@@ -1212,7 +1224,12 @@ private final class NativeBatchMouseObservation {
             for slot in slots where uniform {
                 let target = offset + CGFloat(slot.index) * pitch
                 let start: CGFloat
-                if let old = previous[slot.id] { start = (entry?.offset ?? 0) + CGFloat(old) * pitch }
+                if let old = previous[slot.id] {
+                    // Below a fold, from just under its strip rather than from every row it hid:
+                    // rising from further, these rows overtook the strip and were drawn over it.
+                    let excess = slot.rollout == nil ? foldExcess.reduce(0) { $0 + ($1.header < slot.index ? $1.excess : 0) } : 0
+                    start = (entry?.offset ?? 0) + CGFloat(old) * pitch - excess
+                }
                 else if let rollout = slot.rollout, !rollout.closing { start = target - rollout.distance }
                 else { start = target }
                 let travel = start - target
@@ -1270,7 +1287,10 @@ private final class NativeBatchMouseObservation {
         let newHeight = sectionHeight
         if newHeight != oldHeight || anyRolling { maskExtent(from: oldHeight, motion, id: id) }
         if slidesFollowers, newHeight != oldHeight {
-            NativeSidebarFlipFollowers.slide(below: self, edge: oldHeight, from: oldHeight - newHeight, motion)
+            // What follows the section rises with its last rows, not from every row a fold hid.
+            let excess = foldExcess.reduce(0) { $0 + $1.excess }
+            NativeSidebarFlipFollowers.slide(below: self, edge: oldHeight, from: oldHeight - newHeight,
+                                             travel: oldHeight - newHeight - excess, motion)
         }
         // Settled when every motion still running has come to rest: a short one that lands
         // first must not release the clips a longer one still draws within.
