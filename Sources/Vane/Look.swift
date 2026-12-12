@@ -49,6 +49,11 @@ enum Look {
     static let rowGap: CGFloat = streamlined ? 2 : 5
     static let pillHeight: CGFloat = 36
     static let tileHeight: CGFloat = 46
+    /// The go-home badge in a favourite tile's top-right corner: disc, glyph, and inset.
+    static let goHomeBadge: CGFloat = 16
+    static let goHomeBadgeGlyph: CGFloat = 8
+    static let goHomeBadgeInset: CGFloat = 3
+    static let goHomeBadgeDelay: Duration = .milliseconds(600)
     /// The sidebar's side padding, and the gap between a pill's edge and the card.
     static let inset: CGFloat = 8
     /// Clearance around the page card on its top, trailing and bottom edges. Arc's, measured
