@@ -2331,8 +2331,35 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
         retirementStore = nil
         sidebarAcknowledgements.removeAll()
         let host = superview as? BrowserWindowHost
-        removeFromSuperview()
+        // Hidden now, in the transaction that reveals the live rows; out of the window
+        // once motion is over. Tearing down its two hosting trees here cost ~30 ms of
+        // main thread in the landing's last frames.
+        if host != nil {
+            isHidden = true
+            Self.retired.append(self)
+            Self.scheduleBurial(in: window)
+        } else {
+            removeFromSuperview()
+        }
         host?.didFinishSpaceSlide(self)
+    }
+
+    /// Retired slides waiting, hidden, to leave the window: one per idle turn.
+    private static var retired: [ProfileSpaceSlide] = []
+    private static var burial: DispatchWorkItem?
+    private static func scheduleBurial(in window: NSWindow?) {
+        burial?.cancel()
+        let work = DispatchWorkItem { [weak window] in
+            burial = nil
+            if let window = window as? VaneWindow, window.motionRemaining > 0 {
+                scheduleBurial(in: window)
+                return
+            }
+            retired.popLast()?.removeFromSuperview()
+            if !retired.isEmpty { scheduleBurial(in: window) }
+        }
+        burial = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
     private func releaseSidebarVisibility() {
