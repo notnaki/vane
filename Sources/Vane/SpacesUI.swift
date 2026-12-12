@@ -274,9 +274,79 @@ struct NewSpaceButton: View {
 
 /// The dot being dragged, for a reorder. Separate from `Dragging`, which carries a *tab*: a
 /// dot is a drop target for both, and the two have to be told apart before the drop lands.
+///
+/// While a dot is dragged the strip shows `order`: the dragged dot takes a neighbour's slot
+/// as soon as the pointer reaches it, so what you see is where it lands. A drag released
+/// anywhere but the strip puts the order back.
 @MainActor final class SpaceDragging: ObservableObject {
     static let shared = SpaceDragging()
     @Published var id: UUID?
+    /// The strip's order as previewed by the drag in progress; nil when nothing is moving.
+    @Published private(set) var order: [UUID]?
+    private var timer: Timer?
+    private var releasing = false
+
+    func start(_ id: UUID) {
+        self.id = id
+        order = nil
+        releasing = false
+        timer?.invalidate()
+        // AppKit's drag session swallows the mouse-up, so watch the button instead. The drop
+        // arrives a moment after release; only a drag nobody received is put back.
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.id == id, !self.releasing, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                self.releasing = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                    MainActor.assumeIsolated { if self?.id == id { self?.finish() } }
+                }
+            }
+        }
+    }
+
+    /// The pointer reached `target`'s dot: the dragged dot takes its slot.
+    func enter(_ target: UUID, strip: [UUID]) {
+        guard let id else { return }
+        order = Self.previewing(order ?? strip, moving: id, onto: target)
+    }
+
+    /// The dot whose slot the dragged one has taken in `strip`, the order before the drag.
+    func landing(in strip: [UUID]) -> UUID? {
+        guard let id, let order else { return nil }
+        return Self.landing(original: strip, preview: order, moving: id)
+    }
+
+    func finish() {
+        timer?.invalidate()
+        timer = nil
+        id = nil
+        order = nil
+    }
+
+    /// `ids` with `moving` placed in `target`'s slot, so the dots between shift one place.
+    nonisolated static func previewing(_ ids: [UUID], moving: UUID, onto target: UUID) -> [UUID] {
+        guard moving != target, let from = ids.firstIndex(of: moving),
+              let to = ids.firstIndex(of: target) else { return ids }
+        var out = ids
+        out.insert(out.remove(at: from), at: to)
+        return out
+    }
+
+    /// The dot that stood, before the drag, where the preview now shows `moving`; nil when
+    /// the preview puts it back where it started.
+    nonisolated static func landing(original: [UUID], preview: [UUID], moving: UUID) -> UUID? {
+        guard let slot = preview.firstIndex(of: moving), original.indices.contains(slot),
+              original[slot] != moving else { return nil }
+        return original[slot]
+    }
+
+    /// `strip` drawn in the previewed `order`; any Space the preview doesn't know keeps its place at the end.
+    nonisolated static func arranged(_ strip: [Space], by order: [UUID]?) -> [Space] {
+        guard let order else { return strip }
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return strip.enumerated().sorted { (rank[$0.element.id] ?? order.count + $0.offset, $0.offset)
+            < (rank[$1.element.id] ?? order.count + $1.offset, $1.offset) }.map(\.element)
+    }
 }
 
 /// A footer dot as a drop target. A tab dropped on it moves into that Space (Arc's shortcut
@@ -284,6 +354,8 @@ struct NewSpaceButton: View {
 struct SpaceDrop: DropDelegate {
     let store: TabStore
     let space: Space
+    /// The strip's order before the drag, which a dot reorder is measured against.
+    let strip: [UUID]
     @Binding var over: Bool
 
     func validateDrop(info: DropInfo) -> Bool {
@@ -291,9 +363,13 @@ struct SpaceDrop: DropDelegate {
         // history, and `Spaces.move` only ever writes into a Space this store owns. Refused
         // here rather than in `performDrop` so the dot never lights up as somewhere to drop.
         if Dragging.shared.tab != nil { return space.profileID == store.profileID }
-        return SpaceDragging.shared.id.map { $0 != space.id } ?? false
+        // The dragged dot itself accepts the drop: it already stands where it will land.
+        return SpaceDragging.shared.id != nil
     }
-    func dropEntered(info: DropInfo) { over = true }
+    func dropEntered(info: DropInfo) {
+        guard Dragging.shared.tab == nil else { over = true; return }
+        if SpaceDragging.shared.id != space.id { SpaceDragging.shared.enter(space.id, strip: strip) }
+    }
     func dropExited(info: DropInfo) { over = false }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
@@ -312,12 +388,14 @@ struct SpaceDrop: DropDelegate {
             return true
         }
         guard let dragged = SpaceDragging.shared.id else { return false }
-        SpaceDragging.shared.id = nil
+        let target = SpaceDragging.shared.landing(in: strip)
+        SpaceDragging.shared.finish()
+        guard let target else { return true }
         // The order is one global strip, so a dot can move past a dot from any profile. It
         // changes only the order: which profile a Space belongs to is still "Set Profile".
         let list = ProfileManager.shared.allSpaces
         guard let from = list.firstIndex(where: { $0.id == dragged }),
-              let to = list.firstIndex(where: { $0.id == space.id }) else { return false }
+              let to = list.firstIndex(where: { $0.id == target }) else { return false }
         // A dot dropped on a dot means "put it where that one is", so a rightward drag has to
         // land *after* the target — which is what `reordered` reads `to` as.
         store.reorderSpaces(from: from, to: to > from ? to + 1 : to)
@@ -330,7 +408,7 @@ struct SpaceDrop: DropDelegate {
     let id = space.id
     // Next turn, not now: a state change inside the drag's own start re-renders the dot under
     // the pointer and SwiftUI drops the drag with it. Same reason as `dragPayload`.
-    DispatchQueue.main.async { SpaceDragging.shared.id = id }
+    DispatchQueue.main.async { SpaceDragging.shared.start(id) }
     return NSItemProvider(object: id.uuidString as NSString)
 }
 
