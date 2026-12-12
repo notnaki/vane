@@ -518,7 +518,9 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
                         }
                     }
                     .opacity(showsOutgoingPreview ? 0 : 1)
-                    .allowsHitTesting(!gesture.swiping)
+                    // Not `allowsHitTesting`: flipping it moved every sidebar row view out of the
+                    // window and back twice per switch (~40 ms each, at start and landing).
+                    .hitBlocked(gesture.swiping)
                     .accessibilityHidden(gesture.swiping)
                 if showsOutgoingPreview, !gesture.profileSliding, let outgoing = gesture.outgoing {
                     outgoing.equatable()
