@@ -194,6 +194,21 @@ final class VaneWindow: NSWindow {
                 livePageResizeBuffer?.cancel()
             }
         }
+        didSet { if let contentView { keepLayoutEngine(in: contentView) } }
+    }
+    /// Without any constraint, AppKit has no persistent Auto Layout engine for the window, so every
+    /// layout pass walks the whole view tree looking for a view that needs one
+    /// (`_findAnySubviewNeedingAutoLayoutEngine`), which made sidebar scrolling drop frames.
+    /// One hidden, zero-size constrained view keeps the engine alive and skips that walk.
+    private func keepLayoutEngine(in view: NSView) {
+        let anchor = NSView(frame: .zero)
+        anchor.translatesAutoresizingMaskIntoConstraints = false
+        anchor.isHidden = true
+        view.addSubview(anchor)
+        NSLayoutConstraint.activate([
+            anchor.widthAnchor.constraint(equalToConstant: 0), anchor.heightAnchor.constraint(equalToConstant: 0),
+            anchor.leadingAnchor.constraint(equalTo: view.leadingAnchor), anchor.topAnchor.constraint(equalTo: view.topAnchor),
+        ])
     }
 
     override func orderOut(_ sender: Any?) {
