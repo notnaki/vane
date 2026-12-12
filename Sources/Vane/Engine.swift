@@ -5159,7 +5159,7 @@ struct Stash {
         // Arc: the only thing Spaces share is Favourites. The grid belongs to the profile and
         // is written there from every window; the Pinned rows belong to the Space this window
         // is showing — and it is always showing one, so there is no profile-level fallback.
-        UserDefaults.vane.set(favourites, forKey: TabStore.defaultsKey(.favourite, profileID))
+        UserDefaults.vaneState.set(favourites, forKey: TabStore.defaultsKey(.favourite, profileID))
         guard let id = currentSpaceID, var space = spaces.first(where: { $0.id == id })
         else { return }
         space.pinnedURLs = []          // migrated out; see Spaces.favourites
@@ -5421,8 +5421,8 @@ struct Stash {
         saveShape()                        // and the folders those urls are arranged in
         if space.layout != nil { space.layout = workspaceLayout() }
         let savedSpace = ProfileManager.shared.updateSpace(space)
-        UserDefaults.vane.set(urls { $0.kind == .favourite }.map(\.absoluteString),
-                                  forKey: TabStore.defaultsKey(.favourite, profileID))
+        UserDefaults.vaneState.set(urls { $0.kind == .favourite }.map(\.absoluteString),
+                                   forKey: TabStore.defaultsKey(.favourite, profileID))
         // Scroll position and back/forward list, in a sidecar — `Space` is another file's
         // Codable struct and is not mine to widen. One entry per tab, keyed by `pinnedURL`
         // exactly as the two lists above are: that is the url the rebuild hands `restore`,
