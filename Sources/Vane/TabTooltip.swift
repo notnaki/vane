@@ -69,6 +69,7 @@ enum TabTooltipLayout {
                 [weak self] event in self?.handle(event) ?? event
             }
         watch(NSApplication.didResignActiveNotification, object: nil)
+        watch(SearchCover.opened, object: nil)
         if let owner {
             for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification,
                          NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
@@ -119,7 +120,7 @@ enum TabTooltipLayout {
     }
 
     private func show(for anchor: TabTooltipAnchorView) {
-        guard anchor.enabled, let owner = anchor.window, owner.isKeyWindow, NSApp.isActive,
+        guard anchor.enabled, !SearchCover.covers(anchor), let owner = anchor.window, owner.isKeyWindow, NSApp.isActive,
               !anchor.isHiddenOrHasHiddenAncestor, !anchor.tooltipRect.isEmpty,
               let screen = owner.screen else { dismiss(); return }
         let pointer = anchor.convert(owner.convertPoint(fromScreen: mouseLocation()), from: nil)
@@ -392,7 +393,7 @@ final class TabTooltipAnchorView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        if enabled { tooltip.enter(for: self) }
+        if enabled, !SearchCover.covers(self) { tooltip.enter(for: self) }
     }
     override func mouseExited(with event: NSEvent) { tooltip.exit(for: self) }
     override func viewWillMove(toWindow newWindow: NSWindow?) {

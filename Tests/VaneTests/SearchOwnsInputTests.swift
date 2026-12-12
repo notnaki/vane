@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import vane
 
-/// Open search owns the window: the browser behind it takes no shortcut and no focus.
+/// Open search owns the window: the browser behind it takes no shortcut and no focus (`SearchCover`).
 @MainActor final class SearchOwnsInputTests: XCTestCase {
     func testOpenSearchHoldsShortcutsAndFocusBehindIt() throws {
         TestEnvironment.prepare()
@@ -17,7 +17,7 @@ import XCTest
         host.store = store
         let behind = ShortcutView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
         host.addSubview(behind)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+        let window = VaneWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
                               styleMask: [.titled], backing: .buffered, defer: true)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
@@ -30,9 +30,12 @@ import XCTest
         store.palette = .newTab
         XCTAssertFalse(host.performKeyEquivalent(with: key))
         XCTAssertFalse(host.acceptsFirstResponder)
+        XCTAssertFalse(window.makeFirstResponder(behind), "nothing behind open search takes focus")
+        XCTAssertTrue(SearchCover.covers(behind))
         store.palette = nil
         XCTAssertTrue(host.performKeyEquivalent(with: key))
         XCTAssertEqual(behind.taken, 2)
+        XCTAssertTrue(window.makeFirstResponder(behind))
     }
 }
 

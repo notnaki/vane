@@ -3818,6 +3818,7 @@ struct Stash {
             windowChrome.palettePublisher.send(newValue)
             if newValue != oldValue { windowChrome.palette = newValue }
             if palette != nil { librarySwipeMonitor.cancelPendingActivation() }
+            if oldValue == nil, newValue != nil { NotificationCenter.default.post(name: SearchCover.opened, object: self) }
             if palette != oldValue, !Motion.reduced {
                 (window as? VaneWindow)?.deferKeyViewLoop(through: Look.appearDuration + 0.15)
             }

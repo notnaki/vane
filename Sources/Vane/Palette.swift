@@ -1251,6 +1251,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             PaletteSuggestionWatch(state: store.suggestionState, changes: $suggestionChanges).equatable()
         }
         .vaneMotionPolicy()
+        .environment(\.searchSurface, true)
         .onDisappear {
             acceptingInput = false
             spaceCatalog.cancel()
