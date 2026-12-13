@@ -869,7 +869,8 @@ private struct BrowserPaletteOverlayContent: View {
                     store.palette = nil
                     store.focusPage()
                 }
-                .transition(.opacity)
+                // It fades itself in (`PaletteAppear`); this is the close's fade.
+                .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -534,11 +534,13 @@ enum PaletteMode {
 /// The search scrim, drawn by a native layer under the enclosing search fade.
 private struct PaletteScrimSurface: NSViewRepresentable {
     let opacity: Double
+    let appear: PaletteAppear
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         view.wantsLayer = true
         view.setAccessibilityElement(false)
+        appear.ground = view
         return view
     }
 
@@ -547,6 +549,49 @@ private struct PaletteScrimSurface: NSViewRepresentable {
         CATransaction.setDisableActions(true)
         view.layer?.backgroundColor = NSColor.black.withAlphaComponent(opacity).cgColor
         CATransaction.commit()
+    }
+}
+
+/// The bar's fade and scale as it opens, played on the render server. Interpolated by
+/// SwiftUI, every frame re-rendered and hit-tested the whole search surface, about 8 ms,
+/// and the bar opened at 60 Hz. SwiftUI commits the bar hidden, then shown at once; these
+/// animations, added in that same commit, carry it from hidden to shown.
+@MainActor final class PaletteAppear {
+    /// Markers in the bar's own surface and beside it, to find the bar's layer.
+    weak var bar: NSView?
+    weak var ground: NSView?
+
+    /// False when the layers are not there to animate; the caller animates in SwiftUI.
+    func play(duration: TimeInterval, scale: CGFloat) -> Bool {
+        guard let bar, let ground, let layers = LayerSlide.movingLayers(for: [bar, ground]) else { return false }
+        let begin = CACurrentMediaTime()
+        func add(_ animation: CABasicAnimation, to layer: CALayer) {
+            animation.duration = duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animation.beginTime = begin
+            animation.fillMode = .both
+            animation.pinToDisplayRate(of: nil)
+            LayerSlide.add(animation, to: layer)
+        }
+        let layer = layers[0]
+        // About the bar's centre, as `scaleEffect` does, wherever SwiftUI put the anchor.
+        let size = layer.bounds.size
+        let dx = layer.bounds.midX - (layer.bounds.minX + layer.anchorPoint.x * size.width)
+        let dy = layer.bounds.midY - (layer.bounds.minY + layer.anchorPoint.y * size.height)
+        let grow = CABasicAnimation(keyPath: "transform")
+        grow.fromValue = CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(dx, dy, 0),
+                                                                   scale, scale, 1), -dx, -dy, 0)
+        grow.toValue = CATransform3DIdentity
+        grow.isAdditive = true
+        add(grow, to: layer)
+        // SwiftUI faded the whole surface, scrim included, and the bar again inside it.
+        for faded in [layer, layer.superlayer].compactMap({ $0 }) {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            add(fade, to: faded)
+        }
+        return true
     }
 }
 
@@ -1143,6 +1188,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
     @State private var keyword: ExtensionOmnibox.Keyword?
     /// False for the first frame, so the bar can scale and fade in from `appearScale`.
     @State private var shown = false
+    /// The open's fade and scale, on the render server.
+    @State private var appear = PaletteAppear()
     @State private var acceptingInput = true
     @State private var fieldFocusRequest = 0
     @State private var scrollRequest = 0
@@ -1217,8 +1264,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // and VoiceOver should never land on a full-screen unlabelled rectangle.
                 Color.clear
                     .background {
-                        PaletteScrimSurface(opacity: sidebarAddress ? 0 : Look.scrimOpacity)
+                        PaletteScrimSurface(opacity: sidebarAddress ? 0 : Look.scrimOpacity, appear: appear)
                             .allowsHitTesting(false)
+                            .geometryGroup()
+                            .opacity(shown ? 1 : 0)
                     }
                     .contentShape(.rect)
                     // A click on a footer Space icon closes the bar and switches Space, as it
@@ -1232,6 +1281,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
 
                 bar(listHeight: sizing.listHeight)
                     .frame(width: sizing.width)
+                    .background(LayerSlideMarker { appear.bar = $0 })
+                    .geometryGroup()
                     .scaleEffect(shown ? 1 : Look.appearScale)
                     .opacity(shown ? 1 : 0)
                     // Editing the current address opens over the sidebar pill. Other
@@ -1245,6 +1296,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
                         $0.animation = motion(Look.list)
                     }
             }
+            // A layer of the palette's own for `PaletteAppear` to fade, whatever hosts it.
+            .geometryGroup()
         }
         .background {
             PaletteTabWatch(tabs: tabs, changes: $tabChanges).equatable()
@@ -1273,7 +1326,17 @@ private struct PaletteSuggestionWatch: View, Equatable {
         .onAppear {
             if !initialized { beginSession(mode) }
             tabs.watch(allTabs)
-            withAnimation(motion(Look.appear)) { shown = true }
+            guard let animation = motion(Look.appear) else { shown = true; return }
+            // After the first commit, which drew the bar hidden: its layers exist now.
+            DispatchQueue.main.async {
+                // Closed in the meantime: its close fades it.
+                guard store.palette != nil else { return }
+                if appear.play(duration: Look.appearDuration, scale: Look.appearScale) {
+                    shown = true
+                } else {
+                    withAnimation(animation) { shown = true }
+                }
+            }
         }
         .onChange(of: query) { old, _ in
             acceptedCompletion = Palette.carriedCompletion(acceptedCompletion, completion: completion,
