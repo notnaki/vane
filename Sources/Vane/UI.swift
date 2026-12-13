@@ -6791,7 +6791,13 @@ private struct TabRowTrailing: View {
             // an input to it rather than a special case around it, so `TabStore.close`
             // reaches the same answer for the same row.
             ZStack(alignment: .trailing) {
-                if hovering || closeBuilt { closeButton(closing) }
+                if hovering || closeBuilt {
+                    // On the button, so the other rows on screen start no task.
+                    closeButton(closing).task(id: hovering) {
+                        guard !hovering, (try? await Task.sleep(for: .seconds(1))) != nil, !hovering else { return }
+                        closeBuilt = false
+                    }
+                }
             }
             // Hidden, the × gives its width back to the title; under the pointer it takes
             // it again and the title shortens beside it.
@@ -6800,11 +6806,6 @@ private struct TabRowTrailing: View {
             .opacity(hovering ? 1 : 0)
             .onChange(of: hovering) { _, inside in
                 if inside { closeBuilt = true } else { closeHovering = false }
-            }
-            .task(id: hovering) {
-                guard !hovering, closeBuilt,
-                      (try? await Task.sleep(for: .seconds(1))) != nil, !hovering else { return }
-                closeBuilt = false
             }
         }
         .buttonStyle(TactileButtonStyle())
