@@ -1671,8 +1671,13 @@ private struct NavGlyphs: View {
                     if loading { tab?.stop() }
                     else { tab?.reload() }
                 } label: {
-                    Image(systemName: loading ? "xmark" : "arrow.clockwise")
-                        .contentTransition(reduceMotion || batterySaver.isActive ? .identity : .opacity)
+                    // Both glyphs stay, crossfading by opacity. A symbol `contentTransition`
+                    // makes the same fade but redraws the glyph through RenderBox every frame,
+                    // which cost a tab open about a dozen frames while its page loaded.
+                    ZStack {
+                        Image(systemName: "arrow.clockwise").opacity(loading ? 0 : 1)
+                        Image(systemName: "xmark").opacity(loading ? 1 : 0)
+                    }
                         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: loading)
                         .modifier(NavigationTarget())
                 }
@@ -3677,9 +3682,13 @@ private struct SpaceRow: View {
     @State private var icons = false
     @State private var theme = false
     @State private var live = false
+    /// The Space its popovers and sheet were opened on. They close with that Space, in the
+    /// same update as the switch: never showing the next Space's icons or colours.
+    @State private var openedOn: UUID?
     @State private var hovered = false
     @FocusState private var optionsFocused: Bool
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
+    private func shown(_ space: Space) -> Bool { store.profileVisible && openedOn == space.id }
 
     var body: some View {
         if let space = store.currentSpace {
@@ -3687,15 +3696,18 @@ private struct SpaceRow: View {
             .contextMenu {
                 SpaceMenu(store: store, space: space, icons: $icons, theme: $theme, live: $live)
             }
-            .popover(isPresented: $icons.presented(when: store.profileVisible)) { SpaceIcons(store: store, space: space) }
-            .popover(isPresented: $theme.presented(when: store.profileVisible)) { ThemeEditor(store: store, space: space) }
-            .sheet(isPresented: $live.presented(when: store.profileVisible)) {
+            .popover(isPresented: $icons.presented(when: shown(space))) { SpaceIcons(store: store, space: space) }
+            .popover(isPresented: $theme.presented(when: shown(space))) { ThemeEditor(store: store, space: space) }
+            .sheet(isPresented: $live.presented(when: shown(space))) {
                 LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
             }
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Rename Space") { renameSpace(space, in: store) }
             .accessibilityAction(named: "Change Space Icon") { icons = true }
             .accessibilityAction(named: "Edit Theme Color") { theme = true }
+            .onChange(of: icons || theme || live) { _, open in if open { openedOn = space.id } }
+            // What belonged to the Space left behind closes with it.
+            .onChange(of: space.id) { icons = false; theme = false; live = false }
         } else if store.isPrivate {
             // A private window is in no Space by design, and the list below it still needs
             // its heading. No click, no rename, no context menu — there is nothing to act on.
@@ -3715,7 +3727,7 @@ private struct SpaceRow: View {
     }
 
     private func row(_ icon: String, _ space: Space?, _ name: String) -> some View {
-        let highlighted = space != nil && (hovered || optionsFocused || icons || theme)
+        let highlighted = space.map { hovered || optionsFocused || ((icons || theme) && openedOn == $0.id) } ?? false
         return HStack(spacing: 0) {
             HStack(spacing: Look.rowSpacing) {
                 ZStack {
@@ -3734,8 +3746,11 @@ private struct SpaceRow: View {
                 .id(reduced)
                 .frame(width: Look.tileIcon, height: Look.rowHeight)
                 .accessibilityHidden(true)
+                // Its own identity per Space: a rename in progress ends with its Space,
+                // uncommitted, as it did when the whole row was rebuilt.
                 SpaceName(store: store, space: space, fallback: name)
                     .lineLimit(1)
+                    .id(space?.id)
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -4469,14 +4484,14 @@ private struct SidebarSpaceSectionContent: View {
                             retainsRows: Feel02SidebarRowsCache.retainsRows(in: store),
                             tracesLiveInput: true,
                             reportOffset: { store.spaceGesture.sidebarOffset = $0 }) {
-            SpaceRow(store: store).id(store.currentSpaceID)
+            SpaceRow(store: store).sittingOutSpaceSwitch(store.currentSpaceID)
         } rows: {
             let tidy = TidyTabs.todayCount(store) > 0
             let leaving = tidyExit.leaving(shown: tidy, in: store.currentSpaceID)
             PinnedTabs(store: store, snapshot: pinned)
             Group {
                 if tidy || leaving {
-                    TidyRow().id(store.currentSpaceID)
+                    TidyRow().sittingOutSpaceSwitch(store.currentSpaceID)
                         // A list change lands at once (see `nativeSidebarFlipMotion`) and the
                         // rows below move on layers; the divider itself still fades on the
                         // list's own curve. Only its opacity: where it lies is the stack's.
@@ -4511,7 +4526,7 @@ private struct SidebarSpaceSectionContent: View {
             NewTabRow(store: store)
                 // Everything from here down slides by the divider's pitch as it comes or goes.
                 .background(NativeSidebarFlipInsertion(present: tidy, extent: Look.tidyPitch))
-                .id(store.currentSpaceID)
+                .sittingOutSpaceSwitch(store.currentSpaceID)
                 .background(alignment: .topLeading) {
                     // An empty native owner still acknowledges its section, but
                     // must not become an extra child in the spaced row stack.
@@ -4524,7 +4539,20 @@ private struct SidebarSpaceSectionContent: View {
                     }
                 }
             OpenTabs(store: store)
-            TodayEndDropArea(store: store).id(store.currentSpaceID)
+            TodayEndDropArea(store: store).sittingOutSpaceSwitch(store.currentSpaceID)
+        }
+    }
+}
+
+extension View {
+    /// The header, divider and New Tab row stay the same views from Space to Space, and land
+    /// on the new Space without animating. Rebuilt per Space (an `id`), they cost about 20 ms
+    /// of every switch's first frame: the header's menu, popovers and controls made anew.
+    func sittingOutSpaceSwitch(_ space: UUID?) -> some View {
+        transaction(value: space) { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+            transaction.nativeSidebarFlip = nil
         }
     }
 }
