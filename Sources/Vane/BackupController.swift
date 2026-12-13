@@ -271,10 +271,13 @@ struct BackupCandidate: Identifiable, Sendable {
         panel.allowedContentTypes = [.data]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        switch BackupPasswordPrompt.export() {
-        case .encrypted(let password): Task { await export(to: url, password: password) }
-        case .unencrypted: Task { await export(to: url) }
-        case .cancelled: break
+        // After the Settings button's action returns: see `StyledAlert.runModal` (#1013).
+        Task {
+            switch BackupPasswordPrompt.export() {
+            case .encrypted(let password): await export(to: url, password: password)
+            case .unencrypted: await export(to: url)
+            case .cancelled: break
+            }
         }
     }
     func showRestorePanel() {
