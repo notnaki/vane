@@ -576,10 +576,8 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     /// root already carries: asking SwiftUI makes it update this owner's whole graph,
     /// once per owner, for every responder change while the sidebar is covered.
     override var acceptsFirstResponder: Bool {
-        // …and under a Library still sliding over it, before that disable is applied.
-        let values = rootView.inherited.values
-        // A cover-only update may have skipped this box: read the rows' own enabled state.
-        if !(values.isEnabled || values.libraryCoversSidebar) || LibrarySidebarCover.hidesSidebar(in: window) { return false }
+        // …and under an open Library or a hidden sidebar, which are not disabled.
+        if !rootView.inherited.values.isEnabled || LibrarySidebarCover.hidesSidebar(in: window) { return false }
         return super.acceptsFirstResponder
     }
     /// Keyboard navigation hands a row its focus directly, without asking first.
@@ -588,8 +586,8 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
         return super.becomeFirstResponder()
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
-        // Under the Library the rows keep their enabled environment (see
-        // `libraryCoversSidebar`); nothing there may be hovered or hit. Nor hovered while
+        // Under the Library the rows stay enabled (see `LibrarySidebarCover`); nothing
+        // there may be hovered or hit. Nor hovered while
         // the list scrolls under the pointer.
         if LibrarySidebarCover.hidesSidebar(in: window) || NativeSidebarLiveScroll.skipsHitTest(self) { return nil }
         let local = convert(point, from: superview)
@@ -1073,8 +1071,7 @@ private final class NativeBatchMouseObservation {
         // As in `refreshEnvironment`: a box write invalidates every cached root, about 7 ms
         // per folder toggle, so only a change the rows read is written.
         let rowsSeeSame = self.content != nil
-            && (environment.isEnabled || environment.libraryCoversSidebar)
-                == (inherited.isEnabled || inherited.libraryCoversSidebar)
+            && environment.isEnabled == inherited.isEnabled
             && NativeSidebarPublicEnvironment.sameRowValues(environment, inherited)
         self.content = content
         inherited = environment
@@ -1477,12 +1474,10 @@ private final class NativeBatchMouseObservation {
               environment.sidebarNativeReadinessScope == inherited.sidebarNativeReadinessScope,
               environment.sidebarNativeReadinessOwnerID == inherited.sidebarNativeReadinessOwnerID,
               environment.accessibilityReduceMotion == inherited.accessibilityReduceMotion else { return false }
-        // Most updates here change nothing the rows read: the Library covering the
-        // sidebar flips `isEnabled` and `libraryCoversSidebar` together, and a slide
-        // landing or a sibling's state changes keys the rows never see. Handing every
-        // cached root such an update cost 20–30 ms with a few hundred tabs.
-        let unchanged = (environment.isEnabled || environment.libraryCoversSidebar)
-                == (inherited.isEnabled || inherited.libraryCoversSidebar)
+        // Most updates here change nothing the rows read: a slide landing or a sibling's
+        // state changes keys the rows never see. Handing every cached root such an
+        // update cost 20–30 ms with a few hundred tabs.
+        let unchanged = environment.isEnabled == inherited.isEnabled
             && NativeSidebarPublicEnvironment.sameRowValues(environment, inherited)
         inherited = environment
         if unchanged { return true }

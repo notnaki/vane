@@ -2592,10 +2592,9 @@ struct CreateSpaceForm: View {
     @State private var colorHex: String?
     @State private var theming = false
     @FocusState private var naming: Bool
-    /// Under the Library. Hidden, the sidebar around it stays enabled (see
-    /// `LibrarySidebarCoverGate`); this form's Return and Escape buttons must not fire.
-    @Environment(\.libraryCoversSidebar) private var covered
-    private var inert: Bool { covered || !store.sidebarShown && !store.sidebarPeeking }
+    /// Under the Library or hidden, the sidebar around it stays enabled (see
+    /// `LibrarySidebarCover`); this form's Return and Escape buttons must not fire.
+    private var inert: Bool { store.libraryOpen || !store.sidebarShown && !store.sidebarPeeking }
 
     private var chosenProfile: Profile {
         profile ?? profiles.profiles.first { $0.id == store.profileID } ?? profiles.active

@@ -771,8 +771,6 @@ private struct SidebarSlideInertness: ViewModifier {
         let slide = store.sidebarSlideState
         let interactive = visible ? !slide.slidingIn : slide.holdingOut
         content
-            // Covered by the Library once its slide has landed; see LibrarySidebarCover.
-            .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover))
             .accessibilityHidden(!interactive || store.palette != nil || store.libraryOpen)
             .modifier(layout)
             .allowsHitTesting(interactive && !store.libraryOpen)
@@ -5412,12 +5410,7 @@ struct NativeSidebarPublicEnvironment: ViewModifier {
             .environment(\.dynamicTypeSize, inherited.dynamicTypeSize)
             .environment(\.legibilityWeight, inherited.legibilityWeight)
             .environment(\.controlSize, inherited.controlSize)
-            .environment(\.isEnabled, inherited.isEnabled || inherited.libraryCoversSidebar)
-            // A nested hosting view inherits the whole environment above it, so the
-            // cover's own flag would reach every row's views however `isEnabled` is
-            // pinned: each one updated, 20–30 ms whenever a slide landed. The rows
-            // never read it.
-            .environment(\.libraryCoversSidebar, false)
+            .environment(\.isEnabled, inherited.isEnabled)
             .environment(\.multilineTextAlignment, inherited.multilineTextAlignment)
             .environment(\.lineSpacing, inherited.lineSpacing)
             .environment(\.lineLimit, inherited.lineLimit)
