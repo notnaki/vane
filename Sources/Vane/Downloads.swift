@@ -2686,11 +2686,14 @@ import Darwin
         panel.message = "Where should downloads be saved?"
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         guard setDirectory(url, for: id) else {
-            let alert = StyledAlert()
-            alert.symbol = "folder.badge.questionmark"
-            alert.messageText = "Could not use this download folder"
-            alert.informativeText = "Choose a writable folder that Vane can reopen after relaunch."
-            alert.runModal()
+            // After the Settings button's action returns: see `StyledAlert.runModal`.
+            Task {
+                let alert = StyledAlert()
+                alert.symbol = "folder.badge.questionmark"
+                alert.messageText = "Could not use this download folder"
+                alert.informativeText = "Choose a writable folder that Vane can reopen after relaunch."
+                alert.runModal()
+            }
             return nil
         }
         return url
