@@ -545,13 +545,16 @@ private struct BookmarkManagerView: View {
     }
 
     private func showWriteFailure() {
-        let alert = StyledAlert()
-        alert.symbol = "bookmark"
-        alert.alertStyle = .warning
-        alert.messageText = "Could not update bookmarks"
-        alert.informativeText = "The change could not be saved. Check the folder name or storage availability and try again."
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+        // After the calling button's action returns: see `StyledAlert.runModal`.
+        Task {
+            let alert = StyledAlert()
+            alert.symbol = "bookmark"
+            alert.alertStyle = .warning
+            alert.messageText = "Could not update bookmarks"
+            alert.informativeText = "The change could not be saved. Check the folder name or storage availability and try again."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+        }
     }
 
     private func textAlert(title: String, action: String, value: String) -> (alert: NSAlert, field: NSTextField) {

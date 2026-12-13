@@ -119,6 +119,9 @@ import SwiftUI
         if let first = window.initialFirstResponder { window.makeFirstResponder(first) }
     }
 
+    /// Never call this from inside a SwiftUI action (a `Button` closure): SwiftUI queues the
+    /// card's own button actions until that outer action returns, so no button works and the
+    /// card cannot be closed (#1013). Present from a `Task` instead.
     @discardableResult
     func runModal() -> NSApplication.ModalResponse {
         prepare { NSApp.stopModal(withCode: $0) }

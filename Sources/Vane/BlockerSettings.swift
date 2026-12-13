@@ -166,14 +166,17 @@ struct BlockerSettingsSection: View {
     }
 
     static func showReport(_ report: BlockerReport, title: String) {
-        let alert = StyledAlert()
-        alert.symbol = "shield.lefthalf.filled"
-        alert.messageText = title
-        alert.informativeText = report.summary
-        alert.width = 480
-        alert.accessory = AnyView(BlockerReportList(report: report))
-        alert.addButton(withTitle: "Done")
-        alert.runModal()
+        // After the calling button's action returns: see `StyledAlert.runModal`.
+        Task {
+            let alert = StyledAlert()
+            alert.symbol = "shield.lefthalf.filled"
+            alert.messageText = title
+            alert.informativeText = report.summary
+            alert.width = 480
+            alert.accessory = AnyView(BlockerReportList(report: report))
+            alert.addButton(withTitle: "Done")
+            alert.runModal()
+        }
     }
 }
 
