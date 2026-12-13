@@ -304,6 +304,17 @@ extension TabStore {
         }
     }
 
+    /// Every tab change syncs, and the full pass republishes the whole store four or five
+    /// times even when nothing is locked: about 200 chrome redraws and window layouts per
+    /// tab opened. With no locked row and no backdrop up, only the cheap upkeep remains.
+    func enforceFolderLocksAfterSync() {
+        guard !hasLockedRows, lockedFolderBackdrop == nil else { return enforceFolderLocks() }
+        var kept = selection
+        kept.keep(tabs.map(\.id))
+        if kept != selection { selection = kept }
+        extensions.sync()
+    }
+
     func enforceFolderLocks() {
         sidebarPreviewInvalidated.send()
         objectWillChange.send()

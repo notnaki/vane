@@ -158,7 +158,7 @@ import WebKit
         }
         // Copy all folder shapes, then capture every window before releasing shared pages.
         for holder in protectionStores { holder.captureLockedFolderBackdrop() }
-        for holder in protectionStores { holder.enforceFolderLocks() }
+        for holder in protectionStores { holder.enforceFolderLocksAfterSync() }
         release(displaced)
         refreshPresentation()
     }
