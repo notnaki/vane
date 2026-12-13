@@ -17,6 +17,8 @@ import os
         /// Driven once per display tick while set, e.g. a finger's scroll deltas.
         var onTick: ((Int) -> Void)?
         @MainActor @objc func tick(_ link: CADisplayLink) {
+            // Profiles (`VANE_UI_TRACE_DIR`) see each frame, to attribute the work between two.
+            os_signpost(.event, log: AnimationSuitePerformanceTests.pointsOfInterest, name: "tick")
             stamps.append(CACurrentMediaTime())
             durations.append(link.targetTimestamp - link.timestamp)
             onTick?(stamps.count)
