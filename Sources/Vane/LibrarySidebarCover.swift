@@ -140,17 +140,20 @@ import SwiftUI
 /// The one observer of the cover, so applying it re-evaluates nothing but the sidebar.
 struct LibrarySidebarCoverGate: ViewModifier {
     @ObservedObject var cover: LibrarySidebarCover
-    /// Hidden (offscreen): disabled the same way as under the Library.
-    let hidden: Bool
     func body(content: Content) -> some View {
         // Open search neither disables nor uncovers the sidebar: see `SearchCover`.
-        content.disabled(hidden || cover.covered)
-            .environment(\.libraryCoversSidebar, cover.covered || hidden)
+        // Hidden (offscreen) is neither: flipping `.disabled`, or this environment, re-renders
+        // every control in the sidebar, a 30–40 ms frame as each show or hide landed. Hit
+        // testing and accessibility follow the slide, the keyboard leaves the sidebar as it
+        // hides (`SidebarSlideDriver`), and the one form with Return and Escape buttons
+        // checks for itself (`CreateSpaceForm`).
+        content.disabled(cover.covered)
+            .environment(\.libraryCoversSidebar, cover.covered)
     }
 }
 
 extension EnvironmentValues {
-    /// The sidebar is disabled only because the Library covers it or it is hidden. Its
+    /// The sidebar is disabled only because the Library covers it. Its
     /// native rows skip that disable: they refuse focus, hits and key views there
     /// themselves (`LibrarySidebarCover.hidesSidebar`), and handing it to them re-rendered
     /// every row, 40–60 ms with a few hundred tabs, just as a Library slide landed or a

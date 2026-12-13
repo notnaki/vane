@@ -100,8 +100,15 @@ struct SidebarSlideDriver: NSViewRepresentable {
 
     private static func releaseRowFocus(in window: NSWindow) {
         guard LibrarySidebarCover.hidesSidebar(in: window), let responder = window.firstResponder,
-              let view = ((responder as? NSTextView)?.delegate as? NSView) ?? (responder as? NSView),
-              NativeSidebarNavigation.owns(view) else { return }
+              let view = ((responder as? NSTextView)?.delegate as? NSView) ?? (responder as? NSView)
+        else { return }
+        // A row's own key view, or a field drawn in the sidebar (a Space's name, say): the
+        // hidden sidebar is not disabled, so nothing there may keep typing offscreen.
+        // Hidden, the sidebar is laid out wholly left of the window (the render server
+        // slides its layers there); a page's own fields, native or web, are not.
+        let field = view is NSTextField || responder is NSTextView
+        guard NativeSidebarNavigation.owns(view) || field && view.convert(view.bounds, to: nil).maxX <= 0
+        else { return }
         window.makeFirstResponder(nil)
     }
 }

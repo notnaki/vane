@@ -2592,6 +2592,10 @@ struct CreateSpaceForm: View {
     @State private var colorHex: String?
     @State private var theming = false
     @FocusState private var naming: Bool
+    /// Under the Library. Hidden, the sidebar around it stays enabled (see
+    /// `LibrarySidebarCoverGate`); this form's Return and Escape buttons must not fire.
+    @Environment(\.libraryCoversSidebar) private var covered
+    private var inert: Bool { covered || !store.sidebarShown && !store.sidebarPeeking }
 
     private var chosenProfile: Profile {
         profile ?? profiles.profiles.first { $0.id == store.profileID } ?? profiles.active
@@ -2687,6 +2691,7 @@ struct CreateSpaceForm: View {
                 .padding(.bottom, Look.inset)
         }
         .padding(.horizontal, Look.inset)
+        .disabled(inert)
         .onAppear { naming = true }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Create a Space")

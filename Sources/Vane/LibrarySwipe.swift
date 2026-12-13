@@ -37,8 +37,9 @@ struct LibraryNavigationLayout<Page: View, Sidebar: View, Panel: View>: View {
     let libraryOpen: Bool
     let sidebarShown: Bool
     let floating: Bool
-    /// A docked sidebar show/hide playing on the render server (`SidebarSlideState`).
-    let sidebarServerSliding: Bool
+    /// A docked sidebar show/hide playing on the render server. Read here, not in the
+    /// window's body: its flip as a slide lands would otherwise re-run the whole window.
+    let slideState: SidebarSlideState
     @WindowSidebarWidth private var sidebarWidth
     let panelWidth: CGFloat
     let palettePresented: Bool
@@ -52,7 +53,7 @@ struct LibraryNavigationLayout<Page: View, Sidebar: View, Panel: View>: View {
     var body: some View {
         PaintedLibraryNavigation(gesture: gesture, targetProgress: progress,
             libraryOpen: libraryOpen, sidebarShown: sidebarShown, floating: floating,
-            sidebarServerSliding: sidebarServerSliding,
+            sidebarServerSliding: slideState.dockedSliding,
             sidebarWidth: sidebarWidth, panelWidth: panelWidth, palettePresented: palettePresented,
             monitor: monitor, page: page, sidebar: sidebar, panel: panel)
     }

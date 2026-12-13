@@ -588,7 +588,7 @@ private struct BrowserWindowContent: View {
             LibraryNavigationLayout(gesture: store.libraryGesture,
                 libraryOpen: store.libraryOpen, sidebarShown: store.sidebarShown,
                 floating: store.sidebarFloatingChrome,
-                sidebarServerSliding: store.sidebarSlideState.dockedSliding,
+                slideState: store.sidebarSlideState,
                 panelWidth: libraryWidth, palettePresented: store.palette != nil,
                 monitor: store.librarySwipeMonitor,
                 page: WebCard()
@@ -710,22 +710,16 @@ private struct BrowserWindowContent: View {
         // the reveal transaction stalls the slide partway through its first frames.
         let visible = store.sidebarShown || peeking
         let floating = store.sidebarFloatingChrome
-        // A render-server slide flips the rows' enabled state as it lands (`SidebarSlideState`).
-        let slide = store.sidebarSlideState
-        let interactive = visible ? !slide.slidingIn : slide.holdingOut
         return Sidebar(store: store)
             // Press anchors stay mounted, inert, through a disable: covering the sidebar
             // otherwise removes one native view per control and re-adds it on the way back.
             .environment(\.sidebarRetainsControls, true)
             // Hidden, its window-drag ground still sits over the page's left edge (#988).
             .environment(\.windowDragGroundInSidebar, true)
-            // Covered by the Library once its slide has landed; see LibrarySidebarCover.
-            .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover, hidden: !interactive))
-            .accessibilityHidden(!interactive || store.palette != nil || store.libraryOpen)
-            .modifier(SidebarSurfaceLayout(store: store, visible: visible, floating: floating,
-                libraryOpen: store.libraryOpen, peeking: !store.sidebarShown && peeking,
-                toolbar: (showsToolbar || splitShown) && !store.isLittle))
-            .allowsHitTesting(interactive && !store.libraryOpen)
+            .modifier(SidebarSlideInertness(store: store, visible: visible,
+                layout: SidebarSurfaceLayout(store: store, visible: visible, floating: floating,
+                    libraryOpen: store.libraryOpen, peeking: !store.sidebarShown && peeking,
+                    toolbar: (showsToolbar || splitShown) && !store.isLittle)))
             .background {
                 SidebarSlideDriver(store: store, shown: store.sidebarShown, peeking: peeking)
                     .frame(width: 0, height: 0)
@@ -762,6 +756,26 @@ private struct BrowserWindowContent: View {
         // Out of the window any other way ends it too, rather than polling on unseen.
         guard let content = window.contentView, content.frame.contains(pointer) else { return true }
         return pointer.x > edge + Look.peekReleaseDistance
+    }
+}
+
+/// A render-server slide makes the sidebar inert until it lands (`SidebarSlideState`).
+/// Read here, not in the window's body: its flips as a slide lands would otherwise re-run
+/// the whole window.
+private struct SidebarSlideInertness: ViewModifier {
+    let store: TabStore
+    let visible: Bool
+    let layout: SidebarSurfaceLayout
+
+    func body(content: Content) -> some View {
+        let slide = store.sidebarSlideState
+        let interactive = visible ? !slide.slidingIn : slide.holdingOut
+        content
+            // Covered by the Library once its slide has landed; see LibrarySidebarCover.
+            .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover))
+            .accessibilityHidden(!interactive || store.palette != nil || store.libraryOpen)
+            .modifier(layout)
+            .allowsHitTesting(interactive && !store.libraryOpen)
     }
 }
 
