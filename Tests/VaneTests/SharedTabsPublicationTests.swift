@@ -57,6 +57,21 @@ import XCTest
         XCTAssertEqual(storeSends, 0)
     }
 
+    /// Every tab change syncs. With nothing locked, the folder-lock pass must not republish
+    /// the store: each send redraws the window's chrome and lays the window out again.
+    func testSyncWithNothingLockedDoesNotRepublishTheSource() {
+        let (first, _) = makeStores()
+        _ = tab(in: first, "kept")
+        SharedTabs.flush()
+        var sends = 0
+        let model = first.objectWillChange.sink { sends += 1 }
+        defer { model.cancel() }
+
+        SharedTabs.synchronize(from: first)
+
+        XCTAssertEqual(sends, 0)
+    }
+
     func testPeerInTheSameSpaceStillReceivesChangedRows() {
         let (first, second) = makeStores()
         second.switchTo(space: spaces[0])

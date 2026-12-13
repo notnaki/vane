@@ -6736,6 +6736,10 @@ private struct TabRowTrailing: View {
     /// The tabs whose debugger sessions the row reports: every pane, on a split's row.
     var driven: [Tab.ID]? = nil
     @State private var closeHovering = false
+    /// The hidden × is a button, a tooltip, a keyboard control and a hover tracker. Built in
+    /// every row it cost a Space switch or a folder opening a fifth of its frames, for a
+    /// glyph only the hovered row shows. It is built on hover and kept until it has faded.
+    @State private var closeBuilt = false
     @Environment(\.rowHovering) private var hovering
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
@@ -6786,9 +6790,32 @@ private struct TabRowTrailing: View {
             // section its tab is in — a pane is not a pin. The table knows that; it is
             // an input to it rather than a special case around it, so `TabStore.close`
             // reaches the same answer for the same row.
-            let glyph = TabRowGlyph.decide(kind: closing.kind, suspended: closing.suspended,
-                                           pane: pane, atHome: closing.atHome)
-            Button { store.close(closing.id) } label: {
+            ZStack(alignment: .trailing) {
+                if hovering || closeBuilt {
+                    // On the button, so the other rows on screen start no task.
+                    closeButton(closing).task(id: hovering) {
+                        guard !hovering, (try? await Task.sleep(for: .seconds(1))) != nil, !hovering else { return }
+                        closeBuilt = false
+                    }
+                }
+            }
+            // Hidden, the × gives its width back to the title; under the pointer it takes
+            // it again and the title shortens beside it.
+            .frame(width: hovering ? Look.rowTarget : 0, height: Look.rowTarget, alignment: .trailing)
+            .clipped()
+            .opacity(hovering ? 1 : 0)
+            .onChange(of: hovering) { _, inside in
+                if inside { closeBuilt = true } else { closeHovering = false }
+            }
+        }
+        .buttonStyle(TactileButtonStyle())
+        .foregroundStyle(Look.inkSecondary)
+    }
+
+    private func closeButton(_ closing: Tab) -> some View {
+        let glyph = TabRowGlyph.decide(kind: closing.kind, suspended: closing.suspended,
+                                       pane: pane, atHome: closing.atHome)
+        return Button { store.close(closing.id) } label: {
                 SpaceIcon(glyph.symbol)
                     .font(.system(size: 13, weight: .semibold))
                     .rowTarget()
@@ -6808,21 +6835,12 @@ private struct TabRowTrailing: View {
             // unloaded, so the swap is the same fade the rest of the row uses rather
             // than a cut from − to ×.
             .contentTransition(reduced ? .identity : .symbolEffect(.replace))
-            // Hidden, the × gives its width back to the title; under the pointer it takes
-            // it again and the title shortens beside it.
             // Hidden controls never take input or keyboard focus.
-            .frame(width: hovering ? Look.rowTarget : 0, alignment: .trailing)
-            .clipped()
-            .opacity(hovering ? 1 : 0)
             .allowsHitTesting(hovering)
             .disabled(!hovering)
             .accessibilityHidden(!hovering)
-            .onChange(of: hovering) { _, inside in
-                if !inside { closeHovering = false }
-            }
-        }
-        .buttonStyle(TactileButtonStyle())
-        .foregroundStyle(Look.inkSecondary)
+            // The frame around it already fades; a second fade would square the opacity.
+            .transition(.identity)
     }
 }
 
