@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import os
 
 /// The editor works in Display P3, as Arc does. Keep the components alongside the legacy
 /// hex fallback: rounding/clipping a P3 green into sRGB changes both the wheel and its wash.
@@ -91,7 +92,20 @@ struct ThemeColor: Codable, Equatable, Hashable, Sendable {
     static let darkGroundCeiling = 0.25
 
     /// WCAG relative luminance, in sRGB.
+    /// Memoized: the colour conversion goes through ColorSync, and `bounded` asks it fifteen
+    /// times per colour, for every wash a Space switch draws — about 4 ms of each switch.
+    /// ponytail: emptied when full, rather than evicted by age; a theme drag fills it fast.
+    private static let luminances = OSAllocatedUnfairLock(initialState: [ThemeColor: Double]())
     var luminance: Double {
+        if let known = Self.luminances.withLock({ $0[self] }) { return known }
+        let value = convertedLuminance
+        Self.luminances.withLock {
+            if $0.count >= 4096 { $0.removeAll(keepingCapacity: true) }
+            $0[self] = value
+        }
+        return value
+    }
+    private var convertedLuminance: Double {
         let rgb = nsColor.usingColorSpace(.sRGB)!
         func linear(_ value: Double) -> Double {
             let value = min(max(value, 0), 1)

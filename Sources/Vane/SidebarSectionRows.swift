@@ -10,7 +10,8 @@ struct SidebarSectionRows<Content: View>: View {
     @Environment(\.nativeCachedSidebarBatches) private var groupedNativeRows
     @Environment(\.sidebarNativeReadinessScope) private var nativeReadinessScope
     @ObservedObject private var dragging = Dragging.shared
-    @SidebarObserved var store: TabStore
+    /// Folding reaches it as a new `snapshot`.
+    @SidebarMembershipObserved var store: TabStore
     let snapshot: Feel02SidebarRowsCache.Snapshot
     var readinessSection: String? = nil
     var collapsed = false
@@ -33,7 +34,7 @@ struct SidebarSectionRows<Content: View>: View {
         let rows = collapsed ? [] : snapshot.rows
         if groupedNativeRows || NativeCachedSidebarBatchesExperiment.enabled {
             NativeCachedSidebarBatchSectionRows(rows: rows, modelIDs: snapshot.structuralRowIDs,
-                lockedRows: snapshot.lockedRowIDs,
+                lockedRows: snapshot.lockedRowIDs, folded: collapsed ? [] : snapshot.foldedRows,
                 protectedRows: editingRows.union(Set([dragging.tab?.uuidString, dragging.folder?.uuidString].compactMap { $0 })),
                 readinessSection: readinessSection, owner: store,
                 stability: pullRequests.map { NativeSidebarContentStability(source: snapshot, pullRequests: $0) }) { row, index, total in

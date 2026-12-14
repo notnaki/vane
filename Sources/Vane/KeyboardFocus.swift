@@ -357,7 +357,11 @@ private struct KeyboardAction: ViewModifier {
     /// key reaching one of its controls then acts on nothing. Asked at the key press, not
     /// read into `body`, so its flips re-render nothing.
     @Environment(\.windowDragGroundInSidebar) private var inSidebar
-    private var inert: Bool { inSidebar && LibrarySidebarCover.hidesSidebar(in: NSApp.keyWindow) }
+    /// A row a folder's collapse parked is likewise enabled, and refused here.
+    private var inert: Bool {
+        if let row = nativeNavigation, let navigation = row.navigation, !navigation.admits(row.row) { return true }
+        return inSidebar && LibrarySidebarCover.hidesSidebar(in: NSApp.keyWindow)
+    }
     @State private var focusOwner = UUID()
     @FocusState private var focused: Bool
     @ObservedObject private var focusVisibility = KeyboardFocusVisibility.shared

@@ -372,8 +372,10 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
             // It goes at once: a row a fold hides without rolling was out of view, and fading
             // on its way to its rest it was drawn over the rows of the rolling strip.
             .animation(slot.parked ? nil : placement) { $0.opacity(slot.parked ? 0 : 1) }
+            // Not `.disabled`: flipping it re-merged every environment writer in the row,
+            // about 12 ms of each folder toggle. Keys refuse a parked row instead: it is never
+            // among its navigation's rows (`NativeSidebarNavigation.admits`).
             .allowsHitTesting(!inert)
-            .disabled(inert)
             .accessibilityHidden(inert)
             // Parked rows rest beneath the section's first row, inert under the live row there.
             // Core Animation already carries this owner's layer from where it was drawn; a
@@ -765,6 +767,9 @@ private final class NativeBatchMouseObservation {
     /// first frames of the unfold. Kept apart from `groups` so nothing that sizes, places,
     /// hits or counts an owner's rows ever sees them; see `parkHiddenRows`.
     private var parked: [UUID: [NativeSidebarOwnedSlot]] = [:]
+    /// Rows under the section's collapsed folders, never yet shown. See `prewarmNext`.
+    private var foldedRows: [SidebarRows.Row] = []
+    private var prewarmScheduled = false
     private var rows: [SidebarRows.Row] = []
     private var authorizedRowIDs: Set<String> = []
     private var rowIndexByID: [String: Int] = [:]
@@ -1046,7 +1051,7 @@ private final class NativeBatchMouseObservation {
     }
 
     func configure(rows supplied: [SidebarRows.Row], modelIDs: Set<String>, environment: EnvironmentValues,
-                   lockedRows: Set<String> = [],
+                   lockedRows: Set<String> = [], folded: [SidebarRows.Row] = [],
                    protectedRows: Set<String> = [], readinessSection: String? = nil, transaction: Transaction = Transaction(),
                    owner: TabStore? = nil,
                    content: @escaping (SidebarRows.Row, Int, Int) -> Content) {
@@ -1230,6 +1235,8 @@ private final class NativeBatchMouseObservation {
             }
         }
         parkHiddenRows(from: previousGroups, modelIDs: modelIDs)
+        foldedRows = folded
+        schedulePrewarm()
         for key in Array(groups.keys) { groups[key]?.sort { $0.index < $1.index } }
         let currentOwners = Set(ownership.values)
         for key in Array(cache.keys) where !currentOwners.contains(key) {
@@ -1594,8 +1601,11 @@ private final class NativeBatchMouseObservation {
             guard let slots = groups[key], !slots.isEmpty else { return nil }
             return (key, slots)
         }.sorted { $0.value[0].index < $1.value[0].index }
+        // Hidden, not removed: leaving the window flipped every row of the owner to
+        // removed and back in SwiftUI, with an `onDisappear` and `onAppear` for each of its
+        // controls — about 15 ms of each folder toggle that moved rows out of view.
         for key in mounted.subtracting(wanted) {
-            cache[key]?.carrier.removeFromSuperview()
+            cache[key]?.carrier.isHidden = true
             batchCounts.graphDetaches += 1
         }
         let oldMounted = mounted
@@ -1635,7 +1645,16 @@ private final class NativeBatchMouseObservation {
                       let anchor = self.anchors[header]?.value, anchor.window === self.window else { return nil }
                 return self.convert(anchor.bounds, from: anchor).maxY + Look.rowGap
             }
-            if entry.carrier.superview !== self || needsReconcile {
+            entry.carrier.isHidden = false
+            // Re-added only when out of order: adding a subview again takes it out of the
+            // window and back, which rebuilt its rows' state as a detach does.
+            let ordered: Bool = {
+                guard entry.carrier.superview === self, let mine = subviews.firstIndex(of: entry.carrier) else { return false }
+                guard let previousHost else { return true }
+                guard let theirs = subviews.firstIndex(of: previousHost) else { return false }
+                return mine > theirs
+            }()
+            if !ordered {
                 addSubview(entry.carrier, positioned: previousHost == nil ? .below : .above, relativeTo: previousHost)
             }
             previousHost = entry.carrier
@@ -1703,6 +1722,54 @@ private final class NativeBatchMouseObservation {
             guard let key = ownership[slot.id], cache[key] != nil, modelIDs.contains(slot.id) else { continue }
             park([slot], in: key)
         }
+    }
+
+    private func schedulePrewarm() {
+        guard !prewarmScheduled, !foldedRows.isEmpty else { return }
+        prewarmScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            prewarmScheduled = false
+            prewarmNext()
+        }
+    }
+
+    /// Builds the rows of a collapsed folder before its first unfold, an owner at a time on
+    /// an idle turn, and parks them as a fold parks the rows it hides. Built on the unfold
+    /// itself they took about 140 ms of its first frame. Only within `parkedLimit`, and
+    /// never a row behind authentication.
+    private func prewarmNext() {
+        guard !disposed, window != nil, content != nil else { return }
+        guard motionCount == settledMotion, CACurrentMediaTime() >= motionEnd else { schedulePrewarm(); return }
+        var room = Self.parkedLimit - parked.values.reduce(0) { $0 + $1.count }
+        var slots: [NativeSidebarOwnedSlot] = []
+        var parent: UUID?
+        for row in foldedRows where room > 0 && slots.count < SidebarRowWindow.batch {
+            guard ownership[row.id] == nil, row.visible.entry.folder == nil,
+                  !lockedRowIDs.contains(row.id), let folder = row.visible.entry.parent,
+                  let header = rowIndexByID[folder.uuidString],
+                  rows[header].visible.entry.folder?.collapsed == true,
+                  !underAuthentication(row) else { continue }
+            if parent == nil { parent = folder }
+            guard folder == parent else { break }
+            slots.append(NativeSidebarOwnedSlot(row: row, index: header + 1 + slots.count, rollout: nil, parked: true))
+            room -= 1
+        }
+        guard !slots.isEmpty else { return }
+        let key = UUID()
+        for slot in slots { ownership[slot.id] = key }
+        let host = NativeSidebarBatchHostingView(rootView: makeRoot(slots: [], parked: slots))
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        let entry = Entry(key: key, host: host, generation: generation, carrier: NativeSidebarBatchCarrier(frame: .zero))
+        cache[key] = entry
+        parked[key] = slots
+        place(entry, slots: [])
+        addSubview(entry.carrier, positioned: .below, relativeTo: nil)
+        entry.carrier.layoutSubtreeIfNeeded()
+        entry.carrier.isHidden = true
+        batchCounts.coldGraphCreates += 1
+        schedulePrewarm()
     }
 
     /// ponytail: one cap for the whole section, topmost rows first. A huge folder's tail
@@ -1896,6 +1963,7 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
     let modelIDs: Set<String>
     let revision: UUID
     var lockedRows: Set<String> = []
+    var folded: [SidebarRows.Row] = []
     var protectedRows: Set<String> = []
     var readinessSection: String? = nil
     var owner: TabStore? = nil
@@ -1912,7 +1980,7 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
         }
         context.coordinator.revision = revision
         view.configure(rows: rows, modelIDs: modelIDs, environment: context.environment, lockedRows: lockedRows,
-                       protectedRows: protectedRows, readinessSection: readinessSection,
+                       folded: folded, protectedRows: protectedRows, readinessSection: readinessSection,
                        transaction: context.transaction, owner: owner, content: content)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeCachedSidebarBatchesView<Content>, context: Context) -> CGSize? {
@@ -1929,6 +1997,7 @@ struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
     let rows: [SidebarRows.Row]
     let modelIDs: Set<String>
     var lockedRows: Set<String> = []
+    var folded: [SidebarRows.Row] = []
     var protectedRows: Set<String> = []
     var readinessSection: String? = nil
     var owner: TabStore? = nil
@@ -1941,7 +2010,7 @@ struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
                 readinessSection: readinessSection, owner: owner.map(ObjectIdentifier.init))
         })
         return NativeCachedSidebarBatchesBridge(rows: rows, modelIDs: modelIDs, revision: revision,
-            lockedRows: lockedRows, protectedRows: protectedRows, readinessSection: readinessSection, owner: owner, content: content)
+            lockedRows: lockedRows, folded: folded, protectedRows: protectedRows, readinessSection: readinessSection, owner: owner, content: content)
             .equatable()
             .frame(height: max(0, CGFloat(rows.count) * (Look.rowHeight + Look.rowGap) - Look.rowGap))
             .vaneMotionPolicy()

@@ -257,6 +257,8 @@ import SwiftUI
             }
         } else if activeToken == token { activeToken = nil }
     }
+    /// Whether `row` is one the section shows: a row a collapse parked, still mounted, is not.
+    func admits(_ row: String) -> Bool { rows.contains(row) }
     func requestFocus(token: UUID, row: String) {
         diagnose("request row=\(row) token=\(token) authorized=\(rows.contains(row)) controls=\(controls.count) containerWindow=\(container?.window?.windowNumber ?? -1)")
         guard rows.contains(row) else { return }

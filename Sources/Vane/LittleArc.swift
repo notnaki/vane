@@ -510,7 +510,7 @@ struct LittleArcView: View {
                     // Over the page it needs a ground of its own; above it, the window's shows.
                     .background { if autoHide { ZStack { WindowGlass(); SpaceGround() } } }
             } page: {
-                WebCard(topGap: 0, edgeToEdge: true)
+                WebCard(store: store, topGap: 0, edgeToEdge: true)
             }
             // Last, so ⌘L's bar composites over the bar as well as the page.
             if let mode = store.palette {
@@ -547,7 +547,7 @@ struct LittleArcBar: View {
     var body: some View {
         HStack(spacing: Look.inset) {
             Spacer().frame(width: 62)          // traffic lights
-            AddressPill(tab: store.active, showsProfile: true)
+            AddressPill(store: store, tab: store.active, showsProfile: true)
             OpenInButton()
                 .layoutPriority(1)
         }

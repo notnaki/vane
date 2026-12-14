@@ -456,20 +456,17 @@ extension View {
 /// Profile favourites travel with the incoming Space only at a profile boundary.
 /// Observing the gesture here keeps the rest of the browser out of per-frame updates.
 struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
-    // Section membership changes must refresh the shell's readiness declaration
-    // even when the gesture, store identity and generic section view stay equal.
-    @SidebarObserved var store: TabStore
+    /// Deaf to folding: the readiness declaration, which folding changes, is
+    /// `SpaceStripReadiness`'s.
+    @SidebarMembershipObserved var store: TabStore
     let favorites: Favorites
     let sections: Sections
     private let favoriteCount: Int
     @ObservedObject private var gesture: SpaceGesture
-    @Environment(\.nativeCachedSidebarBatches) private var nativeCachedBatches
-    @State private var readinessPinnedRows = Feel02SidebarRowsCache()
-    @State private var readinessTodayRows = Feel02SidebarRowsCache()
     @State private var readinessOwnerID = UUID()
 
     init(store: TabStore, favorites: Favorites, sections: Sections) {
-        _store = SidebarObserved(wrappedValue: store)
+        _store = SidebarMembershipObserved(wrappedValue: store)
         self.favorites = favorites
         self.sections = sections
         favoriteCount = store.tabs.filter { $0.kind == .favourite }.count
@@ -489,19 +486,8 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
         store.window?.contentView is BrowserWindowHost && gesture.sectionsView != nil
     }
 
-    private func declareNativePopulation(_ scope: SidebarNativeReadinessScope) -> [String: [String]]? {
-        guard nativeCachedBatches || NativeCachedSidebarBatchesExperiment.enabled else { return nil }
-        let pinned = readinessPinnedRows.resolve(in: store, shape: store.pins).rows
-        let today = readinessTodayRows.resolve(in: store, shape: store.todayShape).rows
-        let sections = ["today": today.map(\.id),
-                        "pinned": store.pinnedSectionCollapsed ? [] : pinned.map(\.id)]
-        SidebarNativeReadinessCoordinator.shared.expectPopulation(scope, sections: sections, populationOwnerID: readinessOwnerID)
-        return sections
-    }
-
     var body: some View {
         let readinessScope = SidebarNativeReadinessScope(store: store, spaceID: store.currentSpaceID)
-        let readinessSections = declareNativePopulation(readinessScope)
 
         // Keep both sections in one tree when a gesture starts, reverses or springs back.
         // Only profile boundaries move the grid; ordinary Space switches leave it fixed.
@@ -531,10 +517,8 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
                         .accessibilityHidden(true)
                 }
             }
-            .background(SpaceStripAnchor(store: store, gesture: gesture, moving: false, sectionsOnly: true,
-                                         renderedSpaceID: store.currentSpaceID,
-                                         renderedAtRest: !gesture.swiping && !gesture.profileSliding && gesture.drag == 0,
-                                         readinessSections: readinessSections, readinessOwnerID: readinessOwnerID))
+            .background(SpaceStripReadiness(store: store, gesture: gesture, scope: readinessScope,
+                                            ownerID: readinessOwnerID))
             .opacity(gesture.profileSliding ? 0 : 1)
         }
         .background(SpaceStripAnchor(store: store, gesture: gesture, moving: false))
@@ -553,6 +537,36 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
             SpaceSidebarPreview(preview: store.swipePreview(in: space), spaceID: space.id,
                 drag: gesture.drag, direction: gesture.previewDirection, favoriteCount: favoriteCount)
         }
+    }
+}
+
+/// The rows the sections will mount, declared to the shell's readiness. Section membership
+/// changes, folding included, must refresh it even when the gesture, store identity and
+/// generic section view stay equal.
+private struct SpaceStripReadiness: View {
+    @SidebarObserved var store: TabStore
+    @ObservedObject var gesture: SpaceGesture
+    let scope: SidebarNativeReadinessScope
+    let ownerID: UUID
+    @Environment(\.nativeCachedSidebarBatches) private var nativeCachedBatches
+    @State private var pinnedRows = Feel02SidebarRowsCache()
+    @State private var todayRows = Feel02SidebarRowsCache()
+
+    private func declareNativePopulation() -> [String: [String]]? {
+        guard nativeCachedBatches || NativeCachedSidebarBatchesExperiment.enabled else { return nil }
+        let pinned = pinnedRows.resolve(in: store, shape: store.pins).rows
+        let today = todayRows.resolve(in: store, shape: store.todayShape).rows
+        let sections = ["today": today.map(\.id),
+                        "pinned": store.pinnedSectionCollapsed ? [] : pinned.map(\.id)]
+        SidebarNativeReadinessCoordinator.shared.expectPopulation(scope, sections: sections, populationOwnerID: ownerID)
+        return sections
+    }
+
+    var body: some View {
+        SpaceStripAnchor(store: store, gesture: gesture, moving: false, sectionsOnly: true,
+                         renderedSpaceID: store.currentSpaceID,
+                         renderedAtRest: !gesture.swiping && !gesture.profileSliding && gesture.drag == 0,
+                         readinessSections: declareNativePopulation(), readinessOwnerID: ownerID)
     }
 }
 

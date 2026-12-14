@@ -1468,6 +1468,7 @@ private struct ArchivedTabsPane: View {
         let littleOnly: Bool
         let profileIDs: Set<UUID>
     }
+    private struct Refresh: Equatable { let request: Request; let open: Bool }
     private var request: Request {
         Request(revision: archives.revision, query: library.query(in: store), littleOnly: library.littleArcOnly,
                 profileIDs: store.isPrivate ? [] : library.profileFilters[.archived, default: []])
@@ -1507,8 +1508,16 @@ private struct ArchivedTabsPane: View {
                 }
             }
         }
-        .task(id: request) {
+        .task(id: Refresh(request: request, open: store.libraryOpen)) {
             let asked = request
+            // Opening or closing asks only for what is not shown yet.
+            if resultGate.isCurrent(asked, refreshing: false) { searching = false; return }
+            if !store.libraryOpen {
+                // Closed, the panel is still laid out offscreen. A tab archived now must not
+                // re-search and re-lay out the list under the sidebar's own motion, about
+                // 15 ms of it: the list catches up once archiving pauses, or as it opens.
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
             searching = true
             if !asked.query.isEmpty {
                 do { try await Task.sleep(for: LocalSuggestionReader.debounce) } catch { return }

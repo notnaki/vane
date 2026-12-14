@@ -3545,6 +3545,13 @@ struct Stash {
     let sidebarRowsProtectionRevoked = PassthroughSubject<Void, Never>()
     lazy var sidebarObservation = SidebarObservation(store: self)
     lazy var chromeObservation = ChromeObservation(store: self)
+    lazy var windowContentSlice = TabStore.windowContentSlice(self)
+    lazy var sidebarChromeSlice = TabStore.sidebarChromeSlice(self)
+    lazy var groundSlice = TabStore.groundSlice(self)
+    lazy var webCardSlice = TabStore.webCardSlice(self)
+    lazy var pillSlice = TabStore.pillSlice(self)
+    lazy var sidebarRowSlice = TabStore.sidebarRowSlice(self)
+    lazy var sidebarOutlineSlice = TabStore.sidebarOutlineSlice(self)
     /// Above zero while `current` or `selection` is being published. `ChromeObservation`
     /// skips exactly those, and `didSet` publishes as usual. A `$current`/`$selection` sink
     /// runs inside the window, so a store write it makes synchronously is hidden from chrome:
@@ -3578,8 +3585,30 @@ struct Stash {
         willSet { selectionPublications += 1 }
         didSet {
             selectionPublications -= 1
-            if oldValue != selection { extensions.sync() }
+            if oldValue != selection {
+                remark(oldValue.ids.union(selection.ids))
+                extensions.sync()
+            }
         }
+    }
+    /// Each row's own answer to "am I the selected tab, am I ticked", so a selection change
+    /// redraws the rows it changes rather than every row the window has mounted. Rows used
+    /// to observe `selection` and `current` themselves: a tab opening redrew all of them.
+    /// ponytail: entries for closed tabs stay until the window goes; each is three values.
+    private var rowMarksByTab: [Tab.ID: SidebarRowMarks] = [:]
+    func rowMarks(for id: Tab.ID) -> SidebarRowMarks {
+        if let marks = rowMarksByTab[id] { return marks }
+        let marks = SidebarRowMarks()
+        mark(marks, id)
+        rowMarksByTab[id] = marks
+        return marks
+    }
+    private func mark(_ marks: SidebarRowMarks, _ id: Tab.ID) {
+        let ticked = selection.contains(id)
+        marks.set(selected: current == id, ticked: ticked, tickCount: ticked ? selection.count : 0)
+    }
+    private func remark(_ ids: some Sequence<Tab.ID>) {
+        for id in ids { if let marks = rowMarksByTab[id] { mark(marks, id) } }
     }
     /// Arc's Folders: the shape of the Pinned section — which tabs sit in which folder, and
     /// the order the rows are drawn in. `tabs` still holds the tabs themselves; this only
@@ -3637,6 +3666,7 @@ struct Stash {
         willSet { selectionPublications += 1 }
         didSet {
             selectionPublications -= 1
+            if oldValue != current { remark([oldValue, current].compactMap { $0 }) }
             if oldValue != current {
                 Habits.selected(self, tab: current)
                 cancelFolderUnlock()
@@ -3974,7 +4004,10 @@ struct Stash {
     private var sessionDirtyMark: AnyCancellable?
     @Published var littleDestinationSpace: Space?
     weak var window: NSWindow? {
-        didSet { mountedAddressEndpoint?.registerOwner() }
+        didSet {
+            mountedAddressEndpoint?.registerOwner()
+            if window !== oldValue { sidebarChromeSlice.objectWillChange.send() }   // its pointer
+        }
     }
     /// Cached roots remain mounted for WebKit continuity, but only the shown profile
     /// may own presentation bindings and window-level gesture monitors.

@@ -7,8 +7,9 @@ struct LinkPreviewOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var tab: Tab
     @ObservedObject private var previews = Previews.shared
-    @AppStorage("linkPreviews", store: .vane) private var enabled = true
-    @AppStorage("aiSettingsRevision", store: .vane) private var aiRevision = 0
+    // Not `@AppStorage`: see `ScreenPref`.
+    @ScreenPref("linkPreviews") private var enabled = true
+    @ScreenPref("aiSettingsRevision") private var aiRevision = 0
 
     private var visiblePage: Bool {
         store.profileVisible && store.ownsPage(tab) && store.onScreenTabs.contains { $0.id == tab.id }

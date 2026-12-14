@@ -139,7 +139,9 @@ enum Spaces {
 
     /// A `url` of nil forgets the Space's row. Callers retain web pages and local
     /// Easels, while blank tabs, files and other internal addresses remain transient.
-    static func rememberTab(_ url: String?, in space: UUID, defaults: UserDefaults = .vane) {
+    /// Through `vaneState`: a write to `vane` redraws every `@AppStorage` reader in every
+    /// window, inside the Space switch that makes it.
+    static func rememberTab(_ url: String?, in space: UUID, defaults: UserDefaults = .vaneState) {
         var all = (defaults.dictionary(forKey: lastTabKey) as? [String: String]) ?? [:]
         all[space.uuidString] = url
         defaults.set(all, forKey: lastTabKey)
