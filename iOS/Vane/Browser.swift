@@ -81,6 +81,9 @@ import WebKit
         configuration.allowsInlineMediaPlayback = true
         // As in Safari: muted videos may start themselves (a site's looping demo); ones with sound wait for a tap.
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
+        // iPhone only: an iPad's recommended mode is often the Mac one, where WebKit would append
+        // this phone suffix to the Mac user agent.
+        if UIDevice.current.userInterfaceIdiom == .phone { configuration.applicationNameForUserAgent = Tab.userAgentSuffix }
         if isPrivate { configuration.websiteDataStore = Browser.privateStore }
         Blocker.apply(to: configuration.userContentController)
         let web = WKWebView(frame: .zero, configuration: configuration)
@@ -243,6 +246,19 @@ import WebKit
         if next != collapsed { withAnimation(.smooth(duration: 0.3)) { collapsed = next } }
     }
 
+    /// What follows WebKit's "(KHTML, like Gecko)" in the user agent, as in Safari:
+    /// `Version/27.0 Mobile/15E148 Safari/604.1`. WebKit's default stops at `Mobile/15E148`,
+    /// and sites that look for "Safari" to pick their phone layout then serve the desktop one.
+    nonisolated static let userAgentSuffix = userAgentSuffix(ProcessInfo.processInfo.operatingSystemVersion)
+    nonisolated static func userAgentSuffix(_ os: OperatingSystemVersion) -> String {
+        "Version/\(os.majorVersion).\(os.minorVersion) Mobile/15E148 Safari/604.1"
+    }
+    /// Safari's "Request Desktop Website" user agent: the Mac one, whose OS token Apple keeps at 10_15_7.
+    nonisolated static let desktopUserAgent = desktopUserAgent(ProcessInfo.processInfo.operatingSystemVersion)
+    nonisolated static func desktopUserAgent(_ os: OperatingSystemVersion) -> String {
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(os.majorVersion).\(os.minorVersion) Safari/605.1.15"
+    }
+
     /// The page's article as plain text blocks, or nil when there isn't one. The script runs
     /// in its own content world, so the page's scripts can't tamper with it, and only text
     /// comes back: the reader view renders it natively, never as the page's markup.
@@ -344,9 +360,18 @@ struct Article: Hashable, Identifiable {
     if (!best) return null;
     const blocks = [];
     for (const node of best.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre')) {
-      if (node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection')) continue;
+      // Only inside the article: a page wrapper with a generic class like sidebar must not hide it all.
+      const skip = node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection,.infobox,.hatnote,.sidebar,.metadata');
+      if (skip && best.contains(skip)) continue;
       if (node.tagName === 'LI' && node.querySelector('li')) continue;
-      const text = node.innerText.trim();
+      // Data tables (with headers or a caption, like an infobox) don't read as prose; layout tables do.
+      const table = node.closest('table');
+      if (table && best.contains(table) && table.querySelector('th,caption')) continue;
+      let text = node.innerText.trim();
+      // Citation markers like [12] read as noise without the reference list.
+      // innerText, not a clone's textContent, so hidden math and line breaks stay as rendered.
+      for (const sup of node.querySelectorAll('sup.reference')) text = text.replace(sup.innerText.trim(), '');
+      text = text.trim();
       if (text) blocks.push({ heading: /^H/.test(node.tagName), text });
     }
     const heading = document.querySelector('h1');

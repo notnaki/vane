@@ -19,6 +19,8 @@ struct RootView: View {
     @State private var menu = false
     @State private var away: Date?
     @AppStorage("onboarded") private var onboarded = false
+    /// Drives the onboarding cover. A binding computed from `onboarded` left the cover up after Skip setup or Start browsing until relaunch.
+    @State private var onboarding = !UserDefaults.standard.bool(forKey: "onboarded")
 
     private var space: SpaceRow? { library.space(browser.spaceID) }
     /// How far the keyboard reaches above the bottom safe area.
@@ -185,7 +187,7 @@ struct RootView: View {
         .sheet(isPresented: $switcherDemo) { SpaceSwitcher() }
         .alert("Reader isn't available for this page", isPresented: $noArticle) {}
         .modifier(PageTranslationHost())
-        .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { onboarded = !$0 })) { Onboarding { onboarded = true } }
+        .fullScreenCover(isPresented: $onboarding) { Onboarding { onboarded = true; onboarding = false } }
         .preferredColorScheme(space?.appearance == "dark" ? .dark : space?.appearance == "light" ? .light : nil)
         .tint(.primary)
         // Arc Search opens on a new search: at launch, and when you come back after a while.
@@ -496,11 +498,11 @@ struct PageMenu: View {
                     let pin = library.pinned(space: space.id).first { $0.url == tab.url }
                     item(favourite == nil ? "Add to Favourites" : "Remove from Favourites", favourite == nil ? "star" : "star.fill") {
                         if let favourite { library.remove(favourite.id); browser.release(favourite.url) }
-                        else { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab) }
+                        else { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab); Self.confirm() }
                     }
                     item(pin == nil ? "Pin to \(space.name)" : "Unpin", pin == nil ? "pin" : "pin.fill") {
                         if let pin { library.remove(pin.id); browser.release(pin.url) }
-                        else { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab) }
+                        else { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab); Self.confirm() }
                     }
                 }
                 item(tab.reading == nil ? "Reader" : "Close Reader", tab.reading == nil ? "doc.plaintext" : "doc.plaintext.fill") {
@@ -537,6 +539,8 @@ struct PageMenu: View {
     private func tile(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { tileLabel(title, symbol) }
     }
+    /// The menu closes on tap, so a kept page confirms with a success tap instead.
+    static func confirm() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
     /// Safari's aA: smaller and larger by steps, remembered for the site.
     @State private var zoom: CGFloat?
     private var textSize: some View {
@@ -802,10 +806,18 @@ struct TabCard: View {
 
     var body: some View {
         let space = library.space(tab.spaceID)
+        let keeps = space.map { !$0.isIncognito } ?? false
+        let pin = keeps ? library.pinned(space: tab.spaceID).first { $0.url == tab.url } : nil
+        let favourite = keeps ? space.flatMap { s in library.favourites(profile: s.profileID).first { $0.url == tab.url } } : nil
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 SiteIcon(url: tab.url, size: 14)
                 Text(tab.title).font(.caption.weight(.semibold)).lineLimit(1)
+                // Marks a tab that is kept, so pinning from the menu shows up here.
+                if pin != nil || favourite != nil {
+                    Image(systemName: pin != nil ? "pin.fill" : "star.fill").font(.caption2).foregroundStyle(.secondary)
+                        .accessibilityLabel(pin != nil ? "Pinned" : "Favourite")
+                }
             }
             .padding(.leading, 4)
             .opacity(1 - Double(min(1, -lift / 120)))
@@ -830,9 +842,17 @@ struct TabCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .onTapGesture { browser.select(tab) }
             .contextMenu {
-                if let space, !space.isIncognito {
-                    Button("Add to Favourites", systemImage: "star") { library.addFavourite(tab.url, profile: space.profileID) }
-                    Button("Pin to \(space.name)", systemImage: "pin") { library.addPinned(tab.url, title: tab.title, space: space) }
+                if let space, keeps {
+                    if let favourite {
+                        Button("Remove from Favourites", systemImage: "star.slash") { library.remove(favourite.id); browser.release(favourite.url) }
+                    } else {
+                        Button("Add to Favourites", systemImage: "star") { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab) }
+                    }
+                    if let pin {
+                        Button("Unpin", systemImage: "pin.slash") { library.remove(pin.id); browser.release(pin.url) }
+                    } else {
+                        Button("Pin to \(space.name)", systemImage: "pin") { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab) }
+                    }
                 }
                 Button("Close Tab", systemImage: "xmark", role: .destructive) { close() }
             }
