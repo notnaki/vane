@@ -22,14 +22,15 @@ import XCTest
         return store
     }
 
-    private func mount(_ store: TabStore, available: CGFloat = .infinity) -> (NSWindow, NativeAddressPillView) {
+    private func mount(_ store: TabStore, available: CGFloat = .infinity,
+                       pointer: SidebarPointer = SidebarPointer()) -> (NSWindow, NativeAddressPillView) {
         let sidebar = SidebarWidth.fitting(SidebarWidth.shared.width, in: available)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: sidebar, height: 60), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         store.window = window
         store.sidebarShown = true
-        let host = NSHostingView(rootView: NativeAddressPill(store: store, pointer: SidebarPointer(), dragPreview: nil)
+        let host = NSHostingView(rootView: NativeAddressPill(store: store, pointer: pointer, dragPreview: nil)
             .frame(width: sidebar - Look.inset * 2)
             .environment(\.sidebarWindowWidth, available)
             .frame(maxWidth: .infinity, maxHeight: .infinity))
@@ -137,5 +138,29 @@ import XCTest
         XCTAssertFalse(pill.glyphHost.rootView.inputs.full)
         XCTAssertEqual(pill.contentHost.rootView.inputs.host, "example0.com")
         _ = window
+    }
+    /// The glyphs take their own clicks; one in the gap between Copy Link and Site Controls
+    /// is the pill's, as it was when SwiftUI hit-tested the whole pill.
+    func testClickBetweenGlyphsOpensTheCommandBar() {
+        let store = fixture()
+        let pointer = SidebarPointer()
+        pointer.inside = true
+        let (window, pill) = mount(store, pointer: pointer)
+        store.current = store.tabs[0].id
+        settle()
+        window.contentView?.layoutSubtreeIfNeeded()
+        settle()
+        let frames = pill.glyphHitFrames.sorted { $0.minX < $1.minX }
+        XCTAssertEqual(frames.count, 2)
+        guard frames.count == 2 else { return }
+        let y = frames[0].midY
+        let onGlyph = NSPoint(x: frames[0].midX, y: y)
+        let gap = NSPoint(x: (frames[0].maxX + frames[1].minX) / 2, y: y)
+        XCTAssertLessThan(frames[0].maxX, frames[1].minX)
+        XCTAssertTrue(pill.hitTest(pill.convert(onGlyph, to: pill.superview)) === pill.glyphHost)
+        XCTAssertTrue(pill.hitTest(pill.convert(gap, to: pill.superview)) === pill)
+        click(pill, at: gap)
+        XCTAssertEqual(store.palette, .address)
+        store.palette = nil
     }
 }

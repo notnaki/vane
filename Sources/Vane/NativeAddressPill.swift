@@ -77,7 +77,8 @@ struct NativePillEnvironment: Equatable {
     /// Where the hosts' own controls are, in this view's coordinates: the clicks they take.
     private var chipFrame: CGRect?
     private var menuFrame: CGRect?
-    private var glyphsFrame: CGRect?
+    /// The glyphs themselves: a click between them is the pill's.
+    private(set) var glyphHitFrames: [CGRect] = []
     private var holdingBar = false
 
     let siteControls: NativePillSiteControls
@@ -106,7 +107,8 @@ struct NativePillEnvironment: Equatable {
         contentHost = NSHostingView(rootView: NativePillContent(inputs: .init(), store: nil, siteControls: controls,
                                                                 report: { _, _ in }))
         glyphHost = NSHostingView(rootView: NativePillGlyphs(inputs: .init(), store: nil, siteControls: controls,
-                                                             copyLink: {}, report: { _ in }, shown: { _ in }))
+                                                             copyLink: {}, report: { _ in }, shown: { _ in },
+                                                             hits: { _ in }))
         super.init(frame: frame)
         wantsLayer = true
         contentHost.sizingOptions = []
@@ -354,12 +356,13 @@ struct NativePillEnvironment: Equatable {
         shownGlyphs = inputs
         if !inputs.full {
             glyphsShown = false
-            glyphsFrame = nil
+            glyphHitFrames = []
         }
         glyphHost.rootView = NativePillGlyphs(inputs: inputs, store: store, siteControls: siteControls,
                                               copyLink: { [weak self] in self?.copyLink() },
                                               report: { [weak self] frame in self?.reportGlyphs(frame) },
-                                              shown: { [weak self] shown in self?.setGlyphsShown(shown) })
+                                              shown: { [weak self] shown in self?.setGlyphsShown(shown) },
+                                              hits: { [weak self] frames in self?.glyphHitFrames = frames })
     }
 
     private func report(_ part: NativePillContent.Part, _ frame: CGRect) {
@@ -370,7 +373,6 @@ struct NativePillEnvironment: Equatable {
     }
 
     private func reportGlyphs(_ frame: CGRect) {
-        glyphsFrame = frame
         guard glyphsWidth != frame.width else { return }
         glyphsWidth = frame.width
         // Out of SwiftUI's update, as `onGeometryChange` hands it.
@@ -483,7 +485,7 @@ struct NativePillEnvironment: Equatable {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, alphaValue > 0, frame.contains(point) else { return nil }
         let local = convert(point, from: superview)
-        if glyphsShown, let glyphsFrame, glyphsFrame.contains(local) {
+        if glyphsShown, glyphHitFrames.contains(where: { $0.contains(local) }) {
             return glyphHost.hitTest(convert(local, to: glyphHost.superview)) ?? glyphHost
         }
         if let chipFrame, chipFrame.contains(local) {
@@ -620,6 +622,8 @@ struct NativePillContent: View {
             .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: inputs.ringShown)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .nativePillEnvironment(inputs.environment, store: store)
+            // The hosts fill the pill: frames reported in this space are the pill view's own.
+            .coordinateSpace(.named(PillGlyphHitFrames.space))
     }
 
     @ViewBuilder private var content: some View {
@@ -638,7 +642,7 @@ struct NativePillContent: View {
                     PillOverflowMenu(store: store, tab: inputs.tab, address: inputs.address, zoom: inputs.zoom,
                                      profileVisible: inputs.profileVisible, showingSiteControls: $siteControls.shown,
                                      copyLink: copyLink)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report(.menu, $0) }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PillGlyphHitFrames.space)) } action: { report(.menu, $0) }
                 }
             }
         } else {
@@ -646,7 +650,7 @@ struct NativePillContent: View {
                 PillAddressLabel(address: inputs.address, host: inputs.host, reduced: reduced)
                 if let zoom = inputs.zoom, let tab = inputs.tab {
                     ZoomChip(label: zoom, tab: tab)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report(.chip, $0) }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PillGlyphHitFrames.space)) } action: { report(.chip, $0) }
                 }
             }
             // Hidden, the glyphs lend their width to the host, as in Arc.
@@ -684,6 +688,7 @@ struct NativePillGlyphs: View {
     let copyLink: () -> Void
     let report: (CGRect) -> Void
     let shown: (Bool) -> Void
+    let hits: ([CGRect]) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
@@ -700,8 +705,9 @@ struct NativePillGlyphs: View {
                             .transition(.opacity)
                     }
                 }
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report($0) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PillGlyphHitFrames.space)) } action: { report($0) }
                 .onPreferenceChange(PillGlyphsShown.self) { shown($0) }
+                .onPreferenceChange(PillGlyphHitFrames.self) { hits($0) }
             }
         }
         .buttonStyle(TactileButtonStyle())
@@ -712,6 +718,8 @@ struct NativePillGlyphs: View {
         .animation(reduced ? nil : Look.pillChange, value: inputs.address.isEmpty)
         .vaneMotionPolicy()
         .nativePillEnvironment(inputs.environment, store: store)
+            // The hosts fill the pill: frames reported in this space are the pill view's own.
+            .coordinateSpace(.named(PillGlyphHitFrames.space))
     }
 }
 

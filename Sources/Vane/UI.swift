@@ -2429,6 +2429,7 @@ struct PillHoverGlyphs: View {
                 CopyLinkGlyph(copied: copied)
                     .frame(width: Look.control, height: Look.control)
                     .contentShape(.rect)
+                    .pillGlyphHitFrame(visible)
                     .modifier(PillGlyphReveal(visible: visible, reduced: reduced))
             }
                 .vaneTooltip(copied ? "Link Copied" : "Copy Link",
@@ -2453,6 +2454,7 @@ struct PillHoverGlyphs: View {
                     .background(showingSiteControls ? chromeTheme.hovered : .clear,
                                 in: .rect(cornerRadius: Look.pillRadius))
                     .contentShape(.rect)
+                    .pillGlyphHitFrame(visible)
                     .modifier(PillGlyphReveal(visible: visible, reduced: reduced))
             }
             .nativeSidebarKeyboardControl(focusChanged: { siteFocused = $0 })
@@ -2592,6 +2594,20 @@ struct PillGlyphsShown: PreferenceKey {
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
+/// Where each of the pill's glyphs takes clicks, in the pill's space: the sidebar's AppKit pill
+/// hands clicks between them (in the gaps) to the pill itself, as SwiftUI's hit testing did.
+struct PillGlyphHitFrames: PreferenceKey {
+    static let space = "nativeAddressPill"
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
+}
+
+extension View {
+    func pillGlyphHitFrame(_ live: Bool) -> some View {
+        background { GeometryReader { Color.clear.preference(key: PillGlyphHitFrames.self, value: live ? [$0.frame(in: .named(PillGlyphHitFrames.space))] : []) } }
+    }
+}
+
 /// Only paint is replaced on a motion-policy change; the Button retains focus.
 private struct PillGlyphReveal: ViewModifier {
     let visible: Bool
@@ -2691,6 +2707,7 @@ private struct ExtensionGlyph: View {
             .opacity(visible ? 1 : 0)
             .animation(reduced ? nil : Look.feedback, value: visible)
             .allowsHitTesting(visible)
+            .pillGlyphHitFrame(visible)
             .accessibilityHidden(!visible)
             .preference(key: PillGlyphsShown.self, value: visible)
     }
