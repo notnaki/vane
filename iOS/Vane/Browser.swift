@@ -337,18 +337,18 @@ struct Article: Hashable, Identifiable {
     if (!best) return null;
     const blocks = [];
     for (const node of best.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre')) {
-      if (node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection,.infobox,.hatnote,.sidebar,.metadata')) continue;
+      // Only inside the article: a page wrapper with a generic class like sidebar must not hide it all.
+      const skip = node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection,.infobox,.hatnote,.sidebar,.metadata');
+      if (skip && best.contains(skip)) continue;
       if (node.tagName === 'LI' && node.querySelector('li')) continue;
       // Data tables (with headers or a caption, like an infobox) don't read as prose; layout tables do.
       const table = node.closest('table');
       if (table && best.contains(table) && table.querySelector('th,caption')) continue;
       let text = node.innerText.trim();
       // Citation markers like [12] read as noise without the reference list.
-      if (node.querySelector('sup.reference')) {
-        const copy = node.cloneNode(true);
-        for (const sup of copy.querySelectorAll('sup.reference')) sup.remove();
-        text = copy.textContent.replace(/\\s+/g, ' ').trim();
-      }
+      // innerText, not a clone's textContent, so hidden math and line breaks stay as rendered.
+      for (const sup of node.querySelectorAll('sup.reference')) text = text.replace(sup.innerText.trim(), '');
+      text = text.trim();
       if (text) blocks.push({ heading: /^H/.test(node.tagName), text });
     }
     const heading = document.querySelector('h1');
