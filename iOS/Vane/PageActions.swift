@@ -93,9 +93,12 @@ enum SitePrefs {
     /// accessor's IMP as the Mac's `PopupPolicy.userInitiated` does (never KVC, which can't
     /// find a `_isKey` getter and raises). Without the accessor nothing counts as a gesture,
     /// so a page asks before opening another app rather than opening it unprompted.
-    nonisolated static func userInitiated(_ action: NSObject) -> Bool {
+    nonisolated static func userInitiated(_ action: NSObject) -> Bool { flag("_isUserInitiated", of: action) }
+    /// A server redirect of the navigation before it, read the same way.
+    nonisolated static func isRedirect(_ action: NSObject) -> Bool { flag("_isRedirect", of: action) }
+    nonisolated private static func flag(_ getter: String, of action: NSObject) -> Bool {
         typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
-        let sel = NSSelectorFromString("_isUserInitiated")
+        let sel = NSSelectorFromString(getter)
         guard action.responds(to: sel), let imp = action.method(for: sel) else { return false }
         return unsafeBitCast(imp, to: Getter.self)(action, sel)
     }
@@ -135,15 +138,20 @@ enum SitePrefs {
             }
             return decisionHandler(.cancel, preferences)
         }
+        // Anything else this tab loads (a link, the page's own script) ends what you typed, so its
+        // failure can't be offered over http. A redirect of the typed load is still that load.
+        if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), !Self.sameSite(url, tab?.typed) {
+            tab?.typed = nil; tab?.guessed = false
+        }
         if action.targetFrame?.isMainFrame != false, url.scheme?.lowercased() == "http",
            let host = url.host()?.lowercased(), !insecureAllowed(host) {
             // A plain http page asks first, rather than load without a word or fail.
             decisionHandler(.cancel, preferences)
             // A page's own navigation is hushed after a Cancel; one from the address bar (once: a page
-            // sending itself there again doesn't count) or the back and forward buttons always asks.
+            // sending itself there again doesn't count) always asks.
             let typed = action.navigationType == .other && Self.sameSite(url, tab?.typed)
             if typed { tab?.typed = nil }
-            askInsecure(host, tapped: typed || action.navigationType == .backForward || Self.tapped(action)) { [weak webView] in webView?.load(action.request) }
+            askInsecure(host, tapped: typed || Self.tapped(action)) { [weak webView] in webView?.load(action.request) }
             return
         }
         if action.targetFrame?.isMainFrame != false {
