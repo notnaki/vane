@@ -252,6 +252,7 @@ struct NewSpaceButton: View {
                 .frame(width: Look.footerControl, height: Look.footerControl).contentShape(.rect)
         }
             .buttonStyle(TactileButtonStyle())
+            .chromeGlass(.circle)
             .vaneMotionPolicy()
             .background(ChromeMenuAnchorView(anchor: menuAnchor))
             .foregroundStyle(Look.inkSecondary)

@@ -972,6 +972,7 @@ struct WebCard: View {
     @ProfileChromeObserved private var profileManager = ProfileManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let showsFrame: Bool
+    @AppStorage(MacStyle.key, store: .vane) private var macStyle = false
     private var gap: CGFloat { showsFrame ? Look.cardGap : 0 }
     private var radius: CGFloat { showsFrame ? Look.pageRadius : 0 }
     @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
@@ -992,6 +993,13 @@ struct WebCard: View {
         }
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
         .modifier(BrowserPageSurface(radius: radius, edgeToEdge: !showsFrame))
+        // Mac style: a frameless page meets the docked sidebar at a hairline, as in Finder
+        // and Safari, so a page the colour of the sidebar still has an edge.
+        .overlay(alignment: .leading) {
+            if !showsFrame, macStyle, store.sidebarShown, !store.isLittle {
+                MacSidebarSeparator()
+            }
+        }
         // Not in Little Vane: Arc's welcome back belongs to the browser window.
         .overlay { if !store.isLittle { UpdateSheen().clipShape(.rect(cornerRadius: radius)) } }
         // Arc's pill sits in the margin above the card, centred on it, clear of the page.
@@ -1546,10 +1554,11 @@ private struct TopRowContent: View {
         HStack(spacing: layout.headerSpacing) {
             if !fullScreen { Spacer().frame(width: Look.trafficLights) }
             // Narrow, the toggle rides with the buttons; with them gone it stands alone.
-            if !layout.usesOverflow || !showsNavigation { toggle }
+            if !layout.usesOverflow || !showsNavigation { toggle.chromeGlass(.circle) }
             Spacer(minLength: 0)
             if showsNavigation {
                 ActiveNavButtons(spacing: layout.navigationSpacing, showsSidebarToggle: layout.usesOverflow)
+                    .chromeGlass(.capsule)
                     .transition(.opacity)
             }
         }
@@ -1716,6 +1725,7 @@ private struct NavGlyphs: View {
 /// pill's trailing edge. Equal slots also keep Stop from moving its neighbours.
 private struct NavigationTarget: ViewModifier {
     @Environment(\.spaceChromeTheme) private var chromeTheme
+    @AppStorage(MacStyle.key, store: .vane) private var glass = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
@@ -1725,7 +1735,7 @@ private struct NavigationTarget: ViewModifier {
         content
             .frame(width: Look.control, height: Look.control)
             .background(enabled && hovering ? chromeTheme.hovered : .clear,
-                        in: .rect(cornerRadius: Look.cardRadius))
+                        in: ChromeGlassHoverShape(round: glass))
             .contentShape(.rect)
             .searchGatedHover($hovering)
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: enabled && hovering)
@@ -4976,6 +4986,7 @@ struct FolderGlyph: View {
     var showsArrivals = false
     /// The default icon opens on its own layer; see `NativeSidebarDecoration`.
     var native = false
+    @AppStorage(MacStyle.key, store: .vane) private var macStyle = false
     private var arrivalMark: Bool { showsArrivals && folder.collapsed && !dropOpen }
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     private var expanded: Bool { !folder.collapsed || dropOpen }
@@ -4984,7 +4995,10 @@ struct FolderGlyph: View {
     private var openness: CGFloat { iconOpen ? 1 : 0 }
     var body: some View {
         Group {
-            if folder.icon == Folder.defaultIcon, native {
+            if folder.icon == Folder.defaultIcon, macStyle {
+                MacFolderIcon()
+                    .frame(width: Look.tileIcon, height: Look.tileIcon)
+            } else if folder.icon == Folder.defaultIcon, native {
                 // The colour `FolderIcon` fills with, through the outline its layer draws.
                 NativeSidebarDecoration(.folder(open: iconOpen), reduced: reduced) {
                     // Wider than the box: the open outline leans out past it.
@@ -7232,6 +7246,7 @@ private struct LibraryButton: View {
 
     private var filled: Bool { !archive.entries.isEmpty || !downloads.items.isEmpty || hasPreviewItems }
     private var hoverActive: Bool { hovered || hover.isVisible }
+    @AppStorage(MacStyle.key, store: .vane) private var macStyle = false
 
     private var control: some View {
         // Never disabled any more: the panel has this profile's Spaces and its history in
@@ -7244,7 +7259,8 @@ private struct LibraryButton: View {
                 // The bucket's artwork occupies the bottom of its 24pt canvas.
                 .offset(y: -4)
                 .frame(width: Look.footerControl, height: Look.footerControl)
-                .background(hoverActive ? chromeTheme.hovered : .clear, in: .rect(cornerRadius: 8))
+                .background(hoverActive ? chromeTheme.hovered : .clear,
+                            in: macStyle ? AnyShape(.circle) : AnyShape(.rect(cornerRadius: 8)))
                 .contentShape(.rect)
         }
             // A ring around the glyph while anything is downloading, so progress is visible
@@ -7252,6 +7268,7 @@ private struct LibraryButton: View {
             .overlay { DownloadRing(downloads: downloads) }
             .modifier(DownloadFeedbackAnchor(target: .bucket))
             .buttonStyle(TactileButtonStyle())
+            .chromeGlass(.circle)
     }
 
     var body: some View {

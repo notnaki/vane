@@ -134,6 +134,11 @@ next time Vane opens.
 remove the coloured margin around pages in the main window. With the sidebar hidden,
 the page reaches all four window edges.
 
+**Mac style.** Turn on **Settings → Appearance → Mac style** for chrome closer to Safari's:
+the sidebar's buttons sit on Liquid Glass, folders use Finder's folder in your accent
+colour, and a frameless page meets the sidebar at a hairline. Mac style also uses
+Streamlined's tighter sidebar spacing, which takes effect the next time Vane opens.
+
 **App icon.** In **Settings → Appearance → App Icon**, scroll horizontally and click an icon.
 A ring marks the current choice. Options include Normal, Dark, Galaxy, Candy, Neon, Fluted Glass,
 Fluted Glass Dark, Schoolbook, and Luminous. The Dock and Finder update right away. Icon
@@ -144,7 +149,7 @@ Shortcuts are covered in [shortcut settings](BROWSING.md#shortcuts-and-keyboard-
 ## Settings
 
 Press <kbd>⌘,</kbd>. Click any card's header to expand it. **General** holds everyday
-choices, **Updates**, and **Previews**; **Appearance** holds interface style, page frame, and
+choices, **Updates**, and **Previews**; **Appearance** holds interface style, page frame, Mac style, and
 app icons; **Advanced** groups Interface, Performance,
 Windows and Tabs, Media, Developer, and Backup and Restore.
 

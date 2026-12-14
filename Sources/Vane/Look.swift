@@ -13,7 +13,9 @@ enum Look {
     /// style rather than separate presets. Read once at launch: the sidebar's native row caches
     /// are laid out on these numbers, so a change applies the next time Vane opens.
     static let interfaceStyleKey = "interfaceStyle"
+    /// Appearance › Mac style brings Streamlined's source-list density with it.
     static let streamlined = UserDefaults.vane.string(forKey: interfaceStyleKey) == "streamlined"
+        || UserDefaults.vane.bool(forKey: MacStyle.key)
     /// Settings cards, the find bar, and compact popovers. Arc's card corner is tight —
     /// 5–6pt fitted to the 2x corner profile — while their rows are round; they are not one
     /// family.
