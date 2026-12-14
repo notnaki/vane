@@ -347,7 +347,6 @@ package struct Profile: Identifiable, Codable, Equatable, Hashable {
 
     package let id: UUID
     package var name: String
-    var colorHex: String
     package var colorHex: String
 
     init(id: UUID = UUID(), name: String, colorHex: String = "#6E7DD2") {

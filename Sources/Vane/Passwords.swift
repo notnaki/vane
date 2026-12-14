@@ -1226,8 +1226,6 @@ package final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("self-update", UpdaterHooks.releaseCheck),
             ("quit question", QuitAsk.check),
             ("bundle replacement", UpdaterHooks.bundleReplacementCheck),
-            ("page capture", PageCapture.check),
-            ("bundle replacement", BundleReplacement.check),
             ("page capture", { EaselHooks.captureChecks() }),
             ("drm probe", DRMCheck.check),
             ("pinned folders", Pins.check),

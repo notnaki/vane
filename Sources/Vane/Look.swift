@@ -441,8 +441,6 @@ package enum Look {
     /// the glyphs and the host, the space name and New Tab, and Tidy | Clear.
     package static let inkPrimary = ink(0.80)
     package static let inkSecondary = ink(0.60)
-    static let inkTertiary = ink(0.45)
-    static let inkQuiet = ink(0.30)
     package static let inkTertiary = ink(0.45)
     package static let inkQuiet = ink(0.30)
     /// A disabled glyph (Arc's forward arrow with nowhere to go: 115 on 66).
