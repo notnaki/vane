@@ -23,6 +23,8 @@ targets:
       - path: ../Sources/Vane/ICloudTransport.swift
       - path: ../Sources/Vane/ICloudRemoval.swift
       - path: ../Sources/Vane/ICloudApplyContext.swift
+      # Finding a Wi-Fi login page when https fails (PageActions.swift).
+      - path: ../Sources/Vane/CaptivePortal.swift
       # The backup format, to import a Mac backup (MacBackup.swift).
       - path: ../Sources/Vane/BackupArchive.swift
       - path: ../Sources/Vane/BackupEncryption.swift
@@ -74,6 +76,10 @@ targets:
         # Pages may load over plain http (Vane asks first); Vane's own requests stay on https.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsInWebContent: true
+          # The captive-portal check (CaptivePortal.probe) has to be plain http.
+          NSExceptionDomains:
+            captive.apple.com:
+              NSExceptionAllowsInsecureHTTPLoads: true
         # Required to be offered as the default browser.
         CFBundleURLTypes:
           - CFBundleURLName: Web
