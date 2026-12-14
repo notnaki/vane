@@ -263,7 +263,8 @@ enum Look {
     /// sidebar's `topRow`, so the padding that puts that row's centre on the traffic
     /// lights' line is a different number — the same line, arrived at from a taller row.
     static let littleTopInset: CGFloat = lightsCentre - pillHeight / 2
-    static let footer: CGFloat = 28
+    /// Mac style's is a full-width glass dock, a little taller than Arc's strip.
+    static let footer: CGFloat = mac ? 34 : 28
     /// Matching end controls keep the Space strip centered in the sidebar.
     static let footerControl: CGFloat = 32
     /// Under the footer.

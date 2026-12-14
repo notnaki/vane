@@ -28,6 +28,12 @@ struct SidebarChromeLayout {
     var compact: Bool { width < Look.sidebarWidth }
     private var fullTargetsWidth: CGFloat { Look.inset * 2 + (fullScreen ? 0 : Look.trafficLights) + Look.headerControl * 4 }
     var usesOverflow: Bool { width < fullTargetsWidth }
+    /// Mac style seats Create (+) beside the sidebar toggle when the top row has room for
+    /// it, and beside the address pill when it has not. Decided on the windowed width alone,
+    /// so the top row and the address row always agree on where it is.
+    var plusInHeader: Bool {
+        Look.mac && width >= Look.inset * 2 + Look.trafficLights + Look.headerControl * 5 + Look.inset
+    }
 
     /// Close gaps continuously; never shrink the glyphs or their 24pt hit areas.
     /// Header gaps are twice the navigation gaps, matching the normal 12pt / 6pt rhythm.

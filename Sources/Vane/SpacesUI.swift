@@ -221,7 +221,11 @@ struct SpaceName: View {
 /// The footer's creation menu. Its trigger becomes a close button while the menu is open.
 struct NewSpaceButton: View {
     /// Where the button stands: Arc's footer, or Mac style's spot beside the address pill.
-    enum Placement { case footer, header }
+    enum Placement {
+        case footer, header
+        /// Inside the top row's glass capsule, beside the sidebar toggle.
+        case toolbar
+    }
     var placement: Placement = .footer
     @EnvironmentObject var store: TabStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -252,11 +256,11 @@ struct NewSpaceButton: View {
                 .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick,
                            value: menuAnchor.isPresented)
                 .id(reduceMotion || batterySaver.isActive)
-                .font(placement == .header ? Look.headerIcon : nil)
+                .font(placement == .footer ? nil : Look.headerIcon)
                 .frame(width: Look.footerControl, height: Look.footerControl).contentShape(.rect)
         }
             .buttonStyle(TactileButtonStyle())
-            .chromeGlass(.circle)
+            .chromeGlass(placement == .toolbar ? .none : .circle)
             .vaneMotionPolicy()
             .background(ChromeMenuAnchorView(anchor: menuAnchor))
             .foregroundStyle(Look.inkSecondary)

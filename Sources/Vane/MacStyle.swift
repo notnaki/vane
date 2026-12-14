@@ -12,6 +12,8 @@ import SwiftUI
 enum MacGlassShape {
     case circle
     case capsule
+    /// Already inside a glass group: no glass of its own.
+    case none
 }
 
 private struct MacGlassGroup: ViewModifier {
@@ -29,6 +31,7 @@ private struct MacGlassGroup: ViewModifier {
             switch shape {
             case .circle: content.glassEffect(glass, in: .circle)
             case .capsule: content.glassEffect(glass, in: .capsule)
+            case .none: content
             }
         } else {
             content
@@ -138,8 +141,10 @@ extension View {
     /// the buttons, so the capsule takes no press response of its own.
     @ViewBuilder func macSpaceDock(_ on: Bool) -> some View {
         if on {
-            padding(.horizontal, 8)
+            padding(.horizontal, 4)
+                .frame(maxWidth: .infinity)
                 .frame(height: Look.footer)
+                .clipShape(.capsule)
                 .glassEffect(.regular, in: .capsule)
         } else {
             self
@@ -159,5 +164,19 @@ struct MacAddressGlass: View {
             .fill(Color(nsColor: .labelColor).opacity(hovering ? 0.06 : 0))
             .glassEffect(.regular, in: .capsule)
             .allowsHitTesting(false)
+    }
+}
+
+/// The bubble behind the current Space's icon in Mac style's dock: a step lighter than the
+/// glass around it, as the selected tab in a tab bar is.
+struct MacSpaceSelection: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Capsule()
+            .fill(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.55))
+            .padding(3)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

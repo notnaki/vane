@@ -45,7 +45,8 @@ struct SpaceStripLayout: Equatable {
         showsButtonBackground = count <= 5
         // Keep ten slots once overflow begins, rather than shrinking indefinitely.
         let visibleCount = CGFloat(max(1, min(count, 10)))
-        itemWidth = min(showsButtonBackground ? 34 : 28,
+        // Mac style's dock spreads its Spaces across the full width, like a tab bar's tabs.
+        itemWidth = min(Look.mac ? 44 : showsButtonBackground ? 34 : 28,
                         max(showsButtonBackground ? 16 : 13, width / visibleCount))
         let compression = CGFloat(min(5, max(0, count - 5))) / 5
         // Keep a 2pt gap inside each slot so scaled markers never spill onto a neighbour

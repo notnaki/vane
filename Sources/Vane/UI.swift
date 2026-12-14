@@ -1295,6 +1295,7 @@ private struct Sidebar: View {
     /// Only View › Show Toolbar takes the pill. A split's strips take back and forward, but
     /// Arc keeps the sidebar's address pill for the pane you are in.
     private var pillAway: Bool { showsToolbar && !store.isLittle }
+    @WindowSidebarWidth private var sidebarWidth
     @StateObject private var dropMarker = SidebarDropMarker()
     @StateObject private var downloadsHover = DownloadsHover()
     @State private var feedbackScope = FeedbackOcclusionScope()
@@ -1340,9 +1341,9 @@ private struct Sidebar: View {
                 }
             // View › Show Toolbar takes the pill and buttons up to its own row, as Arc does.
             if !pillAway {
-                if Look.mac && !store.isPrivate {
-                    // Mac style: Create sits beside the address, as Safari's + sits in its
-                    // toolbar, and the footer is left to the Spaces.
+                if Look.mac && !store.isPrivate && !SidebarChromeLayout(width: sidebarWidth).plusInHeader {
+                    // Mac style, narrow: Create sits beside the address when the top row
+                    // has no room for it, and the footer is left to the Spaces.
                     HStack(spacing: Look.inset) {
                         ActiveAddressPill()
                         NewSpaceButton(placement: .header)
@@ -1562,7 +1563,20 @@ private struct TopRowContent: View {
     var body: some View {
         HStack(spacing: layout.headerSpacing) {
             if !fullScreen { Spacer().frame(width: Look.trafficLights) }
-            if Look.mac, showsNavigation {
+            if Look.mac, showsNavigation, layout.plusInHeader, !store.isPrivate {
+                // Room for Create: the window's own controls (toggle, +) in one capsule by
+                // the lights, the page's (back, forward, reload) in another at the end.
+                HStack(spacing: 0) {
+                    toggle
+                    NewSpaceButton(placement: .toolbar)
+                }
+                .chromeGlass(.capsule)
+                .padding(.leading, Look.inset / 2)
+                Spacer(minLength: 0)
+                ActiveNavButtons(spacing: 0, showsSidebarToggle: false)
+                    .chromeGlass(.capsule)
+                    .transition(.opacity)
+            } else if Look.mac, showsNavigation {
                 // Mac style groups the toggle with the page's buttons in one glass capsule
                 // at the trailing edge, as Safari groups its sidebar's, which leaves the
                 // lights clear room at a default width.
@@ -4186,6 +4200,8 @@ private struct SpaceDots: View {
     @ObservedObject private var spaceDrag = SpaceDragging.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
+    /// Mac style's selection bubble, one shape that moves from Space to Space.
+    @Namespace private var selection
 
     private var animation: Animation? { reduceMotion || batterySaver.isActive ? nil : Look.quick }
 
@@ -4205,6 +4221,7 @@ private struct SpaceDots: View {
             }
         }
         .animation(animation, value: store.creatingSpace)
+        .animation(Look.mac ? animation : nil, value: origin)
         .animation(animation, value: layout)
         .animation(animation, value: spaceDrag.order)
         .onChange(of: list.map(\.id), initial: true) {
@@ -4252,6 +4269,12 @@ private struct SpaceDots: View {
                     in: .rect(cornerRadius: Look.chipRadius))
         .modifier(Feel02PressFeedback(enabled: layout.showsButtonBackground, cornerRadius: Look.chipRadius))
         .frame(width: layout.itemWidth, height: Look.spaceDotHit)
+        .background {
+            // Mac style: the Space you are in sits in a bubble, as a tab bar marks its tab.
+            if Look.mac && origin == space.id {
+                MacSpaceSelection().matchedGeometryEffect(id: "selection", in: selection)
+            }
+        }
         .overlay {
             if !layout.showsButtonBackground && dropTarget == space.id {
                 Circle().strokeBorder(Look.inkPrimary, lineWidth: 1)
@@ -7245,7 +7268,6 @@ private struct BottomRowContent: View {
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal) {
                             SpaceDots(layout: layout, footer: gesture.footer, store: store)
-                                .macSpaceDock(macDock)
                                 .frame(minWidth: geometry.size.width)
                         }
                         .scrollIndicators(.never)
@@ -7268,6 +7290,7 @@ private struct BottomRowContent: View {
                         }
                     }
                 }
+                .macSpaceDock(macDock)
                 if !macDock { NewSpaceButton() }
             } else {
                 Spacer(minLength: 0)
