@@ -492,8 +492,8 @@ struct PageMenu: View {
             VStack(spacing: 0) {
                 if !space.isIncognito {
                     // Each way to keep the page, filled when it already is one; tapping again undoes it.
-                    let favourite = library.favourites(profile: space.profileID).first { $0.url == (tab.home ?? tab.url) }
-                    let pin = library.pinned(space: space.id).first { $0.url == (tab.home ?? tab.url) }
+                    let favourite = library.favourites(profile: space.profileID).first { $0.url == tab.url }
+                    let pin = library.pinned(space: space.id).first { $0.url == tab.url }
                     item(favourite == nil ? "Add to Favourites" : "Remove from Favourites", favourite == nil ? "star" : "star.fill") {
                         if let favourite { library.remove(favourite.id); browser.release(favourite.url) }
                         else { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab); Self.confirm() }
@@ -805,8 +805,8 @@ struct TabCard: View {
     var body: some View {
         let space = library.space(tab.spaceID)
         let keeps = space.map { !$0.isIncognito } ?? false
-        let pin = keeps ? library.pinned(space: tab.spaceID).first { $0.url == (tab.home ?? tab.url) } : nil
-        let favourite = keeps ? space.flatMap { s in library.favourites(profile: s.profileID).first { $0.url == (tab.home ?? tab.url) } } : nil
+        let pin = keeps ? library.pinned(space: tab.spaceID).first { $0.url == tab.url } : nil
+        let favourite = keeps ? space.flatMap { s in library.favourites(profile: s.profileID).first { $0.url == tab.url } } : nil
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 SiteIcon(url: tab.url, size: 14)
