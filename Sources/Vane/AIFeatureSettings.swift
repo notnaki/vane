@@ -16,13 +16,13 @@ struct AIFeatureSettings: View {
         !enabled || blocked.contains(feature)
     }
     private func refreshBlocked() {
-        blocked = Set(AIFeature.allCases.filter { BrowserAI.unavailableReason(for: $0) != nil })
+        blocked = Set(AIFeature.allCases.filter { AIHooks.unavailableReason($0) != nil })
     }
 
     var body: some View {
         SettingsCard {
             SettingsRow("AI features", icon: "sparkles", tint: .purple) {
-                Toggle("AI features", isOn: BrowserAI.enabledBinding).labelsHidden()
+                Toggle("AI features", isOn: AIHooks.enabledBinding()).labelsHidden()
             }
             SettingsRow("Group tabs by topic", icon: "square.stack.3d.up.fill", tint: .purple) {
                 Toggle("Group tabs by topic", isOn: $tabs).labelsHidden().disabled(unavailable(.tabGroups))
@@ -51,7 +51,7 @@ struct OnboardingAIChoices: View {
         VStack(spacing: 16) {
             AIFeatureSettings()
             if enabled {
-                AIProviderSettings()
+                AIHooks.providerSettings()
                     .defaultAppStorage(.vane)
                 Text("Apple Intelligence runs on this Mac. ChatGPT and API-key connections send task data to the service selected for each feature. Cloud page summaries also send extracted page text.")
                     .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)

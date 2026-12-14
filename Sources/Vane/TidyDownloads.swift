@@ -93,7 +93,7 @@ import WebKit
         if s.contains("=") || s.contains(";") || s.contains("&") { return true }
         // Everything else — all digits, vowel-less, uuid, sha1, "untitled" — AppleAI already
         // decides, and two files disagreeing about what "opaque" means would be a bug.
-        return AppleAI.isOpaque(s)
+        return AIHooks.isOpaque(s)
     }
 
     /// `%20` and friends. A server that sends `Navan%20Itinerary.pdf` has given us a perfectly
@@ -169,8 +169,8 @@ import WebKit
         }
         let (stem, suffix) = parts(of: suggested)
         guard isJunk(withoutTrailingHash(decoded(stem))) else { return nil }  // fine as-is: do not spend 8s
-        guard let answer = await BrowserAI.filename(for: suggested, pageTitle: pageTitle,
-                                                  sourceURL: sourceURL, isPrivate: isPrivate) else { return nil }
+        guard let answer = await AIHooks.filename(suggested, pageTitle,
+                                                  sourceURL, isPrivate) else { return nil }
         // AppleAI.safeFilename already ran. It is not the thing to rely on: it re-derives the
         // extension from a string *it* was handed, and it allows an interior dot. Take only
         // the stem out of its answer and put our own extension back.
@@ -205,7 +205,7 @@ import WebKit
     /// * never empty, never a bare "." or "..", never starting with "-".
     static func safeName(stem: String, extension suffix: String) -> String? {
         // Control characters, zero-width joiners and the model's fence markers.
-        var s = AppleAI.sanitize(stem)
+        var s = AIHooks.sanitize(stem)
         for bad in ["/", "\\", ":", "\u{0}"] { s = s.replacingOccurrences(of: bad, with: " ") }
         s = s.replacingOccurrences(of: ".", with: " ")
         s = s.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")

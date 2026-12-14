@@ -197,10 +197,10 @@ import VaneCore
                 if write.baseKey == AIConnections.preferenceKey {
                     let retained = try ICloudAIConnections.merge(AIConnections(), into: ICloudAIConnections.local(defaults))
                     defaults.set(try Self.json(retained), forKey: local)
-                    if updatesOwners { BrowserAI.settingsChanged() }
+                    if updatesOwners { AIHooks.settingsChanged() }
                 } else {
                     defaults.removeObject(forKey: local)
-                    if updatesOwners, write.baseKey == "appleAI" { BrowserAI.settingsChanged() }
+                    if updatesOwners, write.baseKey == "appleAI" { AIHooks.settingsChanged() }
                 }
             } else {
                 let current: [String: Data] = try defaults.object(forKey: local).map {
@@ -214,9 +214,9 @@ import VaneCore
                     let incoming = try JSONDecoder().decode(AIConnections.self, from: data)
                     let merged = try ICloudAIConnections.merge(incoming, into: ICloudAIConnections.local(defaults))
                     defaults.set(try Self.json(merged), forKey: local)
-                    if updatesOwners { BrowserAI.settingsChanged() }
+                    if updatesOwners { AIHooks.settingsChanged() }
                 } else if updatesOwners, write.baseKey == "appleAI", let value = decoded as? NSNumber {
-                    BrowserAI.enabledBinding.wrappedValue = value.boolValue
+                    AIHooks.enabledBinding().wrappedValue = value.boolValue
                 } else { defaults.set(decoded, forKey: local) }
             }
         }

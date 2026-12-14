@@ -2,8 +2,8 @@ import Foundation
 
 /// The look every page Vane draws itself shares — error, https-only, view source, sign-in
 /// return — so the rare ones don't fall back to an unstyled text blob.
-enum PageStyle {
-    static let css = """
+package enum PageStyle {
+    package static let css = """
     :root {
       color-scheme: light dark;
       --bg: #ffffff; --fg: #1c1c1e; --dim: #6b6b70;

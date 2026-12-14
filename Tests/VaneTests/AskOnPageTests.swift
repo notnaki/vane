@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import vane
+@testable import VaneAI
 
 @MainActor final class AskOnPageTests: XCTestCase {
     override func tearDown() async throws {

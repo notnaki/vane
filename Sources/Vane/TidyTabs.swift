@@ -211,8 +211,8 @@ import Foundation
         let tabs = candidates(in: store)
         guard tabs.count >= 2 else { return nil }
 
-        if BrowserAI.ready(for: .tabGroups),
-           let raw = await BrowserAI.group(tabs.map { (id: $0.id.uuidString, title: $0.title, host: $0.host) }, isPrivate: store.isPrivate) {
+        if AIHooks.ready(.tabGroups),
+           let raw = await AIHooks.group(tabs.map { (id: $0.id.uuidString, title: $0.title, host: $0.host) }, store.isPrivate) {
             // AppleAI.group already dropped invented ids and tidied the names. This is the
             // second gate: shape, not hygiene — see `sanitize`.
             let byString = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id.uuidString, $0.id) })

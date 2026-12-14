@@ -260,7 +260,7 @@ import Foundation
 
     /// Ask for a concise name even when the page title or deterministic label is short.
     static func tidy(title: String, url: URL,
-                     generate: (String, URL) async -> String? = { await BrowserAI.shortTitle(for: $0, url: $1) }) async -> Tidied? {
+                     generate: (String, URL) async -> String? = { await AIHooks.shortTitle($0, $1, { true }) }) async -> Tidied? {
         let host = url.host()
         let cleaned = clean(title, host: host)
         // AppleAI returns nil for every kind of "no answer" — unavailable, off, refused,
@@ -296,7 +296,7 @@ import Foundation
     private static let lockedRenameKey = "tidyTitleLockedRenames"
 
     /// A provider change discards generated names, preserving manual and pin-time names.
-    static func invalidateGeneratedNames() {
+    package static func invalidateGeneratedNames() {
         for key in UserDefaults.vane.dictionaryRepresentation().keys where key.hasPrefix(cacheKey) {
             UserDefaults.vane.removeObject(forKey: key)
         }
@@ -594,7 +594,7 @@ import Foundation
     /// The menu and the request share this gate. A wandered row needs its home's saved
     /// title; the current page's title must never become the pinned row's name.
     static func canRegenerate(_ tab: Tab) -> Bool {
-        guard BrowserAI.enabled, enabled, tab.kind == .pinned, !tab.isPrivate,
+        guard AIHooks.enabled(), enabled, tab.kind == .pinned, !tab.isPrivate,
               tab.workspaceName == nil, tab.easelID == nil,
               let url = key(for: tab), ["http", "https"].contains(url.scheme ?? "") else { return false }
         return pinnedName(for: url, in: tab.profileID) != nil
@@ -610,7 +610,7 @@ import Foundation
     /// An explicit request bypasses the cache. Keep the old name until a valid model
     /// answer arrives, then replace any manual name and use the normal AI title reveal.
     static func regenerate(_ tab: Tab,
-                           generate: (String, URL) async -> String? = { await BrowserAI.shortTitle(for: $0, url: $1) }) async {
+                           generate: (String, URL) async -> String? = { await AIHooks.shortTitle($0, $1, { true }) }) async {
         guard canRegenerate(tab), let url = key(for: tab) else { return }
         let profileID = tab.profileID
         let raw = pinnedName(for: url, in: profileID) ?? tab.title
@@ -668,7 +668,7 @@ import Foundation
         return Task { @MainActor [weak tab] in
             guard let tab, !isLocked(tab) else { return }
             let generation = generate ?? { [weak tab] title, url in
-                await BrowserAI.shortTitle(for: title, url: url, isCurrent: {
+                await AIHooks.shortTitle(title, url, {
                     guard let tab else { return false }
                     return !isLocked(tab)
                 })

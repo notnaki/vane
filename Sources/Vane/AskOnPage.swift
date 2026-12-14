@@ -31,9 +31,9 @@ import WebKit
     /// can be asked. Same gates as page summaries: the master switch, the feature's route,
     /// and no cloud connection in a private window.
     static func blocker(isPrivate: Bool) -> String? {
-        guard BrowserAI.enabled else { return "Turn on Max to ask questions about pages." }
-        if let reason = BrowserAI.unavailableReason(for: .askOnPage) { return reason }
-        if isPrivate, BrowserAI.state.connection(for: .askOnPage) != nil {
+        guard AIHooks.enabled() else { return "Turn on Max to ask questions about pages." }
+        if let reason = AIHooks.unavailableReason(.askOnPage) { return reason }
+        if isPrivate, AIHooks.connection(.askOnPage) != nil {
             return "Cloud AI is never used in private windows. Choose Apple (On Device) for Ask on Page to use it here."
         }
         return nil
@@ -58,7 +58,7 @@ import WebKit
             var answer = ""
             if let e = await Reader.extract(from: web) {
                 let text = (e.title + "\n\n" + Reader.plainText(e.nodes)).trimmingCharacters(in: .whitespacesAndNewlines)
-                for await element in BrowserAI.askStream(page: text, question: question, history: history, isPrivate: isPrivate) {
+                for await element in AIHooks.askStream(text, question, history, isPrivate) {
                     guard let self, !Task.isCancelled else { return }
                     answer = element.trimmingCharacters(in: .whitespacesAndNewlines)
                     self.update { $0.answer = answer }
@@ -290,7 +290,7 @@ private struct AskSkeleton: View {
 extension TabStore {
     /// The command bar's "Ask on Page": the find bar, opened straight into Ask mode.
     func openAsk() {
-        guard BrowserAI.askOnPage, Find.searchable(active) else { return }
+        guard AIHooks.askOnPage(), Find.searchable(active) else { return }
         let session = Find.session(for: self)
         session.askDraft = ""
         session.asking = true

@@ -165,7 +165,7 @@ struct BookmarkImportResult: Equatable, Sendable {
 
     /// The data dir a second instance was pointed at, if any. A debug build running beside
     /// the real app gets its own everything: files here and preferences in `UserDefaults.vane`.
-    nonisolated static var overrideDirectory: String? {
+    package nonisolated static var overrideDirectory: String? {
         // getenv, not ProcessInfo.environment: that copies the whole environment per call.
         getenv("VANE_DATA_DIR").map { String(cString: $0) }
     }
@@ -1462,7 +1462,7 @@ extension UserDefaults {
     /// preferences apart and one dir keeps its own across launches. djb2 rather than
     /// `hashValue`: Swift's string hashing is seeded per process and would hand the same
     /// directory a different suite on every launch.
-    nonisolated static func suiteName(forDataDir dir: String) -> String {
+    package nonisolated static func suiteName(forDataDir dir: String) -> String {
         var h: UInt64 = 5381
         for byte in dir.utf8 { h = h &* 33 &+ UInt64(byte) }
         return "vane.datadir." + String(h, radix: 36)

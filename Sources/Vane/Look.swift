@@ -5,7 +5,7 @@ import SwiftUI
 /// view would otherwise invent lives here. The numbers are Arc's, measured off the reference
 /// screenshots at 2x (scratchpad `ARC-LOOK.md`): fills are white-over-ground alphas, type
 /// sizes were matched by rendering the same strings with SF and comparing widths.
-enum Look {
+package enum Look {
     /// The hazard tape round a Developer Mode page, and its "DEV" tag.
     static let developerYellow = Color(red: 1.0, green: 0.82, blue: 0.0)
     static let sidebarWidth: CGFloat = 228
@@ -439,8 +439,8 @@ enum Look {
 
     /// Arc's four strengths of type on the sidebar: a tab title (#D4D5D4 on its ground),
     /// the glyphs and the host, the space name and New Tab, and Tidy | Clear.
-    static let inkPrimary = ink(0.80)
-    static let inkSecondary = ink(0.60)
+    package static let inkPrimary = ink(0.80)
+    package static let inkSecondary = ink(0.60)
     static let inkTertiary = ink(0.45)
     static let inkQuiet = ink(0.30)
     /// A disabled glyph (Arc's forward arrow with nowhere to go: 115 on 66).
@@ -475,8 +475,8 @@ enum Look {
     /// Settings cards: barely lifted from the window (30 on 27), with a stroke that does the
     /// separating (52 on 27).
     static let cardFillAlpha = 0.015
-    static let cardFill = ink(cardFillAlpha)
-    static let cardStroke = ink(0.11)
+    package static let cardFill = ink(cardFillAlpha)
+    package static let cardStroke = ink(0.11)
     /// The page area with no page in it. Arc still draws the sheet a page will land on —
     /// the same corner and the same gap as a live card — so a window with nothing open
     /// shows you where the next thing goes instead of a flat wall of sidebar colour. A tone
@@ -719,7 +719,7 @@ enum Look {
     // Motion. Short and easing out: a fill should arrive under the pointer, never chase it.
     /// Hover and selection fills.
     static var quickSeconds: Double { UIAnimation.feedback.duration(0.15) }
-    static var quick: Animation { .easeOut(duration: quickSeconds) }
+    package static var quick: Animation { .easeOut(duration: quickSeconds) }
     /// The address pill crossfades its host while the search prompt slides in from the left.
     static var pillChange: Animation { .easeOut(duration: UIAnimation.feedback.duration(0.18)) }
     static let pillPromptTravel: CGFloat = 16
@@ -897,14 +897,15 @@ struct WindowGlass: NSViewRepresentable {
 
 /// A one-pixel horizontal rule in the hairline colour. `Divider()` picks its own colour
 /// and the card stroke would not match it.
-struct Hairline: View {
-    var body: some View { Rectangle().fill(Look.hairline).frame(height: 1) }
+package struct Hairline: View {
+    package init() {}
+    package var body: some View { Rectangle().fill(Look.hairline).frame(height: 1) }
 }
 
 extension View {
     /// The 1px line around a card, a field, the command bar. `strokeBorder` keeps the whole
     /// pixel inside the shape, so it never blurs against the fill's antialiased edge.
-    func hairline(radius: CGFloat, _ color: Color = Look.hairline) -> some View {
+    package func hairline(radius: CGFloat, _ color: Color = Look.hairline) -> some View {
         overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(color, lineWidth: 1) }
     }
 }

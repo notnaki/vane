@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneAI
 
 @MainActor final class FirstLaunchTests: XCTestCase {
     func testAIIsOptInAndOnboardingExplainsItBeforeImport() {
