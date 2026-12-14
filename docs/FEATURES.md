@@ -126,11 +126,11 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 **Themes.** Right-click a Space to edit its colours, gradient, grain, and light/dark
 appearance.
 
-**Interface style.** **Settings → General → Interface style** offers **Default** and
+**Interface style.** **Settings → Appearance → Interface style** offers **Default** and
 **Streamlined**. Streamlined tightens the sidebar and command bar. It takes effect the
 next time Vane opens.
 
-**App icon.** **Settings → Icon** offers Normal, Dark, Galaxy, Candy, Neon, Fluted Glass,
+**App icon.** **Settings → Appearance → App Icon** offers Normal, Dark, Galaxy, Candy, Neon, Fluted Glass,
 Fluted Glass Dark, Schoolbook, and Luminous. The Dock and Finder update right away. Icon
 maintenance is in [AppIcons](../AppIcons/README.md).
 
@@ -139,7 +139,8 @@ Shortcuts are covered in [shortcut settings](BROWSING.md#shortcuts-and-keyboard-
 ## Settings
 
 Press <kbd>⌘,</kbd>. Click any card's header to expand it. **General** holds everyday
-choices, **Updates**, and **Previews**; **Advanced** groups Interface, Performance,
+choices, **Updates**, and **Previews**; **Appearance** holds interface style and
+app icons; **Advanced** groups Interface, Performance,
 Windows and Tabs, Media, Developer, and Backup and Restore.
 
 Passwords, privacy, website data, search engines, and extensions open in a browser tab
