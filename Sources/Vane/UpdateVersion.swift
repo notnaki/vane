@@ -1,12 +1,12 @@
 import Foundation
 
-struct UpdateVersion: Comparable {
+package struct UpdateVersion: Comparable {
     let core: [Int]
     /// The `-beta.2` part, split on dots. Empty means a real release, which by semver
     /// outranks every pre-release of the same core.
     let pre: [String]
 
-    init?(_ raw: String) {
+    package init?(_ raw: String) {
         var s = Substring(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         while let f = s.first, f == "v" || f == "V" { s = s.dropFirst() }
         // Build metadata (`+7`) is not part of precedence, so it is dropped unparsed.
@@ -22,7 +22,7 @@ struct UpdateVersion: Comparable {
         pre = halves.count > 1 ? halves[1].split(separator: ".").map(String.init) : []
     }
 
-    static func < (l: UpdateVersion, r: UpdateVersion) -> Bool {
+    package static func < (l: UpdateVersion, r: UpdateVersion) -> Bool {
         for i in 0..<max(l.core.count, r.core.count) {
             // `1.2` and `1.2.0` are the same version, so a missing component is a zero.
             let a = i < l.core.count ? l.core[i] : 0, b = i < r.core.count ? r.core[i] : 0

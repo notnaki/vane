@@ -82,8 +82,8 @@ build_helper() {
 
 echo ">> building update installer..."
 INSTALLER_BIN=".build/$CONF/VaneUpdateInstaller"
-build_helper "$INSTALLER_BIN" -O Sources/Vane/BundleReplacement.swift Sources/Vane/UpdateVersion.swift Sources/Vane/UpdateInstaller.swift \
-  Sources/UpdateInstaller/UpdateInstallation.swift Sources/UpdateInstaller/InstallerService.swift Sources/UpdateInstaller/InstallerRelaunch.swift Sources/Vane/UpdateRelaunch.swift \
+build_helper "$INSTALLER_BIN" -O -package-name vane Sources/VaneUpdater/BundleReplacement.swift Sources/Vane/UpdateVersion.swift Sources/VaneUpdater/UpdateInstaller.swift \
+  Sources/UpdateInstaller/UpdateInstallation.swift Sources/UpdateInstaller/InstallerService.swift Sources/UpdateInstaller/InstallerRelaunch.swift Sources/VaneUpdater/UpdateRelaunch.swift \
   Sources/UpdateInstaller/main.swift
 
 echo ">> building icon persistence service..."

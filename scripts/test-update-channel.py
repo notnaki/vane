@@ -7,7 +7,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix="vane-channel-tests-") as directory:
     binary = Path(directory) / "channel-tests"
-    subprocess.run(["swiftc", str(root / "Sources/Vane/UpdateVersion.swift"),
+    subprocess.run(["swiftc", "-package-name", "vane", str(root / "Sources/Vane/UpdateVersion.swift"),
                     str(root / "Sources/Vane/UpdateChannel.swift"),
                     str(root / "Tests/UpdateChannel/main.swift"), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

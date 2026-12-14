@@ -1,4 +1,5 @@
 import AppKit
+import vane
 
 /// Everything about an update that is a function of its inputs and nothing else: which tag
 /// is newer, which asset to fetch, when the next poll is due, and what a download has to
@@ -1063,11 +1064,8 @@ extension Release {
         retainedZip = nil
     }
 
-    /// The real home directory. `NSHomeDirectory()` is the container's, which has an
-    /// Applications folder of its own that nobody's apps are in.
-    nonisolated static var realHome: String {
-        getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
-    }
+    /// The real home directory; see `UpdaterHooks.realHome`.
+    nonisolated static var realHome: String { UpdaterHooks.realHome }
 
     /// The bundle an update would be written over, and the version already there, in
     /// `shouldInstall`'s convention: `nil` for an empty destination, `""` for one whose
@@ -1453,5 +1451,19 @@ extension Release {
                                             &info) == errSecSuccess,
               let dict = info as? [String: Any] else { return false }
         return dict[kSecCodeInfoTeamIdentifier as String] as? String == Release.teamID
+    }
+}
+
+extension Updater {
+    /// Connects `vane`'s `UpdaterHooks` to the updater. Called by `installFeatures()`.
+    package static func install() {
+        UpdaterHooks.reschedule = { shared.reschedule() }
+        UpdaterHooks.channelChanged = { shared.channelChanged() }
+        UpdaterHooks.check = { shared.check(silent: $0) }
+        UpdaterHooks.quitCancelled = { shared.quitCancelled() }
+        UpdaterHooks.relaunchForQuit = { await shared.relaunchForQuit() }
+        UpdaterHooks.markHealthyLaunch = { await markHealthyLaunchAsync() }
+        UpdaterHooks.releaseCheck = Release.check
+        UpdaterHooks.bundleReplacementCheck = BundleReplacement.check
     }
 }

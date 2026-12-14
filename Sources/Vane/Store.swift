@@ -165,7 +165,7 @@ struct BookmarkImportResult: Equatable, Sendable {
 
     /// The data dir a second instance was pointed at, if any. A debug build running beside
     /// the real app gets its own everything: files here and preferences in `UserDefaults.vane`.
-    nonisolated static var overrideDirectory: String? {
+    nonisolated package static var overrideDirectory: String? {
         // getenv, not ProcessInfo.environment: that copies the whole environment per call.
         getenv("VANE_DATA_DIR").map { String(cString: $0) }
     }
@@ -1507,7 +1507,7 @@ extension UserDefaults {
     /// ponytail: a shell that deletes for half a minute, rather than anything that tries to
     /// make cfprefsd forget a domain. These files are a check's litter; nobody reads them.
     nonisolated static func sweepScratchSuites() {
-        let homes = Set([NSHomeDirectory(), Updater.realHome])
+        let homes = Set([NSHomeDirectory(), UpdaterHooks.realHome])
         let paths = droppedSuites.flatMap { s in homes.map { suitePlist(s, home: $0) } }
         guard !paths.isEmpty else { return }
         let quoted = paths.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
@@ -1528,7 +1528,7 @@ extension UserDefaults {
     }
 
     nonisolated private static func unlinkSuitePlist(_ suite: String) {
-        for home in Set([NSHomeDirectory(), Updater.realHome]) {
+        for home in Set([NSHomeDirectory(), UpdaterHooks.realHome]) {
             try? FileManager.default.removeItem(atPath: suitePlist(suite, home: home))
         }
     }

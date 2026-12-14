@@ -18,7 +18,7 @@ CLIENT_SOURCE="$WORK/source/Vane.app"
 FIXTURE="$WORK/Installer Check.app"
 mkdir -p "$FIXTURE/Contents/MacOS" "$FIXTURE/Contents/XPCServices"
 cp -R "$APP/Contents/XPCServices/io.github.notnaki.vane.UpdateInstaller.xpc" "$FIXTURE/Contents/XPCServices/"
-xcrun swiftc Sources/Vane/UpdateInstaller.swift Tests/UpdateInstallerClient/main.swift \
+xcrun swiftc Sources/VaneUpdater/UpdateInstaller.swift Tests/UpdateInstallerClient/main.swift \
   -o "$FIXTURE/Contents/MacOS/Check"
 cat > "$FIXTURE/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -54,8 +54,8 @@ listener.delegate = service
 listener.resume()
 SWIFT
 SERVICE="$FIXTURE/Contents/XPCServices/io.github.notnaki.vane.UpdateInstaller.xpc"
-xcrun swiftc -O Sources/Vane/BundleReplacement.swift Sources/Vane/UpdateVersion.swift Sources/Vane/UpdateInstaller.swift \
-  Sources/UpdateInstaller/UpdateInstallation.swift Sources/UpdateInstaller/InstallerService.swift Sources/Vane/UpdateRelaunch.swift \
+xcrun swiftc -O -package-name vane Sources/VaneUpdater/BundleReplacement.swift Sources/Vane/UpdateVersion.swift Sources/VaneUpdater/UpdateInstaller.swift \
+  Sources/UpdateInstaller/UpdateInstallation.swift Sources/UpdateInstaller/InstallerService.swift Sources/VaneUpdater/UpdateRelaunch.swift \
   "$WORK/main.swift" -o "$SERVICE/Contents/MacOS/VaneUpdateInstaller"
 codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$SERVICE"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.notnaki.vane' "$FIXTURE/Contents/Info.plist"

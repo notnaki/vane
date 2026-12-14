@@ -19,7 +19,7 @@ import SwiftUI
 
     /// The background half of the updater. Off stops the polling; Vane ▸ Check for Updates…
     /// still works, because asking on purpose is not the thing anyone turned off.
-    static var checkForUpdates: Bool {
+    package static var checkForUpdates: Bool {
         UserDefaults.vane.object(forKey: "checkForUpdates") as? Bool ?? true
     }
 
@@ -656,7 +656,7 @@ private struct GeneralPane: View {
                 SettingsCard {
                     SettingsRow("Check for updates automatically", icon: "arrow.triangle.2.circlepath", tint: .blue) {
                         Toggle("Automatically check for Vane updates", isOn: $autoUpdate).labelsHidden()
-                            .onChange(of: autoUpdate) { Updater.shared.reschedule() }
+                            .onChange(of: autoUpdate) { UpdaterHooks.reschedule() }
                     }
                     UpdateChannelSettings(selection: $updateChannel)
                 }
@@ -718,7 +718,7 @@ struct UpdateChannelSettings: View {
                     get: { selection },
                     set: { value in
                         Motion.animate(Look.quick) { selection = value }
-                        Updater.shared.channelChanged()
+                        UpdaterHooks.channelChanged()
                     }
                 )) {
                     ForEach(UpdateChannel.allCases, id: \.rawValue) { channel in

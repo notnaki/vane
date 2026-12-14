@@ -198,7 +198,7 @@ struct BackupCandidate: Identifiable, Sendable {
                 }
                 // This clean restore handoff may confirm health; ordinary backup
                 // flushes leave rollback available through the startup grace period.
-                await Updater.markHealthyLaunchAsync()
+                await UpdaterHooks.markHealthyLaunch()
                 // Late page callbacks can queue history behind the Store admission
                 // pause. Recheck on the same actor turn as restart's process exit.
                 if !Store.hasUnflushedWrites && !ImportOperations.hasPendingOperations && !Passwords.hasPendingOperations {

@@ -948,7 +948,7 @@ final class TrafficLightRest: NSView {
     /// than doing nothing; the fallback skips Little Arcs, since a menu item fired with no
     /// key window meant the browser.
     /// Anything that moves rows around a sidebar, a Space or the archive wants `main`.
-    static var current: TabStore? {
+    package static var current: TabStore? {
         // Browser commands in a website dialog must never target the opener behind it.
         if WebsitePopupWindow.owns(NSApp.keyWindow) { return nil }
         return TabStore.all.first { $0.window?.isKeyWindow == true } ?? main

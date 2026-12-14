@@ -4335,7 +4335,7 @@ struct Stash {
         return tabs.last
     }
 
-    func newTab(_ url: URL?) {
+    package func newTab(_ url: URL?) {
         guard !AppLifecycle.shared.persistenceExitInProgress else { return }
         // One page per Little Arc: ⌘T, the palette's New Tab and everything else that asks
         // this window for a tab gets another Little Arc instead of a second page hidden

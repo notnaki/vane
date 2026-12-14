@@ -3,7 +3,7 @@ import Darwin
 
 /// A private, cookie-free transport that owns and meters its destination. URLSession
 /// data callbacks are serial, and no body chunk is written until it clears the cap.
-final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+package final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     enum Failure: Error { case untrustedURL, invalidResponse, tooLarge, incomplete }
 
     private let destination: URL
@@ -44,7 +44,7 @@ final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     }
 
     @discardableResult
-    static func start(url: URL, fallbackURL: URL? = nil, destination: URL, maxBytes: Int64, timeout: TimeInterval = 120,
+    package static func start(url: URL, fallbackURL: URL? = nil, destination: URL, maxBytes: Int64, timeout: TimeInterval = 120,
                       trusted: @escaping @Sendable (URL) -> Bool,
                       progress: @escaping @Sendable (Int64, Int64) -> Void = { _, _ in },
                       completion: @escaping @Sendable (Result<URL, Error>) -> Void) throws -> UpdateDownload {
@@ -91,7 +91,7 @@ final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         task?.resume()
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask,
+    package func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         redirects += 1
@@ -108,7 +108,7 @@ final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         completionHandler(next)
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+    package func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         // A declined redirect can still deliver its original response before
         // cancellation completes. Preserve its trust failure rather than turning
@@ -140,7 +140,7 @@ final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         completionHandler(.allow)
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    package func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard failure == nil, accepted else { dataTask.cancel(); return }
         guard Int64(data.count) <= maxBytes - received else {
             failure = Failure.tooLarge
@@ -157,7 +157,7 @@ final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         }
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    package func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard !finished else { return }
         var outcome = failure ?? error
         if outcome == nil, !accepted || received == 0 || expected >= 0 && received != expected {

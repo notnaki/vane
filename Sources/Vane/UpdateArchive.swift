@@ -5,8 +5,8 @@ import zlib
 /// A deliberately narrow ZIP reader for release archives: STORE and raw DEFLATE only.
 /// Central-directory sizes are preflight checks; every emitted byte is independently
 /// metered before a write. No archive metadata can create links, ACLs or special files.
-enum UpdateArchive {
-    struct Limits: Sendable {
+package enum UpdateArchive {
+    package struct Limits: Sendable {
         var compressedBytes: Int64 = 200 * 1024 * 1024
         var totalBytes: Int64 = 1024 * 1024 * 1024
         var fileBytes: Int64 = 512 * 1024 * 1024
@@ -80,7 +80,7 @@ enum UpdateArchive {
         }
     }
 
-    static func extract(zip: URL, to destination: URL, limits: Limits = .init()) throws {
+    package static func extract(zip: URL, to destination: URL, limits: Limits = .init()) throws {
         let began = ProcessInfo.processInfo.systemUptime
         func deadline() throws {
             guard limits.seconds.isFinite, limits.seconds > 0,
