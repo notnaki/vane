@@ -18,5 +18,8 @@ import XCTest
         XCTAssertFalse(CaptivePortal.mayBePortal(error(NSURLErrorCannotFindHost)), "DNS failure")
         XCTAssertFalse(CaptivePortal.mayBePortal(error(NSURLErrorNotConnectedToInternet)))
         XCTAssertFalse(CaptivePortal.mayBePortal(error(NSURLErrorCancelled)))
+        let probe = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
+                            userInfo: [NSURLErrorFailingURLErrorKey: CaptivePortal.probe])
+        XCTAssertFalse(CaptivePortal.mayBePortal(probe), "an http load failing is no portal: the check itself must not loop")
     }
 }
