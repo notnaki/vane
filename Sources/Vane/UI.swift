@@ -2818,7 +2818,9 @@ private struct FavoriteTile: View {
             // state is the value, and unpin/close are actions rather than hidden gestures.
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(TidyTitles.title(for: tab))
-            .accessibilityValue(tabState(tab, in: store))
+            // Its position moves with every tab opened or closed, which the tile itself
+            // does not hear. See `TabRow`.
+            .modifier(TabRowSpokenState(store: store, tab: tab, suffix: ""))
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
             .accessibilityHint("Activate to show this tab. Rename and other commands are in Actions.")
             .accessibilityAction { store.selection.clear(); store.current = tab.id }
@@ -6081,7 +6083,7 @@ private struct TabRow: View {
                       released: release.count(for: tab.id))
         // Out here, not an input of the row: "tab 3 of 21" changes on every row whenever one
         // tab opens or closes, and as an input it redrew the whole list each time.
-        .modifier(TabRowSpokenState(store: store, tab: tab, suffix: selectionSuffix(ticked, marks.tickCount)))
+        .modifier(TabRowSpokenState(store: store, tab: tab, suffix: selectionSuffix(ticked, marks.tickCount), pr: pr))
     }
 }
 
@@ -6090,6 +6092,8 @@ private struct TabRowSpokenState: ViewModifier {
     @SliceObserved<SidebarOutlineSlice> var store: TabStore
     @ObservedObject var tab: Tab
     let suffix: String
+    /// An input only, so a refreshed live folder re-reads the state that speaks it.
+    var pr: GitHub.Row? = nil
     func body(content: Content) -> some View { content.accessibilityValue(tabState(tab, in: store) + suffix) }
 }
 

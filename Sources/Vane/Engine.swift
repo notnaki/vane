@@ -3533,7 +3533,10 @@ struct Stash {
 @MainActor final class TabStore: ObservableObject {
     /// Separate observation boundary: page geometry only invalidates its floating Peek.
     let peekContent = Peek.ContentArea()
-    weak var sidebarDragPreview: SidebarDragPreview?
+    /// Rows read whether it is set into their drag preview; a row observes only its slice.
+    weak var sidebarDragPreview: SidebarDragPreview? {
+        didSet { if (sidebarDragPreview == nil) != (oldValue == nil) { sidebarRowSlice.objectWillChange.send() } }
+    }
     let windowID = UUID()
     // Outlive the Find bar and profile parking, but never the owning store.
     lazy var findSession = Find()
