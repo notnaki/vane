@@ -201,7 +201,8 @@ enum SitePrefs {
         if webView.backForwardList.currentItem == nil, let tab { tab.onDownloadOnly() }
     }
     private func insecureAllowed(_ host: String) -> Bool {
-        SitePrefs.isLocal(host) || (tab?.insecureHosts.contains(host) ?? false) || (tab?.isPrivate != true && SitePrefs.insecureAllowed(host))
+        // A Wi-Fi login page is http by nature: no question while one is in the way.
+        CaptivePortal.active || host == CaptivePortal.probe.host() || SitePrefs.isLocal(host) || (tab?.insecureHosts.contains(host) ?? false) || (tab?.isPrivate != true && SitePrefs.insecureAllowed(host))
     }
     private func allowInsecure(_ host: String) {
         if tab?.isPrivate == true { tab?.insecureHosts.insert(host) } else { SitePrefs.allowInsecure(host) }
@@ -232,8 +233,16 @@ enum SitePrefs {
         // Spent on the first failure, so the http load WebKit upgrades back to https (HSTS) can't fall back again.
         let guessed = tab?.guessed == true
         tab?.typed = nil; tab?.guessed = false
+        // Wi-Fi that wants a login first fails every https load: open its login page instead.
+        CaptivePortal.check(after: error, open: { [weak webView] portal in webView?.load(URLRequest(url: portal)) },
+                            otherwise: { [weak self, weak webView] in
+            guard let self, guessed, let webView else { return }
+            self.offerHTTP(after: error, in: webView)
+        })
+    }
+    private func offerHTTP(after error: any Error, in webView: WKWebView) {
         let error = error as NSError
-        guard guessed, error.domain == NSURLErrorDomain, Self.httpFallbackCodes.contains(error.code),
+        guard error.domain == NSURLErrorDomain, Self.httpFallbackCodes.contains(error.code),
               let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, url.scheme?.lowercased() == "https",
               let host = url.host()?.lowercased(),
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
@@ -261,6 +270,7 @@ enum SitePrefs {
         if webView.window != nil { tab?.recover() } else { tab?.recoverWhenShown = true }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        CaptivePortal.recheck()
         guard let url = webView.url else { return }
         let zoom = tab?.zoom ?? SitePrefs.zoom(url)
         if zoom != 1 { SitePrefs.applyZoom(zoom, to: webView) }
