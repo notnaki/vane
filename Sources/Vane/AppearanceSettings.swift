@@ -17,7 +17,7 @@ struct AppearancePane: View {
                     }
                 }
             }
-            SettingsSection("App Icon") {
+            SettingsCard {
                 AppIconSettings()
             }
         }
@@ -27,45 +27,49 @@ struct AppearancePane: View {
 
 private struct AppIconSettings: View {
     @State private var chosen = AppIcon.current
-    var body: some View {
-        SettingsCard {
-            ForEach(AppIcon.variants, id: \.name) { variant in
-                iconRow(variant.image, title: variant.name, selected: chosen == variant.name) {
-                    AppIcon.apply(variant.name)
-                    chosen = AppIcon.current
-                }
-            }
-        }
-        .onAppear { chosen = AppIcon.current }
-    }
 
-    private func iconRow(_ image: NSImage, title: String, selected: Bool,
-                         action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 24) {
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 21))
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                Image(nsImage: image).resizable().scaledToFit()
-                    .frame(width: 52, height: 52)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(Look.Typography.sidebarHeading.font)
-                        .foregroundStyle(Look.inkPrimary)
-                    if selected {
-                        Text("CURRENT ICON").font(Look.Typography.compactCaption.font)
-                            .foregroundStyle(Color.accentColor)
+    var body: some View {
+        HStack(spacing: Look.cardInset) {
+            Text("App Icon").fixedSize()
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(AppIcon.variants, id: \.name) { variant in
+                            let selected = chosen == variant.name
+                            Button {
+                                AppIcon.apply(variant.name)
+                                chosen = AppIcon.current
+                            } label: {
+                                Image(nsImage: variant.image)
+                                    .resizable().scaledToFit()
+                                    .frame(width: 56, height: 56)
+                                    .padding(2)
+                                    .contentShape(.rect)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                                            .opacity(selected ? 1 : 0)
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .help(variant.name)
+                            .accessibilityLabel(variant.name)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .id(variant.name)
+                        }
                     }
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 12)
+                    .animation(Motion.reduced ? nil : Look.quick, value: chosen)
                 }
-                Spacer(minLength: 0)
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .onAppear {
+                    chosen = AppIcon.current
+                    proxy.scrollTo(chosen)
+                }
+                .onChange(of: chosen) { Motion.animate(Look.quick) { proxy.scrollTo(chosen) } }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 24)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .padding(.horizontal, Look.cardInset)
     }
 }
-
