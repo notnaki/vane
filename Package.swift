@@ -2,20 +2,25 @@
 import PackageDescription
 
 // Vane is split into modules so a release build never has to optimize the whole app in one
-// compiler process (it needed 10.8 GB, more than a CI runner has). Layers, lowest first;
+// compiler process (it needed 10.9 GB, more than a CI runner has). Layers, lowest first;
 // a module may only use the ones below it. See docs/agents/modules.md.
-//   VaneCore   no UI, also compiled into the iOS app (iOS/project.yml)
-//   vane       the app: composition root, browser engine, windows (executable)
+//   VaneCore        no UI, also compiled into the iOS app (iOS/project.yml)
+//   vane            the browser: engine, tabs, sidebar, windows, design; all per-frame code
+//   Vane<Feature>   cold-path features (settings, imports, updater, sync…), above vane
+//   VaneApp         the executable: launch sequence, connects features to vane
 //
-// Release builds share function bodies across modules (-cross-module-optimization), so a
-// call into another module is inlined and specialized exactly as it was within one module.
+// Never give `vane` -cross-module-optimization: it changes how the optimizer treats code
+// inside the module (1,297 per-frame functions compiled differently when it was on).
 let library: [SwiftSetting] = [.unsafeFlags(["-cross-module-optimization"], .when(configuration: .release))]
 
 let package = Package(
     name: "Vane",
     platforms: [.macOS("26.0")],
+    products: [.executable(name: "vane", targets: ["VaneApp"])],
     targets: [
-        .executableTarget(
+        // The binary keeps the name `vane`; its target is only main.swift.
+        .executableTarget(name: "VaneApp", dependencies: ["vane"], path: "Sources/VaneApp"),
+        .target(
             name: "vane",
             dependencies: ["ExtensionResourceBridge", "VaneCore"],
             path: "Sources/Vane",

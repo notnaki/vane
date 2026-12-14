@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-// ponytail: no AppDelegate, no @main App struct — plain top-level bootstrap, same shape
-// as Vesta. Everything below is retained because it is global.
+// ponytail: no AppDelegate, no @main App struct — plain bootstrap, same shape as Vesta.
+// Sources/VaneApp/main.swift calls this; `app.run()` never returns, so nothing here is released.
+@MainActor package func runVane() {
 let args = Array(CommandLine.arguments.dropFirst())
 // Before AppKit is touched at all: the checks must not need a window server.
 if args.first == "selfcheck" { SelfCheck.run() }
@@ -45,7 +46,7 @@ if args.first == "import" {
 
 // The event loop starts before disk recovery, while browser/storage bootstrap
 // remains ordered behind it. Slow bundle verification cannot monopolize AppKit.
-@MainActor func launchBrowser() async {
+@MainActor func launchBrowser(_ args: [String], _ app: NSApplication) async {
     DiagnosticLog.shared.record(.launched)
     PerformanceLog.start()
     defer { AppLifecycle.shared.completeBootstrap() }
@@ -163,5 +164,6 @@ if args.first == "import" {
 }
 // Install GetURL before starting AppKit: early launch events join the recovery gate.
 URLHandling.registerAppleEventHandler()
-AppLifecycle.shared.bootstrapTask = Task { @MainActor in await launchBrowser() }
+AppLifecycle.shared.bootstrapTask = Task { @MainActor in await launchBrowser(args, app) }
 app.run()
+}
