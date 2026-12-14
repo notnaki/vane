@@ -75,6 +75,9 @@ import WebKit
         configuration.allowsInlineMediaPlayback = true
         // As in Safari: muted videos may start themselves (a site's looping demo); ones with sound wait for a tap.
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
+        // iPhone only: an iPad's recommended mode is often the Mac one, where WebKit would append
+        // this phone suffix to the Mac user agent.
+        if UIDevice.current.userInterfaceIdiom == .phone { configuration.applicationNameForUserAgent = Tab.userAgentSuffix }
         if isPrivate { configuration.websiteDataStore = Browser.privateStore }
         Blocker.apply(to: configuration.userContentController)
         let web = WKWebView(frame: .zero, configuration: configuration)
@@ -234,6 +237,19 @@ import WebKit
         let atEnd = y + scroll.bounds.height >= scroll.contentSize.height + scroll.adjustedContentInset.bottom - 4
         let next = y < 40 || atEnd ? false : y - lastOffset > 6 ? true : y - lastOffset < -6 ? false : collapsed
         if next != collapsed { withAnimation(.smooth(duration: 0.3)) { collapsed = next } }
+    }
+
+    /// What follows WebKit's "(KHTML, like Gecko)" in the user agent, as in Safari:
+    /// `Version/27.0 Mobile/15E148 Safari/604.1`. WebKit's default stops at `Mobile/15E148`,
+    /// and sites that look for "Safari" to pick their phone layout then serve the desktop one.
+    nonisolated static let userAgentSuffix = userAgentSuffix(ProcessInfo.processInfo.operatingSystemVersion)
+    nonisolated static func userAgentSuffix(_ os: OperatingSystemVersion) -> String {
+        "Version/\(os.majorVersion).\(os.minorVersion) Mobile/15E148 Safari/604.1"
+    }
+    /// Safari's "Request Desktop Website" user agent: the Mac one, whose OS token Apple keeps at 10_15_7.
+    nonisolated static let desktopUserAgent = desktopUserAgent(ProcessInfo.processInfo.operatingSystemVersion)
+    nonisolated static func desktopUserAgent(_ os: OperatingSystemVersion) -> String {
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(os.majorVersion).\(os.minorVersion) Safari/605.1.15"
     }
 
     /// The page's article as plain text blocks, or nil when there isn't one. The script runs
