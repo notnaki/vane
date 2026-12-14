@@ -26,8 +26,18 @@ sidebar layout, tab switching or page resizing must live in `vane` together with
 calls. Only user-action and background paths (opening a pane, importing, syncing, checking
 for updates) may cross a boundary.
 
-`scripts/compare-release-code.py BASE NEW --hot REGEX` compares two release binaries
-function by function and fails when per-frame functions changed. Run it for every move.
+Any change shifts the optimizer's global inlining and function-merging choices, so per-frame
+functions never compile byte-identically across a module move (in both directions: some
+now inline a helper they used to call). The gate is timing, not machine code: run the
+headless animation suite on the base and the new release test build, alternating, and
+compare `median_cpu_ms` and `dropped_pct` per case:
+
+    swift build -c release --build-tests -Xswiftc -enable-testing -Xswiftc -DDEBUG
+    VANE_UI_PERFORMANCE=1 VANE_UI_HEADLESS=1 swift test -c release --skip-build \
+        -Xswiftc -enable-testing -Xswiftc -DDEBUG --filter AnimationSuitePerformanceTests
+
+`scripts/compare-release-code.py BASE NEW --hot REGEX` lists which per-frame functions
+compiled differently, to explain a timing difference; it is not a pass/fail gate.
 
 ## Access
 

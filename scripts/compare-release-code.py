@@ -17,7 +17,7 @@ import re
 import subprocess
 import sys
 
-CALL = re.compile(r'^\s*(bl|b)\s+0x[0-9a-f]+\s+<([^>+]+)(?:\+0x[0-9a-f]+)?>')
+CALL = re.compile(r'^\s*(bl|b)\s+0x[0-9a-f]+\s+<([^>+]+)(\+0x[0-9a-f]+)?>')
 HEADER = re.compile(r'^(?:[0-9a-f]+ )?<(.+)>:$')
 NUMBER = re.compile(r'(#?-?0x[0-9a-f]+|#-?\d+)')
 
@@ -71,8 +71,11 @@ def load(binary, modules):
         for ins in body:
             call = CALL.match(ins)
             if call:
-                calls[key(call.group(2))] += 1
-                shape.append(call.group(1) + " " + key(call.group(2)))
+                # A target with an offset is code the linker merged into the middle of
+                # another symbol (no name of its own), not a call to that symbol.
+                target = "<inside a merged function>" if call.group(3) else key(call.group(2))
+                calls[target] += 1
+                shape.append(call.group(1) + " " + target)
             else:
                 # Comments carry literal values, such as #line numbers in isolation checks.
                 shape.append(NUMBER.sub("#", ins.split("<")[0].split(";")[0]).strip())
