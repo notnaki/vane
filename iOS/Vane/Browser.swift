@@ -337,9 +337,18 @@ struct Article: Hashable, Identifiable {
     if (!best) return null;
     const blocks = [];
     for (const node of best.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre')) {
-      if (node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection')) continue;
+      if (node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection,.infobox,.hatnote,.sidebar,.metadata')) continue;
       if (node.tagName === 'LI' && node.querySelector('li')) continue;
-      const text = node.innerText.trim();
+      // Data tables (with headers or a caption, like an infobox) don't read as prose; layout tables do.
+      const table = node.closest('table');
+      if (table && best.contains(table) && table.querySelector('th,caption')) continue;
+      let text = node.innerText.trim();
+      // Citation markers like [12] read as noise without the reference list.
+      if (node.querySelector('sup.reference')) {
+        const copy = node.cloneNode(true);
+        for (const sup of copy.querySelectorAll('sup.reference')) sup.remove();
+        text = copy.textContent.replace(/\\s+/g, ' ').trim();
+      }
       if (text) blocks.push({ heading: /^H/.test(node.tagName), text });
     }
     const heading = document.querySelector('h1');
