@@ -62,6 +62,12 @@ import XCTest
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
     }
 
+    /// A slow runner can take longer than `settle()` to land an update.
+    private func settle(until done: () -> Bool) {
+        let end = Date().addingTimeInterval(2)
+        while !done(), Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+    }
+
     private func ours(_ strip: NativeSpaceStripView) -> [NativeSpaceDotView] {
         let ids = Set(spaces.map(\.id))
         return strip.dots.filter { ids.contains($0.space.id) }
@@ -94,27 +100,29 @@ import XCTest
     /// Markers land on the pixels SwiftUI's row gave them (measured side by side): each is
     /// rounded once from where the HStack put it, and an overflowing strip's content is
     /// whole pixels wide with the HStack centred in it.
-    private func markers(count: Int, width: CGFloat = Look.sidebarWidth - Look.inset * 2) -> [CGFloat] {
+    private func markers(count: Int, width: CGFloat = Look.sidebarWidth - Look.inset * 2) throws -> [CGFloat] {
         // The strip is every profile's Spaces: any that another test left count toward the row.
         TestEnvironment.prepare()
         let others = ProfileManager.shared.allSpaces.count
         XCTAssertLessThan(others, count)
         let store = fixture(count: count - others)
-        let (_, _, row) = mount(store, width: width)
+        let (window, _, row) = mount(store, width: width)
+        // ponytail: measured on a Retina screen; a 1x runner rounds to whole points.
+        try XCTSkipUnless(window.backingScaleFactor == 2, "Pixels were measured at 2x")
         XCTAssertEqual(row.strip.dots.count, count)
         return row.strip.dots.map { $0.marker.convert($0.marker.bounds, to: row).minX }
     }
 
-    func testNarrowStripMarkersSitOnTheSwiftUIRowsPixels() {
-        XCTAssertEqual(markers(count: 3, width: SidebarWidth.minimum - Look.inset * 2), [45.5, 68, 90.5])
+    func testNarrowStripMarkersSitOnTheSwiftUIRowsPixels() throws {
+        XCTAssertEqual(try markers(count: 3, width: SidebarWidth.minimum - Look.inset * 2), [45.5, 68, 90.5])
     }
 
-    func testCompactStripMarkersSitOnTheSwiftUIRowsPixels() {
-        XCTAssertEqual(markers(count: 7), [44.5, 63.5, 82, 101, 120, 138.5, 157.5])
+    func testCompactStripMarkersSitOnTheSwiftUIRowsPixels() throws {
+        XCTAssertEqual(try markers(count: 7), [44.5, 63.5, 82, 101, 120, 138.5, 157.5])
     }
 
-    func testOverflowingStripMarkersSitOnTheSwiftUIRowsPixels() {
-        XCTAssertEqual(Array(markers(count: 14).prefix(5)), [41.5, 55, 68, 81.5, 94.5])
+    func testOverflowingStripMarkersSitOnTheSwiftUIRowsPixels() throws {
+        XCTAssertEqual(Array(try markers(count: 14).prefix(5)), [41.5, 55, 68, 81.5, 94.5])
     }
 
     /// The strip lists the Spaces in order; a switch moves selection without rebuilding a dot.
@@ -163,13 +171,13 @@ import XCTest
         XCTAssertTrue(row.strip.newDot.isHidden)
         let count = row.strip.layout.count
         store.creatingSpace = true
-        settle()
+        settle { !row.strip.newDot.isHidden }
         XCTAssertFalse(row.strip.newDot.isHidden)
         XCTAssertEqual(row.strip.layout.count, count + 1)
         XCTAssertTrue(row.strip.newDot.isAccessibilityElement())
         XCTAssertEqual(row.strip.newDot.slot.minX, row.strip.dots.last?.slot.maxX ?? -1, accuracy: 0.5)
         store.creatingSpace = false
-        settle()
+        settle { row.strip.layout.count == count }
         XCTAssertEqual(row.strip.layout.count, count)
         XCTAssertFalse(row.strip.newDot.isAccessibilityElement())
     }
@@ -212,10 +220,10 @@ import XCTest
         let dots = ours(row.strip)
         XCTAssertTrue(dots.allSatisfy { $0.tooltip.enabled })
         row.strip.panels.icons = dots[1].space.id
-        settle()
+        settle { dots.allSatisfy { !$0.tooltip.enabled } }
         XCTAssertTrue(dots.allSatisfy { !$0.tooltip.enabled })
         row.strip.panels.icons = nil
-        settle()
+        settle { dots.allSatisfy { $0.tooltip.enabled } }
         XCTAssertTrue(dots.allSatisfy { $0.tooltip.enabled })
         XCTAssertTrue(dots.allSatisfy { $0.shell.rootView.inputs.environment.theme == SpaceChromeTheme() })
     }
