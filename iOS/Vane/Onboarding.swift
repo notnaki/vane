@@ -101,14 +101,15 @@ struct Onboarding: View {
                     let swatches = colors.contains { $0.0.caseInsensitiveCompare(current) == .orderedSame } ? colors
                         : [(current, current.uppercased() == "#6E7DD2" ? "Indigo" : "Current")] + colors
                     ForEach(swatches, id: \.0) { hex, name in
-                        Button { color = hex } label: {
+                        // The Space's own colour means keep it as it is, so a gradient palette isn't flattened to one colour.
+                        Button { color = hex.caseInsensitiveCompare(current) == .orderedSame ? nil : hex } label: {
                             Circle().fill(Color(hex: hex) ?? .gray).frame(width: 40, height: 40)
                                 .overlay(Circle().strokeBorder(line, lineWidth: 1))
                                 .padding(3)
-                                .overlay(Circle().strokeBorder(ink, lineWidth: chosen == hex ? 1.6 : 0))
+                                .overlay(Circle().strokeBorder(ink, lineWidth: chosen.caseInsensitiveCompare(hex) == .orderedSame ? 1.6 : 0))
                         }
                         .accessibilityLabel(name)
-                        .accessibilityAddTraits(chosen == hex ? .isSelected : [])
+                        .accessibilityAddTraits(chosen.caseInsensitiveCompare(hex) == .orderedSame ? .isSelected : [])
                     }
                 }
             }
