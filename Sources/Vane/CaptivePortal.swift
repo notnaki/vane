@@ -1,0 +1,86 @@
+import Foundation
+
+/// Hotel, airport and café Wi-Fi that wants a login first. Such a network intercepts plain
+/// http and answers it with its login page, but https can only fail: a timeout, a refused
+/// connection or someone else's certificate. With HTTPS-Only on, every address Vane loads is
+/// https, so the login page never appears until you happen to load an http site.
+///
+/// When a page fails to connect, Vane asks Apple's captive-portal address over http, as macOS
+/// does. If something other than Apple answers, the tab opens that address so the network
+/// can show its login page, and HTTPS-Only steps aside until the network lets Apple answer.
+@MainActor enum CaptivePortal {
+    /// Answers `Success` on an open network; a portal redirects it or answers with its own page.
+    /// ATS allows this one host over http (`NSExceptionDomains` in make-app.sh).
+    nonisolated static let probe = URL(string: "http://captive.apple.com/hotspot-detect.html")!
+
+    /// A portal is in the way: HTTPS-Only lets main-frame http through until it's gone.
+    private(set) static var active = false
+    private static var checking = false
+
+    /// The failures a portal causes. A DNS failure or no network at all is not one.
+    nonisolated static func mayBePortal(_ error: Error) -> Bool {
+        let e = error as NSError
+        return e.domain == NSURLErrorDomain && [
+            NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
+            NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted,
+            NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateHasBadDate,
+            NSURLErrorServerCertificateNotYetValid,
+        ].contains(e.code)
+    }
+
+    /// Apple's page says Success and nothing else of note; anything else is the network's.
+    nonisolated static func isPortal(status: Int, body: String) -> Bool {
+        !(status == 200 && body.contains("<TITLE>Success</TITLE>"))
+    }
+
+    /// After a page failed with `error`: if a portal is in the way, `open` gets the address
+    /// to load so the network shows its login page. At most one check at a time.
+    static func check(after error: Error, open: @escaping @MainActor (URL) -> Void) {
+        guard mayBePortal(error), !active, !checking else { return }
+        checking = true
+        Task {
+            let portal = await isPortalNow()
+            checking = false
+            guard portal == true else { return }
+            active = true
+            open(probe)
+        }
+    }
+
+    /// While a portal was in the way, each finished page checks again, so HTTPS-Only comes
+    /// back as soon as the login went through.
+    static func recheck() {
+        guard active, !checking else { return }
+        checking = true
+        Task {
+            let portal = await isPortalNow()
+            checking = false
+            if portal == false { active = false }
+        }
+    }
+
+    /// nil when the check itself couldn't complete (offline): that says nothing either way.
+    private static func isPortalNow() async -> Bool? {
+        var request = URLRequest(url: probe, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 5)
+        request.httpShouldHandleCookies = false
+        do {
+            let (data, response) = try await session.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            return isPortal(status: status, body: String(decoding: data, as: UTF8.self))
+        } catch {
+            return nil
+        }
+    }
+
+    /// Redirects are not followed: a portal's redirect is itself the answer.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.urlCache = nil
+        c.httpCookieStorage = nil
+        return URLSession(configuration: c, delegate: NoRedirects(), delegateQueue: nil)
+    }()
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? { nil }
+    }
+}

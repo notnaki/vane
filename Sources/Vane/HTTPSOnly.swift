@@ -355,7 +355,8 @@ import WebKit
         // One shot, spent immediately: the interstitial we just asked for is allowed to load
         // at the url it is about, and nothing else is.
         if showing[profileID] == url.absoluteString { showing[profileID] = nil; return .allow }
-        guard enabled, isMainFrame else { return .allow }
+        // A Wi-Fi login page is http by nature, and the network answers every address with it.
+        guard enabled, isMainFrame, !CaptivePortal.active else { return .allow }
         guard let up = upgrade(url, profileID: profileID) else { return .allow }
         guard let host = url.host else { return .allow }
         // We already sent this host to https and here it is back on http. Stop.

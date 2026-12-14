@@ -247,9 +247,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   </array>
   <!-- Plain http to a hostname is refused by ATS without this, so HTTPS-only's "Load
        Insecurely" and any page with HTTPS-only off would fail with -1022. Web content only:
-       Vane's own URLSession traffic keeps ATS. -->
+       Vane's own URLSession traffic keeps ATS, except the captive-portal check
+       (CaptivePortal.probe), which has to be plain http. -->
   <key>NSAppTransportSecurity</key>
-  <dict><key>NSAllowsArbitraryLoadsInWebContent</key> <true/></dict>
+  <dict><key>NSAllowsArbitraryLoadsInWebContent</key> <true/>
+    <key>NSExceptionDomains</key> <dict><key>captive.apple.com</key> <dict><key>NSExceptionAllowsInsecureHTTPLoads</key> <true/></dict></dict></dict>
   <key>NSCameraUsageDescription</key>     <string>Websites you visit can ask to use your camera.</string>
   <key>NSMicrophoneUsageDescription</key> <string>Websites you visit can ask to use your microphone.</string>
   <key>NSSpeechRecognitionUsageDescription</key> <string>Websites you visit can ask to use speech recognition, which uses your microphone.</string>

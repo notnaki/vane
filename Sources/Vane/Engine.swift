@@ -2402,6 +2402,11 @@ struct TitleReveal: Equatable, Sendable {
         let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
             ?? URL(string: address)
         guard let failed else { return }
+        // A Wi-Fi network that wants a login first: this tab opens its login page.
+        CaptivePortal.check(after: error) { [weak self, weak w] portal in
+            guard let self, let w, w === self.existingWeb, !self.tornDown else { return }
+            w.load(URLRequest(url: portal))
+        }
         // An https attempt we made ourselves that never connected. The honest page is the
         // https-only interstitial, which offers a way through; "the secure connection
         // failed" offers none.
@@ -2540,6 +2545,7 @@ struct TitleReveal: Equatable, Sendable {
         progress = 1
         loading = false
         PageResizeStyle.warm(w)
+        CaptivePortal.recheck()
         updatePageTitle(from: w)
         Trace.end(id)
         Trace.note("favicon")
