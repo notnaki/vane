@@ -147,6 +147,10 @@ enum SitePrefs {
         if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), !Self.sameSite(url, tab?.typed) {
             tab?.typed = nil; tab?.guessed = false
         }
+        // Only the portal check and its redirects skip the question: anything else this tab loads ends the chain.
+        if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), url.host()?.lowercased() != CaptivePortal.probe.host() {
+            portalChain = false
+        }
         if action.targetFrame?.isMainFrame != false, url.scheme?.lowercased() == "http",
            let host = url.host()?.lowercased(), !insecureAllowed(host) {
             // A plain http page asks first, rather than load without a word or fail.
