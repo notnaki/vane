@@ -16,6 +16,7 @@ import Foundation
     /// A portal is in the way: HTTPS-Only lets main-frame http through until it's gone.
     private(set) static var active = false
     private static var checking = false
+    private static var opened: Date?
 
     /// The failures a portal causes. A DNS failure or no network at all is not one, and neither
     /// is a failed http load: a portal answers http (the check itself, its login page).
@@ -45,14 +46,18 @@ import Foundation
     /// check at a time.
     static func check(after error: Error, open: @escaping @MainActor (URL) -> Void,
                       otherwise: @escaping @MainActor () -> Void = {}) {
-        // Checks again while a portal is up, so a login page you closed comes back on the next failure.
-        guard mayBePortal(error), !checking else { return otherwise() }
+        // Checks again while a portal is up, so a login page you closed comes back on the next failure,
+        // but not right after opening it: a login page that itself fails on https would loop.
+        // ponytail: a fixed 30 s window; per-tab tracking if a portal ever needs it sooner.
+        let recent = opened.map { Date.now.timeIntervalSince($0) < 30 } ?? false
+        guard mayBePortal(error), !checking, !(active && recent) else { return otherwise() }
         checking = true
         Task {
             let portal = await isPortalNow()
             checking = false
             guard portal == true else { return otherwise() }
             active = true
+            opened = .now
             open(probe)
         }
     }
