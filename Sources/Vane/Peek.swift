@@ -26,7 +26,7 @@ import WebKit
 /// share this file's neighbour rather than each growing their own hand-off. Ceiling: two
 /// Peeks cannot be open at once; opening a second replaces the first, and the first is what
 /// Reopen Last Peek brings back.
-@MainActor enum Peek {
+@MainActor package enum Peek {
 
     struct Identity: Equatable {
         let origin: String
@@ -471,7 +471,7 @@ import WebKit
     /// Nothing here fires while no Peek is up, so this costs one comparison on the app's
     /// key path and can never take a key away from anything else. Reopening is a menu item
     /// rather than a shortcut — see `reopen`.
-    static func handleKey(_ event: NSEvent) -> Bool {
+    package static func handleKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, let session = live, session.window.isKeyWindow
         else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])

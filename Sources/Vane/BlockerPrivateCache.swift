@@ -6,7 +6,7 @@ import VaneCore
 /// Public WebKit stores compile to disk. Private exception variants use a transient
 /// directory, separate from the persistent store. An owner lock protects other running
 /// Vane processes; released locks let the next launch remove leftovers after a crash.
-@MainActor final class BlockerPrivateCache {
+@MainActor package final class BlockerPrivateCache {
     nonisolated static var root: URL { FileManager.default.temporaryDirectory.appendingPathComponent("Vane-private-filter-cache", isDirectory: true) }
     let directory: URL
     let store: WKContentRuleListStore
@@ -67,7 +67,7 @@ import VaneCore
         } else { flock(descriptor, LOCK_UN); Darwin.close(descriptor) }
     }
 
-    nonisolated static func sweep(root: URL = BlockerPrivateCache.root) throws {
+    package nonisolated static func sweep(root: URL = BlockerPrivateCache.root) throws {
         guard FileManager.default.fileExists(atPath: root.path) else { return }
         let global = try lock(root.appendingPathComponent(".lock"), nonblocking: true)
         defer { flock(global, LOCK_UN); Darwin.close(global) }

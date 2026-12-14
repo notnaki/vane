@@ -6,7 +6,7 @@ import VaneCore
 final class BackupDirectoryLock: @unchecked Sendable {
     let directory: URL
     private let descriptor: Int32
-    init(_ directory: URL) throws {
+    package init(_ directory: URL) throws {
         self.directory = directory.standardizedFileURL
         let file = directory.appendingPathComponent(".backup-owner")
         let fd = open(file.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -20,8 +20,8 @@ final class BackupDirectoryLock: @unchecked Sendable {
     deinit { close(descriptor) }
 }
 
-final class BackupRestore {
-    enum Result: Equatable, Sendable { case none, restored, rolledBack }
+package final class BackupRestore {
+    package enum Result: Equatable, Sendable { case none, restored, rolledBack }
     private enum Phase: String, Codable { case prepared, applying, committed }
     private struct Journal: Codable {
         var version = 1
@@ -40,11 +40,11 @@ final class BackupRestore {
     var recoveryRoot: URL { library.directory.appendingPathComponent("Recovery") }
     private var pending: URL { recoveryRoot.appendingPathComponent("Pending") }
 
-    init(library: BackupLibrary, checkpoint: @escaping (String) throws -> Void = { _ in },
+    package init(library: BackupLibrary, checkpoint: @escaping (String) throws -> Void = { _ in },
          stageCheckpoint: @escaping () throws -> Void = {}) {
         self.library = library; self.checkpoint = checkpoint; self.stageCheckpoint = stageCheckpoint
     }
-    static func claimInstance(_ directory: URL) throws {
+    package static func claimInstance(_ directory: URL) throws {
         try instanceLock.withLock { lock in
             if lock?.directory == directory.standardizedFileURL { return }
             lock = try BackupDirectoryLock(directory)
@@ -85,7 +85,7 @@ final class BackupRestore {
         guard journal.phase == .prepared else { throw BackupError.recoveryFailed("The restore has begun and needs launch recovery.") }
         try cleanPending()
     }
-    func recoverAtLaunch() throws -> Result {
+    package func recoverAtLaunch() throws -> Result {
         let lock = try ownership(); defer { withExtendedLifetime(lock) {} }
         guard FileManager.default.fileExists(atPath: pending.path) else { return .none }
         try BackupIO.directory(recoveryRoot); try BackupIO.directory(pending)
@@ -211,7 +211,7 @@ final class BackupRestore {
 }
 
 extension UserDefaults {
-    nonisolated static var vaneDomain: String {
+    package nonisolated static var vaneDomain: String {
         if let directory = Store.overrideDirectory { return suiteName(forDataDir: directory) }
         return Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
     }

@@ -8,11 +8,11 @@ import VaneCore
 /// ponytail: no vault format and no crypto — the login keychain is already unlocked by the
 /// user's login and is already the right place for a password. Settings ▸ Passwords is the
 /// management UI over it; Keychain Access.app still opens exactly the same items.
-enum Passwords {
+package enum Passwords {
     /// One saved login as everything outside this file knows it: which site, which account.
     /// Deliberately *not* the password — a password is read one item at a time, at the
     /// moment something actually needs it, and is never held anywhere that outlives the use.
-    struct Login: Identifiable, Hashable, Sendable {
+    package struct Login: Identifiable, Hashable, Sendable {
         let origin: PasswordOrigin
         let account: String
         var host: String { origin.host }
@@ -25,7 +25,7 @@ enum Passwords {
         }
         /// Host and account are the keychain's own primary key for the item, so they are
         /// also what "the same login" means everywhere else — last-used included.
-        var id: String { origin.key(account: account) }
+        package var id: String { origin.key(account: account) }
     }
 
     static func key(host: String, account: String) -> String { PasswordOrigin(host: host).key(account: account) }
@@ -303,7 +303,7 @@ enum Passwords {
     /// must not be. Any write through this file drops it; a change made outside Vane —
     /// Keychain Access, another instance — is picked up on the next launch. ponytail: that
     /// is the ceiling; the upgrade path is a keychain change notification.
-    static func all(profileID: UUID = ProfileManager.activeProfileID) -> [Login] {
+    package static func all(profileID: UUID = ProfileManager.activeProfileID) -> [Login] {
         cacheLock.lock()
         let hit = cached[profileID]
         let revision = cacheRevision
@@ -517,7 +517,7 @@ enum Passwords {
         try serviceLane.sync(operation)
     }
 
-    static func perform<Value: Sendable>(_ operation: @escaping @Sendable () throws -> Value) async throws -> Value {
+    package static func perform<Value: Sendable>(_ operation: @escaping @Sendable () throws -> Value) async throws -> Value {
         let cancellation = Cancellation()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -894,7 +894,7 @@ enum Passwords {
     /// Saves an interruption left part way (see `KeychainReplace`): each one is finished if
     /// nothing else holds its login now, and removed otherwise. Run once at launch, for this
     /// data directory only.
-    @discardableResult static func settleInterruptedSaves(dataDir: String? = Store.overrideDirectory,
+    @discardableResult package static func settleInterruptedSaves(dataDir: String? = Store.overrideDirectory,
                                                          keychain: IntegrationTokens.Keychain = .system) -> Bool {
         return serialized {
             let passwords = settlePendingInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain, finish: true)
@@ -1086,10 +1086,10 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
 
 /// `vane selfcheck` — the in-app checks for history storage, password CSV import and the
 /// `check()` tables registered below. Fails loudly if any of them breaks.
-@MainActor enum SelfCheck {
+@MainActor package enum SelfCheck {
     /// Offline checks only: no keychain ACL, no window server, no WebKit page. `--pure` is
     /// still accepted, because CI and the docs pass it.
-    static func run() -> Never {
+    package static func run() -> Never {
         var failures = 0
         func check(_ name: String, _ ok: Bool) {
             print((ok ? "  ok    " : "  FAIL  ") + name)

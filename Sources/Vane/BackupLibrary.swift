@@ -28,10 +28,13 @@ struct BackupPreview: Sendable {
 /// generation before and after its reads. All snapshot/validation work runs on a
 /// worker; concurrent saves cause a retry rather than a mixed-generation backup.
 /// UserDefaults supports concurrent access; no mutable UI model crosses this boundary.
-struct BackupLibrary: @unchecked Sendable {
-    let directory: URL
+package struct BackupLibrary: @unchecked Sendable {
+    package let directory: URL
     let defaults: UserDefaults
     let domain: String
+    package init(directory: URL, defaults: UserDefaults, domain: String) {
+        self.directory = directory; self.defaults = defaults; self.domain = domain
+    }
     struct Profiles: Codable { var profiles: [Profile]; var activeID: UUID }
 
     static func isLocalPreference(_ key: String) -> Bool {

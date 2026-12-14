@@ -9,7 +9,7 @@ import SwiftUI
 
     init(defaults: UserDefaults) { self.defaults = defaults }
 
-    func prepare(directory: URL) -> Bool {
+    package func prepare(directory: URL) -> Bool {
         if let saved = defaults.string(forKey: Self.key) { return saved == "pending" }
         guard let shouldShow = Self.isFresh(directory) else { return false }
         defaults.set(shouldShow ? "pending" : "completed", forKey: Self.key)
@@ -32,17 +32,17 @@ import SwiftUI
 }
 
 /// Keep incoming links in the real browser while setup fills its window.
-@MainActor enum FirstLaunch {
+@MainActor package enum FirstLaunch {
     private static let state = FirstLaunchState(defaults: .vane)
-    private(set) static var needed = false
+    package private(set) static var needed = false
     private static var presentation: FirstLaunchPresentation?
-    static var isPresenting: Bool { presentation != nil }
+    package static var isPresenting: Bool { presentation != nil }
 
-    static func prepare() {
+    package static func prepare() {
         needed = state.prepare(directory: Store.directory)
     }
 
-    @discardableResult static func presentIfNeeded() -> Bool {
+    @discardableResult package static func presentIfNeeded() -> Bool {
         guard needed, !isPresenting else { return false }
         let store = Windows.main ?? Windows.open()
         guard let host = store.window else { return false }

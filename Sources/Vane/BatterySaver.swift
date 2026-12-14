@@ -2,9 +2,9 @@ import AppKit
 import Combine
 import IOKit.ps
 
-@MainActor final class BatterySaver: ObservableObject {
+@MainActor package final class BatterySaver: ObservableObject {
     static let key = "batterySaverMode"
-    static let shared = BatterySaver(defaults: .vane, onNotice: { axAnnounce($0.text) }, onActivation: {
+    package static let shared = BatterySaver(defaults: .vane, onNotice: { axAnnounce($0.text) }, onActivation: {
         Previews.shared.cancel()
         Suspension.sweep()
     })
@@ -162,7 +162,7 @@ import IOKit.ps
 
     /// Battery/charger notifications arrive on the main run loop; no extra polling timer.
     /// The ordinary suspension sweep also refreshes if notification registration fails.
-    func begin() {
+    package func begin() {
         guard !started else { return }
         started = true
         if let source = IOPSNotificationCreateRunLoopSource({ _ in

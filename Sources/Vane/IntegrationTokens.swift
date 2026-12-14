@@ -3,10 +3,10 @@ import Security
 
 /// Native integration grants never share the Internet-password namespace used by web
 /// autofill. One generic-password item holds each profile's GitHub login and token envelope.
-struct IntegrationTokens: Sendable {
+package struct IntegrationTokens: Sendable {
     /// Security's C callbacks are invoked only inside Passwords' serialized service
     /// lane. The immutable wrapper may cross executors; injected stores obey that lane.
-    struct Keychain: @unchecked Sendable {
+    package struct Keychain: @unchecked Sendable {
         var copy: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
         var add: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
         var delete: (CFDictionary) -> OSStatus

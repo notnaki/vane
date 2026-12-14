@@ -704,7 +704,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 /// rebuilt rather than mutated in place.
 @MainActor func rebuild() { NSApp.mainMenu = buildMenu() }
 
-@MainActor func buildMenu() -> NSMenu {
+@MainActor package func buildMenu() -> NSMenu {
     let root = ShortcutMenu()
     let bookmarkProfileID = BookmarkManager.currentActionProfile
     let makeDefaultApp = item(.makeDefaultBrowser) { URLHandling.makeDefaultBrowser() }

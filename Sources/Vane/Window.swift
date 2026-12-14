@@ -939,7 +939,7 @@ final class TrafficLightRest: NSView {
 
 /// Window bookkeeping + session restore. ponytail: no NSDocument, no window controller
 /// hierarchy — a list of live TabStores and their NSWindows is the whole model.
-@MainActor enum Windows {
+@MainActor package enum Windows {
     private static var delegates: [WindowDelegate] = []
 
     /// The window in front, whatever kind it is — a Little Arc included, because ⌘L, ⌘R,
@@ -1063,7 +1063,7 @@ final class TrafficLightRest: NSView {
     }
 
     @discardableResult
-    static func open(isPrivate: Bool = false, urls: [URL] = [],
+    package static func open(isPrivate: Bool = false, urls: [URL] = [],
                      profile: Profile? = nil, space: Space? = nil,
                      parked: [String: Parked] = [:], focus: Bool = true,
                      session: [Session.Entry]? = nil, selected: UUID? = nil,
@@ -2494,7 +2494,7 @@ extension TabStore {
 
 /// Reopen what was open last time. Private windows are deliberately never written down.
 /// One file per profile — the default profile's is still `session.json`.
-@MainActor enum Session {
+@MainActor package enum Session {
     private static var restoring = false
     /// Set by any published change on a tab or window (and by window ordering, suspension).
     /// The 30 s autosave skips a session that has not changed; see `Crash.autosavePersisted`.
@@ -2506,7 +2506,7 @@ extension TabStore {
 
     /// One tab as the session file remembers it. `state` is a base64 `interactionState`:
     /// the back/forward list, the current item and its scroll offset.
-    struct Entry: Codable, Equatable, Sendable {
+    package struct Entry: Codable, Equatable, Sendable {
         var id: String?
         var url: String
         var title: String?
@@ -2518,7 +2518,7 @@ extension TabStore {
 
         private enum CodingKeys: String, CodingKey { case id, url, title, state, kind, home, customName, needsRecovery }
 
-        init(from decoder: Decoder) throws {
+        package init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             url = (try? values.decode(String.self, forKey: .url)) ?? ""
             id = try? values.decode(String.self, forKey: .id)
@@ -2899,7 +2899,7 @@ extension TabStore {
 
     /// Returns false when there was nothing to restore, so the caller opens a fresh window.
     @discardableResult
-    static func restore(profile: Profile? = nil) -> Bool {
+    package static func restore(profile: Profile? = nil) -> Bool {
         guard let profile else {
             let manager = ProfileManager.shared
             // Open the active profile last, so its last-used window finishes in front.

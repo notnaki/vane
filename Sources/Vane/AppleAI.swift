@@ -45,7 +45,7 @@ import FoundationModels
 ///
 /// Nothing here reaches the network. `SystemLanguageModel` is the ~3B model that ships with
 /// macOS and runs on this machine's own silicon.
-@MainActor enum AppleAI {
+@MainActor package enum AppleAI {
 
     // MARK: - Availability
 
@@ -88,7 +88,7 @@ import FoundationModels
 
     /// Loads the model weights in the background so the first real call is not the one that
     /// pays for it. Safe to call when unavailable — it does nothing.
-    static func prewarm() {
+    package static func prewarm() {
         guard ready else { return }
         session(.summary, cost: 0).prewarm()
     }

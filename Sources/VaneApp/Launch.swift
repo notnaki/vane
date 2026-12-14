@@ -1,9 +1,11 @@
 import AppKit
+import vane
+import VaneCore
 import SwiftUI
 
 // ponytail: no AppDelegate, no @main App struct — plain bootstrap, same shape as Vesta.
-// Sources/VaneApp/main.swift calls this; `app.run()` never returns, so nothing here is released.
-@MainActor package func runVane() {
+// main.swift calls this; `app.run()` never returns, so nothing here is released.
+@MainActor func runVane() {
 let args = Array(CommandLine.arguments.dropFirst())
 // Before AppKit is touched at all: the checks must not need a window server.
 if args.first == "selfcheck" { SelfCheck.run() }

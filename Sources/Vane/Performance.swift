@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// Space switch costs. Each sample is a fixed metric name, a duration, the app version and the
 /// day. Nothing names a page, tab, Space or person, and nothing leaves the Mac: the user sees
 /// the numbers in Settings › Advanced › Performance › Diagnostics and can export them as a file.
-@MainActor final class PerformanceLog: ObservableObject {
+@MainActor package final class PerformanceLog: ObservableObject {
     enum Metric: String, Codable, CaseIterable {
         case launch, hang, spaceSwitch
 
@@ -198,7 +198,7 @@ import UniformTypeIdentifiers
     private static var started = false
 
     /// Call first thing in launch. Installs the hang watch and MetricKit, once.
-    static func start() {
+    package static func start() {
         guard !started else { return }
         started = true
         // MetricKit hands each report over once, per app, not per data directory: a test copy
@@ -231,7 +231,7 @@ import UniformTypeIdentifiers
     }
 
     /// Process start to the first windows being open, dyld included.
-    static func recordLaunch(now: Date = .now) {
+    package static func recordLaunch(now: Date = .now) {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]

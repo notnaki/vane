@@ -78,7 +78,7 @@ enum SnapshotPersistence {
 /// item is current, and its scroll offset. Assigning it to a fresh WKWebView restores all
 /// of that, synchronously as far as `url` and `canGoBack` are concerned. It is the only
 /// public API that captures a page without keeping its process.
-struct Parked: Equatable, Sendable {
+package struct Parked: Equatable, Sendable {
     var title: String
     var state: Data?
     /// The page this state actually came from, when it is filed under a key that is not it.
@@ -195,7 +195,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
 ///
 /// ponytail: one 60-second Timer over every tab in every window, no per-tab timers, no
 /// scheduling. Thirty tabs is thirty struct comparisons a minute.
-@MainActor enum Suspension {
+@MainActor package enum Suspension {
 
     /// Everything the decision depends on, gathered in one place so the decision itself is
     /// a pure function that `check()` can drive without a browser in the room.
@@ -549,7 +549,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
     /// pure cache: delete it and spaces still switch, just without the scroll position.
     /// Ceiling: nothing prunes it, so a space that has had a thousand urls in it keeps a
     /// thousand rows (~600 bytes each).
-    @MainActor enum SpaceState {
+    @MainActor package enum SpaceState {
         fileprivate struct Row: Codable, Equatable, Sendable {
             var t: String?
             var s: String?
@@ -676,7 +676,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
 
         /// Await before restoration. Large first-generation decoding and state decoding
         /// happen on the worker; later Space switches only read the in-memory values.
-        static func prepare(profiles: [UUID], in dir: URL) async {
+        package static func prepare(profiles: [UUID], in dir: URL) async {
             for profile in profiles {
                 let file = url(for: profile, in: dir)
                 guard !loaded.contains(file), !retired.contains(file) else { continue }

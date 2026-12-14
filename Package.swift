@@ -42,6 +42,6 @@ let package = Package(
             publicHeadersPath: "include",
             linkerSettings: [.linkedFramework("AppKit")]
         ),
-        .testTarget(name: "VaneTests", dependencies: ["vane", "VaneCore", "NativeTestHostBootstrap"])
+        .testTarget(name: "VaneTests", dependencies: ["VaneApp", "vane", "VaneCore", "NativeTestHostBootstrap"])
     ]
 )

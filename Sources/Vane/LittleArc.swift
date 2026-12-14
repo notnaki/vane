@@ -18,7 +18,7 @@ import SwiftUI
 /// load) is exactly what this window wants, and Little Arc's own row is laid out to put
 /// its pill on that same line. A window is identified as a Little Arc by its store, not by
 /// its class.
-@MainActor enum LittleArc {
+@MainActor package enum LittleArc {
 
     // MARK: - Routing
 
@@ -425,7 +425,7 @@ import SwiftUI
     /// Returns true when the key was ours. Wired in main.swift, ahead of `Keybindings`.
     /// The modifier test comes first: this runs on every key the app sees, and all but a
     /// handful carry no ⌘ at all.
-    static func handleKey(_ event: NSEvent) -> Bool {
+    package static func handleKey(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard event.type == .keyDown, mods.contains(.command),
               event.charactersIgnoringModifiers?.lowercased() == "o",

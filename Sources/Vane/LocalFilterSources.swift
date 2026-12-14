@@ -19,10 +19,10 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
     var lastError: String?
 }
 
-@MainActor final class LocalFilterSources: ObservableObject {
+@MainActor package final class LocalFilterSources: ObservableObject {
     nonisolated static let snapshotsKey = "blockerLinkedSnapshots"
     nonisolated static var directory: URL { Store.directory.appendingPathComponent("LocalFilterSources", isDirectory: true) }
-    static let shared = LocalFilterSources(defaults: .vane, directory: directory,
+    package static let shared = LocalFilterSources(defaults: .vane, directory: directory,
         transaction: { try await Blocker.commitLinkedSources($0) }, changed: { Blocker.refresh() })
     private struct Document: Codable { var version = 1; var items: [LocalFilterSource] }
     private struct Grant: Codable { var path: String; var bookmark: Data }
@@ -81,7 +81,7 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
 
     /// Poll the pathname, not an inode: atomic editor replacement, missing files and
     /// repaired drives all recover. Only one bounded worker batch may be scheduled.
-    func start() {
+    package func start() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.scheduleRefresh() }

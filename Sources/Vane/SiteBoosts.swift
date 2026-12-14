@@ -136,7 +136,7 @@ extension SiteBoost {
         guard let data, let raw = try? JSONDecoder().decode([String: SiteBoost].self, from: data) else { return [:] }
         return raw.filter { URL(string: $0.key).flatMap(SiteBoosts.origin) == $0.key }.mapValues(\.sanitized)
     }
-    func prepare(profiles: [UUID]) async {
+    package func prepare(profiles: [UUID]) async {
         for profile in profiles where cache[profile] == nil {
             let key = Self.key(profile), writer = writer
             let loaded = await lane.perform {
@@ -228,7 +228,7 @@ extension SiteBoost {
     }
 }
 
-@MainActor enum SiteBoosts {
+@MainActor package enum SiteBoosts {
     final class Document {
         weak var tab: Tab?
         let tabID: UUID
@@ -253,7 +253,7 @@ extension SiteBoost {
         return "\(scheme)://\(host)\(suffix)"
     }
 
-    static func prepare(profiles: [UUID]) async { await store.prepare(profiles: profiles) }
+    package static func prepare(profiles: [UUID]) async { await store.prepare(profiles: profiles) }
     static func flushPersistence() async -> Bool { await store.flush() }
     static var synchronizationStore: SiteBoostStore { store }
 

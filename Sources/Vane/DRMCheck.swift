@@ -4,7 +4,7 @@ import WebKit
 /// `vane drmcheck` — the one runnable check behind the DRM claim. Asks the engine, in a
 /// real https origin, which key systems can initialize. This is capability evidence,
 /// not subscription-service or license-exchange verification.
-@MainActor enum DRMCheck {
+@MainActor package enum DRMCheck {
     private static var web: WKWebView?
     private static var holder: NSWindow?
     private static var poller: Timer?
@@ -26,7 +26,7 @@ import WebKit
     }
 
     /// With a URL: report decoded progress and modern media-key attachment separately.
-    static func run(url: String?) -> Never {
+    package static func run(url: String?) -> Never {
         if let url, let u = URL(string: url) { play(u) }
         probeOnly()
     }

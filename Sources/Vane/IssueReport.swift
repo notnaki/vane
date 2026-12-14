@@ -2,8 +2,8 @@ import Foundation
 
 /// Only these fixed events and numeric codes may enter shareable diagnostics. In
 /// particular, never accept error descriptions, URLs, titles, IDs, or console output.
-struct DiagnosticEvent: Equatable {
-    enum Kind: String {
+package struct DiagnosticEvent: Equatable {
+    package enum Kind: String {
         case launched = "app.launched"
         case navigationStarted = "navigation.started"
         case navigationCommitted = "navigation.committed"
@@ -41,8 +41,8 @@ struct DiagnosticSnapshot {
 }
 
 /// A small memory-only tail. No timer, disk writes, OS log access, or telemetry.
-@MainActor final class DiagnosticLog {
-    static let shared = DiagnosticLog()
+@MainActor package final class DiagnosticLog {
+    package static let shared = DiagnosticLog()
     static let maximumEvents = 2_000
     private let capacity: Int
     private var events: [DiagnosticEvent] = []
@@ -51,7 +51,7 @@ struct DiagnosticSnapshot {
         self.capacity = max(1, min(capacity, Self.maximumEvents))
     }
 
-    func record(_ kind: DiagnosticEvent.Kind, code: Int? = nil,
+    package func record(_ kind: DiagnosticEvent.Kind, code: Int? = nil,
                 isPrivate: Bool = false, at timestamp: Date = .now) {
         guard !isPrivate else { return }
         let cutoff = timestamp.addingTimeInterval(-Double(DiagnosticPeriod.fiveMinutes.rawValue))

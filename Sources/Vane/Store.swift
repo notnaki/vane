@@ -78,7 +78,7 @@ struct BookmarkImportResult: Equatable, Sendable {
 /// ponytail: sqlite3 ships in the OS, so no wrapper dependency and no Core Data. One
 /// interactive connection on the main actor, independent background readers, and one
 /// serial worker for atomic imports plus their deferred interactive mutation log.
-@MainActor final class Store {
+@MainActor package final class Store {
     static let historyChanged = Notification.Name("vane.historyChanged")
     static let historySaveStateChanged = Notification.Name("vane.historySaveStateChanged")
     /// Any write to this store landed (history or bookmarks): what `chrome.bookmarks` watches.
@@ -172,7 +172,7 @@ struct BookmarkImportResult: Equatable, Sendable {
 
     /// nonisolated: a path and a mkdir, with nothing of the store in it. The blocker reads
     /// its filter lists off the main actor and needs to know where they are.
-    nonisolated static var directory: URL {
+    package nonisolated static var directory: URL {
         // VANE_DATA_DIR: a second instance — a debug build running beside the real app —
         // gets its own history, session and spaces instead of racing the other over one
         // set of files (and tripping its crash marker). Unset in normal use.
@@ -1443,7 +1443,7 @@ private extension Array {
 extension UserDefaults {
     // `nonisolated(unsafe)` for the same reason the standard defaults are: the object is
     // made once and `UserDefaults` is thread-safe by contract — it simply predates Sendable.
-    nonisolated(unsafe) static let vane: UserDefaults = {
+    package nonisolated(unsafe) static let vane: UserDefaults = {
         guard let dir = Store.overrideDirectory else { return .standard }
         return UserDefaults(suiteName: suiteName(forDataDir: dir)) ?? .standard
     }()

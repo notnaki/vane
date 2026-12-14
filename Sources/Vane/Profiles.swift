@@ -340,12 +340,12 @@ import VaneCore
 /// One isolated set of browsing data: its own cookie/website data store, its own
 /// history+bookmarks database, its own keychain items, favicons, pins, session, extensions
 /// and spaces.
-struct Profile: Identifiable, Codable, Equatable, Hashable {
+package struct Profile: Identifiable, Codable, Equatable, Hashable {
     /// A temporary browsing identity, never inserted into the saved profile list.
-    static let incognito = Profile(id: ProfileIdentity.incognito,
+    package static let incognito = Profile(id: ProfileIdentity.incognito,
                                    name: "Incognito", colorHex: "#000000")
 
-    let id: UUID
+    package let id: UUID
     var name: String
     var colorHex: String
 
@@ -363,8 +363,8 @@ struct Profile: Identifiable, Codable, Equatable, Hashable {
 /// A named, ordered group of tabs inside exactly one profile. One profile has many spaces;
 /// a space never belongs to two profiles, which is why `profileID` is the only link and why
 /// spaces are stored in a per-profile file rather than one global list.
-struct Space: Identifiable, Codable, Equatable {
-    let id: UUID
+package struct Space: Identifiable, Codable, Equatable {
+    package let id: UUID
     var name: String
     var profileID: UUID
     var tabURLs: [URL]
@@ -425,8 +425,8 @@ struct Space: Identifiable, Codable, Equatable {
 /// already inside its default profile on first launch — nothing is copied and nothing can
 /// be half-copied. Ceiling: the default profile can never be renamed *on disk*, so its
 /// files stay called `vane.db` forever. That is a cosmetic ceiling, not a functional one.
-@MainActor final class ProfileManager: ObservableObject {
-    static let shared = ProfileManager()
+@MainActor package final class ProfileManager: ObservableObject {
+    package static let shared = ProfileManager()
 
     /// `000056616E65` is 'Vane' in ASCII. Fixed, because it is what makes the pre-profiles
     /// data land in the default profile rather than being orphaned.
@@ -439,7 +439,7 @@ struct Space: Identifiable, Codable, Equatable {
     /// shared caches, UserDefaults or WebKit's data stores. `check()` uses one.
     let sandboxed: Bool
 
-    @Published private(set) var profiles: [Profile] = []
+    @Published package private(set) var profiles: [Profile] = []
     lazy var chromeObservation = ProfileChromeObservation(manager: self)
     struct SaveFailure: Identifiable, Equatable {
         enum Target: Hashable { case profiles, deletion, spaces(UUID), unreadableSpaces(UUID) }
@@ -482,7 +482,7 @@ struct Space: Identifiable, Codable, Equatable {
 
     /// The profile everything unqualified resolves to. Falls back to the first profile, so
     /// a stale or deleted selection can never leave the app with no profile at all.
-    var active: Profile {
+    package var active: Profile {
         get { profiles.first { $0.id == activeID } ?? profiles[0] }
         set {
             guard profiles.contains(where: { $0.id == newValue.id }) else { return }
@@ -501,7 +501,7 @@ struct Space: Identifiable, Codable, Equatable {
     }
 
     private struct Disk: Codable {
-        var profiles: [Profile]
+        package var profiles: [Profile]
         var activeID: UUID
         /// See `spaceOrder`. Left out while there is none, so the file is what a version
         /// from before it would write; that version ignores the key and drops it on its

@@ -1052,13 +1052,13 @@ enum ChooserEvent: Equatable {
 ///
 /// Drawn as an overlay on the *pane's* web view rather than on the window's card, so a split
 /// shows it over the page it belongs to instead of across its neighbour.
-struct PasswordChooser: View {
+package struct PasswordChooser: View {
     @ObservedObject var tab: Tab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
 
-    var body: some View {
+    package var body: some View {
         GeometryReader { geo in
             if let generation = tab.passwordGeneration,
                let at = PasswordChooser.place(anchor: generation.anchor, in: geo.size, height: 280) {
@@ -1243,7 +1243,7 @@ extension PasswordChooser {
     /// ↑↓ and Return while the list is up, taken before Peek's and the keybinding registry's
     /// — it is the newest thing on screen. Escape is *not* here: it goes through the
     /// window's own Escape order, with the multi-select and the stop. See `VaneWindow`.
-    @MainActor static func handleKey(_ event: NSEvent) -> Bool {
+    @MainActor package static func handleKey(_ event: NSEvent) -> Bool {
         // Only the modifiers a *chord* would use. An arrow key carries .function and
         // .numericPad of its own, so testing the whole device-independent mask rejects every
         // arrow there is — which is exactly how this went unnoticed the first time.

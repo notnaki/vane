@@ -83,13 +83,13 @@ enum QuitAsk {
 /// A small delegate for application events. Everything else
 /// `NSApplicationDelegate` can do is already done in `main.swift`, and moving it here would
 /// be a refactor rather than a fix.
-@MainActor final class AppLifecycle: NSObject, NSApplicationDelegate {
-    static let shared = AppLifecycle()
+@MainActor package final class AppLifecycle: NSObject, NSApplicationDelegate {
+    package static let shared = AppLifecycle()
 
     /// Vane › About Vane. The delegate is in the responder chain whatever window is key.
     @objc func showAboutVane(_ sender: Any?) { AboutWindow.show() }
 
-    func applicationWillTerminate(_ notification: Notification) {
+    package func applicationWillTerminate(_ notification: Notification) {
         PasswordClipboard.clearOnTerminate()
         Blocker.closePrivateRules()
         WebNotifications.terminating()
@@ -138,7 +138,7 @@ enum QuitAsk {
     /// The offscreen link-preview renderer is excluded from the Window menu and must
     /// not count as an open user window either.
     /// False back means "handled", so AppKit does not raise a second window.
-    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    package func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !bootstrapIngress.ready {
             afterBootstrap { [self] in reopen(in: app) }
             return false
@@ -186,7 +186,7 @@ enum QuitAsk {
     /// day a delegate existed for other reasons. AppKit installs its own `odoc` handler when
     /// it starts up and calls this; the hand-rolled Apple Event handler that used to answer
     /// it is gone with this.
-    func application(_ app: NSApplication, open urls: [URL]) {
+    package func application(_ app: NSApplication, open urls: [URL]) {
         afterBootstrap { [self] in openURLs(urls) }
     }
 
@@ -201,10 +201,10 @@ enum QuitAsk {
     var quitInProgress: Bool { terminating || waitingForBootstrap }
     /// main.swift installs its asynchronous recovery/bootstrap task before NSApp.run.
     private let bootstrapIngress = BootstrapIngressGate()
-    var bootstrapTask: Task<Void, Never>? {
+    package var bootstrapTask: Task<Void, Never>? {
         didSet { if bootstrapTask != nil { bootstrapIngress.block() } }
     }
-    func completeBootstrap() {
+    package func completeBootstrap() {
         bootstrapTask = nil
         if !persistenceExitInProgress { bootstrapIngress.complete() }
     }
@@ -261,7 +261,7 @@ enum QuitAsk {
     /// question — refusing any of those is how an app becomes the one that cancelled
     /// somebody's logout, or the Dock's Quit that "does nothing". File ▸ Quit Vane with the
     /// pointer is deliberate too, and quits at once.
-    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+    package func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         if let bootstrapTask {
             guard !waitingForBootstrap else { return .terminateCancel }
             waitingForBootstrap = true
@@ -318,7 +318,7 @@ enum QuitAsk {
     /// without asking the delegate, so the key did nothing at all. Asked here instead, ahead
     /// of AppKit: Cancel leaves the sheet as it was; Quit closes each sheet the way its own
     /// Cancel would, then quits as already confirmed.
-    func quitOverSheet(_ event: NSEvent) -> Bool {
+    package func quitOverSheet(_ event: NSEvent) -> Bool {
         guard QuitAsk.isQuitChord(type: event.type, characters: event.charactersIgnoringModifiers,
                                   flags: event.modifierFlags),
               !QuitDialog.isUp, !terminating, !persistenceExitInProgress, NSApp.modalWindow == nil
@@ -426,7 +426,7 @@ enum QuitAsk {
 
     /// App-specific Dock commands. macOS supplies the window list and standard
     /// Options, Show All Windows, Hide and Quit items around this menu.
-    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+    package func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
         // AppKit must not re-enable the compact-window commands just because their
         // closure target responds to fire(). Reopening the Dock menu refreshes state.

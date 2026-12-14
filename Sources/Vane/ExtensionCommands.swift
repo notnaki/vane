@@ -4,7 +4,7 @@ import WebKit
 /// Keyboard commands are user gestures. Route them only from their originating browser
 /// window, after Vane shortcuts. Editors retain text-insertion chords while modified
 /// extension commands remain available for workflows such as password autofill.
-@MainActor enum ExtensionCommands {
+@MainActor package enum ExtensionCommands {
     struct Descriptor: Identifiable {
         let id: String
         let title: String
@@ -21,7 +21,7 @@ import WebKit
         }
     }
 
-    static func handle(_ event: NSEvent) -> Bool {
+    package static func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, !event.isARepeat,
               NSApp.modalWindow == nil, let window = event.window, window.isKeyWindow,
               window.attachedSheet == nil,

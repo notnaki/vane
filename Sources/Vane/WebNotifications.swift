@@ -15,7 +15,7 @@ import WebKit
 /// open pages by push. Each web view's shim carries a random key in its closure, so page
 /// code cannot post to the bridge itself and skip the user-gesture check.
 /// Service-worker `showNotification` and Push are absent: they need Apple push delivery.
-@MainActor final class WebNotifications: NSObject, UNUserNotificationCenterDelegate {
+@MainActor package final class WebNotifications: NSObject, UNUserNotificationCenterDelegate {
     static let shared = WebNotifications()
     nonisolated static let messageName = "vaneNotifications"
     static let world = WKContentWorld.vane
@@ -233,7 +233,7 @@ import WebKit
 
     /// A crash skips `terminating`, and nothing from an earlier run can be clicked through, so
     /// launch clears every web and extension notification it left.
-    static func clearAtLaunch() {
+    package static func clearAtLaunch() {
         guard let center else { return }
         let launched = Date()
         Task {
@@ -415,10 +415,10 @@ import WebKit
         return (try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))) != nil
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
+    package nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
         async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    package nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let identifier = response.notification.request.identifier, action = response.actionIdentifier
         let info = response.notification.request.content.userInfo
         let tabID = (info["tab"] as? String).flatMap(UUID.init(uuidString:))

@@ -23,7 +23,7 @@ struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
 
 /// One atomic document commits metadata and accepted sources together. Local imports
 /// deliberately never enter this store and are never fetched by the scheduler.
-@MainActor final class FilterSubscriptions: ObservableObject {
+@MainActor package final class FilterSubscriptions: ObservableObject {
     struct Response: Sendable {
         var status: Int
         var text: String = ""
@@ -32,7 +32,7 @@ struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
     }
     private struct Document: Codable { var version = 1; var items: [FilterSubscription] }
     nonisolated static var directory: URL { Store.directory.appendingPathComponent("FilterSubscriptions", isDirectory: true) }
-    static let shared = FilterSubscriptions(directory: directory, fetch: download,
+    package static let shared = FilterSubscriptions(directory: directory, fetch: download,
         validate: { _ in }, transaction: { try await Blocker.commitSubscriptions($0, items: $1) }, changed: { Blocker.refresh() }, deferLoad: true)
 
     @Published private(set) var items: [FilterSubscription] = []
@@ -116,7 +116,7 @@ struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
         items = candidate; storageError = nil; changed()
     }
 
-    func start() {
+    package func start() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.updateDue() }

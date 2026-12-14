@@ -449,7 +449,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
 
 /// The model a Shortcuts pane binds to: read a binding, rebind it, reset it, and route a
 /// key event to whatever action the app registered.
-@MainActor enum Keybindings {
+@MainActor package enum Keybindings {
 
     /// Whether the browser or the page gets first refusal on a key.
     enum Priority: String, Codable, Sendable { case browser, page }
@@ -824,7 +824,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
     /// Install with:
     ///   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { Keybindings.handle($0) ? nil : $0 }
     /// True means "consumed" — the caller must swallow the event.
-    static func handle(_ event: NSEvent) -> Bool {
+    package static func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, let b = Keybinding(event: event) else { return false }
         guard runs(modal: NSApp.modalWindow != nil, sheet: sheetIsUp) else { return false }
         if let duplicate = easelDuplicate(b, in: event.window ?? NSApp.keyWindow) { duplicate(); return true }

@@ -406,9 +406,9 @@ struct TitleReveal: Equatable, Sendable {
 
 /// ponytail: KVO straight to @Published instead of a navigation-delegate state machine —
 /// WebKit already tracks all of this.
-@MainActor final class Tab: NSObject, ObservableObject, Identifiable, WKUIDelegate,
+@MainActor package final class Tab: NSObject, ObservableObject, Identifiable, WKUIDelegate,
                             WKNavigationDelegate, WKScriptMessageHandler {
-    let id: UUID
+    package let id: UUID
     /// Live opener metadata for extension APIs; never retains or restores a tab.
     weak var extensionParent: Tab?
     /// One live page can be mounted in one window. Other windows draw its last snapshot.
@@ -502,7 +502,7 @@ struct TitleReveal: Equatable, Sendable {
 
     /// Pay WebKit/configuration setup after the first window appears, before the first
     /// navigation. An unloaded view has no URL, history or WebContent process.
-    static func prepareFirstPage(profileID: UUID) {
+    package static func prepareFirstPage(profileID: UUID) {
         guard profileID != Profile.incognito.id, preparedFirstPage == nil,
               !TabStore.all.filter({ $0.profileID == profileID }).flatMap(\.everyTab)
                 .contains(where: { $0.existingWeb != nil }) else { return }
@@ -2266,7 +2266,7 @@ struct TitleReveal: Equatable, Sendable {
         certificateNavigation = nil
     }
 
-    func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+    package func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
         guard w === existingWeb else { return }
         DiagnosticLog.shared.record(.webContentTerminated, isPrivate: isPrivate)
         // Retain URL/title, but never feed the dead page's opaque POST history back into
@@ -2296,7 +2296,7 @@ struct TitleReveal: Equatable, Sendable {
         passwordReadRequest = UUID()
     }
 
-    func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    package func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         #if DEBUG
         recordNavigationStage("provisional-received", navigation: navigation,
                               detail: "viewOwned=\(w === existingWeb), tornDown=\(tornDown), suspended=\(suspended)")
@@ -2343,7 +2343,7 @@ struct TitleReveal: Equatable, Sendable {
         progress = 0.08        // a sliver immediately, so the bar never appears to stall at 0
     }
 
-    func webView(_ w: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    package func webView(_ w: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         #if DEBUG
         recordNavigationStage("failure-received", navigation: navigation,
                               detail: "code=\((error as NSError).code), owned=\(ownsNavigation(navigation, in: w))")
@@ -2359,7 +2359,7 @@ struct TitleReveal: Equatable, Sendable {
         show(error, in: w)
     }
 
-    func webView(_ w: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    package func webView(_ w: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         #if DEBUG
         recordNavigationStage("provisional-failure-received", navigation: navigation,
                               detail: "code=\((error as NSError).code), owned=\(ownsNavigation(navigation, in: w))")
@@ -2380,7 +2380,7 @@ struct TitleReveal: Equatable, Sendable {
         show(error, in: w)
     }
 
-    func webView(_ w: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+    package func webView(_ w: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
         guard ownsNavigation(navigation, in: w) else { return }
         certificateNavigation = navigation
         certificateDestinationURL = w.url
@@ -2419,7 +2419,7 @@ struct TitleReveal: Equatable, Sendable {
         expectNavigation(navigationState.simulated)
     }
 
-    func webView(_ w: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+    package func webView(_ w: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         Trace.note("trust")
         defer { Trace.note("trust answered") }
@@ -2434,7 +2434,7 @@ struct TitleReveal: Equatable, Sendable {
     var challengeAnswerForTesting: ((URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?)?)?
     #endif
 
-    func webView(_ w: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+    package func webView(_ w: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
         guard let kind = SitePermissions.Kind(type) else { decisionHandler(.deny); return }
@@ -2451,7 +2451,7 @@ struct TitleReveal: Equatable, Sendable {
 
     #if compiler(>=6.4)
     @available(macOS 27.0, *)
-    func webView(_ w: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+    package func webView(_ w: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo,
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
         SitePermissions.handle(origin: origin, frame: frame, type: .location, tab: self, web: w, completion: decisionHandler)
@@ -2463,7 +2463,7 @@ struct TitleReveal: Equatable, Sendable {
     /// didStartProvisionalNavigation is too early (the url is still provisional, so a
     /// redirect applies the wrong site's level) and didFinish is too late (the page has
     /// already painted at the old zoom, which reads as a visible reflow bug).
-    func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
+    package func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
         #if DEBUG
         recordNavigationStage("commit-received", navigation: navigation,
                               detail: "owned=\(ownsNavigation(navigation, in: w))")
@@ -2528,7 +2528,7 @@ struct TitleReveal: Equatable, Sendable {
         MediaState.shared.forget(id)   // old documents and their rate limits have gone too
     }
 
-    func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
+    package func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
         guard ownsNavigation(navigation, in: w) else { return }
         DiagnosticLog.shared.record(.navigationFinished, isPrivate: isPrivate)
         if provisional {
@@ -2573,7 +2573,7 @@ struct TitleReveal: Equatable, Sendable {
 
     /// WebKit calls this variant when it exists. It only adds the per-site identity (Act as
     /// Chrome) to an allowed main-frame load, before the request goes out.
-    func webView(_ w: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+    package func webView(_ w: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         webView(w, decidePolicyFor: navigationAction) { [weak self] policy in
@@ -2598,7 +2598,7 @@ struct TitleReveal: Equatable, Sendable {
 
     /// HTTPS-only mode. `.cancel` plus a re-load is the only way to change a navigation's
     /// scheme from here — WebKit does not let the delegate rewrite the request.
-    func webView(_ w: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+    package func webView(_ w: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         #if DEBUG
         let policyHandler: @MainActor (WKNavigationActionPolicy) -> Void
@@ -2816,7 +2816,7 @@ struct TitleReveal: Equatable, Sendable {
     /// Without this nothing is ever routed to a download. WebKit only calls
     /// navigationResponse:didBecome: for a response the app answered `.download` to, so a
     /// Content-Disposition: attachment link simply navigated and rendered nothing.
-    func webView(_ w: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+    package func webView(_ w: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         guard w === existingWeb, !tornDown, !suspended else { decisionHandler(.cancel); return }
         var responseNavigation = navigationState.active
@@ -2848,14 +2848,14 @@ struct TitleReveal: Equatable, Sendable {
         AutoDownloads.gate(self, web: w) { decisionHandler($0 ? .download : .cancel) }
     }
 
-    func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+    package func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
         TidyDownloads.remember(download, pageTitle: w.title)   // the page title only exists here
         Downloads.manager(for: profileID).attach(download, from: w)
         if navigationAction.targetFrame?.isMainFrame == true { dismissDownloadTabIfBlank(w) }
     }
 
-    func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+    package func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
         TidyDownloads.remember(download, pageTitle: w.title)   // the page title only exists here
         Downloads.manager(for: profileID).attach(download, from: w)
@@ -2915,7 +2915,7 @@ struct TitleReveal: Equatable, Sendable {
         return (try? await web.find(text, configuration: cfg))?.matchFound ?? false
     }
 
-    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+    package func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         // A queued message from a released document must not recreate its page or media state.
         guard !tornDown, let currentWeb = existingWeb, m.webView === currentWeb else { return }
         if m.name == ChromeWebStorePage.messageName { ChromeWebStorePage.receive(m, tab: self); return }
@@ -3388,7 +3388,7 @@ struct TitleReveal: Equatable, Sendable {
     /// line — no `window.opener` for the popup to postMessage a credential back over, a
     /// blank page for any popup opened empty and written into afterwards, and a
     /// `window.close()` that did nothing.
-    func webView(_ w: WKWebView, createWebViewWith cfg: WKWebViewConfiguration,
+    package func webView(_ w: WKWebView, createWebViewWith cfg: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard w === existingWeb, !tornDown, !suspended,
               !AppLifecycle.shared.persistenceExitInProgress else { return nil }
@@ -3458,7 +3458,7 @@ struct TitleReveal: Equatable, Sendable {
     /// arrives for a popup and for nothing else. Arc dismisses it, and so does this: an
     /// OAuth popup that has handed its credential back and closed itself must not be left
     /// sitting in the sidebar for the user to tidy up.
-    func webViewDidClose(_ w: WKWebView) {
+    package func webViewDidClose(_ w: WKWebView) {
         guard w === existingWeb, !tornDown, !suspended else { return }
         onClose?()
     }
@@ -3530,7 +3530,7 @@ struct Stash {
     }
 }
 
-@MainActor final class TabStore: ObservableObject {
+@MainActor package final class TabStore: ObservableObject {
     /// Separate observation boundary: page geometry only invalidates its floating Peek.
     let peekContent = Peek.ContentArea()
     /// Rows read whether it is set into their drag preview; a row observes only its slice.

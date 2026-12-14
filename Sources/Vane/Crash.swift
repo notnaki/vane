@@ -4,7 +4,7 @@ import AppKit
 /// preserved before restoration; pages from an unclean launch load fresh URLs when shown.
 /// No unsafe signal handlers: the periodic snapshot bounds unsaved changes to 30 seconds
 /// when storage is working. A missing/unwritable marker cannot safely begin a session.
-@MainActor enum Crash {
+@MainActor package enum Crash {
 
     /// Pointed at a temp directory under `check()`; nil means the real Store directory.
     private static var directory: URL?
@@ -25,7 +25,7 @@ import AppKit
 
     /// True when the previous run did not shut down cleanly. Fixed at `begin()`, so it
     /// keeps answering the same way for the rest of the launch.
-    static var didCrashLastLaunch: Bool { crashed }
+    package static var didCrashLastLaunch: Bool { crashed }
 
     /// The save itself, behind a variable so `check()` can count calls without writing to
     /// the user's real session.json.
@@ -33,7 +33,7 @@ import AppKit
 
     /// Call before restoring anything — the marker has to be read before it is rewritten.
     @discardableResult
-    static func begin(now: Date = .now) -> Bool {
+    package static func begin(now: Date = .now) -> Bool {
         timer?.invalidate()
         timer = nil
         crashed = FileManager.default.fileExists(atPath: marker.path)
@@ -141,7 +141,7 @@ import AppKit
     /// `Session.restore()` — the alert only exists on the crash path, so the normal
     /// restore is untouched.
     @discardableResult
-    static func offerRestore() -> Bool {
+    package static func offerRestore() -> Bool {
         guard crashed else { return Session.restore() }
         // Settings › General decides; the alert is only for whoever asked to be asked.
         switch Prefs.afterCrash {

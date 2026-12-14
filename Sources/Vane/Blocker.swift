@@ -14,7 +14,7 @@ import VaneCore
 /// the subset is counted and dropped rather than half-translated into a rule that quietly
 /// blocks the wrong thing. Upgrade path the day that stops being enough: vendor AdGuard's
 /// SafariConverter instead of growing this file.
-@MainActor enum Blocker: BlockerRuleConverting {
+@MainActor package enum Blocker: BlockerRuleConverting {
     private static var incognitoEnabled = true
 
     // MARK: - Public API
@@ -103,7 +103,7 @@ import VaneCore
     /// filter set is a store lookup rather than a compile. Call it at startup.
     private static var pendingReloads: [() -> Void] = []
 
-    static func refresh(completion: (() -> Void)? = nil) {
+    package static func refresh(completion: (() -> Void)? = nil) {
         if let completion { pendingReloads.append(completion) }
         let generation = refreshState.begin()
         BlockerStatus.shared.updating = true

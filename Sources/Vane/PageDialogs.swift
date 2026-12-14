@@ -121,21 +121,21 @@ struct PageDialogPolicy {
 }
 
 extension Tab {
-    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+    package func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor () -> Void) {
         PageDialogs.present(message: message, frame: frame, tab: self, web: webView,
                             cancellable: false) { _ in completionHandler() }
     }
 
-    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+    package func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor (Bool) -> Void) {
         PageDialogs.present(message: message, frame: frame, tab: self, web: webView,
                             cancellable: true, completion: completionHandler)
     }
 
-    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+    package func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
                  defaultText: String?, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor (String?) -> Void) {
         let field = NSTextField(string: defaultText ?? "")

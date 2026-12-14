@@ -3,7 +3,7 @@ import AppKit
 /// The standardized app-icon picker. Layered sources and compiled assets live in AppIcons.
 /// Normal and Dark use explicit catalogue renders, independent of Finder stamps.
 /// macOS has no UIKit alternate-icon API, so choices use applicationIconImage.
-@MainActor enum AppIcon {
+@MainActor package enum AppIcon {
     /// Where the choice lives. `UserDefaults.vane`, so a test instance on its own data dir
     /// does not repaint the real app's Dock tile.
     static let key = "appIcon"
@@ -102,7 +102,7 @@ import AppKit
     /// process, so a chosen icon has to be put back every time — and `Updater` replaces the
     /// whole bundle on an in-place update, which takes any stamped Finder icon with it.
     /// Restore the explicit artwork even when the bundle still carries a previous stamp.
-    static func restoreAtLaunch() {
+    package static func restoreAtLaunch() {
         MinimizedWindowIcon.start()
         let name = current
         if let saved = UserDefaults.vane.string(forKey: key), saved != canonicalName(saved) {

@@ -17,7 +17,7 @@ import Darwin
 /// history, a capture taken while Vane was closed shows up at the next launch, and a row the
 /// history cap trimmed never comes back. Ceiling: a capture whose file lands after a newer
 /// one (a floating thumbnail still showing) is skipped; key the mark per file if that bites.
-@MainActor enum Screenshots {
+@MainActor package enum Screenshots {
     static let folderKey = "screenshotFolder"
     static let seenKey = "screenshotsSeenUntil"
     nonisolated static let attribute = "com.apple.metadata:kMDItemIsScreenCapture"
@@ -57,7 +57,7 @@ import Darwin
     }
 
     /// At launch, and after a folder is chosen. Catches up first, then watches.
-    static func watch() {
+    package static func watch() {
         stop()
         guard let folder = ScopedPaths.availableURL(folderKey) else { return }
         let fd = open(folder.path, O_EVTONLY)

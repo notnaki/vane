@@ -9,10 +9,10 @@ import WebKit
 /// vault unlock and autofill against a disposable self-hosted server. `--bitwarden-store` checks
 /// the Chrome Web Store Bitwarden (what a store user installs) instead of the Firefox fixture.
 /// The fixture folders and accepted installation records are retained for restart checks.
-@MainActor enum ExtensionAppChecks {
+@MainActor package enum ExtensionAppChecks {
     private static var runner: Runner?
 
-    static func run() -> Never {
+    package static func run() -> Never {
         let manager = FileManager.default
         guard let override = Store.overrideDirectory,
               let downloads = manager.urls(for: .downloadsDirectory, in: .userDomainMask).first else {

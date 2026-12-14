@@ -11,8 +11,8 @@ struct BackupCandidate: Identifiable, Sendable {
     var currentError: String?
 }
 
-@MainActor final class BackupController: ObservableObject {
-    static let shared = BackupController(library: BackupLibrary(directory: Store.directory,
+@MainActor package final class BackupController: ObservableObject {
+    package static let shared = BackupController(library: BackupLibrary(directory: Store.directory,
         defaults: .vane, domain: UserDefaults.vaneDomain), flush: {
             await flushPersistence(allowDamagedOriginals: false)
         }, restart: BackupRestart.run, finalDrain: flushPersistence)
@@ -82,7 +82,7 @@ struct BackupCandidate: Identifiable, Sendable {
         catch { recoveryError = error.localizedDescription }
         await reloadPointsAsync()
     }
-    func begin() {
+    package func begin() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.automaticRecovery() }
@@ -289,7 +289,7 @@ struct BackupCandidate: Identifiable, Sendable {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await previewRestore(from: url, passwordPrompt: BackupPasswordPrompt.unlock) }
     }
-    func reportLaunch(_ result: BackupRestore.Result) {
+    package func reportLaunch(_ result: BackupRestore.Result) {
         switch result {
         case .restored: status = "Backup restored. Your previous data is in recovery points."
         case .rolledBack: status = "An interrupted restore was rolled back. Your previous data is safe."

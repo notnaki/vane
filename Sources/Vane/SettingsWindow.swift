@@ -4,7 +4,7 @@ import SwiftUI
 /// Preferences that are not owned by the thing they configure. Everything else already has
 /// a home (`Settings` in Develop.swift, `Blocker.enabled(for:)`, `Search.current`) and is read
 /// straight from there.
-@MainActor enum Prefs {
+@MainActor package enum Prefs {
     static var folderUnlockMethod: FolderUnlockMethod {
         get { FolderUnlockMethod(rawValue: UserDefaults.vane.string(forKey: FolderUnlockMethod.key) ?? "") ?? .touchID }
         set { UserDefaults.vane.set(newValue.rawValue, forKey: FolderUnlockMethod.key) }
@@ -25,7 +25,7 @@ import SwiftUI
 
     /// Off is a real preference (a fresh window every launch), so it persists; on is the
     /// behaviour main.swift already had.
-    static var restoreSession: Bool {
+    package static var restoreSession: Bool {
         get { UserDefaults.vane.object(forKey: "restoreSession") as? Bool ?? true }
         set { UserDefaults.vane.set(newValue, forKey: "restoreSession") }
     }

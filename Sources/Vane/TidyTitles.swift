@@ -4,7 +4,7 @@ import Foundation
 /// The deterministic cleaner supplies an immediate label and a fallback if the selected
 /// AI provider is unavailable or its answer fails validation. Generated names stay grounded
 /// in the original title; ordinary Today tabs keep the page's own title.
-@MainActor enum TidyTitles {
+@MainActor package enum TidyTitles {
 
     /// Off means the raw `Tab.title` everywhere. Manual renames still apply — those are the
     /// user's own words, not ours, and a feature switch has no business deleting them.
@@ -698,7 +698,7 @@ import Foundation
 
     /// Drop everything remembered for a profile. For profile deletion and for a settings
     /// toggle that should not leave stale names behind.
-    static func forget(_ profileID: UUID) {
+    package static func forget(_ profileID: UUID) {
         regenerations = regenerations.filter { $0.key.profileID != profileID }
         for base in [cacheKey, overrideKey, pinnedKey, lockedRenameKey] { drop(base, profileID) }
     }

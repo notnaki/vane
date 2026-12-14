@@ -10,7 +10,7 @@ import WebKit
 /// ponytail: SPI, so every hop is respondsToSelector-guarded and returns quietly. If Apple
 /// drops it the menu item goes inert and right-click → Inspect Element still works; the
 /// upgrade path is deleting this enum the day a public equivalent ships.
-@MainActor enum Inspector {
+@MainActor package enum Inspector {
     private static func object(for web: WKWebView) -> AnyObject? {
         guard web.isInspectable, web.responds(to: Selector(("_inspector"))) else { return nil }
         return web.perform(Selector(("_inspector")))?.takeUnretainedValue()
@@ -36,7 +36,7 @@ import WebKit
     /// `.standard` and not `UserDefaults.vane`: WebKit reads this key out of the host app's
     /// own domain itself, so registering it anywhere else registers it where nobody looks.
     /// It is a default, never a write, so a test instance leaves nothing behind either way.
-    static func configure() {
+    package static func configure() {
         UserDefaults.standard.register(defaults: [
             "__WebInspectorPageGroupLevel1__.WebKit2InspectorAttachmentSide": 1,
             "__WebInspectorPageGroupLevel1__.WebKit2InspectorAttachedWidth": 500,

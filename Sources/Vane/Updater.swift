@@ -552,8 +552,8 @@ extension Release {
 /// the final copy and its Gatekeeper assessment, removes quarantine, and atomically
 /// publishes it. The service runs as the same user, without the browser's sandbox.
 /// Vane and the service authenticate each other by Developer ID team and bundle ID.
-@MainActor final class Updater {
-    static let shared = Updater()
+@MainActor package final class Updater {
+    package static let shared = Updater()
     static let repo = "notnaki/vane"
     private static var launchedReplacement = false
     /// One relocation attempt per process: a failed one carries on through `begin()`, which
@@ -707,7 +707,7 @@ extension Release {
     /// Called once from `main.swift`. One timer sleeps until `Release.due` would next say
     /// yes — rescheduled after every check, backoff change, preference change and wake —
     /// and mostly that request is a conditional one that comes back 304.
-    func begin() {
+    package func begin() {
         // Not installed yet — running off a mounted disk image, or out of Downloads, or
         // wherever it was unzipped. Put it where apps live and come back from there, with no
         // toast and no question: "drag me to Applications" is not something a browser should
@@ -1131,7 +1131,7 @@ extension Release {
 
     /// Reconcile a transaction before any window opens. A replacement that crashed during
     /// its previous launch is rolled back while its old bundle is still retained.
-    static func recoverAtLaunch() async {
+    package static func recoverAtLaunch() async {
         guard isBundled else { return }
         let target = Bundle.main.bundleURL
         let launch: UpdateInstaller.Launch
@@ -1208,7 +1208,7 @@ extension Release {
     /// Called only by the process that observed a pending replacement at its own startup.
     /// The old process may still be running from the same bundle path after the swap; it
     /// must never mark the new copy healthy or delete its own backup on termination.
-    static func markHealthyLaunchAsync() async {
+    package static func markHealthyLaunchAsync() async {
         guard isBundled, launchedReplacement else { return }
         let target = Bundle.main.bundleURL
         do {

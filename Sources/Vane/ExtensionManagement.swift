@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import WebKit
 
-@MainActor enum ExtensionManagement {
+@MainActor package enum ExtensionManagement {
     private static var windows: [UUID: NSWindow] = [:]
     static let searchRequest = Notification.Name("VaneExtensionManagerSearch")
     fileprivate static let presentationRequest = Notification.Name("VaneExtensionManagerPresentation")
@@ -10,7 +10,7 @@ import WebKit
     static func isVisible(for profileID: UUID) -> Bool { windows[profileID]?.isVisible == true }
 
     /// The browser Find command otherwise consumes Command-F before SwiftUI receives it.
-    static func handleKey(_ event: NSEvent) -> Bool {
+    package static func handleKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, NSApp.modalWindow == nil,
               event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
               event.charactersIgnoringModifiers?.lowercased() == "f",

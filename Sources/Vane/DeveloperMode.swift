@@ -13,7 +13,7 @@ import ExtensionResourceBridge
 /// ponytail: one `[host: Bool]` per profile, stored only where the answer differs from the
 /// automatic one, so turning it off for localhost:3000 is a row and turning it on for
 /// staging.example.com is a row, and the table stays empty for everyone else.
-@MainActor enum DeveloperMode {
+@MainActor package enum DeveloperMode {
     /// Served from this machine: `localhost`, anything under it, and the loopback addresses.
     /// Deliberately narrower than `HTTPSOnly.isLocal` — a router at 192.168.1.1 is on the
     /// LAN, but it is not something you are developing.
@@ -43,7 +43,7 @@ import ExtensionResourceBridge
     private static var defaults: UserDefaults { .vane }
     private static var privateSites: [String: Bool] = [:]
 
-    static func clearPrivateState() {
+    package static func clearPrivateState() {
         privateSites = [:]
         defaults.removeObject(forKey: key(Profile.incognito.id))
     }

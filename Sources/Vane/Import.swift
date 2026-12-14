@@ -50,8 +50,8 @@ enum CSV {
 /// do 1Password and Bitwarden — so the column names vary but the file does not.
 /// ponytail: no reading Chrome's Login Data + Safe Storage key, no Firefox NSS. One parser,
 /// no crypto, and it does not break the next time a vendor changes its at-rest format.
-enum PasswordImport {
-    struct Entry: Sendable {
+package enum PasswordImport {
+    package struct Entry: Sendable {
         let origin: PasswordOrigin
         let account: String, password: String
         var host: String { origin.host }
@@ -119,7 +119,7 @@ enum PasswordImport {
     }
 
     @discardableResult
-    static func importFile(_ url: URL, existing: @autoclosure () -> Set<String> = [],
+    package static func importFile(_ url: URL, existing: @autoclosure () -> Set<String> = [],
                            save: (Entry) -> Bool = {
                                Passwords.save(origin: $0.origin, account: $0.account,
                                               password: $0.password, replacingExisting: false)
@@ -128,7 +128,7 @@ enum PasswordImport {
     }
 
     @discardableResult
-    static func importFile(_ url: URL, existing: @autoclosure () -> Set<String> = [],
+    package static func importFile(_ url: URL, existing: @autoclosure () -> Set<String> = [],
                            checkCancellation: () throws -> Void,
                            save: (Entry) -> Bool = {
                                Passwords.save(origin: $0.origin, account: $0.account,
@@ -223,7 +223,7 @@ enum PasswordImport {
 /// paths are displayed as a single readable folder because the native manager is one level.
 enum BookmarkImport {
     @discardableResult
-    @MainActor static func importFile(_ url: URL, profileID: UUID = ProfileManager.activeProfileID) throws
+    @MainActor package static func importFile(_ url: URL, profileID: UUID = ProfileManager.activeProfileID) throws
         -> BookmarkImportResult {
         let items = try readItems(url)
         guard let result = Store.store(for: profileID).importBookmarks(items) else {

@@ -8,10 +8,10 @@ import WebKit
 /// an empty VANE_DATA_DIR. Unlike selfcheck, this needs a logged-in macOS session.
 /// Keychain/autofill and popup-SPI coverage lives in the XCTest suite; these checks cover
 /// navigation, redirects, history, find, form submission, popup creation and private data.
-@MainActor enum BrowserChecks {
+@MainActor package enum BrowserChecks {
     private static var runner: Runner?
 
-    static func run() -> Never {
+    package static func run() -> Never {
         guard let directory = Store.overrideDirectory,
               FileManager.default.fileExists(atPath: directory),
               let entries = try? FileManager.default.contentsOfDirectory(atPath: directory),
@@ -44,7 +44,7 @@ import WebKit
 
     /// The browser process cannot unregister a store that its WebKit network process still
     /// has open. The smoke script invokes this command in a fresh process after `run` exits.
-    static func cleanupStore() -> Never {
+    package static func cleanupStore() -> Never {
         guard let directory = Store.overrideDirectory,
               FileManager.default.fileExists(atPath: directory) else {
             fail("browsercheck cleanup requires an existing VANE_DATA_DIR", code: 2)

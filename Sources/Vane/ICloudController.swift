@@ -4,9 +4,9 @@ import CloudKit
 import Foundation
 import VaneCore
 
-@MainActor final class ICloudController: ObservableObject {
+@MainActor package final class ICloudController: ObservableObject {
     private static var activeInstance: ICloudController?
-    static let shared: ICloudController = {
+    package static let shared: ICloudController = {
         let controller = ICloudController()
         activeInstance = controller
         return controller
@@ -157,7 +157,7 @@ import VaneCore
         if !defaults.synchronize() { lastError = "Vane could not save your iCloud choices. Sync is paused."; masterEnabled = false }
     }
 
-    func start() {
+    package func start() {
         stopped = false
         guard !started else { return }
         started = true
@@ -293,7 +293,7 @@ import VaneCore
     /// committed the restore, as a later launch could find the library changed; a marker
     /// already read is left as it is, so the answer never changes. With no iCloud journal
     /// there is no baseline to correct, and nothing is read.
-    func recordRestoredLibrary(within limit: Duration = .seconds(5)) async {
+    package func recordRestoredLibrary(within limit: Duration = .seconds(5)) async {
         let marker = ICloudJournal.restoreMarker(in: directory)
         guard (try? Data(contentsOf: marker))?.isEmpty == true else { return }
         guard FileManager.default.fileExists(atPath: ICloudJournal.file(in: directory).path) else {
@@ -728,7 +728,7 @@ import VaneCore
         if let wake { NotificationCenter.default.removeObserver(wake); self.wake = nil }
         started = false
     }
-    func pauseAfterRestore() {
+    package func pauseAfterRestore() {
         revoke(); masterEnabled = false; saveSwitches()
         status = "Your backup was restored. Review your iCloud categories before merging this library."
     }

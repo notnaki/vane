@@ -12,12 +12,12 @@ import AppKit
 /// Info.plist keys make-app.sh must emit for any of this to take effect — LaunchServices
 /// only offers an app as a browser if the bundle *declares* the schemes, and only lists it
 /// in Open With if the bundle declares the document types. `Files.types` is the same list.
-@MainActor enum URLHandling {
+@MainActor package enum URLHandling {
 
     // MARK: - Incoming urls
 
     /// Call once at launch, before `app.run()`.
-    static func registerAppleEventHandler() {
+    package static func registerAppleEventHandler() {
         let manager = NSAppleEventManager.shared()
         manager.setEventHandler(handler, andSelector: #selector(Handler.getURL(_:withReply:)),
                                 forEventClass: AEEventClass(kInternetEventClass),
@@ -36,7 +36,7 @@ import AppKit
     ///
     /// The rules are asked per url rather than for the batch: three links arriving together
     /// can perfectly well belong in three different places, which is the point of having them.
-    static func open(_ urls: [URL], onReady: (@MainActor ([URL]) -> Void)? = nil) {
+    package static func open(_ urls: [URL], onReady: (@MainActor ([URL]) -> Void)? = nil) {
         AppLifecycle.shared.afterBootstrap {
             if let onReady { onReady(urls) }
             else { openReady(urls) }
@@ -150,7 +150,7 @@ import AppKit
 
     /// Asked exactly once, ever. A browser that renews this question every launch is a
     /// browser people uninstall.
-    static func promptIfNotDefaultOnce() {
+    package static func promptIfNotDefaultOnce() {
         guard defaultBrowserPromptAllowed(in: .main) else { return }
         let defaults = UserDefaults.vane
         guard !defaults.bool(forKey: askedKey), !isDefaultBrowser else { return }
