@@ -146,3 +146,18 @@ extension View {
         }
     }
 }
+
+// MARK: - Address field
+
+/// The sidebar's address pill in Mac style: a capsule of Liquid Glass, as Safari draws its
+/// address field, a shade lighter under the pointer.
+struct MacAddressGlass: View {
+    let hovering: Bool
+
+    var body: some View {
+        Capsule()
+            .fill(Color(nsColor: .labelColor).opacity(hovering ? 0.06 : 0))
+            .glassEffect(.regular, in: .capsule)
+            .allowsHitTesting(false)
+    }
+}
