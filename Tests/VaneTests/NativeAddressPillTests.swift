@@ -96,7 +96,7 @@ import XCTest
 
         // A change to the page itself lands after the turn, as the SwiftUI pill re-read it.
         tabs[1].zoom = 1.25
-        settle()
+        settle { pill.zoom != nil }
         XCTAssertEqual(pill.zoom, "125%")
         XCTAssertEqual(pill.endpoint.accessibilityValue() as? String,
                        "https://www.example1.com/page, zoomed to 125%")
@@ -120,7 +120,7 @@ import XCTest
 
         // A selection that goes away settles on the empty pill after the turn.
         store.current = nil
-        settle()
+        settle { pill.tab == nil }
         XCTAssertNil(pill.tab)
         XCTAssertEqual(pill.address, "")
         _ = window

@@ -3,6 +3,14 @@ import SwiftUI
 import XCTest
 @testable import vane
 
+extension XCTestCase {
+    /// Runs the loop until `done`: a slow runner can take more than one short turn to land an update.
+    @MainActor func settle(until done: () -> Bool) {
+        let end = Date().addingTimeInterval(2)
+        while !done(), Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+    }
+}
+
 @MainActor final class NativeBottomRowTests: XCTestCase {
     private var spaces: [Space] = []
 
@@ -62,12 +70,6 @@ import XCTest
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
     }
 
-    /// A slow runner can take longer than `settle()` to land an update.
-    private func settle(until done: () -> Bool) {
-        let end = Date().addingTimeInterval(2)
-        while !done(), Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
-    }
-
     private func ours(_ strip: NativeSpaceStripView) -> [NativeSpaceDotView] {
         let ids = Set(spaces.map(\.id))
         return strip.dots.filter { ids.contains($0.space.id) }
@@ -114,15 +116,18 @@ import XCTest
     }
 
     func testNarrowStripMarkersSitOnTheSwiftUIRowsPixels() throws {
-        XCTAssertEqual(try markers(count: 3, width: SidebarWidth.minimum - Look.inset * 2), [45.5, 68, 90.5])
+        let markers = try markers(count: 3, width: SidebarWidth.minimum - Look.inset * 2)
+        XCTAssertEqual(markers, [45.5, 68, 90.5])
     }
 
     func testCompactStripMarkersSitOnTheSwiftUIRowsPixels() throws {
-        XCTAssertEqual(try markers(count: 7), [44.5, 63.5, 82, 101, 120, 138.5, 157.5])
+        let markers = try markers(count: 7)
+        XCTAssertEqual(markers, [44.5, 63.5, 82, 101, 120, 138.5, 157.5])
     }
 
     func testOverflowingStripMarkersSitOnTheSwiftUIRowsPixels() throws {
-        XCTAssertEqual(Array(try markers(count: 14).prefix(5)), [41.5, 55, 68, 81.5, 94.5])
+        let markers = try markers(count: 14)
+        XCTAssertEqual(Array(markers.prefix(5)), [41.5, 55, 68, 81.5, 94.5])
     }
 
     /// The strip lists the Spaces in order; a switch moves selection without rebuilding a dot.
@@ -158,7 +163,7 @@ import XCTest
         renamed.append(Space(name: "Added", profileID: store.profileID))
         XCTAssertTrue(ProfileManager.shared.saveSpaces(renamed, for: store.profileID))
         spaces = renamed
-        settle()
+        settle { ours(row.strip).map(\.space.id) == renamed.map(\.id) }
         let dots = ours(row.strip)
         XCTAssertEqual(dots.map(\.space.id), renamed.map(\.id))
         XCTAssertEqual(dots[1].accessibilityLabel(), "Renamed")
