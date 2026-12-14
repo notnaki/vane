@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Darwin
 import SQLite3
+import VaneCore
 
 private let TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 

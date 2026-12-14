@@ -1,4 +1,5 @@
 import SwiftUI
+import VaneCore
 
 /// Sync choices belong to this Mac. Opening the pane never enables sync or uploads data.
 struct ICloudSettings: View {

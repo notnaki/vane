@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+import VaneCore
 
 @MainActor final class BackupRecoveryTests: XCTestCase {
     private func fixture() throws -> BackupFixture {

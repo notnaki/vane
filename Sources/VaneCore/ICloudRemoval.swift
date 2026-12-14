@@ -2,15 +2,18 @@ import Foundation
 
 /// Immutable evidence of a previously confirmed removal. Keeping both epochs
 /// makes an ambiguous CAS/deletion result recoverable without choosing a new zone.
-struct ICloudRemovalReceipt: Codable, Equatable, Sendable {
-    var id = UUID()
-    var account: String
-    var category: ICloudCategory
-    var oldEpoch: String
-    var newEpoch: String
-    var key: String { account + ":" + category.rawValue }
+public struct ICloudRemovalReceipt: Codable, Equatable, Sendable {
+    public var id = UUID()
+    public var account: String
+    public var category: ICloudCategory
+    public var oldEpoch: String
+    public var newEpoch: String
+    public init(id: UUID = UUID(), account: String, category: ICloudCategory, oldEpoch: String, newEpoch: String) {
+        self.id = id; self.account = account; self.category = category; self.oldEpoch = oldEpoch; self.newEpoch = newEpoch
+    }
+    public var key: String { account + ":" + category.rawValue }
 
-    func validate() throws {
+    public func validate() throws {
         guard account.utf8.count == 64, account.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
               !category.isSecret, let old = UUID(uuidString: oldEpoch),
               let new = UUID(uuidString: newEpoch), old != new else {
@@ -21,24 +24,37 @@ struct ICloudRemovalReceipt: Codable, Equatable, Sendable {
 
 /// Disk is the authority, including after a write that throws during its final
 /// directory fsync. Inspection neither creates a directory nor contacts CloudKit.
-actor ICloudRemovalJournal {
+/// The private, durable file operations the journal needs. Each app's `BackupIO` supplies
+/// them; the Mac's and the phone's differ in their error messages and size limits.
+public protocol ICloudRemovalStorage: SendableMetatype {
+    static func checkFile(_ url: URL, mayBeMissing: Bool) throws
+    static func read(_ url: URL) throws -> Data
+    static func directory(_ url: URL) throws
+    static func write(_ data: Data, _ url: URL) throws
+}
+
+public actor ICloudRemovalJournal {
     private struct Envelope: Codable { var schema = 1; var receipts: [ICloudRemovalReceipt] }
     private let file: URL
+    private let storage: any ICloudRemovalStorage.Type
     private let writer: @Sendable (Data, URL) throws -> Void
     private static let maximumBytes = 1024 * 1024
     private static let maximumReceipts = 1024
 
-    init(directory: URL, writer: @escaping @Sendable (Data, URL) throws -> Void = { try BackupIO.write($0, $1) }) {
+    /// `writer` replaces `storage.write`, for tests that inject a failing write.
+    public init(directory: URL, storage: any ICloudRemovalStorage.Type,
+         writer: (@Sendable (Data, URL) throws -> Void)? = nil) {
         file = directory.appendingPathComponent("icloud-removals.json")
-        self.writer = writer
+        self.storage = storage
+        self.writer = writer ?? { try storage.write($0, $1) }
     }
-    func receipts() throws -> [ICloudRemovalReceipt] {
+    public func receipts() throws -> [ICloudRemovalReceipt] {
         guard FileManager.default.fileExists(atPath: file.path) else { return [] }
         do {
-            try BackupIO.checkFile(file)
+            try storage.checkFile(file, mayBeMissing: false)
             let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Self.maximumBytes + 1
             guard size <= Self.maximumBytes else { throw ICloudFailure.limitExceeded }
-            let data = try BackupIO.read(file)
+            let data = try storage.read(file)
             guard data.count <= Self.maximumBytes else { throw ICloudFailure.limitExceeded }
             let envelope = try JSONDecoder().decode(Envelope.self, from: data)
             guard envelope.schema == 1 else { throw ICloudFailure.unsupportedSchema }
@@ -47,10 +63,10 @@ actor ICloudRemovalJournal {
         } catch let error as ICloudFailure { throw error }
         catch { throw ICloudFailure.storage("Vane could not read its pending iCloud removals. Removal remains paused.") }
     }
-    func append(_ additions: [ICloudRemovalReceipt]) throws {
+    public func append(_ additions: [ICloudRemovalReceipt]) throws {
         try save(receipts() + additions)
     }
-    func complete(_ receipt: ICloudRemovalReceipt) throws {
+    public func complete(_ receipt: ICloudRemovalReceipt) throws {
         let existing = try receipts()
         // Do not let an unrelated completion remove another account's request.
         try save(existing.filter { $0.id != receipt.id || $0 != receipt })
@@ -66,15 +82,15 @@ actor ICloudRemovalJournal {
         let data = try JSONEncoder().encode(Envelope(receipts: receipts))
         guard data.count <= Self.maximumBytes else { throw ICloudFailure.limitExceeded }
         do {
-            try BackupIO.directory(file.deletingLastPathComponent())
-            // Existing BackupIO fsyncs the private temp inode, renames atomically,
+            try storage.directory(file.deletingLastPathComponent())
+            // The app's BackupIO fsyncs the private temp inode, renames atomically,
             // then fsyncs its directory. No epoch CAS precedes this completion.
             try writer(data, file)
         } catch { throw ICloudFailure.storage("Vane could not checkpoint its pending iCloud removal. Retry removal before enabling sync.") }
     }
 }
 
-@MainActor protocol ICloudRemovalService: AnyObject {
+@MainActor public protocol ICloudRemovalService: AnyObject {
     func account() async throws -> String
     func controls(_ categories: Set<ICloudCategory>) async throws -> [ICloudCategory: String]
     func prepareRemoval() async throws
@@ -82,20 +98,20 @@ actor ICloudRemovalJournal {
     func deleteRemoval(_ receipt: ICloudRemovalReceipt) async throws
 }
 extension ICloudRemovalService {
-    func prepareRemoval() async throws {}
+    public func prepareRemoval() async throws {}
 }
 
 /// Shared by the real CloudKit backend and injected service tests. Any failure
 /// leaves its immutable receipt on disk until the old zone's deletion is verified.
-@MainActor final class ICloudRemovalCoordinator {
+@MainActor public final class ICloudRemovalCoordinator {
     private let journal: ICloudRemovalJournal
     private var busy = false
-    init(journal: ICloudRemovalJournal) { self.journal = journal }
+    public init(journal: ICloudRemovalJournal) { self.journal = journal }
 
-    func hasPending() async throws -> Bool { !(try await journal.receipts()).isEmpty }
-    func pendingCategories() async throws -> Set<ICloudCategory> { Set(try await journal.receipts().map(\.category)) }
+    public func hasPending() async throws -> Bool { !(try await journal.receipts()).isEmpty }
+    public func pendingCategories() async throws -> Set<ICloudCategory> { Set(try await journal.receipts().map(\.category)) }
 
-    func request(_ categories: Set<ICloudCategory>, using service: any ICloudRemovalService,
+    public func request(_ categories: Set<ICloudCategory>, using service: any ICloudRemovalService,
                  admitted: @MainActor () throws -> Void = {}) async throws {
         guard !busy else { throw ICloudFailure.unavailable("An iCloud removal is already running.") }
         busy = true; defer { busy = false }
@@ -123,7 +139,7 @@ extension ICloudRemovalService {
         // success must not conceal an outstanding cleanup from a previous attempt.
         try await finish(using: service, admitted: admitted)
     }
-    func resume(using service: any ICloudRemovalService, admitted: @MainActor () throws -> Void = {}) async throws {
+    public func resume(using service: any ICloudRemovalService, admitted: @MainActor () throws -> Void = {}) async throws {
         guard !busy else { throw ICloudFailure.unavailable("An iCloud removal is already running.") }
         busy = true; defer { busy = false }
         try await finish(using: service, admitted: admitted)

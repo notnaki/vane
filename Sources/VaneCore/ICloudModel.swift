@@ -1,27 +1,33 @@
 import Foundation
 import CryptoKit
 
-enum ICloudCategory: String, Codable, CaseIterable, Sendable {
+/// The private-browsing profile's fixed id. It never syncs; the Mac's `Profile.incognito`
+/// and the iOS app's stand-in both use this value.
+public enum ProfileIdentity {
+    public static let incognito = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+}
+
+public enum ICloudCategory: String, Codable, CaseIterable, Sendable {
     case profiles, spaces, favourites, pinnedTabs, sidebarFolders, bookmarks, history
     case openTabs, recentlyClosedTabs, easels, readingQueue, offlineArticles, spaceTemplates, boosts
     case appearance, readerPreferences, search, keyboardShortcuts, portablePreferences, siteSettings
     case contentBlocking, extensions, extensionSyncData, passwords, aiKeys, downloadHistory
 
-    var isSecret: Bool { self == .passwords || self == .aiKeys }
+    public var isSecret: Bool { self == .passwords || self == .aiKeys }
     /// Applying a deletion in these categories reads only the record's identity (its id,
     /// profile and parent), never its fields, so a tombstone keeps no content: no URL,
     /// title or body lingers once the entity is gone (`ICloudRecord.compacted`). The rest
     /// read fields when they delete: favourites the url, sidebar folders the section, site
     /// settings the host, preferences, extensions and extension sync data their payloads.
-    var deletionNeedsOnlyIdentity: Bool {
+    public var deletionNeedsOnlyIdentity: Bool {
         switch self {
         case .history, .bookmarks, .openTabs, .recentlyClosedTabs, .downloadHistory, .easels, .readingQueue,
              .offlineArticles, .spaceTemplates, .boosts, .contentBlocking, .profiles, .spaces: true
         default: false
         }
     }
-    var defaultEnabled: Bool { !isSecret && self != .history && self != .extensionSyncData }
-    var title: String {
+    public var defaultEnabled: Bool { !isSecret && self != .history && self != .extensionSyncData }
+    public var title: String {
         switch self {
         case .profiles: "Profiles"
         case .spaces: "Spaces"
@@ -53,9 +59,9 @@ enum ICloudCategory: String, Codable, CaseIterable, Sendable {
     }
 }
 
-enum ICloudFailure: LocalizedError, Equatable {
+public enum ICloudFailure: LocalizedError, Equatable {
     case unavailable(String), accountChanged, invalid(String), storage(String), unsupportedSchema, limitExceeded, clockExhausted
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .unavailable(let message), .invalid(let message), .storage(let message): message
         case .accountChanged: "Your Apple Account changed. Review which local data to merge before resuming iCloud sync."
@@ -66,27 +72,30 @@ enum ICloudFailure: LocalizedError, Equatable {
     }
 }
 
-struct ICloudItem: Codable, Equatable, Sendable {
-    var category: ICloudCategory
-    var id: String
-    var profileID: UUID?
-    var parentID: String?
-    var fields: [String: Data]
-    var key: String { ICloudIdentity.recordKey(category: category, id: id, profileID: profileID) }
+public struct ICloudItem: Codable, Equatable, Sendable {
+    public var category: ICloudCategory
+    public var id: String
+    public var profileID: UUID?
+    public var parentID: String?
+    public var fields: [String: Data]
+    public init(category: ICloudCategory, id: String, profileID: UUID? = nil, parentID: String? = nil, fields: [String: Data]) {
+        self.category = category; self.id = id; self.profileID = profileID; self.parentID = parentID; self.fields = fields
+    }
+    public var key: String { ICloudIdentity.recordKey(category: category, id: id, profileID: profileID) }
 
-    static func encodedFields<T: Encodable>(_ value: T) throws -> [String: Data] {
+    public static func encodedFields<T: Encodable>(_ value: T) throws -> [String: Data] {
         let data = try JSONEncoder().encode(value)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ICloudFailure.invalid("An iCloud entity must have named fields.")
         }
         return try object.mapValues { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }
     }
-    func decode<T: Decodable>(_ type: T.Type) throws -> T {
+    public func decode<T: Decodable>(_ type: T.Type) throws -> T {
         let object = try fields.mapValues { try JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) }
         return try JSONDecoder().decode(type, from: JSONSerialization.data(withJSONObject: object, options: .sortedKeys))
     }
-    func validate() throws {
-        guard !category.isSecret, profileID != Profile.incognito.id,
+    public func validate() throws {
+        guard !category.isSecret, profileID != ProfileIdentity.incognito,
               !id.isEmpty, id.utf8.count <= 2048, (parentID?.utf8.count ?? 0) <= 2048,
               fields.count <= 512, fields.keys.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 256 }) else {
             throw ICloudFailure.invalid("An iCloud entity has an invalid identity or category.")
@@ -99,11 +108,11 @@ struct ICloudItem: Codable, Equatable, Sendable {
 extension ICloudItem {
     /// Stands in for a local entity too large for one CloudKit record. The journal treats it
     /// as present and unchanged: it never uploads, and it never turns into a deletion.
-    static func unsyncable(category: ICloudCategory, id: String, profileID: UUID?) -> ICloudItem {
+    public static func unsyncable(category: ICloudCategory, id: String, profileID: UUID?) -> ICloudItem {
         ICloudItem(category: category, id: id, profileID: profileID, parentID: nil, fields: [unsyncableField: Data()])
     }
     private static let unsyncableField = "vane.unsyncable"
-    var isUnsyncable: Bool { fields == [Self.unsyncableField: Data()] }
+    public var isUnsyncable: Bool { fields == [Self.unsyncableField: Data()] }
 }
 
 extension ICloudItem {
@@ -123,79 +132,88 @@ extension ICloudItem {
     /// again (`ICloudJournal.capture`). This version never deletes it: a Mac that no
     /// longer holds an order (an older build rewrote profiles.json, or a backup from
     /// before was restored) just stops capturing it, and takes it back on the next apply.
-    static let spaceOrderID = "spaceOrder"
-    static let spaceOrderCategories: Set<ICloudCategory> = [.spaces, .sidebarFolders]
-    var isSpaceOrder: Bool { category == .sidebarFolders && profileID == nil && id == Self.spaceOrderID }
+    public static let spaceOrderID = "spaceOrder"
+    public static let spaceOrderCategories: Set<ICloudCategory> = [.spaces, .sidebarFolders]
+    public var isSpaceOrder: Bool { category == .sidebarFolders && profileID == nil && id == Self.spaceOrderID }
 }
 
-enum ICloudLimits {
-    static let inlineBytes = 256 * 1024
-    static let assetBytes = 32 * 1024 * 1024
-    static let cycleBytes = 256 * 1024 * 1024
-    static let batchCount = 200
+public enum ICloudLimits {
+    public static let inlineBytes = 256 * 1024
+    public static let assetBytes = 32 * 1024 * 1024
+    public static let cycleBytes = 256 * 1024 * 1024
+    public static let batchCount = 200
 }
 
-enum ICloudIdentity {
-    static func recordKey(category: ICloudCategory, id: String, profileID: UUID?) -> String {
+public enum ICloudIdentity {
+    public static func recordKey(category: ICloudCategory, id: String, profileID: UUID?) -> String {
         category.rawValue + ":" + (profileID?.uuidString.lowercased() ?? "global") + ":" + id
     }
-    static func digest(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined() }
-    static func uuid(_ text: String) -> UUID {
+    public static func digest(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined() }
+    public static func uuid(_ text: String) -> UUID {
         let bytes = Array(SHA256.hash(data: Data(text.utf8)).prefix(16))
         return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
     }
 }
 
-struct ICloudVersion: Codable, Equatable, Sendable {
-    var vector: [String: UInt64]
-    var writer: String
-    var counter: UInt64
+public struct ICloudVersion: Codable, Equatable, Sendable {
+    public var vector: [String: UInt64]
+    public var writer: String
+    public var counter: UInt64
+    public init(vector: [String: UInt64], writer: String, counter: UInt64) {
+        self.vector = vector; self.writer = writer; self.counter = counter
+    }
     // Reject remote clocks in the final million ticks as well as guarding every
     // local advance. A corrupt writer must not bring a journal near overflow.
-    static let maximumCounter = UInt64.max - 1_000_000
+    public static let maximumCounter = UInt64.max - 1_000_000
     /// The highest clock a merge accepts from another device. Merging raises the local
     /// counter to the largest one seen, so a remote clock at `maximumCounter` would pass
     /// `isValid` and leave no tick for the next local edit. Leave room for 2^32 of them.
-    static let maximumRemoteCounter = maximumCounter - (1 << 32)
-    var isValid: Bool {
+    public static let maximumRemoteCounter = maximumCounter - (1 << 32)
+    public var isValid: Bool {
         !writer.isEmpty && writer.utf8.count <= 128 && counter > 0 && counter <= Self.maximumCounter
             && vector.count <= 1000 && vector[writer] == counter
             && vector.allSatisfy { !$0.key.isEmpty && $0.key.utf8.count <= 128 && $0.value > 0 && $0.value <= Self.maximumCounter }
     }
-    func dominates(_ other: Self) -> Bool { other.vector.allSatisfy { vector[$0.key, default: 0] >= $0.value } }
-    static func preferred(_ a: Self, _ b: Self) -> Self {
+    public func dominates(_ other: Self) -> Bool { other.vector.allSatisfy { vector[$0.key, default: 0] >= $0.value } }
+    public static func preferred(_ a: Self, _ b: Self) -> Self {
         if a.dominates(b), !b.dominates(a) { return a }
         if b.dominates(a), !a.dominates(b) { return b }
         return a.counter == b.counter ? (a.writer >= b.writer ? a : b) : (a.counter >= b.counter ? a : b)
     }
 }
 
-struct ICloudField: Codable, Equatable, Sendable {
-    var value: Data?
-    var version: ICloudVersion
+public struct ICloudField: Codable, Equatable, Sendable {
+    public var value: Data?
+    public var version: ICloudVersion
+    public init(value: Data? = nil, version: ICloudVersion) {
+        self.value = value; self.version = version
+    }
 }
 
-struct ICloudRecord: Codable, Equatable, Sendable {
-    var category: ICloudCategory
-    var id: String
-    var profileID: UUID?
-    var parentID: String?
-    var fields: [String: ICloudField]
-    var deletion: ICloudVersion?
-    var parentVersion: ICloudVersion? = nil
-    var birthVersion: ICloudVersion? = nil
-    var key: String { ICloudIdentity.recordKey(category: category, id: id, profileID: profileID) }
-    var item: ICloudItem {
+public struct ICloudRecord: Codable, Equatable, Sendable {
+    public var category: ICloudCategory
+    public var id: String
+    public var profileID: UUID?
+    public var parentID: String?
+    public var fields: [String: ICloudField]
+    public var deletion: ICloudVersion?
+    public var parentVersion: ICloudVersion? = nil
+    public var birthVersion: ICloudVersion? = nil
+    public init(category: ICloudCategory, id: String, profileID: UUID? = nil, parentID: String? = nil, fields: [String: ICloudField], deletion: ICloudVersion? = nil, parentVersion: ICloudVersion? = nil, birthVersion: ICloudVersion? = nil) {
+        self.category = category; self.id = id; self.profileID = profileID; self.parentID = parentID; self.fields = fields; self.deletion = deletion; self.parentVersion = parentVersion; self.birthVersion = birthVersion
+    }
+    public var key: String { ICloudIdentity.recordKey(category: category, id: id, profileID: profileID) }
+    public var item: ICloudItem {
         ICloudItem(category: category, id: id, profileID: profileID, parentID: parentID, fields: fields.compactMapValues(\.value))
     }
-    var vector: [String: UInt64] {
+    public var vector: [String: UInt64] {
         var result: [String: UInt64] = [:]
         for version in fields.values.map(\.version) + [deletion, parentVersion, birthVersion].compactMap({ $0 }) {
             for (writer, counter) in version.vector { result[writer] = max(result[writer, default: 0], counter) }
         }
         return result
     }
-    static func merged(_ lhs: Self, _ rhs: Self) -> Self {
+    public static func merged(_ lhs: Self, _ rhs: Self) -> Self {
         precondition(lhs.key == rhs.key)
         var result = lhs
         if let birth = rhs.birthVersion {
@@ -245,13 +263,13 @@ struct ICloudRecord: Codable, Equatable, Sendable {
     /// the birth and so the deletion too, and nothing writes a field over a deletion
     /// without a birth. Only `deletionNeedsOnlyIdentity` categories, whose adapters
     /// delete by identity alone, lose them.
-    func compacted() -> Self {
+    public func compacted() -> Self {
         guard deletion != nil, !fields.isEmpty, category.deletionNeedsOnlyIdentity else { return self }
         var copy = self
         copy.fields = [:]
         return copy
     }
-    func validate() throws {
+    public func validate() throws {
         try item.validate()
         guard fields.values.allSatisfy({ $0.version.isValid }), deletion?.isValid ?? true,
               parentVersion?.isValid ?? true, birthVersion?.isValid ?? true else {
@@ -260,23 +278,26 @@ struct ICloudRecord: Codable, Equatable, Sendable {
     }
 }
 
-@MainActor protocol ICloudAdapter {
+@MainActor public protocol ICloudAdapter {
     var categories: Set<ICloudCategory> { get }
     func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem]
     func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws
 }
 
-struct ICloudExchange: Sendable {
-    var received: [ICloudRecord] = []
-    var acknowledged: [ICloudRecord] = []
-    var state: Data?
-    var reset: Set<ICloudCategory> = []
-    var epochs: [ICloudCategory: String] = [:]
+public struct ICloudExchange: Sendable {
+    public var received: [ICloudRecord] = []
+    public var acknowledged: [ICloudRecord] = []
+    public var state: Data?
+    public var reset: Set<ICloudCategory> = []
+    public var epochs: [ICloudCategory: String] = [:]
     /// When iCloud last received each record in `received`, by key, where known.
-    var modified: [String: Date] = [:]
+    public var modified: [String: Date] = [:]
+    public init(received: [ICloudRecord] = [], acknowledged: [ICloudRecord] = [], state: Data? = nil, reset: Set<ICloudCategory> = [], epochs: [ICloudCategory: String] = [:], modified: [String: Date] = [:]) {
+        self.received = received; self.acknowledged = acknowledged; self.state = state; self.reset = reset; self.epochs = epochs; self.modified = modified
+    }
 }
 
-@MainActor protocol ICloudTransport {
+@MainActor public protocol ICloudTransport {
     func revoke()
     func account() async throws -> String
     func exchange(pending: [ICloudRecord], enabled: Set<ICloudCategory>, state: Data?,
@@ -291,22 +312,25 @@ struct ICloudExchange: Sendable {
 }
 
 extension ICloudTransport {
-    func revoke() {}
-    func rebindAccount() async throws -> String { try await account() }
-    func exchangeFences(_ outgoing: [ICloudDeletionFence]) async throws -> [ICloudDeletionFence] { [] }
-    func hasPendingRemovals() async throws -> Bool { false }
-    func pendingRemovalCategories() async throws -> Set<ICloudCategory> { [] }
-    func resumeRemovals() async throws {}
+    public func revoke() {}
+    public func rebindAccount() async throws -> String { try await account() }
+    public func exchangeFences(_ outgoing: [ICloudDeletionFence]) async throws -> [ICloudDeletionFence] { [] }
+    public func hasPendingRemovals() async throws -> Bool { false }
+    public func pendingRemovalCategories() async throws -> Set<ICloudCategory> { [] }
+    public func resumeRemovals() async throws {}
 }
 
-struct ICloudDeletionFence: Codable, Equatable, Sendable {
-    enum Kind: String, Codable, Sendable { case profile, space }
-    var kind: Kind
-    var profileID: UUID
-    var id: String
-    var key: String { kind.rawValue + ":" + profileID.uuidString.lowercased() + ":" + id.lowercased() }
-    func validate() throws {
-        guard profileID != Profile.incognito.id, let identity = UUID(uuidString: id),
+public struct ICloudDeletionFence: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable { case profile, space }
+    public var kind: Kind
+    public var profileID: UUID
+    public var id: String
+    public init(kind: Kind, profileID: UUID, id: String) {
+        self.kind = kind; self.profileID = profileID; self.id = id
+    }
+    public var key: String { kind.rawValue + ":" + profileID.uuidString.lowercased() + ":" + id.lowercased() }
+    public func validate() throws {
+        guard profileID != ProfileIdentity.incognito, let identity = UUID(uuidString: id),
               kind != .profile || identity == profileID else { throw ICloudFailure.invalid("An iCloud deletion fence has an invalid identity.") }
     }
 }

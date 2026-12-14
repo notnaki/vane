@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import Combine
+import VaneCore
 
 /// Ad and tracker blocking through `WKContentRuleListStore` — WebKit's own declarative
 /// blocker. The rules are compiled to bytecode once and evaluated inside the network
@@ -13,7 +14,7 @@ import Combine
 /// the subset is counted and dropped rather than half-translated into a rule that quietly
 /// blocks the wrong thing. Upgrade path the day that stops being enough: vendor AdGuard's
 /// SafariConverter instead of growing this file.
-@MainActor enum Blocker {
+@MainActor enum Blocker: BlockerRuleConverting {
     private static var incognitoEnabled = true
 
     // MARK: - Public API

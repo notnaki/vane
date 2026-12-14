@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 import WebKit
+import VaneCore
 
 /// The native browser frame, page-paint coordination, and traffic-light placement.
 ///

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VaneCore
 
 /// Filter sources are shared, but the site exceptions shown here belong to this profile.
 struct BlockerSettingsSection: View {

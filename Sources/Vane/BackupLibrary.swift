@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import VaneCore
 
 struct BackupPreview: Sendable {
     struct ProfileSummary: Identifiable, Sendable {

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import WebKit
+import VaneCore
 
 /// A lease never creates a host or grants access. Its owner supplies the accepted
 /// installation/context generation check; each native enqueue rechecks that lease.

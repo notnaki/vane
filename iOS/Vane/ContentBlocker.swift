@@ -1,11 +1,11 @@
 import WebKit
 
 /// Ad and tracker blocking, as on the Mac: the Mac's built-in EasyList starter list and its
-/// converter (Sources/Vane/BlockerRules.swift, compiled into this app unchanged), turned into
+/// converter (Sources/VaneCore/BlockerRules.swift, compiled into this app unchanged), turned into
 /// a WebKit content rule list once per launch and added to every tab's content controller.
 /// WebKit caches the compiled list under the same `vane-<hash>` identifier the Mac uses, so a
 /// relaunch is a store lookup rather than a compile.
-@MainActor enum Blocker {
+@MainActor enum Blocker: BlockerRuleConverting {
     /// The Mac's setting name. On by default: a browser that ships a blocker and leaves it off ships nothing.
     static var enabled: Bool {
         get { UserDefaults.standard.object(forKey: "blockerEnabled") as? Bool ?? true }

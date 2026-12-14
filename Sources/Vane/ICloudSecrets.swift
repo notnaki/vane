@@ -2,6 +2,7 @@ import Foundation
 import CryptoKit
 import Security
 import LocalAuthentication
+import VaneCore
 
 /// The only boundary permitted to handle the synchronizable secret payloads. Tests inject
 /// an in-memory implementation; neither the journal nor CloudKit sees these values.

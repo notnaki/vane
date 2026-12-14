@@ -3,6 +3,7 @@ import Network
 import WebKit
 import XCTest
 @testable import vane
+import VaneCore
 
 @MainActor final class BlockerWebKitTests: XCTestCase {
     func testChunkedPoliciesBlockRequestsAndHideElementsWhilePreservingCrossListExceptions() async throws {

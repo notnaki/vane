@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+import VaneCore
 
 @MainActor final class ICloudExtensionStorageBridgeTests: XCTestCase {
     private final class Parsed {

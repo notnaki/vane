@@ -3,6 +3,7 @@ import Foundation
 import Combine
 import XCTest
 @testable import vane
+import VaneCore
 
 
 /// Deliberately block a utility worker until the test observes a UI heartbeat. The

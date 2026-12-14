@@ -1,4 +1,5 @@
 import Foundation
+import VaneCore
 
 /// Address-only sidebar state. No WebKit archives or website data belong here.
 struct SpaceLayout: Codable, Equatable {

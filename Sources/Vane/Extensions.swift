@@ -4,6 +4,7 @@ import Combine
 import Darwin
 import SwiftUI
 import WebKit
+import VaneCore
 
 // MARK: - Wiring (read this before touching Engine.swift)
 //

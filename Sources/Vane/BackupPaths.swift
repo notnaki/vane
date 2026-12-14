@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import VaneCore
 
 enum BackupPaths {
     static func names(for id: UUID) -> Set<String> {
@@ -74,7 +75,7 @@ extension BackupCodec {
 
 /// Private, durable replacement writes. The temp inode starts at 0600; fsync the
 /// payload and its directory so a journal never promises bytes that only lived in RAM.
-enum BackupIO {
+enum BackupIO: ICloudRemovalStorage {
     static func checkFile(_ url: URL, mayBeMissing: Bool = false) throws {
         var info = stat()
         if lstat(url.path, &info) != 0 {

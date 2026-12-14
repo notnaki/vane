@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+import VaneCore
 
 @MainActor final class BackupControllerTests: XCTestCase {
     private final class FlushFlag { var saved = true }

@@ -4,6 +4,7 @@ import NaturalLanguage
 import SwiftUI
 import Translation
 import WebKit
+import VaneCore
 
 /// Translate Page: the page's own text nodes rewritten in place by Apple's on-device
 /// Translation framework, and put back by Show Original.

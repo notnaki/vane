@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import CloudKit
 import Foundation
+import VaneCore
 
 @MainActor final class ICloudController: ObservableObject {
     private static var activeInstance: ICloudController?

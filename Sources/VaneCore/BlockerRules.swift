@@ -11,17 +11,20 @@ import Foundation
 ///
 /// Declaration order is the encoding order, so the same filter text always produces the
 /// same bytes. That matters: the JSON's hash is the compile-cache identifier.
-struct BlockRule: Codable, Equatable {
-    struct Trigger: Codable, Equatable {
-        var urlFilter: String
-        var urlFilterIsCaseSensitive: Bool?
-        var ifDomain: [String]?
-        var unlessDomain: [String]?
-        var resourceType: [String]?
-        var loadType: [String]?
-        var ifTopURL: [String]?
+public struct BlockRule: Codable, Equatable {
+    public struct Trigger: Codable, Equatable {
+        public var urlFilter: String
+        public var urlFilterIsCaseSensitive: Bool?
+        public var ifDomain: [String]?
+        public var unlessDomain: [String]?
+        public var resourceType: [String]?
+        public var loadType: [String]?
+        public var ifTopURL: [String]?
+        public init(urlFilter: String, urlFilterIsCaseSensitive: Bool? = nil, ifDomain: [String]? = nil, unlessDomain: [String]? = nil, resourceType: [String]? = nil, loadType: [String]? = nil, ifTopURL: [String]? = nil) {
+            self.urlFilter = urlFilter; self.urlFilterIsCaseSensitive = urlFilterIsCaseSensitive; self.ifDomain = ifDomain; self.unlessDomain = unlessDomain; self.resourceType = resourceType; self.loadType = loadType; self.ifTopURL = ifTopURL
+        }
 
-        enum CodingKeys: String, CodingKey {
+        public enum CodingKeys: String, CodingKey {
             case urlFilter     = "url-filter"
             case urlFilterIsCaseSensitive = "url-filter-is-case-sensitive"
             case ifDomain      = "if-domain"
@@ -32,20 +35,30 @@ struct BlockRule: Codable, Equatable {
         }
     }
 
-    struct Action: Codable, Equatable {
-        var type: String
-        var selector: String?
+    public struct Action: Codable, Equatable {
+        public var type: String
+        public var selector: String?
+        public init(type: String, selector: String? = nil) {
+            self.type = type; self.selector = selector
+        }
     }
 
-    var trigger: Trigger
-    var action: Action
+    public var trigger: Trigger
+    public var action: Action
+    public init(trigger: Trigger, action: Action) {
+        self.trigger = trigger; self.action = action
+    }
 
-    var isException: Bool { action.type == "ignore-previous-rules" }
+    public var isException: Bool { action.type == "ignore-previous-rules" }
 }
 
-extension Blocker {
+/// The EasyList converter, shared with the iOS app. Each app's `Blocker` adopts this, so
+/// calls read `Blocker.convert(…)` on both; the methods are statically dispatched.
+public protocol BlockerRuleConverting {}
+
+extension BlockerRuleConverting {
     /// FNV-1a. `hashValue` is seeded per process, which would miss the cache every launch.
-    nonisolated static func hash(_ s: String) -> String {
+    public nonisolated static func hash(_ s: String) -> String {
         var h: UInt64 = 0xcbf2_9ce4_8422_2325
         for b in s.utf8 { h = (h ^ UInt64(b)) &* 0x100_0000_01b3 }
         return String(h, radix: 36)
@@ -68,18 +81,18 @@ extension Blocker {
     /// `$redirect`, `$csp`, `$removeparam`, non-ASCII patterns, and anything with an
     /// option this does not know — an unknown option can invert a rule's meaning, so an
     /// unrecognised one drops the whole line.
-    nonisolated static func convert(_ text: String, excludingHosts: [String] = []) -> BlockerConversion {
+    public nonisolated static func convert(_ text: String, excludingHosts: [String] = []) -> BlockerConversion {
         convertSources([text], excludingHosts: excludingHosts)
     }
 
     /// Admission before allocating line arrays/rules. Reject the whole candidate so a
     /// limit never silently drops part of an installed blocking policy.
-    nonisolated static func convertBoundedSources(_ texts: [String]) throws -> BlockerConversion {
+    public nonisolated static func convertBoundedSources(_ texts: [String]) throws -> BlockerConversion {
         try validateSourceBounds(texts)
         return convertSources(texts)
     }
 
-    nonisolated static func validateSourceBounds(_ texts: [String]) throws {
+    public nonisolated static func validateSourceBounds(_ texts: [String]) throws {
         var bytes = 0
         var lines = 0
         for text in texts {
@@ -104,7 +117,7 @@ extension Blocker {
         guard lines <= 1_000_000 else { throw BlockerFiles.Failure("Combined filter lists exceed the one million line limit. Previous rules remain active.") }
     }
 
-    nonisolated static func convertSources(_ texts: [String], excludingHosts: [String] = []) -> BlockerConversion {
+    public nonisolated static func convertSources(_ texts: [String], excludingHosts: [String] = []) -> BlockerConversion {
         // Preprocess across all sources, but never execute unsupported conditional
         // branches. A badfilter removes one filter identity, not every rule matching
         // that URL (which an ignore-previous-rules action would incorrectly do).
@@ -163,7 +176,7 @@ extension Blocker {
     /// per trigger, and `$domain=` and `site##selector` rules already carry one. Mixing
     /// condition kinds across rules in one list is fine. `ruleChunks` repeats every
     /// exception in each chunk, so this cancels earlier rules in every compiled list.
-    nonisolated static func siteExceptionRules(_ hosts: [String]) -> [BlockRule] {
+    public nonisolated static func siteExceptionRules(_ hosts: [String]) -> [BlockRule] {
         guard !hosts.isEmpty else { return [] }
         let patterns = Set(hosts.map { $0.lowercased() }).sorted().map {
             "^https?://" + NSRegularExpression.escapedPattern(for: $0) + "(:[0-9]+)?/"
@@ -172,13 +185,13 @@ extension Blocker {
     }
 
     /// One rule that cancels every earlier rule on pages whose top URL matches `patterns`.
-    nonisolated static func topURLException(_ patterns: [String]) -> BlockRule {
+    public nonisolated static func topURLException(_ patterns: [String]) -> BlockRule {
         BlockRule(trigger: .init(urlFilter: ".*", ifTopURL: patterns), action: .init(type: "ignore-previous-rules"))
     }
 
     /// WebKit caps each compiled list at 150,000 rules. Exceptions only cancel
     /// earlier rules in their own list, so every chunk needs the complete tail.
-    nonisolated static func ruleChunks(_ json: String, ruleLimit: Int = 150_000) throws -> [String] {
+    public nonisolated static func ruleChunks(_ json: String, ruleLimit: Int = 150_000) throws -> [String] {
         guard ruleLimit > 0 else { throw BlockerFiles.Failure("Invalid compiled rule limit.") }
         let rules = try JSONDecoder().decode([BlockRule].self, from: Data(json.utf8))
         if rules.count <= ruleLimit { return [json] }
@@ -213,7 +226,7 @@ extension Blocker {
     }
 
     /// One filter line to one rule, or nil if WebKit cannot express it.
-    nonisolated static func rule(for line: String) -> BlockRule? {
+    public nonisolated static func rule(for line: String) -> BlockRule? {
         // Cosmetic first: `##` lines start with `#`, which is also a comment marker.
         if let hash = line.range(of: "##") { return cosmetic(line, at: hash) }
         // Everything else with a `#` is either a hosts-file comment or one of the cosmetic
@@ -241,7 +254,7 @@ extension Blocker {
     }
 
     /// A terminal regex `$` is an anchor, not the start of filter options.
-    nonisolated static func networkParts(_ body: String) -> (pattern: String, options: String?) {
+    public nonisolated static func networkParts(_ body: String) -> (pattern: String, options: String?) {
         if body.hasPrefix("/"), let slash = body.lastIndex(of: "/"), slash != body.startIndex {
             let suffix = body[body.index(after: slash)...]
             if suffix.isEmpty { return (body, nil) }
@@ -253,7 +266,7 @@ extension Blocker {
         return (body, nil)
     }
 
-    nonisolated static func networkOptions(_ options: String) -> [String] {
+    public nonisolated static func networkOptions(_ options: String) -> [String] {
         options.split(separator: ",", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
     }
@@ -378,15 +391,6 @@ extension Blocker {
                          action: .init(type: "css-display-none", selector: selector))
     }
 
-    /// EasyList resource options → WebKit resource types. `subdocument` folds into
-    /// `document` because WebKit has no separate frame type; `xmlhttprequest`, `websocket`
-    /// and `ping` all fold into `raw`, which is what WebKit calls "not one of the above".
-    private nonisolated static let resourceTypes: [String: String] = [
-        "document": "document", "subdocument": "document",
-        "script": "script", "image": "image", "stylesheet": "style-sheet",
-        "font": "font", "media": "media", "popup": "popup",
-        "xmlhttprequest": "raw", "websocket": "raw", "ping": "raw", "other": "raw",
-    ]
 
     /// Returns false when an option cannot be represented — the caller then drops the rule.
     private nonisolated static func applyOptions(_ options: String,
@@ -402,11 +406,11 @@ extension Blocker {
             case "~third-party", "first-party", "1p":
                 trigger.loadType = ["first-party"]
             default:
-                if let type = resourceTypes[option] {
+                if let type = blockerResourceTypes[option] {
                     if !types.contains(type) { types.append(type) }
                 } else if option.hasPrefix("~"),
                           ["script", "image", "stylesheet", "font", "media", "popup"].contains(String(option.dropFirst())),
-                          let type = resourceTypes[String(option.dropFirst())] {
+                          let type = blockerResourceTypes[String(option.dropFirst())] {
                     excluded.insert(type)
                 } else if option.hasPrefix("domain=") {
                     guard let list = domainLists(option.dropFirst(7).split(separator: "|", omittingEmptySubsequences: false)) else { return false }
@@ -500,7 +504,7 @@ extension Blocker {
     /// what break layouts, and they are the reason people turn blockers off).
     /// ponytail: a static constant, not a downloaded-and-updated subscription. There is no
     /// network dependency; URL subscriptions are separate opt-in sources.
-    nonisolated static let builtin = """
+    public nonisolated static var builtin: String { """
     ! Vane built-in starter list
     ||doubleclick.net^
     ||googlesyndication.com^
@@ -565,22 +569,32 @@ extension Blocker {
     ||facebook.com/tr^$image,third-party
     ||bat.bing.com^
     ||static.ads-twitter.com^
-    """
+    """ }
 
 }
 
 /// Files imported into Vane are owned snapshots, so moving the original cannot silently
 /// change protection. Source loading fails as a whole if any requested list is unreadable.
-enum BlockerFiles {
-    struct Failure: LocalizedError {
-        let message: String
-        init(_ message: String) { self.message = message }
-        var errorDescription: String? { message }
+/// EasyList resource options → WebKit resource types. `subdocument` folds into
+/// `document` because WebKit has no separate frame type; `xmlhttprequest`, `websocket`
+/// and `ping` all fold into `raw`, which is what WebKit calls "not one of the above".
+private let blockerResourceTypes: [String: String] = [
+    "document": "document", "subdocument": "document",
+    "script": "script", "image": "image", "stylesheet": "style-sheet",
+    "font": "font", "media": "media", "popup": "popup",
+    "xmlhttprequest": "raw", "websocket": "raw", "ping": "raw", "other": "raw",
+]
+
+public enum BlockerFiles {
+    public struct Failure: LocalizedError {
+        public let message: String
+        public init(_ message: String) { self.message = message }
+        public var errorDescription: String? { message }
     }
 
-    static let sourceByteLimit = 8 * 1024 * 1024
+    public static let sourceByteLimit = 8 * 1024 * 1024
 
-    static func readText(_ file: URL) throws -> String {
+    public static func readText(_ file: URL) throws -> String {
         // Read at most limit+1, even if the file grows after opening or its metadata lies.
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
@@ -595,18 +609,18 @@ enum BlockerFiles {
         return text
     }
 
-    static func importList(_ text: String, into directory: URL) throws -> String {
+    public static func importList(_ text: String, into directory: URL) throws -> String {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let name = UUID().uuidString + ".txt"
         try text.write(to: directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
         return name
     }
 
-    static func sources(builtin: String, files: [URL]) throws -> String {
+    public static func sources(builtin: String, files: [URL]) throws -> String {
         try sourceTexts(builtin: builtin, files: files).joined(separator: "\n")
     }
 
-    static func sourceTexts(builtin: String, files: [URL]) throws -> [String] {
+    public static func sourceTexts(builtin: String, files: [URL]) throws -> [String] {
         var result = [builtin]
         var bytes = builtin.utf8.count
         for file in files {
@@ -622,7 +636,7 @@ enum BlockerFiles {
         return result
     }
 
-    static func check() -> [(String, Bool)] {
+    public static func check() -> [(String, Bool)] {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("Vane-filter-check-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: root) }

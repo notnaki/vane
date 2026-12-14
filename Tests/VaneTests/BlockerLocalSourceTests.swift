@@ -1,6 +1,7 @@
 import Darwin
 import XCTest
 @testable import vane
+import VaneCore
 
 @MainActor final class BlockerLocalSourceTests: XCTestCase {
     private func fixture() throws -> (URL, UserDefaults) {

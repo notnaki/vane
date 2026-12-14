@@ -1,4 +1,5 @@
 import Foundation
+import VaneCore
 
 /// Only API connection definitions/routes are portable. Account registrations and
 /// ChatGPT credentials/routes belong to this Mac and cannot enter the sync blob.

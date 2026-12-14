@@ -2,6 +2,7 @@ import AppKit
 import LocalAuthentication
 import Security
 import WebKit
+import VaneCore
 
 /// Credentials live in the macOS login keychain as ordinary Internet passwords.
 /// ponytail: no vault format and no crypto — the login keychain is already unlocked by the

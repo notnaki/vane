@@ -13,22 +13,25 @@ import Foundation
 /// ponytail: the source text still reaches every frame. Per-host scripts need match-pattern
 /// SPI on `WKUserScript`, which cannot express `name.*` entities and would mean thousands
 /// of scripts per tab; revisit if the per-frame pre-parse ever shows in profiles.
-enum Scriptlets {
-    struct Rule: Equatable {
-        var include: [String]
-        var exclude: [String]
+public enum Scriptlets {
+    public struct Rule: Equatable {
+        public var include: [String]
+        public var exclude: [String]
         /// nil: `#@#+js()`, which disables every scriptlet on those hosts.
-        var call: [String]?
-        var exception: Bool
+        public var call: [String]?
+        public var exception: Bool
+        public init(include: [String], exclude: [String], call: [String]? = nil, exception: Bool) {
+            self.include = include; self.exclude = exclude; self.call = call; self.exception = exception
+        }
     }
 
-    enum Parsed: Equatable {
+    public enum Parsed: Equatable {
         case rule(Rule)
         case unsupported(String)
     }
 
     /// uBlock names and aliases → the library's canonical name.
-    nonisolated static let names: [String: String] = [
+    public nonisolated static let names: [String: String] = [
         "set-constant": "set-constant", "set": "set-constant",
         "abort-on-property-read": "abort-on-property-read", "aopr": "abort-on-property-read",
         "abort-on-property-write": "abort-on-property-write", "aopw": "abort-on-property-write",
@@ -50,7 +53,7 @@ enum Scriptlets {
     ]
 
     /// nil when the line is not a scriptlet filter at all.
-    nonisolated static func parse(_ line: String) -> Parsed? {
+    public nonisolated static func parse(_ line: String) -> Parsed? {
         let exception: Bool
         let marker: Range<String.Index>
         if let found = line.range(of: "#@#+js(") { exception = true; marker = found }
@@ -93,7 +96,7 @@ enum Scriptlets {
     }
 
     /// `set-constant` values the library knows, besides small integers.
-    nonisolated static let constants: Set<String> = [
+    public nonisolated static let constants: Set<String> = [
         "undefined", "false", "true", "null", "", "emptyStr", "noopFunc", "trueFunc", "falseFunc",
         "throwFunc", "emptyObj", "{}", "emptyArr", "[]", "noopPromiseResolve", "noopPromiseReject",
     ]
@@ -136,7 +139,7 @@ enum Scriptlets {
 
     /// Comma-separated, `\,` escapes a comma, and a value wrapped in matching quotes is
     /// unwrapped (so `'a, b'` stays one argument).
-    nonisolated static func arguments(_ text: String) -> [String] {
+    public nonisolated static func arguments(_ text: String) -> [String] {
         var out: [String] = []
         var current = ""
         var quote: Character?
@@ -180,7 +183,7 @@ enum Scriptlets {
     /// Host key → (calls to run, calls excepted), as indexes into one list of unique calls,
     /// since many hosts share a call. Key "" is generic. uBlock treats a negated hostname
     /// on a scriptlet filter as an exception there.
-    struct Table {
+    public struct Table {
         private var calls: [[String]] = []
         private var index: [[String]: Int] = [:]
         private var apply: [String: [Int]] = [:]
@@ -189,11 +192,11 @@ enum Scriptlets {
         /// Running estimate of `text`'s UTF-8 size.
         private var bytes = 0
         /// Every frame receives the whole table, so it stops growing at about this size.
-        nonisolated static let limit = 1_500_000
+        public nonisolated static let limit = 1_500_000
 
         /// False, and nothing added, when the rule would take the table past `limit`.
         @discardableResult
-        mutating func add(_ rule: Rule) -> Bool {
+        public mutating func add(_ rule: Rule) -> Bool {
             let call = rule.call ?? []
             let id = index[call] ?? calls.count
             let keys = rule.exception ? rule.include : (rule.include.isEmpty ? [""] : rule.include) + rule.exclude
@@ -219,7 +222,7 @@ enum Scriptlets {
         /// `buckets` texts joined by U+0001. Each holds `\n<key>\t<json [apply, except]>` for
         /// its hosts, sorted so equal filters give equal text, then `\n#<id>\t<json call>` for
         /// each call whose id falls in it. JSON escapes every control character.
-        var text: String {
+        public var text: String {
             guard !apply.isEmpty else { return "" }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.withoutEscapingSlashes]
@@ -233,11 +236,11 @@ enum Scriptlets {
         }
     }
 
-    nonisolated static let buckets = 64
+    public nonisolated static let buckets = 64
 
     /// Every key of one host shares its last two labels, so a frame reads one bucket plus
     /// one per entity candidate. FNV-1a, mirrored by `bucket` in the page script.
-    nonisolated static func bucket(_ key: String) -> Int {
+    public nonisolated static func bucket(_ key: String) -> Int {
         let name = key.hasSuffix(".*") ? key : key.split(separator: ".", omittingEmptySubsequences: false).suffix(2).joined(separator: ".")
         var h: UInt32 = 2_166_136_261
         for byte in name.utf8 { h = (h ^ UInt32(byte)) &* 16_777_619 }
@@ -247,7 +250,7 @@ enum Scriptlets {
     /// The page-world document-start script, or nil when there is nothing to run.
     /// `siteExceptions` are the profile's exact-host blocker exceptions, matched against
     /// the top-level page's host like the content rules' `unless-top-url`.
-    nonisolated static func source(table: String, siteExceptions: [String]) -> String? {
+    public nonisolated static func source(table: String, siteExceptions: [String]) -> String? {
         let parts = table.components(separatedBy: "\u{1}")
         guard !table.isEmpty, parts.count == buckets else { return nil }
         let encoder = JSONEncoder()

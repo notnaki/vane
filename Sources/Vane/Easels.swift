@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import ImageIO
+import VaneCore
 
 struct EaselPoint: Codable, Equatable, Sendable { var x: Double; var y: Double }
 

@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import CoreFoundation
+import VaneCore
 
 struct BackupPoint: Identifiable, Sendable {
     var id: UUID

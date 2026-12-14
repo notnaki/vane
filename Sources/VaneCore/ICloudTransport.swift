@@ -3,12 +3,15 @@ import CloudKit
 import CryptoKit
 import Security
 
-struct ICloudProvisioning: Sendable {
-    let container: String
-    let environment: String
-    let keychainGroup: String
+public struct ICloudProvisioning: Sendable {
+    public let container: String
+    public let environment: String
+    public let keychainGroup: String
+    public init(container: String, environment: String, keychainGroup: String) {
+        self.container = container; self.environment = environment; self.keychainGroup = keychainGroup
+    }
 
-    static func current() throws -> Self {
+    public static func current() throws -> Self {
         #if os(iOS)
         // The iOS app shares the Mac's container under its own App ID and syncs no Keychain
         // secrets. iOS has no public API to read a process's own entitlements, and App Store
@@ -30,7 +33,7 @@ struct ICloudProvisioning: Sendable {
                 .appendingPathComponent("Contents/embedded.provisionprofile").path))
         #endif
     }
-    static func validate(containers: [String]?, services: [String]?, environment: String?, team: String?,
+    public static func validate(containers: [String]?, services: [String]?, environment: String?, team: String?,
                          application: String?, groups: [String]?, push: String?, profilePresent: Bool) throws -> Self {
         guard profilePresent, let containers, containers.count == 1, let container = containers.first,
               container.hasPrefix("iCloud."), !container.contains("*"), services?.contains("CloudKit") == true,
@@ -45,21 +48,24 @@ struct ICloudProvisioning: Sendable {
     }
 }
 
-struct ICloudBackendExchange: Sendable {
-    var received: [ICloudRecord]
-    var acknowledged: [ICloudRecord]
-    var state: Data?
+public struct ICloudBackendExchange: Sendable {
+    public var received: [ICloudRecord]
+    public var acknowledged: [ICloudRecord]
+    public var state: Data?
     /// When iCloud last received each record in `received`, by key, where known.
-    var modified: [String: Date] = [:]
+    public var modified: [String: Date] = [:]
+    public init(received: [ICloudRecord], acknowledged: [ICloudRecord], state: Data? = nil, modified: [String: Date] = [:]) {
+        self.received = received; self.acknowledged = acknowledged; self.state = state; self.modified = modified
+    }
     /// Notes `date` for `key`: a record can arrive more than once in an exchange, in any
     /// order, and the latest date stands.
-    static func noteModified(_ date: Date?, for key: String, in modified: inout [String: Date]) {
+    public static func noteModified(_ date: Date?, for key: String, in modified: inout [String: Date]) {
         guard let date else { return }
         modified[key] = max(modified[key] ?? date, date)
     }
 }
 
-@MainActor protocol ICloudTransportBackend: ICloudRemovalService {
+@MainActor public protocol ICloudTransportBackend: ICloudRemovalService {
     func account() async throws -> String
     func controls(_ categories: Set<ICloudCategory>) async throws -> [ICloudCategory: String]
     func fetch(enabled: Set<ICloudCategory>, epochs: [ICloudCategory: String], state: Data?,
@@ -70,21 +76,21 @@ struct ICloudBackendExchange: Sendable {
     func revoke()
 }
 extension ICloudTransportBackend {
-    func revoke() {}
-    func discardAccount() async { revoke() }
-    func exchangeFences(_ outgoing: [ICloudDeletionFence]) async throws -> [ICloudDeletionFence] { [] }
-    func advanceRemoval(_ receipt: ICloudRemovalReceipt) async throws { throw ICloudFailure.unavailable("This transport cannot remove CloudKit data.") }
-    func deleteRemoval(_ receipt: ICloudRemovalReceipt) async throws { throw ICloudFailure.unavailable("This transport cannot remove CloudKit data.") }
+    public func revoke() {}
+    public func discardAccount() async { revoke() }
+    public func exchangeFences(_ outgoing: [ICloudDeletionFence]) async throws -> [ICloudDeletionFence] { [] }
+    public func advanceRemoval(_ receipt: ICloudRemovalReceipt) async throws { throw ICloudFailure.unavailable("This transport cannot remove CloudKit data.") }
+    public func deleteRemoval(_ receipt: ICloudRemovalReceipt) async throws { throw ICloudFailure.unavailable("This transport cannot remove CloudKit data.") }
 }
 
 /// Synchronous bulk work runs on this actor's executor, away from the UI actor.
-actor ICloudTransportWorker {
-    func perform<Value: Sendable>(_ operation: @Sendable () throws -> Value) rethrows -> Value { try operation() }
+public actor ICloudTransportWorker {
+    public func perform<Value: Sendable>(_ operation: @Sendable () throws -> Value) rethrows -> Value { try operation() }
 }
 
-enum ICloudTransportConflict {
-    struct Resolution: Sendable { var publication: ICloudRecord; var received: [ICloudRecord] }
-    static func resolve(local: ICloudRecord, server: ICloudRecord) throws -> Resolution {
+public enum ICloudTransportConflict {
+    public struct Resolution: Sendable { var publication: ICloudRecord; var received: [ICloudRecord] }
+    public static func resolve(local: ICloudRecord, server: ICloudRecord) throws -> Resolution {
         guard local.key == server.key, local.profileID == server.profileID else {
             throw ICloudFailure.invalid("An iCloud conflict changed identity.")
         }
@@ -98,8 +104,8 @@ enum ICloudTransportConflict {
 
 /// Incremental fetches do not repeat unchanged records. A cache miss therefore
 /// needs an explicit lookup; only unknownItem authorizes creating a new record.
-@MainActor enum ICloudServerRecordLookup {
-    static func load(id: CKRecord.ID, cached: CKRecord?,
+@MainActor public enum ICloudServerRecordLookup {
+    public static func load(id: CKRecord.ID, cached: CKRecord?,
                      fetch: (CKRecord.ID) async throws -> CKRecord) async throws -> CKRecord? {
         if let cached { return cached }
         do { return try await fetch(id) }
@@ -108,7 +114,7 @@ enum ICloudTransportConflict {
     /// `load` for many records: the ones not in `cached` are fetched `batch` to a round trip
     /// rather than one each. A key whose value is nil is unknown to the server; any other
     /// per-record error throws, as `load` does.
-    static func loadAll(_ ids: [CKRecord.ID], cached: [CKRecord.ID: CKRecord], batch: Int = ICloudLimits.batchCount,
+    public static func loadAll(_ ids: [CKRecord.ID], cached: [CKRecord.ID: CKRecord], batch: Int = ICloudLimits.batchCount,
                         admitted: () throws -> Void = {},
                         fetch: ([CKRecord.ID]) async throws -> [CKRecord.ID: Result<CKRecord, any Error>]) async throws -> [CKRecord.ID: CKRecord?] {
         var result: [CKRecord.ID: CKRecord?] = [:]
@@ -136,8 +142,8 @@ enum ICloudTransportConflict {
     }
 }
 
-enum ICloudAccountChangeAdmission {
-    static func accepts(_ change: CKSyncEngine.Event.AccountChange.ChangeType, expectedAccount: String?) -> Bool {
+public enum ICloudAccountChangeAdmission {
+    public static func accepts(_ change: CKSyncEngine.Event.AccountChange.ChangeType, expectedAccount: String?) -> Bool {
         guard let expectedAccount else { return false }
         // A new engine announces the account that account() already verified.
         // This initial association is not consent to change an existing binding.
@@ -150,7 +156,7 @@ enum ICloudAccountChangeAdmission {
 
 /// Owns admission and the account envelope. The backend is created lazily only after
 /// checking this executable's signed entitlements; even account queries use that gate.
-@MainActor final class ICloudKitTransport: ICloudTransport {
+@MainActor public final class ICloudKitTransport: ICloudTransport {
     private struct State: Codable, Sendable {
         var schema = 1
         var account: String
@@ -165,24 +171,24 @@ enum ICloudAccountChangeAdmission {
     private let worker = ICloudTransportWorker()
     private let removals: ICloudRemovalCoordinator
 
-    init(removalDirectory: URL = Store.directory) {
+    public init(removalDirectory: URL, removalStorage: any ICloudRemovalStorage.Type) {
         provisioning = ICloudProvisioning.current
         factory = { CloudKitSyncBackend(provisioning: $0) }
         rebuildInjected = nil
-        removals = ICloudRemovalCoordinator(journal: ICloudRemovalJournal(directory: removalDirectory))
+        removals = ICloudRemovalCoordinator(journal: ICloudRemovalJournal(directory: removalDirectory, storage: removalStorage))
     }
-    init(removalDirectory: URL = Store.directory, provisioning: @escaping () throws -> ICloudProvisioning,
+    public init(removalDirectory: URL, removalStorage: any ICloudRemovalStorage.Type, provisioning: @escaping () throws -> ICloudProvisioning,
          backend: @escaping (ICloudProvisioning) -> any ICloudTransportBackend) {
         self.provisioning = provisioning; factory = backend
         rebuildInjected = nil
-        removals = ICloudRemovalCoordinator(journal: ICloudRemovalJournal(directory: removalDirectory))
+        removals = ICloudRemovalCoordinator(journal: ICloudRemovalJournal(directory: removalDirectory, storage: removalStorage))
     }
-    init(backend: any ICloudTransportBackend, removalDirectory: URL = Store.directory) {
+    public init(backend: any ICloudTransportBackend, removalDirectory: URL, removalStorage: any ICloudRemovalStorage.Type) {
         self.backend = backend
         provisioning = { throw ICloudFailure.unavailable("Injected transport has no provisioning.") }
         factory = { _ in backend }
         rebuildInjected = { backend }
-        removals = ICloudRemovalCoordinator(journal: ICloudRemovalJournal(directory: removalDirectory))
+        removals = ICloudRemovalCoordinator(journal: ICloudRemovalJournal(directory: removalDirectory, storage: removalStorage))
     }
     private func service() throws -> any ICloudTransportBackend {
         if let backend { return backend }
@@ -196,16 +202,16 @@ enum ICloudAccountChangeAdmission {
         backend = value
         return value
     }
-    static func capability() -> Result<ICloudProvisioning, ICloudFailure> {
+    public static func capability() -> Result<ICloudProvisioning, ICloudFailure> {
         do { return .success(try .current()) }
         catch let error as ICloudFailure { return .failure(error) }
         catch { return .failure(.unavailable("iCloud signing entitlements could not be verified.")) }
     }
-    func revoke() { generation &+= 1; backend?.revoke() }
-    func account() async throws -> String { try await service().account() }
+    public func revoke() { generation &+= 1; backend?.revoke() }
+    public func account() async throws -> String { try await service().account() }
     /// The controller calls this only after the user explicitly consents to merge
     /// with a different account and after draining the revoked exchange task.
-    func rebindAccount() async throws -> String {
+    public func rebindAccount() async throws -> String {
         revoke()
         guard !busy else { throw ICloudFailure.unavailable("Wait for the previous iCloud operation to stop before changing accounts.") }
         busy = true; defer { busy = false }
@@ -217,7 +223,7 @@ enum ICloudAccountChangeAdmission {
         try check(ticket)
         return identity
     }
-    func exchangeFences(_ outgoing: [ICloudDeletionFence]) async throws -> [ICloudDeletionFence] {
+    public func exchangeFences(_ outgoing: [ICloudDeletionFence]) async throws -> [ICloudDeletionFence] {
         guard !busy else { throw ICloudFailure.unavailable("An iCloud operation is already running.") }
         busy = true; defer { busy = false }
         let ticket = generation
@@ -241,7 +247,7 @@ enum ICloudAccountChangeAdmission {
         try check(ticket)
         return validated
     }
-    func exchange(pending: [ICloudRecord], enabled: Set<ICloudCategory>, state: Data?,
+    public func exchange(pending: [ICloudRecord], enabled: Set<ICloudCategory>, state: Data?,
                   epochs: [ICloudCategory: String], persistState: @escaping @Sendable (Data) async throws -> Void) async throws -> ICloudExchange {
         guard !busy else { throw ICloudFailure.unavailable("An iCloud operation is already running.") }
         busy = true; defer { busy = false }
@@ -313,7 +319,7 @@ enum ICloudAccountChangeAdmission {
     private func check(_ ticket: UInt64) throws {
         guard ticket == generation else { throw ICloudFailure.unavailable("iCloud choices changed. Pending work has been kept.") }
     }
-    func remove(_ categories: Set<ICloudCategory>) async throws {
+    public func remove(_ categories: Set<ICloudCategory>) async throws {
         revoke()
         guard !busy else { throw ICloudFailure.unavailable("Wait for the current iCloud operation to stop before removing data.") }
         busy = true; defer { busy = false }
@@ -322,13 +328,13 @@ enum ICloudAccountChangeAdmission {
         try await removals.request(categories, using: backend, admitted: { try self.check(ticket) })
         try check(ticket)
     }
-    func hasPendingRemovals() async throws -> Bool {
+    public func hasPendingRemovals() async throws -> Bool {
         try await removals.hasPending()
     }
-    func pendingRemovalCategories() async throws -> Set<ICloudCategory> {
+    public func pendingRemovalCategories() async throws -> Set<ICloudCategory> {
         try await removals.pendingCategories()
     }
-    func resumeRemovals() async throws {
+    public func resumeRemovals() async throws {
         // A fresh/master-off app must not instantiate CKContainer, inspect the
         // Apple Account, or invent a removal request merely to inspect local state.
         guard try await removals.hasPending() else { return }
@@ -763,11 +769,11 @@ enum ICloudAccountChangeAdmission {
 
 /// Contains only opaque ancestor identities. Category reset never removes these
 /// permanent records from the account's private control zone.
-enum ICloudFencePayload {
-    static let zone = CKRecordZone.ID(zoneName: "vane-control-v1", ownerName: CKCurrentUserDefaultName)
-    static let maximumCount = 100_000
-    static let maximumBytes = 4 * 1024
-    static func encode(_ fence: ICloudDeletionFence) throws -> CKRecord {
+public enum ICloudFencePayload {
+    public static let zone = CKRecordZone.ID(zoneName: "vane-control-v1", ownerName: CKCurrentUserDefaultName)
+    public static let maximumCount = 100_000
+    public static let maximumBytes = 4 * 1024
+    public static func encode(_ fence: ICloudDeletionFence) throws -> CKRecord {
         try fence.validate()
         var canonical = fence
         canonical.id = UUID(uuidString: fence.id)!.uuidString.lowercased()
@@ -780,7 +786,7 @@ enum ICloudFencePayload {
         record.encryptedValues["digest"] = Data(SHA256.hash(data: payload)) as CKRecordValue
         return record
     }
-    static func decode(_ record: CKRecord) throws -> ICloudDeletionFence {
+    public static func decode(_ record: CKRecord) throws -> ICloudDeletionFence {
         guard record.recordType == "VaneDeletionFence", record["schema"] as? Int == 1 else { throw ICloudFailure.unsupportedSchema }
         guard record.recordID.zoneID == zone, let payload = record.encryptedValues["payload"] as? Data,
               payload.count <= maximumBytes,
@@ -797,13 +803,13 @@ enum ICloudFencePayload {
 }
 
 /// Stateless record boundary, usable without constructing a CloudKit container.
-enum ICloudCloudRecordPayload {
+public enum ICloudCloudRecordPayload {
     /// Whether `encode` accepts `value`: its JSON fits one CloudKit asset.
-    static func fits(_ value: ICloudRecord) -> Bool { (try? JSONEncoder().encode(value)).map { fits($0) } ?? false }
+    public static func fits(_ value: ICloudRecord) -> Bool { (try? JSONEncoder().encode(value)).map { fits($0) } ?? false }
     private static func fits(_ data: Data) -> Bool { data.count <= ICloudLimits.assetBytes }
     /// Whether a record holding `item` can pass `encode`, judged with the smallest version a
     /// journal writes: false means no copy of it could ever have been in iCloud.
-    static func fits(_ item: ICloudItem) -> Bool {
+    public static func fits(_ item: ICloudItem) -> Bool {
         // The record's JSON base64-encodes every field, exactly a third more. Well under the
         // limit leaves room for any versions; over it nothing fits. Encode only in between.
         let lower = item.fields.values.reduce(0) { $0 + ($1.count + 2) / 3 * 4 }
@@ -813,7 +819,7 @@ enum ICloudCloudRecordPayload {
         return fits(ICloudRecord(category: item.category, id: item.id, profileID: item.profileID, parentID: item.parentID,
             fields: item.fields.mapValues { ICloudField(value: $0, version: version) }, deletion: nil))
     }
-    static func encode(_ value: ICloudRecord, id: CKRecord.ID, previous: CKRecord?, staging: URL?) throws -> CKRecord {
+    public static func encode(_ value: ICloudRecord, id: CKRecord.ID, previous: CKRecord?, staging: URL?) throws -> CKRecord {
         let data = try JSONEncoder().encode(value)
         guard fits(data) else { throw ICloudFailure.limitExceeded }
         let record = previous ?? CKRecord(recordType: "VaneEntity", recordID: id)
@@ -833,7 +839,7 @@ enum ICloudCloudRecordPayload {
         } else { record.encryptedValues["payload"] = data as CKRecordValue }
         return record
     }
-    static func decode(_ record: CKRecord, categoryZones: [ICloudCategory: CKRecordZone.ID], transferredBytes: inout Int) throws -> ICloudRecord {
+    public static func decode(_ record: CKRecord, categoryZones: [ICloudCategory: CKRecordZone.ID], transferredBytes: inout Int) throws -> ICloudRecord {
         guard record.recordType == "VaneEntity", let schema = record["schema"] as? Int,
               schema == 1 || schema == 2 else { throw ICloudFailure.unsupportedSchema }
         let data: Data

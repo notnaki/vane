@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import vane
+import VaneCore
 
 /// The global Space order lives in profiles.json (which backups carry) and syncs as one
 /// record with no profile. Each profile's `spaces.json` stays the order inside that profile.

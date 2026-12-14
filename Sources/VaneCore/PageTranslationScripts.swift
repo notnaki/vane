@@ -7,7 +7,7 @@ import WebKit
 /// (`PageTranslation`) and the iPhone app (`PageTranslator`): the page scripts that collect,
 /// rewrite and restore a page's text nodes, the language guesses, and the batched run
 /// through a `TranslationSession`. Each app supplies its own state and UI around it.
-protocol PageTranslating {}
+public protocol PageTranslating {}
 
 /// Stored, not made per call: a world WebKit no longer sees held is dropped with its globals,
 /// and the collected node list lives in this one's.
@@ -15,11 +15,11 @@ protocol PageTranslating {}
 
 extension PageTranslating {
     /// Page scripts can replace builtins in their own world; the walk lives in another.
-    @MainActor static var world: WKContentWorld { pageTranslationWorld }
-    static var batchSize: Int { 50 }
+    @MainActor public static var world: WKContentWorld { pageTranslationWorld }
+    public static var batchSize: Int { 50 }
 
     /// The index ranges sent to the session one request at a time. Pure.
-    static func batches(_ count: Int, size: Int = batchSize) -> [Range<Int>] {
+    public static func batches(_ count: Int, size: Int = batchSize) -> [Range<Int>] {
         stride(from: 0, to: count, by: size).map { $0..<min($0 + size, count) }
     }
 
@@ -27,7 +27,7 @@ extension PageTranslating {
     /// as it comes, so a long page fills in from the top. Stops early when `apply` returns
     /// false. The session never leaves this function: it is not `Sendable`, so only plain
     /// strings cross to the main actor.
-    static func translate(_ texts: [String], in session: TranslationSession,
+    public static func translate(_ texts: [String], in session: TranslationSession,
                           apply: ([String: String]) async -> Bool) async throws {
         for range in batches(texts.count) {
             try Task.checkCancellation()
@@ -42,13 +42,13 @@ extension PageTranslating {
 
     // MARK: - Languages
 
-    static func preferredLanguage() -> Locale.Language {
+    public static func preferredLanguage() -> Locale.Language {
         Locale.Language(identifier: Locale.preferredLanguages.first ?? "en")
     }
 
     /// The text decides, and the page's `lang` only breaks a tie: plenty of templates ship
     /// `lang="en"` over pages in another language.
-    static func sourceLanguage(lang: String?, sample: [String]) -> Locale.Language? {
+    public static func sourceLanguage(lang: String?, sample: [String]) -> Locale.Language? {
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(languageSample(sample))
         if let detected = recognizer.dominantLanguage, detected != .undetermined {
@@ -59,7 +59,7 @@ extension PageTranslating {
     }
 
     /// The first 4,000 characters of `texts`, one per line, without joining the rest. Pure.
-    static func languageSample(_ texts: [String], limit: Int = 4000) -> String {
+    public static func languageSample(_ texts: [String], limit: Int = 4000) -> String {
         var out = "", left = limit
         for text in texts where left > 0 {
             let piece = text.prefix(left)
@@ -72,13 +72,13 @@ extension PageTranslating {
 
     /// Same language and, where both say, the same script: Simplified and Traditional
     /// Chinese are a translation apart; en-GB and en-US are not.
-    static func sameLanguage(_ a: Locale.Language, _ b: Locale.Language) -> Bool {
+    public static func sameLanguage(_ a: Locale.Language, _ b: Locale.Language) -> Bool {
         guard let x = a.languageCode, x == b.languageCode else { return false }
         guard let s = a.script, let t = b.script else { return true }
         return s == t
     }
 
-    static func name(of language: Locale.Language) -> String {
+    public static func name(of language: Locale.Language) -> String {
         Locale.current.localizedString(forIdentifier: language.minimalIdentifier) ?? language.minimalIdentifier
     }
 
@@ -87,7 +87,7 @@ extension PageTranslating {
     /// The first ~1,000 characters of the page's visible text, for the offer's detector.
     /// Walks visible text nodes and stops there, rather than laying out the whole page for
     /// `innerText`. Empty for a page that asks not to be translated.
-    static var sampleJS: String {
+    public static var sampleJS: String {
         """
         const d = document, h = d.documentElement, b = d.body;
         const optOut = e => e && (e.getAttribute('translate')?.toLowerCase() === 'no' || e.classList.contains('notranslate'));
@@ -112,7 +112,7 @@ extension PageTranslating {
     /// walk stops at 5,000 nodes or 100,000 characters.
     /// Also puts the page's text back as it is hidden, so a back-forward-cache return (which
     /// commits, and so is untranslated as far as Vane knows) shows the page as it came.
-    static var collectJS: String {
+    public static var collectJS: String {
         """
         if (!globalThis.__vaneTranslationHide) {
           globalThis.__vaneTranslationHide = true;
@@ -150,7 +150,7 @@ extension PageTranslating {
 
     /// `batch` maps a node's index to its translation. A node the page rewrote meanwhile
     /// keeps the page's text.
-    static var applyJS: String {
+    public static var applyJS: String {
         """
         const t = globalThis.__vaneTranslation;
         if (!t || t.id !== id) return;
@@ -163,7 +163,7 @@ extension PageTranslating {
         """
     }
 
-    static var restoreJS: String {
+    public static var restoreJS: String {
         """
         (() => {
           const t = globalThis.__vaneTranslation;

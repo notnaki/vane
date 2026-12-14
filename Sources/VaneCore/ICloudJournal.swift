@@ -4,7 +4,7 @@ import Synchronization
 
 /// The journal is independent of MainActor and owns every disk operation. An atomic
 /// checkpoint precedes acknowledgement or publication to callers.
-actor ICloudJournal {
+public actor ICloudJournal {
     private struct State: Codable {
         var schema = 3
         var deviceID: String
@@ -29,23 +29,23 @@ actor ICloudJournal {
     }
     private let file: URL
     private var state: State
-    var deviceID: String { state.deviceID }
-    var accountID: String? { state.accountID }
-    var engineState: Data? { state.engineState }
-    var refetches: Int { state.refetches ?? 0 }
-    var epochs: [ICloudCategory: String] { state.epochs }
-    var restored: [ICloudCategory: Set<String>]? { state.restored }
+    public var deviceID: String { state.deviceID }
+    public var accountID: String? { state.accountID }
+    public var engineState: Data? { state.engineState }
+    public var refetches: Int { state.refetches ?? 0 }
+    public var epochs: [ICloudCategory: String] { state.epochs }
+    public var restored: [ICloudCategory: Set<String>]? { state.restored }
     /// Leeway between this Mac's clock and iCloud's: a change iCloud received this long
     /// before the restore already counts as made after it.
-    static let restoreTolerance: TimeInterval = 5 * 60
-    static func file(in directory: URL) -> URL { directory.appendingPathComponent("icloud-journal.json") }
+    public static let restoreTolerance: TimeInterval = 5 * 60
+    public static func file(in directory: URL) -> URL { directory.appendingPathComponent("icloud-journal.json") }
 
     /// Written empty by a committed backup restore; then holds the restored library's
     /// identities (`ICloudController.recordRestoredLibrary`), and goes once `noteRestore`
     /// has them.
-    static func restoreMarker(in directory: URL) -> URL { directory.appendingPathComponent("icloud-restored") }
+    public static func restoreMarker(in directory: URL) -> URL { directory.appendingPathComponent("icloud-restored") }
 
-    init(directory: URL, deviceID: String = UUID().uuidString) throws {
+    public init(directory: URL, deviceID: String = UUID().uuidString) throws {
         file = Self.file(in: directory)
         if FileManager.default.fileExists(atPath: file.path) {
             let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
@@ -86,10 +86,10 @@ actor ICloudJournal {
         next.counter = counter
     }
 
-    func checkpoint() throws { try save(state) }
-    func setEngineState(_ data: Data) throws { var next = state; next.engineState = data; try save(next) }
+    public func checkpoint() throws { try save(state) }
+    public func setEngineState(_ data: Data) throws { var next = state; next.engineState = data; try save(next) }
     /// `refetches` as read with the engine state the exchange began from: a newer drop wins.
-    func setEngineState(_ data: Data, expectedAccount: String, refetches: Int) throws {
+    public func setEngineState(_ data: Data, expectedAccount: String, refetches: Int) throws {
         guard state.accountID == ICloudIdentity.digest(expectedAccount) else { throw ICloudFailure.accountChanged }
         guard self.refetches == refetches else { return }
         try setEngineState(data)
@@ -97,7 +97,7 @@ actor ICloudJournal {
     /// An exchange reports epochs only for the categories it synced. A disabled category
     /// keeps the one it last synced, so turning it back on still notices that another Mac
     /// removed its iCloud data in the meantime.
-    func setEpochs(_ epochs: [ICloudCategory: String]) throws {
+    public func setEpochs(_ epochs: [ICloudCategory: String]) throws {
         var next = state
         next.epochs.merge(epochs) { _, new in new }
         guard next.epochs != state.epochs else { return }
@@ -114,7 +114,7 @@ actor ICloudJournal {
     /// A restore's claim on them (`restored`) stays: it holds only identities, for History
     /// random sync ids, and once the category is back on its first exchange puts the backup
     /// back over deletions made before the restore, while one made after it still wins.
-    func forget(_ categories: Set<ICloudCategory>) throws {
+    public func forget(_ categories: Set<ICloudCategory>) throws {
         // Runs before every sync while History is off: a cheap scan when there is nothing to drop.
         let records = state.records
         guard records.values.contains(where: { categories.contains($0.category) && ($0.deletion == nil || !$0.fields.isEmpty) })
@@ -136,13 +136,13 @@ actor ICloudJournal {
     }
 
     /// Whether binding `account` would reset this journal for a different account.
-    func resets(for account: String) -> Bool {
+    public func resets(for account: String) -> Bool {
         state.accountID != nil && state.accountID != ICloudIdentity.digest(account)
     }
 
     /// True when the journal reset for a different account.
     @discardableResult
-    func bindAccount(_ account: String, allowMerge: Bool) throws -> Bool {
+    public func bindAccount(_ account: String, allowMerge: Bool) throws -> Bool {
         guard !account.isEmpty else { throw ICloudFailure.unavailable("Sign in to iCloud to start syncing.") }
         let identity = ICloudIdentity.digest(account)
         guard state.accountID != identity else { return false }
@@ -174,7 +174,7 @@ actor ICloudJournal {
     /// elsewhere, at the cost of a deletion made here before the next sync. Each category's
     /// next exchange then puts back what iCloud changed or deleted before `at`, the time of
     /// the restore (`reassertRestored`).
-    func noteRestore(_ categories: Set<ICloudCategory>, restored: [ICloudCategory: Set<String>],
+    public func noteRestore(_ categories: Set<ICloudCategory>, restored: [ICloudCategory: Set<String>],
                      keeping kept: Set<String> = [], inventory: [ICloudDeletionFence]?, at: Date = Date()) throws {
         if let inventory { for item in inventory { try item.validate() } }
         var next = state
@@ -201,7 +201,7 @@ actor ICloudJournal {
     /// deleted; one changed elsewhere since left the restored set as it arrived (`merge`).
     /// Profiles and Spaces cannot come back, nor anything inside them: their deletion is
     /// permanent in iCloud (`ICloudDeletionFence`).
-    func reassertRestored(_ local: [ICloudItem], enabled: Set<ICloudCategory>) throws {
+    public func reassertRestored(_ local: [ICloudItem], enabled: Set<ICloudCategory>) throws {
         guard let restored = state.restored, restored.keys.contains(where: enabled.contains) else { return }
         let present = Dictionary(local.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         var next = state
@@ -232,7 +232,7 @@ actor ICloudJournal {
         if next.restored?.isEmpty == true { next.restored = nil; next.restoredAt = nil }
     }
 
-    func capture(_ items: [ICloudItem], enabled: Set<ICloudCategory>) throws {
+    public func capture(_ items: [ICloudItem], enabled: Set<ICloudCategory>) throws {
         var captured: [String: ICloudItem] = [:]
         for item in items {
             try item.validate()
@@ -336,7 +336,7 @@ actor ICloudJournal {
 
     /// `modified`: when iCloud received each record, by key, where known. A restored
     /// identity changed there since the restore is no longer the backup's to put back.
-    @discardableResult func merge(_ incoming: [ICloudRecord], modified: [String: Date] = [:]) throws -> [ICloudRecord] {
+    @discardableResult public func merge(_ incoming: [ICloudRecord], modified: [String: Date] = [:]) throws -> [ICloudRecord] {
         var next = state
         if let restoredAt = next.restoredAt {
             let since = restoredAt.addingTimeInterval(-Self.restoreTolerance)
@@ -373,7 +373,7 @@ actor ICloudJournal {
         return changed
     }
 
-    func markApplied(_ items: [ICloudItem], enabled: Set<ICloudCategory>) throws {
+    public func markApplied(_ items: [ICloudItem], enabled: Set<ICloudCategory>) throws {
         var next = state
         let observedBeforeApply = state.baseline
         next.baseline = next.baseline.filter { !enabled.contains($0.value.category) }
@@ -456,7 +456,7 @@ actor ICloudJournal {
         try save(next)
     }
 
-    func deletionFences() -> [ICloudDeletionFence] {
+    public func deletionFences() -> [ICloudDeletionFence] {
         state.records.values.compactMap { record in
             guard record.deletion != nil, let profile = record.profileID else { return nil }
             if record.category == .profiles { return ICloudDeletionFence(kind: .profile, profileID: profile, id: record.id) }
@@ -464,13 +464,13 @@ actor ICloudJournal {
             return nil
         }.sorted { $0.key < $1.key }
     }
-    func mergeFences(_ fences: [ICloudDeletionFence]) throws {
+    public func mergeFences(_ fences: [ICloudDeletionFence]) throws {
         var next = state
         for fence in fences { try addFence(fence, to: &next) }
         try retireDescendants(in: &next)
         try save(next)
     }
-    func observeAncestorInventory(_ inventory: [ICloudDeletionFence]) throws {
+    public func observeAncestorInventory(_ inventory: [ICloudDeletionFence]) throws {
         for item in inventory { try item.validate() }
         var next = state
         if let previous = state.ancestorInventory {
@@ -540,7 +540,7 @@ actor ICloudJournal {
         if var id = copy.fields["id"] { id.value = try encoder.encode(identity); copy.fields["id"] = id }
         return copy
     }
-    func pending(enabled: Set<ICloudCategory>) -> [ICloudRecord] {
+    public func pending(enabled: Set<ICloudCategory>) -> [ICloudRecord] {
         state.pending.compactMap { state.records[$0] }.filter { enabled.contains($0.category) }.sorted { $0.key < $1.key }
     }
     /// What an exchange sends: `pending`, less what a restore brought back until its
@@ -549,23 +549,23 @@ actor ICloudJournal {
     /// dates after the restore; if the exchange then failed, the retry would take that
     /// copy for a change made since, and the restored item would be deleted everywhere.
     /// Held back, it stays pending and goes with the next exchange.
-    func outgoing(enabled: Set<ICloudCategory>) -> [ICloudRecord] {
+    public func outgoing(enabled: Set<ICloudCategory>) -> [ICloudRecord] {
         let held = state.restored.map { $0.values.reduce(into: Set<String>()) { $0.formUnion($1) } } ?? []
         return pending(enabled: enabled).filter { !held.contains($0.key) }
     }
-    func baseline(_ category: ICloudCategory) -> [String: ICloudItem] { state.baseline.filter { $0.value.category == category } }
-    func items(enabled: Set<ICloudCategory>) -> [ICloudItem] {
+    public func baseline(_ category: ICloudCategory) -> [String: ICloudItem] { state.baseline.filter { $0.value.category == category } }
+    public func items(enabled: Set<ICloudCategory>) -> [ICloudItem] {
         state.records.values.filter { enabled.contains($0.category) && $0.deletion == nil }.map(\.item).sorted { $0.key < $1.key }
     }
-    func deleted(enabled: Set<ICloudCategory>) -> [ICloudItem] {
+    public func deleted(enabled: Set<ICloudCategory>) -> [ICloudItem] {
         state.records.values.filter { enabled.contains($0.category) && $0.deletion != nil }.map(\.item).sorted { $0.key < $1.key }
     }
-    func acknowledge(_ sent: [ICloudRecord]) throws {
+    public func acknowledge(_ sent: [ICloudRecord]) throws {
         var next = state
         for record in sent where next.records[record.key] == record { next.pending.remove(record.key) }
         try save(next)
     }
-    func reset(_ categories: Set<ICloudCategory>) throws {
+    public func reset(_ categories: Set<ICloudCategory>) throws {
         var next = state
         next.records = next.records.filter { !categories.contains($0.value.category) }
         next.baseline = next.baseline.filter { !categories.contains($0.value.category) }
@@ -582,7 +582,7 @@ actor ICloudJournal {
 extension ICloudJournal {
     /// Offline: an extension too large for one CloudKit record never becomes a deletion,
     /// and never blocks the records that can upload.
-    static func check() -> [(String, Bool)] {
+    public static func check() -> [(String, Bool)] {
         let results = Mutex<[(String, Bool)]>([]), done = DispatchSemaphore(value: 0)
         Task.detached {
             let found = await (try? checks()) ?? [("oversized extension checks ran", false)]

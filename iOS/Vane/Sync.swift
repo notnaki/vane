@@ -15,7 +15,7 @@ import Foundation
         }
     }
     private let library: Library
-    private let transport = ICloudKitTransport(removalDirectory: Store.directory)
+    private let transport = ICloudKitTransport(removalDirectory: Store.directory, removalStorage: BackupIO.self)
     private var journal: ICloudJournal?
     private var again = false
     private var debounce: Task<Void, Never>?

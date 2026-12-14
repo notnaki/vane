@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import VaneCore
 
 struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()

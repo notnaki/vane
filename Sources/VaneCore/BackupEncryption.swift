@@ -6,16 +6,16 @@ import Security
 /// Version 1: seven magic bytes, one version byte, 16-byte salt, then the
 /// AES-GCM combined nonce/ciphertext/tag. The entire header is authenticated.
 /// Fixed KDF parameters prevent an untrusted file from selecting unbounded work.
-enum BackupEncryption {
+public enum BackupEncryption {
     private static let magic = Data("VANEENC".utf8)
     private static let version: UInt8 = 1
     private static let saltSize = 16
     private static let headerSize = 24
     private static let rounds: UInt32 = 600_000
 
-    static func isEncrypted(_ data: Data) -> Bool { data.starts(with: magic) }
+    public static func isEncrypted(_ data: Data) -> Bool { data.starts(with: magic) }
 
-    static func seal(_ data: Data, password: String) throws -> Data {
+    public static func seal(_ data: Data, password: String) throws -> Data {
         guard !password.isEmpty else { throw BackupError.emptyPassword }
         // Include the salt, nonce and tag in the existing file-size limit.
         guard data.count <= BackupCodec.limit - headerSize - 28 else { throw BackupError.tooLarge }
@@ -28,7 +28,7 @@ enum BackupEncryption {
         return header + combined
     }
 
-    static func open(_ data: Data, password: String?) throws -> Data {
+    public static func open(_ data: Data, password: String?) throws -> Data {
         guard data.count <= BackupCodec.limit else { throw BackupError.tooLarge }
         guard data.count >= headerSize + 28 else { throw BackupError.invalid("The encrypted backup is incomplete.") }
         guard data[data.startIndex + 7] == version else { throw BackupError.futureVersion }

@@ -1,4 +1,5 @@
 import Foundation
+import VaneCore
 
 /// Portable package identity is independent of a Mac's existing WebKit runtime ID.
 enum ICloudExtensionIdentity {

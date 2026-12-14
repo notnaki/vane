@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import VaneCore
 
 /// Settings → "Erase Everything…": every profile, Space and tab, every saved password,
 /// cookie and sign-in, history, bookmarks, extensions and settings, and then Vane starts

@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import VaneCore
 
 struct ReadingQueueDamage: Identifiable, Sendable { var id: UUID; var message: String }
 struct ReadingQueueUsage: Sendable { var articleCount = 0; var publishedBytes: Int64 = 0; var pendingCleanupBytes: Int64 = 0 }

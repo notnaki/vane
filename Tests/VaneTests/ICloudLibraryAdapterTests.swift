@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 import SQLite3
 @testable import vane
+import VaneCore
 
 @MainActor final class ICloudLibraryAdapterTests: XCTestCase {
     private func fixture(_ name: String = UUID().uuidString) throws -> (URL, UserDefaults, ProfileManager, ICloudLibraryAdapter) {

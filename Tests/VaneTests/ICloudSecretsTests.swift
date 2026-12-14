@@ -2,6 +2,7 @@ import XCTest
 import Security
 import CloudKit
 @testable import vane
+import VaneCore
 
 @MainActor final class ICloudSecretsTests: XCTestCase {
     private let password = ICloudSecrets.Identity.password(profileID: ProfileManager.defaultID, origin: "https://example.com", account: "alice")
