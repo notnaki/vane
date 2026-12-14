@@ -542,10 +542,12 @@ extension EnvironmentValues {
 /// The window's layout draws no tab: which one is selected is the page's business and the
 /// rows', so the largest body in the app sits out every tab switch. See `ChromeObserved`.
 private struct BrowserWindowContent: View {
-    @ChromeObserved var store: TabStore
+    // Not `@ChromeObserved`: see `StoreSlice`.
+    @SliceObserved<WindowContentSlice> var store: TabStore
     let presentsPalette: Bool
     @ObservedObject private var batterySaver = BatterySaver.shared
-    @ProfileChromeObserved var profiles = ProfileManager.shared
+    // Handed to the Space catalog only; nothing here draws profile state.
+    private let profiles = ProfileManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The sidebar sliding in over the page because the pointer went to the window's edge.
     private var peeking: Bool {
@@ -557,9 +559,10 @@ private struct BrowserWindowContent: View {
     /// Available chrome width, capped once both navigation columns fit. The page
     /// still receives exact native geometry without republishing every window pixel.
     @State private var windowWidth: CGFloat = 0
-    @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
+    private var showsToolbar: Bool { MainToolbar.setting.shown }
     @Environment(\.splitShown) private var splitShown
-    @AppStorage(BrowserPageFrame.hiddenKey, store: .vane) private var hidesPageFrame = false
+    /// Not `@AppStorage`, for the reason `MainToolbar.setting` gives.
+    @ScreenPref(BrowserPageFrame.hiddenKey) private var hidesPageFrame = false
     private var pageGap: CGFloat { hidesPageFrame ? 0 : Look.cardGap }
 
     /// Whether the window is showing any chrome at all, which is what the traffic lights
@@ -593,7 +596,7 @@ private struct BrowserWindowContent: View {
                 slideState: store.sidebarSlideState, pageGap: pageGap,
                 panelWidth: libraryWidth, palettePresented: store.palette != nil,
                 monitor: store.librarySwipeMonitor,
-                page: WebCard(showsFrame: !hidesPageFrame)
+                page: WebCard(store: store, showsFrame: !hidesPageFrame)
                     .modifier(SidebarPageResizeMetadata(sidebarShown: store.sidebarShown,
                         layout: PageResizeLayout(librarySection: store.libraryOpen ? library.section : nil,
                             spaces: spaceCount, isPrivate: store.isPrivate,
@@ -774,8 +777,6 @@ private struct SidebarSlideInertness: ViewModifier {
         let slide = store.sidebarSlideState
         let interactive = visible ? !slide.slidingIn : slide.holdingOut
         content
-            // Covered by the Library once its slide has landed; see LibrarySidebarCover.
-            .modifier(LibrarySidebarCoverGate(cover: store.librarySidebarCover))
             .accessibilityHidden(!interactive || store.palette != nil || store.libraryOpen)
             .modifier(layout)
             .allowsHitTesting(interactive && !store.libraryOpen)
@@ -873,7 +874,8 @@ private struct BrowserPaletteOverlayContent: View {
                     store.palette = nil
                     store.focusPage()
                 }
-                .transition(.opacity)
+                // It fades itself in (`PaletteAppear`); this is the close's fade.
+                .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -911,7 +913,7 @@ struct SpaceGround: View {
 
 private struct SpaceGroundContent: View {
     @WindowSidebarWidth private var sidebarWidth
-    @ChromeObserved var store: TabStore
+    @SliceObserved<GroundSlice> var store: TabStore
     @EnvironmentObject private var gesture: SpaceGesture
     @ProfileChromeObserved var profiles = ProfileManager.shared
     @Environment(\.colorScheme) private var scheme
@@ -966,7 +968,9 @@ private struct SpaceGroundContent: View {
 
 /// The web view and the controls that hover over it, with an optional frame.
 struct WebCard: View {
-    @EnvironmentObject var store: TabStore
+    /// Not `@EnvironmentObject`: that redrew the card for every change to the store, a
+    /// folder folding included. See `WebCardSlice`.
+    @SliceObserved<WebCardSlice> var store: TabStore
     @Environment(\.libraryPageLeadingInset) private var libraryPageLeadingInset
     @ObservedObject private var batterySaver = BatterySaver.shared
     @ProfileChromeObserved private var profileManager = ProfileManager.shared
@@ -974,7 +978,7 @@ struct WebCard: View {
     let showsFrame: Bool
     private var gap: CGFloat { showsFrame ? Look.cardGap : 0 }
     private var radius: CGFloat { showsFrame ? Look.pageRadius : 0 }
-    @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
+    private var showsToolbar: Bool { MainToolbar.setting.shown }
     /// View › Show Toolbar belongs to the browser window; Little Vane has its own bar.
     private var toolbar: Bool { showsToolbar && !store.isLittle }
 
@@ -1221,39 +1225,10 @@ struct LoadingBar: View {
 
     private var still: Bool { reduceMotion || batterySaver.isActive }
 
-    /// One pose, drawn; the frame is always the wide width so nothing beside it moves.
-    struct PoseView: View {
-        var pose: Pose
-        var onPage = false
-        // On the chrome, ink; on a page of any colour, a grey that shows on white and black.
-        private var fill: Color { onPage ? Color(white: 0.5) : Look.loadingFill }
-        private var track: Color { onPage ? Color(white: 0.5).opacity(0.3) : Look.loadingTrack }
-        var body: some View {
-            ZStack(alignment: .leading) {
-                Capsule().fill(track).opacity(pose.track)
-                Capsule().fill(fill).opacity(pose.track > 0 ? 0 : 1)
-                if let sweep = pose.sweep {
-                    Rectangle().fill(fill)
-                        .frame(width: pose.width * (sweep.upperBound - sweep.lowerBound))
-                        .offset(x: pose.width * sweep.lowerBound)
-                }
-            }
-            .frame(width: pose.width, height: Look.loadingPill.height)
-            // The sweep is lit track, so its inner ends are square, as Arc's are.
-            .clipShape(Capsule())
-            .opacity(pose.opacity)
-            .frame(width: Look.loadingWide)
-        }
-    }
-
     var body: some View {
-        TimelineView(.animation(paused: began == nil || still || hidden)) { context in
-            let now = context.date
-            let shape = began.map { b in
-                Pose.at(now.timeIntervalSince(b), since: ended.map { now.timeIntervalSince($0) }, still: still)
-            } ?? Pose(width: Look.loadingPill.width, opacity: 0)
-            PoseView(pose: shape, onPage: onPage).opacity(hidden ? 0 : 1)
-        }
+        // Core Animation plays the poses on the render server. A TimelineView here redrew the
+        // window's whole SwiftUI graph on every frame of every page load.
+        LoadingPillLayers(began: began, ended: ended, still: still, hidden: hidden, onPage: onPage)
         .onAppear { if tab.loading { began = .now } }
         .onChange(of: tab.loading) { _, loading in
             // A load that picks up again mid-fade carries on from where the pill was.
@@ -1276,13 +1251,130 @@ struct LoadingBar: View {
     }
 }
 
+/// The loading pill: `Pose.at` sampled once into keyframes, so a load costs the main
+/// thread nothing per frame. Its frame is always the wide width so nothing beside it moves;
+/// on a page of any colour the ink is a grey that shows on white and black.
+private struct LoadingPillLayers: NSViewRepresentable {
+    let began: Date?, ended: Date?, still: Bool, hidden: Bool, onPage: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    func makeNSView(context: Context) -> View { View(frame: NSRect(x: 0, y: 0, width: Look.loadingWide, height: Look.loadingPill.height)) }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: View, context: Context) -> CGSize? {
+        CGSize(width: Look.loadingWide, height: Look.loadingPill.height)
+    }
+    func updateNSView(_ view: View, context: Context) {
+        view.apply(.init(began: began, ended: ended, still: still, hidden: hidden, onPage: onPage, dark: scheme == .dark))
+    }
+
+    final class View: NSView {
+        struct State: Equatable { var began: Date?, ended: Date?, still: Bool, hidden: Bool, onPage: Bool, dark: Bool }
+        private let pill = CALayer(), track = CALayer(), fill = CALayer(), sweep = CALayer()
+        private var state: State?
+        typealias Pose = LoadingBar.Pose
+        static let rate = 120.0
+        /// Up to the first full lap of the wide phase, then one lap that repeats.
+        static let wide = (Pose.stretchAfter / Pose.pulse).rounded(.up) * Pose.pulse
+        static let intro = (0...Int((wide + Pose.lap) * rate)).map { Pose.at(Double($0) / rate) }
+        static let lap = (0...Int(Pose.lap * rate)).map { Pose.at(wide + Pose.lap + Double($0) / rate) }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            let h = Look.loadingPill.height
+            pill.bounds = CGRect(x: 0, y: 0, width: Look.loadingPill.width, height: h)
+            pill.cornerRadius = h / 2
+            pill.masksToBounds = true
+            for layer in [track, fill] {
+                layer.anchorPoint = .zero
+                layer.frame = CGRect(x: 0, y: 0, width: Look.loadingWide, height: h)
+                pill.addSublayer(layer)
+            }
+            sweep.anchorPoint = CGPoint(x: 0, y: 0.5)
+            sweep.bounds = CGRect(x: 0, y: 0, width: 0, height: h)
+            sweep.position = CGPoint(x: 0, y: h / 2)
+            pill.addSublayer(sweep)
+            layer?.addSublayer(pill)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func layout() {
+            super.layout()
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            pill.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            CATransaction.commit()
+        }
+
+        func apply(_ new: State) {
+            guard new != state else { return }
+            let old = state
+            state = new
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            let ink = new.onPage ? NSColor(white: 0.5, alpha: 1) : NSColor(white: new.dark ? 1 : 0, alpha: 0.74)
+            let trackInk = new.onPage ? NSColor(white: 0.5, alpha: 0.3) : NSColor(white: new.dark ? 1 : 0, alpha: 0.23)
+            fill.backgroundColor = ink.cgColor; sweep.backgroundColor = ink.cgColor
+            track.backgroundColor = trackInk.cgColor
+            isHidden = new.hidden
+            guard old?.began != new.began || old?.ended != new.ended || old?.still != new.still
+                    || old?.hidden != new.hidden else { return }
+            for layer in [pill, track, fill, sweep] { layer.removeAllAnimations() }
+            guard let began = new.began, !new.hidden else { set(Pose(width: Look.loadingPill.width, opacity: 0)); return }
+            if new.still { set(Pose.at(0, since: new.ended == nil ? nil : 1, still: true)); return }
+            let now = Date(), media = pill.convertTime(CACurrentMediaTime(), from: nil)
+            let t = now.timeIntervalSince(began)
+            if let ended = new.ended {
+                let since = now.timeIntervalSince(ended), at = ended.timeIntervalSince(began)
+                set(Pose.at(at + Pose.fade, since: Pose.fade))
+                guard since < Pose.fade else { return }
+                let poses = (0...Int(Pose.fade * Self.rate)).map { Pose.at(at + Double($0) / Self.rate, since: Double($0) / Self.rate) }
+                play(poses, begin: media - since, repeats: false)
+                return
+            }
+            set(Self.lap[0])
+            play(Self.intro, begin: media - t, repeats: false)
+            let lapStart = Self.wide + Pose.lap
+            play(Self.lap, begin: media - t + lapStart, repeats: true)
+        }
+
+        private func set(_ pose: Pose) {
+            pill.bounds.size.width = pose.width
+            pill.opacity = Float(pose.opacity)
+            track.opacity = Float(pose.track)
+            fill.opacity = pose.track > 0 ? 0 : 1
+            sweep.position.x = pose.width * (pose.sweep?.lowerBound ?? 0)
+            sweep.bounds.size.width = pose.sweep.map { pose.width * ($0.upperBound - $0.lowerBound) } ?? 0
+        }
+
+        private func play(_ poses: [Pose], begin: CFTimeInterval, repeats: Bool) {
+            func add(_ layer: CALayer, _ path: String, _ values: [Double]) {
+                let a = CAKeyframeAnimation(keyPath: path)
+                a.values = values
+                a.duration = Double(poses.count - 1) / Self.rate
+                a.beginTime = begin
+                a.repeatCount = repeats ? .infinity : 1
+                a.isRemovedOnCompletion = !repeats
+                layer.add(a, forKey: "\(path)\(repeats ? ".lap" : "")")
+            }
+            add(pill, "bounds.size.width", poses.map { $0.width })
+            add(pill, "opacity", poses.map { $0.opacity })
+            add(track, "opacity", poses.map { $0.track })
+            add(fill, "opacity", poses.map { $0.track > 0 ? 0 : 1 })
+            add(sweep, "position.x", poses.map { $0.width * ($0.sweep?.lowerBound ?? 0) })
+            add(sweep, "bounds.size.width", poses.map { p in p.sweep.map { p.width * ($0.upperBound - $0.lowerBound) } ?? 0 })
+        }
+    }
+}
+
+
 // MARK: - Sidebar
 
 private struct Sidebar: View {
-    @ChromeObserved var store: TabStore
+    // Not `@ChromeObserved`: see `StoreSlice`.
+    @SliceObserved<SidebarChromeSlice> var store: TabStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isolatesSpaceContent = NativeSidebarBoundaryExperiment.enabled
-    @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
+    private var showsToolbar: Bool { MainToolbar.setting.shown }
     @Environment(\.splitShown) private var splitShown
     private var toolbar: Bool { (showsToolbar || splitShown) && !store.isLittle }
     /// Only View › Show Toolbar takes the pill. A split's strips take back and forward, but
@@ -1293,10 +1385,9 @@ private struct Sidebar: View {
     @State private var feedbackScope = FeedbackOcclusionScope()
     @StateObject private var dragPreview = SidebarDragPreview()
     private var pointer: SidebarPointer { store.sidebarPointer }
-    @AppStorage(LibraryHoverCategory.key, store: .vane) private var hoverCategory = "downloads"
+    @ScreenPref(LibraryHoverCategory.key) private var hoverCategory = "downloads"
     @State private var previewItems: [LibraryHoverItem] = []
     @ObservedObject private var batterySaver = BatterySaver.shared
-    @ProfileChromeObserved private var previewProfiles = ProfileManager.shared
     /// Only the hover preview is sized from the sidebar's height. Storing it as
     /// state rebuilt the whole sidebar on every frame of a vertical window
     /// resize; the box is always current, and the revision re-evaluates this
@@ -1322,7 +1413,8 @@ private struct Sidebar: View {
 
     var body: some View {
         SidebarChrome {
-            TopRow(showsNavigation: !toolbar)
+            // AppKit's, so a tab or Space change does not re-evaluate it (see `NativeTopRow`).
+            NativeTopRow(store: store, showsNavigation: !toolbar)
                 .overlay(alignment: .bottom) {
                     // Where the pill stood, so empty Favourites still opens its drop tile
                     // under the top row while the toolbar has the pill.
@@ -1333,7 +1425,15 @@ private struct Sidebar: View {
                 }
             // View › Show Toolbar takes the pill and buttons up to its own row, as Arc does.
             if !pillAway {
-                ActiveAddressPill().transition(.opacity)
+                // AppKit's, so a tab or Space change does not re-evaluate it (see `NativeAddressPill`).
+                NativeAddressPill(store: store, pointer: pointer, dragPreview: dragPreview)
+                    // Arc's "drag a tab to the top of the sidebar" to make it a favourite: the
+                    // pill is the top of the sidebar, and it is what the empty grid was dropped on.
+                    .onDrop(of: [.plainText, .url],
+                            delegate: TabDrop(store: store, target: nil, into: .favourite,
+                                              axis: .horizontal, extent: 0, marker: dropMarker, side: .constant(nil),
+                                              favouritePreview: dragPreview))
+                    .transition(.opacity)
             }
             ZStack {
             if store.creatingSpace {
@@ -1374,8 +1474,19 @@ private struct Sidebar: View {
                 }
             }
             .padding(.horizontal, -Look.inset)
-            BottomRow(downloadsHover: downloadsHover, hasPreviewItems: !previewItems.isEmpty,
-                      preparePreview: preparePreview)
+            // AppKit's, so a tab or Space change does not re-evaluate it (see `NativeBottomRow`).
+            NativeBottomRow(store: store, downloadsHover: downloadsHover, hasPreviewItems: !previewItems.isEmpty,
+                            preparePreview: preparePreview)
+                .frame(height: Look.footer)
+                .overlay(alignment: .leading) {
+                    // Where a download's flight lands: the Library glyph, measured in this
+                    // graph because the glyph is drawn in a host of its own.
+                    Color.clear
+                        .frame(width: Look.footerControl, height: Look.footerControl)
+                        .modifier(DownloadFeedbackAnchor(target: .bucket))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         }
         // The same motion as the toolbar arriving over the page.
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
@@ -1417,7 +1528,9 @@ private struct Sidebar: View {
         .onChange(of: store.currentSpaceID) { downloadsHover.dismiss() }
         .onChange(of: store.profileID) { downloadsHover.dismiss(); _ = preparePreview() }
         .onChange(of: hoverCategory) { downloadsHover.dismiss(); _ = preparePreview() }
-        .onChange(of: previewProfiles.spacesRevision) {
+        // Received, not observed: a Space saved re-ran this whole sidebar for a preview
+        // that is rarely up. On the next turn, once the Spaces are written.
+        .onReceive(ProfileManager.shared.$spacesRevision.dropFirst().receive(on: DispatchQueue.main)) { _ in
             if LibraryHoverCategory.resolve(hoverCategory) == .spaces { refreshPreview() }
         }
         .onReceive(easelChanges) { boards in
@@ -1494,14 +1607,6 @@ private struct Sidebar: View {
         return EaselStore.shared(profileID: store.profileID, directory: Store.directory)
             .$boards.dropFirst().eraseToAnyPublisher()
     }
-}
-
-/// The pill for whichever tab is selected. On its own so that selecting one redraws the
-/// pill and not the sidebar around it.
-private struct ActiveAddressPill: View {
-    @EnvironmentObject private var store: TabStore
-
-    var body: some View { AddressPill(tab: store.active) }
 }
 
 /// The same, for the page's navigation buttons.
@@ -1746,7 +1851,15 @@ private struct NavigationTarget: ViewModifier {
     static func lightsShift(pageGap: CGFloat) -> CGSize {
         CGSize(width: pageGap, height: pageGap + height / 2 - Look.lightsCentre)
     }
-    static var shown: Bool { UserDefaults.vane.bool(forKey: prefKey) }
+    static var shown: Bool { setting.shown }
+    /// The setting as the views read it. Not `@AppStorage`: that read delivers every defaults
+    /// change made through `UserDefaults.vaneState` since the last one, and each such change
+    /// re-ran the window's root view. A folder fold, which writes its shape there, paid about
+    /// 5 ms of its first frame for it. Only `flip` writes the setting.
+    static let setting = Setting()
+    @MainActor @Observable final class Setting {
+        fileprivate(set) var shown = UserDefaults.vane.bool(forKey: prefKey)
+    }
     /// The front window's page is painted at its new height first, the way a sidebar
     /// close is, so the slide moves a finished page rather than reflowing it every frame.
     static func toggle(in store: TabStore? = nil) {
@@ -1760,7 +1873,8 @@ private struct NavigationTarget: ViewModifier {
     static var sliding: Bool { Date().timeIntervalSince(flippedAt) < UIAnimation.feedback.duration(0.15) + 0.05 }
     private static func flip() {
         flippedAt = Date()
-        UserDefaults.vane.set(!shown, forKey: prefKey)
+        setting.shown.toggle()
+        UserDefaults.vane.set(setting.shown, forKey: prefKey)
         rebuild()   // the menu item's tick
     }
 }
@@ -1800,7 +1914,7 @@ struct MainToolbarBar: View {
                 NavButtons(tab: tab, reloads: !trimmed)
             }
             // The host, then its page actions: two of the row's three parts.
-            AddressPill(tab: tab, plain: true, actions: !trimmed,
+            AddressPill(store: store, tab: tab, plain: true, actions: !trimmed,
                         close: pane ? { [weak store] in if let id = tab?.id { store?.archive(id) } } : nil)
         }
         .padding(.horizontal, Look.inset)
@@ -1965,6 +2079,10 @@ struct MainToolbarRow: Layout {
 /// With no address it shows a search prompt; clicking opens the search bar.
 /// Loaded pages show the host, with copy and site controls available on hover.
 struct AddressPill: View {
+    /// Handed in, not an `@EnvironmentObject`: observing the store re-ran this body, which
+    /// reads the page's site permissions, for every publication — about 5 ms of a folder
+    /// toggle. `PillBody` observes only what it draws; see `StoreSlice`.
+    let store: TabStore
     let tab: Tab?
     var showsProfile = false
     var displayAddress: String? = nil
@@ -1983,7 +2101,7 @@ struct AddressPill: View {
         // and keyboard owner must survive a page → empty → page round trip.
         let _ = tabRevision
         let site = tab.map { SiteControlModel($0) } ?? SiteControlModel()
-        PillBody(tab: tab, host: host, address: displayAddress ?? tab?.address ?? "", site: site,
+        PillBody(store: store, tab: tab, host: host, address: displayAddress ?? tab?.address ?? "", site: site,
                  zoom: PillState.zoomLabel(tab?.zoom ?? 1), showsProfile: showsProfile, layoutWidth: layoutWidth, plain: plain,
                  actions: actions, close: close)
             .onReceive(tab?.objectWillChange.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) {
@@ -2004,7 +2122,9 @@ struct AddressPill: View {
 private struct PillBody: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @Environment(\.sidebarDropMarker) private var dropMarker
-    @EnvironmentObject var store: TabStore
+    /// Not `@EnvironmentObject`: that re-ran the pill, about 5 ms, for every publication
+    /// of the store — a folder folding, a tab opening. See `StoreSlice`.
+    @SliceObserved<PillSlice> var store: TabStore
     @Environment(\.sidebarDragPreview) private var dragPreview
     @WindowSidebarWidth private var sidebarWidth
     @ObservedObject private var batterySaver = BatterySaver.shared
@@ -2029,7 +2149,6 @@ private struct PillBody: View {
     /// Width of the hover glyphs, and whether any is showing: hidden, they lend it to the host.
     @State private var glyphsWidth: CGFloat = 0
     @State private var glyphsShown = false
-    @StateObject private var overflowAnchor = ActionAnchor()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
@@ -2226,64 +2345,16 @@ private struct PillBody: View {
     }
 
     private var overflowMenu: some View {
-        Menu {
-            Button("Copy Link", action: copyLink).disabled(tab == nil)
-            Button("Browser Settings") { SettingsWindow.show() }
-            if let tab, tab.easelID == nil, !address.isEmpty {
-                Button("Site Controls") { showingSiteControls = true }
-                if tab.readerAvailable || Reader.isOn(tab) {
-                    Button(Reader.isOn(tab) ? "Exit Reader" : "Enter Reader") { Reader.toggle(tab) }
-                    ReaderPreferencesMenu(tab: tab)
-                }
-                Button(PageTranslation.title(for: tab)) { PageTranslation.toggle(tab, in: store) }
-                Button(store.isPrivate ? "Save for Offline (Unavailable in Private Browsing)" : "Save for Offline") {
-                    Task { await ReadingQueueCapture.shared.save(tab: tab, in: store) }
-                }.disabled(!ReadingQueueCapture.canSave(tab: tab, in: store))
-                if !store.isPrivate { Button("Reading Queue") { Library.open(.readingQueue, in: store) } }
-            }
-            if let zoom, let tab {
-                Button("Actual Size (\(zoom))") { Zoom.reset(tab) }
-            }
-            PinnedExtensionMenu(store: store, tab: tab, anchor: overflowAnchor)
-        } label: {
-            Image(systemName: "ellipsis")
-        }
-        .menuStyle(.borderlessButton).tint(showsProfile ? .white : Look.inkSecondary)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .actionAnchor(overflowAnchor)
-        .background { if let tab { SitePermissionAnchor(tabID: tab.id) } }
-        .vaneTooltip("Page Actions", hint: "Copy, reader, site controls, and extensions")
-        .accessibilityLabel("Page Actions")
-        .popover(isPresented: $showingSiteControls.presented(when: store.profileVisible), arrowEdge: .bottom) {
-            if let tab { SiteControlPopover(tab: tab) }
-        }
+        PillOverflowMenu(store: store, tab: tab, address: address, zoom: zoom, showsProfile: showsProfile,
+                         profileVisible: store.profileVisible, showingSiteControls: $showingSiteControls,
+                         copyLink: copyLink)
     }
 
     private var revealed: Bool { hovering || pillFocused || sidebarPointer?.inside == true }
 
     private var fullContent: some View {
         HStack(spacing: Look.pillGlyphGap) {
-            ZStack(alignment: .leading) {
-                if address.isEmpty {
-                    HStack(spacing: Look.pillGlyphGap) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 13))
-                            .accessibilityHidden(true)
-                        Text("Search or Enter URL…").font(Look.heading).lineLimit(1)
-                    }
-                    .transition(.offset(x: -Look.pillPromptTravel).combined(with: .opacity))
-                } else {
-                    FadingHost(host: host)
-                        .vaneTooltip(address)
-                        .transition(.opacity)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityHidden(true)
-            // Rebuild only the label when policy changes, settling a running transition
-            // without replacing the pill's keyboard owner or its native buttons.
-            .id(reduced)
+            PillAddressLabel(address: address, host: host, reduced: reduced)
             if let zoom, let tab { ZoomChip(label: zoom, tab: tab) }
         }
         // Arc's order: pinned extensions, Copy Link, Site Controls, all hidden until the
@@ -2294,7 +2365,8 @@ private struct PillBody: View {
                 PinnedExtensions(store: store, tab: tab, revealed: revealed, reduced: reduced)
                 if !address.isEmpty, let tab, tab.easelID == nil {
                     PillHoverGlyphs(tab: tab, site: site, showingSiteControls: $showingSiteControls,
-                                    feedback: store.feedback, address: address,
+                                    copied: store.feedback.copiedURL == address,
+                                    profileVisible: store.profileVisible, address: address,
                                     revealed: revealed, copyLink: copyLink)
                         .transition(.opacity)
                 }
@@ -2334,15 +2406,17 @@ private struct PillBody: View {
     }
 }
 
-/// Copy Link and Site Settings, the two glyphs Arc's pill grows on hover.
-private struct PillHoverGlyphs: View {
-    @EnvironmentObject private var store: TabStore
+/// Copy Link and Site Settings, the two glyphs Arc's pill grows on hover. Handed what it
+/// draws of the store rather than observing it, so a tab opening does not re-run it.
+struct PillHoverGlyphs: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let tab: Tab
     let site: SiteControlModel
     @Binding var showingSiteControls: Bool
-    @ObservedObject var feedback: InteractionFeedback
+    /// The link was just copied (`InteractionFeedback.copiedURL`).
+    let copied: Bool
+    let profileVisible: Bool
     let address: String
     let revealed: Bool
     let copyLink: () -> Void
@@ -2351,7 +2425,6 @@ private struct PillHoverGlyphs: View {
     @State private var siteFocused = false
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     private var visible: Bool { revealed || copyFocused || siteFocused || showingSiteControls }
-    private var copied: Bool { feedback.copiedURL == address }
     var body: some View {
         // Arc sets these two 28pt apart, centre to centre, tighter than the pill's other glyphs.
         HStack(spacing: Look.pillGlyphGap / 2) {
@@ -2359,6 +2432,7 @@ private struct PillHoverGlyphs: View {
                 CopyLinkGlyph(copied: copied)
                     .frame(width: Look.control, height: Look.control)
                     .contentShape(.rect)
+                    .pillGlyphHitFrame(visible)
                     .modifier(PillGlyphReveal(visible: visible, reduced: reduced))
             }
                 .vaneTooltip(copied ? "Link Copied" : "Copy Link",
@@ -2383,6 +2457,7 @@ private struct PillHoverGlyphs: View {
                     .background(showingSiteControls ? chromeTheme.hovered : .clear,
                                 in: .rect(cornerRadius: Look.pillRadius))
                     .contentShape(.rect)
+                    .pillGlyphHitFrame(visible)
                     .modifier(PillGlyphReveal(visible: visible, reduced: reduced))
             }
             .nativeSidebarKeyboardControl(focusChanged: { siteFocused = $0 })
@@ -2392,7 +2467,7 @@ private struct PillHoverGlyphs: View {
             .accessibilityLabel("Site Controls")
             .accessibilityValue([site.connection, site.badge].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint("Shows what this site is allowed to do, and its zoom, extensions and data.")
-            .popover(isPresented: $showingSiteControls.presented(when: store.profileVisible), arrowEdge: .bottom) {
+            .popover(isPresented: $showingSiteControls.presented(when: profileVisible), arrowEdge: .bottom) {
                 SiteControlPopover(tab: tab)
             }
         }
@@ -2402,8 +2477,87 @@ private struct PillHoverGlyphs: View {
     }
 }
 
+/// The full pill's label: the search prompt sliding in from the left, or the host fading in.
+struct PillAddressLabel: View {
+    let address: String
+    let host: String
+    let reduced: Bool
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if address.isEmpty {
+                HStack(spacing: Look.pillGlyphGap) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13))
+                        .accessibilityHidden(true)
+                    Text("Search or Enter URL…").font(Look.heading).lineLimit(1)
+                }
+                .transition(.offset(x: -Look.pillPromptTravel).combined(with: .opacity))
+            } else {
+                FadingHost(host: host)
+                    .vaneTooltip(address)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityHidden(true)
+        // Rebuild only the label when policy changes, settling a running transition
+        // without replacing the pill's keyboard owner or its native buttons.
+        .id(reduced)
+    }
+}
+
+/// The pill's ellipsis: its page actions, and Site Controls' popover where the narrow pill
+/// has no glyph for it.
+struct PillOverflowMenu: View {
+    let store: TabStore
+    let tab: Tab?
+    let address: String
+    let zoom: String?
+    var showsProfile = false
+    let profileVisible: Bool
+    @Binding var showingSiteControls: Bool
+    let copyLink: () -> Void
+    @StateObject private var overflowAnchor = ActionAnchor()
+
+    var body: some View {
+        Menu {
+            Button("Copy Link", action: copyLink).disabled(tab == nil)
+            Button("Browser Settings") { SettingsWindow.show() }
+            if let tab, tab.easelID == nil, !address.isEmpty {
+                Button("Site Controls") { showingSiteControls = true }
+                if tab.readerAvailable || Reader.isOn(tab) {
+                    Button(Reader.isOn(tab) ? "Exit Reader" : "Enter Reader") { Reader.toggle(tab) }
+                    ReaderPreferencesMenu(tab: tab)
+                }
+                Button(PageTranslation.title(for: tab)) { PageTranslation.toggle(tab, in: store) }
+                Button(store.isPrivate ? "Save for Offline (Unavailable in Private Browsing)" : "Save for Offline") {
+                    Task { await ReadingQueueCapture.shared.save(tab: tab, in: store) }
+                }.disabled(!ReadingQueueCapture.canSave(tab: tab, in: store))
+                if !store.isPrivate { Button("Reading Queue") { Library.open(.readingQueue, in: store) } }
+            }
+            if let zoom, let tab {
+                Button("Actual Size (\(zoom))") { Zoom.reset(tab) }
+            }
+            PinnedExtensionMenu(store: store, tab: tab, anchor: overflowAnchor)
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuStyle(.borderlessButton).tint(showsProfile ? .white : Look.inkSecondary)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .actionAnchor(overflowAnchor)
+        .background { if let tab { SitePermissionAnchor(tabID: tab.id) } }
+        .vaneTooltip("Page Actions", hint: "Copy, reader, site controls, and extensions")
+        .accessibilityLabel("Page Actions")
+        .popover(isPresented: $showingSiteControls.presented(when: profileVisible), arrowEdge: .bottom) {
+            if let tab { SiteControlPopover(tab: tab) }
+        }
+    }
+}
+
 /// Arc's overlong host: no ellipsis; the end of the host stays put and its start fades out.
-private struct FadingHost: View {
+struct FadingHost: View {
     let host: String
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -2438,9 +2592,23 @@ private struct SiteControlsSliders: Shape {
 }
 
 /// Whether any of the pill's hover glyphs is showing, so the host knows to make room.
-private struct PillGlyphsShown: PreferenceKey {
+struct PillGlyphsShown: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+/// Where each of the pill's glyphs takes clicks, in the pill's space: the sidebar's AppKit pill
+/// hands clicks between them (in the gaps) to the pill itself, as SwiftUI's hit testing did.
+struct PillGlyphHitFrames: PreferenceKey {
+    static let space = "nativeAddressPill"
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
+}
+
+extension View {
+    func pillGlyphHitFrame(_ live: Bool) -> some View {
+        background { GeometryReader { Color.clear.preference(key: PillGlyphHitFrames.self, value: live ? [$0.frame(in: .named(PillGlyphHitFrames.space))] : []) } }
+    }
 }
 
 /// Only paint is replaced on a motion-policy change; the Button retains focus.
@@ -2461,7 +2629,7 @@ private struct PillGlyphReveal: ViewModifier {
 /// ponytail: no reserved slot. An unpinned browser's pill is exactly the pill it was, and
 /// the width goes when the pin is made rather than being held empty against the chance of
 /// one. In the sidebar pill they fade in with Copy Link and Site Controls, as in Arc.
-private struct PinnedExtensions: View {
+struct PinnedExtensions: View {
     /// The window, not the tab, decides which extensions are pinned here: the pill keeps its
     /// glyphs with no tab open, the way the back and forward buttons keep theirs.
     let store: TabStore
@@ -2542,6 +2710,7 @@ private struct ExtensionGlyph: View {
             .opacity(visible ? 1 : 0)
             .animation(reduced ? nil : Look.feedback, value: visible)
             .allowsHitTesting(visible)
+            .pillGlyphHitFrame(visible)
             .accessibilityHidden(!visible)
             .preference(key: PillGlyphsShown.self, value: visible)
     }
@@ -2580,7 +2749,7 @@ private struct ExtensionGlyph: View {
 }
 
 /// "125%" in the pill while the page is zoomed. A click is Actual Size.
-private struct ZoomChip: View {
+struct ZoomChip: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let label: String
     let tab: Tab
@@ -2610,7 +2779,7 @@ private struct ZoomChip: View {
 private struct Favorites: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @Environment(\.sidebarDropMarker) private var dropMarker
-    @SidebarObserved var store: TabStore
+    @SidebarMembershipObserved var store: TabStore
     @EnvironmentObject var dragPreview: SidebarDragPreview
     @ObservedObject private var dragging = Dragging.shared
     /// A narrow sidebar drops a column instead of shrinking every tile to a sliver.
@@ -2722,9 +2891,11 @@ struct FavoriteTileBackground: View {
 
 private struct FavoriteTile: View {
     @Environment(\.sidebarDropMarker) private var dropMarker
-    @SidebarObserved var store: TabStore
+    /// Not `@SidebarObserved`: see `TabRow`.
+    @SliceObserved<SidebarRowSlice> var store: TabStore
     @EnvironmentObject var dragPreview: SidebarDragPreview
     @ObservedObject var tab: Tab
+    @ObservedObject private var marks: SidebarRowMarks
     @State private var hovering = false
     /// True once the pointer has rested on the tile for `Look.goHomeBadgeDelay`, so a quick
     /// pass across the grid doesn't flash the go-home badge.
@@ -2737,10 +2908,16 @@ private struct FavoriteTile: View {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @Environment(\.strip) private var strip
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage(TabRowGlyph.favouriteGoHomeKey, store: .vane) private var favouriteGoHome = true
+    @ScreenPref(TabRowGlyph.favouriteGoHomeKey) private var favouriteGoHome = true
+
+    init(store: TabStore, tab: Tab) {
+        _store = SliceObserved(wrappedValue: store)
+        _tab = ObservedObject(wrappedValue: tab)
+        _marks = ObservedObject(wrappedValue: store.rowMarks(for: tab.id))
+    }
 
     var body: some View {
-        let selected = store.current == tab.id
+        let selected = marks.selected
         surface()
             .overlay(alignment: side == .after ? .trailing : .leading) {
                 DropLine(on: side != nil, axis: .horizontal)
@@ -2792,7 +2969,9 @@ private struct FavoriteTile: View {
             // state is the value, and unpin/close are actions rather than hidden gestures.
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(TidyTitles.title(for: tab))
-            .accessibilityValue(tabState(tab, in: store))
+            // Its position moves with every tab opened or closed, which the tile itself
+            // does not hear. See `TabRow`.
+            .modifier(TabRowSpokenState(store: store, tab: tab, suffix: ""))
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
             .accessibilityHint("Activate to show this tab. Rename and other commands are in Actions.")
             .accessibilityAction { store.selection.clear(); store.current = tab.id }
@@ -2814,7 +2993,7 @@ private struct FavoriteTile: View {
     }
 
     private func surface(held: Bool = false) -> some View {
-        let selected = store.current == tab.id
+        let selected = marks.selected
         return Group {
             if !held && store.renamingTab == tab.id {
                 // A tile has no title to edit in place, so the field takes the tile: the
@@ -2846,12 +3025,10 @@ private struct FavoriteTile: View {
 }
 
 /// Everything a tab row says with a picture, a position or a colour instead of words.
-@MainActor private func tabState(_ tab: Tab, in store: TabStore) -> String {
+@MainActor private func tabState(_ tab: Tab, at place: SidebarRowOutline.Place, in store: TabStore) -> String {
     var bits: [String] = []
-    // Every mounted row asks this on every outline publication: one lookup, never a scan.
-    let lookup = store.rowLookups
-    if let i = lookup.position[tab.id] {
-        bits.append("tab \(i + 1) of \(store.tabs.count)")
+    if let i = place.position {
+        bits.append("tab \(i + 1) of \(place.count)")
     }
     switch tab.kind {
     case .favourite: bits.append("favourite")
@@ -2859,7 +3036,7 @@ private struct FavoriteTile: View {
         bits.append("pinned")
         // The indent is the only thing on screen that says a tab is inside a folder, and an
         // indent is not something VoiceOver can read out.
-        if let folder = lookup.pinnedFolder[tab.id.uuidString] {
+        if let folder = place.folder {
             bits.append("in \(folder.name)")
             // The secondary line belongs to the same VoiceOver element: a row reads as one
             // element, so what it means belongs here rather than as a second thing to find.
@@ -2871,7 +3048,7 @@ private struct FavoriteTile: View {
         }
     case .today:
         // The same indent, saying the same thing, in the section a tidy's folders live in.
-        if let folder = lookup.todayFolder[tab.id.uuidString] {
+        if let folder = place.folder {
             bits.append("in \(folder.name)")
         }
     }
@@ -4127,138 +4304,51 @@ private struct SpaceIcons: View {
     }
 }
 
-/// The footer preference chooses icons or dots, independently of strip overflow.
-/// Swipe progress blends emphasis and size continuously between the visible icons.
-/// Only a private window has no Spaces, and it does not draw this at all.
-private struct SpaceDots: View {
-    @Environment(\.spaceChromeTheme) private var chromeTheme
-    @Environment(\.spaceFooterPresentation) private var presentation
-    let layout: SpaceStripLayout
-    let footer: SpaceFooterProgress
-    @ChromeObserved var store: TabStore
-    /// Another window renaming or re-iconing a Space publishes only here.
-    @ProfileChromeObserved private var profiles = ProfileManager.shared
-    @EnvironmentObject private var gesture: SpaceGesture
-    /// *Which* dot's panel is open, not merely whether one is. Every dot draws its own
-    /// `.popover`, so on one shared flag all of them asked to present at once and SwiftUI
-    /// gave the panel to the last dot in the row: right-clicking any other dot opened the
-    /// editor on the *last* Space's colours, hanging off the last Space's dot.
-    @State private var icons: UUID?
-    @State private var theme: UUID?
-    @State private var live: UUID?
-    /// Which dot a drag is over, so only that one lights up.
-    @State private var dropTarget: UUID?
-    @State private var hovered: UUID?
-    @ObservedObject private var spaceDrag = SpaceDragging.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var batterySaver = BatterySaver.shared
+/// A native footer dot's SwiftUI half (`NativeSpaceDotView`): the dot's context
+/// menu, icon and theme popovers and Live Folder sheet, over the dot's slot so each hangs
+/// off it as before. Its host takes only the secondary click.
+struct NativeSpaceDotShell: View {
+    struct Inputs: Equatable {
+        var store: TabStore?
+        var space: Space?
+        var profileVisible = true
+        var environment = NativeFooterEnvironment()
 
-    private var animation: Animation? { reduceMotion || batterySaver.isActive ? nil : Look.quick }
+        static func == (a: Inputs, b: Inputs) -> Bool {
+            a.store === b.store && a.space == b.space && a.profileVisible == b.profileVisible
+                && a.environment == b.environment
+        }
+    }
+
+    let inputs: Inputs
+    @ObservedObject var panels: NativeSpaceDotPanels
 
     var body: some View {
-        // Share the gesture's captured strip with the tint and preview. Reading the
-        // profile files here would decode them again on every icon-blend frame.
-        let strip = store.swipeStrip
-        let list = SpaceDragging.arranged(strip, by: spaceDrag.order)
-        let origin = gesture.outgoing?.space.id ?? store.currentSpaceID
-        let current = list.contains(where: { $0.id == origin }) ? origin : nil
-        HStack(spacing: 0) {
-            ForEach(list) { dot($0, origin: current, strip: strip.map(\.id)).id($0.id) }
-            // The Space a pull is making gets a dot of its own before it exists: it fills
-            // with the pull, and on the form it is simply the one you are on.
-            if store.creatingSpace || gesture.pull > 0 {
-                newDot(lit: store.creatingSpace ? 1 : Double(min(1, gesture.pull / Spaces.Swipe.pullFull)))
-            }
+        if let store = inputs.store, let space = inputs.space {
+            let id = space.id
+            let showIcons = Binding(get: { panels.icons == id }, set: { panels.icons = $0 ? id : nil })
+            let showTheme = Binding(get: { panels.theme == id }, set: { panels.theme = $0 ? id : nil })
+            let showLive = Binding(get: { panels.live == id }, set: { panels.live = $0 ? id : nil })
+            Color.clear
+                .contentShape(.rect)
+                .contextMenu {
+                    SpaceMenu(store: store, space: space, icons: showIcons, theme: showTheme, live: showLive)
+                }
+                .popover(isPresented: showIcons.presented(when: inputs.profileVisible)) {
+                    SpaceIcons(store: store, space: space)
+                }
+                .popover(isPresented: showTheme.presented(when: inputs.profileVisible)) {
+                    ThemeEditor(store: store, space: space)
+                }
+                // In the Space the window is showing, like "New Folder" beside it in the same menu:
+                // a folder belongs to a Pinned section, and this window draws exactly one.
+                .sheet(isPresented: showLive.presented(when: inputs.profileVisible)) {
+                    LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
+                }
+                .accessibilityHidden(true)
+                .nativeFooterEnvironment(inputs.environment, store: store)
         }
-        .animation(animation, value: store.creatingSpace)
-        .animation(animation, value: layout)
-        .animation(animation, value: spaceDrag.order)
-        .onChange(of: list.map(\.id), initial: true) {
-            presentation?.retain(Set(list.map(\.id)), owner: store)
-        }
-        .vaneMotionPolicy()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Spaces")
     }
-
-    private func newDot(lit: Double) -> some View {
-        // A dot like the others — it has no icon yet — that brightens as the pull fills.
-        ZStack {
-            Circle().fill(Look.dotFill).frame(width: layout.dotSize, height: layout.dotSize)
-            Circle().fill(Look.inkPrimary).frame(width: layout.dotSize, height: layout.dotSize)
-                .opacity(lit)
-        }
-        .frame(width: layout.itemWidth, height: Look.spaceDotHit)
-        .id("new-space")
-        .accessibilityLabel("New Space")
-        .accessibilityHidden(!store.creatingSpace)
-    }
-
-    /// Both shapes stay in the tree. A live swipe hands emphasis between visible icons,
-    /// or cross-fades dot and icon when the strip needs compact markers.
-    @ViewBuilder private func dot(_ space: Space, origin: UUID?, strip: [UUID]) -> some View {
-        let here = store.currentSpaceID == space.id
-        let icon = space.icon ?? "cloud"
-        let over = Binding(get: { dropTarget == space.id },
-                           set: { dropTarget = $0 ? space.id : nil })
-        let showIcons = Binding(get: { icons == space.id },
-                                set: { icons = $0 ? space.id : nil })
-        let showTheme = Binding(get: { theme == space.id },
-                                set: { theme = $0 ? space.id : nil })
-        let showLive = Binding(get: { live == space.id },
-                               set: { live = $0 ? space.id : nil })
-        SpaceFooterEmphasis(footer: footer, icon: icon, layout: layout,
-            hovered: hovered == space.id, selected: here,
-            reducedMotion: reduceMotion, spaceID: space.id,
-            currentID: origin,
-            targetID: gesture.neighbour?.id, fallbackDrag: gesture.drag,
-            width: sidebarWidth, swiping: gesture.swiping, animation: animation, owner: store)
-        .frame(width: layout.buttonSize, height: layout.buttonSize)
-        .background(!layout.showsButtonBackground ? .clear : dropTarget == space.id ? chromeTheme.selected : hovered == space.id ? chromeTheme.hovered : .clear,
-                    in: .rect(cornerRadius: Look.chipRadius))
-        .modifier(Feel02PressFeedback(enabled: layout.showsButtonBackground, cornerRadius: Look.chipRadius))
-        .frame(width: layout.itemWidth, height: Look.spaceDotHit)
-        .overlay {
-            if !layout.showsButtonBackground && dropTarget == space.id {
-                Circle().strokeBorder(Look.inkPrimary, lineWidth: 1)
-                    .frame(width: layout.iconSize, height: layout.iconSize)
-                    .allowsHitTesting(false)
-            }
-        }
-        .animation(animation, value: hovered == space.id)
-        .contentShape(.rect)
-        .onHover { over in
-            if over { hovered = space.id }
-            else if hovered == space.id { hovered = nil }
-        }
-        .onTapGesture { gesture.monitor.select(space, in: store) }
-        .vaneKeyboardAction { gesture.monitor.select(space, in: store) }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [store] frame in
-            SpaceFooterTargets.set(frame, for: space.id, in: store.window)
-        }
-        .onDisappear { [store] in SpaceFooterTargets.set(nil, for: space.id, in: store.window) }
-        .onDrag { spaceDragPayload(space) }
-        .onDrop(of: [.plainText], delegate: SpaceDrop(store: store, space: space, strip: strip, over: over))
-        .vaneTooltip(space.name, hint: "Click to switch · Right-click to customize", enabled: icons == nil && theme == nil && live == nil)
-        .contextMenu {
-            SpaceMenu(store: store, space: space, icons: showIcons, theme: showTheme,
-                      live: showLive)
-        }
-        .popover(isPresented: showIcons.presented(when: store.profileVisible)) { SpaceIcons(store: store, space: space) }
-        .popover(isPresented: showTheme.presented(when: store.profileVisible)) { ThemeEditor(store: store, space: space) }
-        // In the Space the window is showing, like "New Folder" beside it in the same menu:
-        // a folder belongs to a Pinned section, and this window draws exactly one.
-        .sheet(isPresented: showLive.presented(when: store.profileVisible)) {
-            LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(space.name)
-        .accessibilityAddTraits(here ? [.isButton, .isSelected] : .isButton)
-        .accessibilityHint("Switches to this space.")
-        .accessibilityAction { gesture.monitor.select(space, in: store) }
-    }
-
-    @WindowSidebarWidth private var sidebarWidth
 }
 
 enum SpaceDotBlend {
@@ -4409,6 +4499,13 @@ struct SpaceSectionsLayout<Header: View, Rows: View>: View {
     var body: some View {
         VStack(spacing: Look.rowGap) {
             header()
+            // A barrier: a section's height change re-lays the scroll content only, never the
+            // header and the window above it. Its proposal is the space left, as before.
+            GeometryReader { _ in scroller }
+        }
+    }
+
+    private var scroller: some View {
             ScrollView {
                 rowStack
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport.measure($0) }
@@ -4442,7 +4539,6 @@ struct SpaceSectionsLayout<Header: View, Rows: View>: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport.height = $0 }
             .onHover { viewport.hover($0) }
             .onChange(of: resetIdentity) { viewport.held = 0 }
-        }
     }
 
     @ViewBuilder private var rowStack: some View {
@@ -4472,7 +4568,7 @@ struct SidebarSpaceContent: View {
 }
 
 private struct SidebarSpacePresentation: View {
-    @SidebarObserved var store: TabStore
+    @SidebarMembershipObserved var store: TabStore
     /// The complete-strip boundary preserves this namespace. Grouped native row
     /// roots must also pass cross-root row/tile morph parity before production.
     @Namespace private var strip
@@ -4485,7 +4581,9 @@ private struct SidebarSpacePresentation: View {
 }
 
 private struct SidebarSpaceSectionContent: View {
-    @SidebarObserved var store: TabStore
+    /// Deaf to folding: Pinned's rows resolve and redraw in `PinnedTabs`. Whether there are
+    /// any, all this reads of them, is the same open or folded.
+    @SidebarMembershipObserved var store: TabStore
     @State private var pinnedRowsCache = Feel02SidebarRowsCache()
     /// Held, not observed: the Tidy divider kept while it fades out. See `SidebarTidyExit`.
     @State private var tidyExit = SidebarTidyExit()
@@ -4504,7 +4602,7 @@ private struct SidebarSpaceSectionContent: View {
         } rows: {
             let tidy = TidyTabs.todayCount(store) > 0
             let leaving = tidyExit.leaving(shown: tidy, in: store.currentSpaceID)
-            PinnedTabs(store: store, snapshot: pinned)
+            PinnedTabs(store: store)
             Group {
                 if tidy || leaving {
                     TidyRow().sittingOutSpaceSwitch(store.currentSpaceID)
@@ -4609,18 +4707,20 @@ extension View {
 /// exactly where it is.
 private struct PinnedTabs: View {
     @SidebarObserved var store: TabStore
-    let snapshot: Feel02SidebarRowsCache.Snapshot
+    @State private var rowsCache = Feel02SidebarRowsCache()
 
     /// One observer of `LiveFolders` for the whole section, rather than one per row: the
     /// glyphs all come out of the same object, and a hundred pinned rows each watching it
     /// is a hundred redraws for one refresh.
     var body: some View {
-        PinnedSection(store: store, live: LiveFolders.shared(for: store.profileID), snapshot: snapshot)
+        PinnedSection(store: store, live: LiveFolders.shared(for: store.profileID),
+                      snapshot: rowsCache.resolve(in: store, shape: store.pins))
     }
 }
 
 private struct PinnedSection: View {
-    @SidebarObserved var store: TabStore
+    /// Folding reaches it as a new `snapshot`.
+    @SidebarMembershipObserved var store: TabStore
     @ObservedObject var live: LiveFolders
     let snapshot: Feel02SidebarRowsCache.Snapshot
     @State private var sheet = false
@@ -4682,7 +4782,8 @@ private struct PinnedSection: View {
 /// which is exactly how Arc says it. Pinned draws these and so does Today; `shape` is which
 /// of the two, and the only thing that differs between them.
 private struct ShapeRow: View {
-    @SidebarObserved var store: TabStore
+    /// Not `@SidebarObserved`: the row reads only the splits. See `TabRow`.
+    @SliceObserved<SidebarRowSlice> var store: TabStore
     let row: Pins.Visible
     let tab: Tab?
     let shape: ReferenceWritableKeyPath<TabStore, Pins>
@@ -4725,7 +4826,8 @@ private struct FolderRow: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @Environment(\.sidebarDropMarker) private var dropMarker
-    @SidebarObserved var store: TabStore
+    /// Its own folding arrives as a new `folder`.
+    @SidebarMembershipObserved var store: TabStore
     let folder: Folder
     /// Which section's shape this folder is in — `\.pins` or `\.todayShape`.
     let shape: ReferenceWritableKeyPath<TabStore, Pins>
@@ -5413,12 +5515,7 @@ struct NativeSidebarPublicEnvironment: ViewModifier {
             .environment(\.dynamicTypeSize, inherited.dynamicTypeSize)
             .environment(\.legibilityWeight, inherited.legibilityWeight)
             .environment(\.controlSize, inherited.controlSize)
-            .environment(\.isEnabled, inherited.isEnabled || inherited.libraryCoversSidebar)
-            // A nested hosting view inherits the whole environment above it, so the
-            // cover's own flag would reach every row's views however `isEnabled` is
-            // pinned: each one updated, 20–30 ms whenever a slide landed. The rows
-            // never read it.
-            .environment(\.libraryCoversSidebar, false)
+            .environment(\.isEnabled, inherited.isEnabled)
             .environment(\.multilineTextAlignment, inherited.multilineTextAlignment)
             .environment(\.lineSpacing, inherited.lineSpacing)
             .environment(\.lineLimit, inherited.lineLimit)
@@ -5568,7 +5665,8 @@ private struct TodayEndDropArea: View {
 }
 
 private struct OpenTabs: View {
-    @SidebarObserved var store: TabStore
+    /// Today's folders are in `todayShape`, which this still hears in full.
+    @SidebarMembershipObserved var store: TabStore
     @State private var rowsCache = Feel02SidebarRowsCache()
 
     var body: some View {
@@ -5684,7 +5782,7 @@ private struct StripRow: View {
 /// last-but-one pane hands the row back to the tab it was. Upgrade path: give `Split` a title
 /// and a `TabKind` of its own and it becomes a fourth kind of strip item.
 private struct SplitRow: View {
-    @SidebarObserved var store: TabStore
+    @SidebarMembershipObserved var store: TabStore
     let split: Split
     /// The pane whose place in the strip this row stands in — what a drag of the row moves
     /// and what a drop beside it lands next to.
@@ -5894,7 +5992,8 @@ struct SidebarTabFacts: Equatable {
 }
 
 struct SidebarTabSurface: View {
-    @SidebarObserved var store: TabStore
+    /// Not `@SidebarObserved`: see `TabRow`.
+    @SliceObserved<SidebarRowSlice> var store: TabStore
     let tab: Tab
     var held = false
     @Binding var returnHovering: Bool
@@ -5907,12 +6006,22 @@ struct SidebarTabSurface: View {
     var body: some View {
         // Map window publications to the few values this row draws. The expensive
         // row subtree remains unchanged during command-field/suggestion updates.
+        SidebarTabMarksReader(marks: store.rowMarks(for: tab.id)) { marks in
         SidebarTabPresentation(store: store, tab: tab, held: held, returnHovering: $returnHovering,
-            pr: pr, action: action, selected: previewSelected ?? (store.current == tab.id),
-            ticked: previewSelected == nil ? store.selection.contains(tab.id) : previewTicked,
+            pr: pr, action: action, selected: previewSelected ?? marks.selected,
+            ticked: previewSelected == nil ? marks.ticked : previewTicked,
             previewing: previewSelected != nil, renaming: previewSelected == nil && store.renamingTab == tab.id,
             facts: facts)
+        }
     }
+}
+
+/// Observes one row's `SidebarRowMarks` for a view that is handed its tab rather than made
+/// with it, so the marks it reads are always that tab's.
+private struct SidebarTabMarksReader<Content: View>: View {
+    @ObservedObject var marks: SidebarRowMarks
+    @ViewBuilder let content: (SidebarRowMarks) -> Content
+    var body: some View { content(marks) }
 }
 
 /// Shared ink for live rows and captured rows. Captures supply their selection
@@ -6013,18 +6122,27 @@ struct SidebarTabPresentation: View {
 /// to the few values one row draws; `TabRowContent` and everything under it are rebuilt only
 /// when one of those values, the tab itself or the row's environment actually changes.
 private struct TabRow: View {
-    @SidebarObserved var store: TabStore
+    /// Not `@SidebarObserved`: every row redrew for every tab opened, closed or selected.
+    /// Its selection comes from `marks`, its spoken position from `TabRowSpokenState`.
+    @SliceObserved<SidebarRowSlice> var store: TabStore
     @ObservedObject var tab: Tab
+    @ObservedObject private var marks: SidebarRowMarks
     @ObservedObject private var release = DragRelease.shared
     /// Part of the spoken state; read here so a refreshed live folder still reaches it.
     @Environment(\.livePR) private var pr
 
+    init(store: TabStore, tab: Tab) {
+        _store = SliceObserved(wrappedValue: store)
+        _tab = ObservedObject(wrappedValue: tab)
+        _marks = ObservedObject(wrappedValue: store.rowMarks(for: tab.id))
+    }
+
     var body: some View {
-        let ticked = store.selection.contains(tab.id)
+        let ticked = marks.ticked
         TabRowContent(store: store, tab: tab,
-                      selected: store.current == tab.id, ticked: ticked,
+                      selected: marks.selected, ticked: ticked,
                       // Only a ticked row says or draws how many others are ticked with it.
-                      selectionCount: ticked ? store.selection.count : 0,
+                      selectionCount: marks.tickCount,
                       renaming: store.renamingTab != nil, renamingThis: store.renamingTab == tab.id,
                       facts: SidebarTabFacts(tab),
                       pane: store.split(containing: tab.id) != nil,
@@ -6033,7 +6151,27 @@ private struct TabRow: View {
                       released: release.count(for: tab.id))
         // Out here, not an input of the row: "tab 3 of 21" changes on every row whenever one
         // tab opens or closes, and as an input it redrew the whole list each time.
-        .accessibilityValue(tabState(tab, in: store) + selectionSuffix(ticked, ticked ? store.selection.count : 0))
+        .modifier(TabRowSpokenState(store: store, tab: tab, suffix: selectionSuffix(ticked, marks.tickCount), pr: pr))
+    }
+}
+
+/// A row's spoken value, the one part of it that follows the whole outline.
+private struct TabRowSpokenState: ViewModifier {
+    let store: TabStore
+    @ObservedObject var tab: Tab
+    @ObservedObject private var outline: SidebarRowOutline
+    let suffix: String
+    /// An input only, so a refreshed live folder re-reads the state that speaks it.
+    var pr: GitHub.Row? = nil
+    init(store: TabStore, tab: Tab, suffix: String, pr: GitHub.Row? = nil) {
+        self.store = store
+        _tab = ObservedObject(wrappedValue: tab)
+        _outline = ObservedObject(wrappedValue: store.rowOutline(for: tab))
+        self.suffix = suffix
+        self.pr = pr
+    }
+    func body(content: Content) -> some View {
+        content.accessibilityValue(tabState(tab, at: outline.place, in: store) + suffix)
     }
 }
 
@@ -7142,85 +7280,14 @@ struct TabIcon: View {
     }
 }
 
-// MARK: - Sidebar footer
-
-struct BottomRow: View {
-    @EnvironmentObject var store: TabStore
-    let downloadsHover: DownloadsHover
-    let hasPreviewItems: Bool
-    let preparePreview: () -> Bool
-
-    var body: some View {
-        BottomRowContent(store: store, downloadsHover: downloadsHover, hasPreviewItems: hasPreviewItems,
-                         preparePreview: preparePreview)
-    }
-}
-
-private struct BottomRowContent: View {
-    @AppStorage(SpaceFooterPreferences.showIconsKey, store: .vane) private var showSpaceIcons = true
-    @AppStorage(SpaceFooterPreferences.iconScaleKey, store: .vane) private var spaceIconScale = 1.0
-    @ChromeObserved var store: TabStore
-    @ObservedObject var downloadsHover: DownloadsHover
-    let hasPreviewItems: Bool
-    let preparePreview: () -> Bool
-    @EnvironmentObject private var gesture: SpaceGesture
-
-    var body: some View {
-        HStack(spacing: Look.inset) {
-            LibraryButton(store: store, archive: Archive.shared(for: store.profileID),
-                          downloads: DownloadLibrary.library(for: store.profileID),
-                          hover: downloadsHover, hasPreviewItems: hasPreviewItems,
-                          preparePreview: preparePreview)
-            // A private window has no Spaces — Arc's incognito has none either — so there
-            // is nothing to draw dots for and nothing a `+` could make. The row keeps its
-            // height regardless: nothing in the sidebar's chrome may come and go.
-            if !store.isPrivate {
-                GeometryReader { geometry in
-                    let count = store.swipeStrip.count + (store.creatingSpace || gesture.pull > 0 ? 1 : 0)
-                    let layout = SpaceStripLayout(count: count, availableWidth: geometry.size.width,
-                                                  showIcons: showSpaceIcons, iconScale: spaceIconScale)
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal) {
-                            SpaceDots(layout: layout, footer: gesture.footer, store: store)
-                                .frame(minWidth: geometry.size.width)
-                        }
-                        .scrollIndicators(.never)
-                        .scrollDisabled(!layout.scrolls)
-                        .defaultScrollAnchor(.center)
-                        .background(SpaceFooterScrollAnchor(gesture: gesture, enabled: layout.scrolls))
-                        .onChange(of: store.currentSpaceID, initial: true) {
-                            Motion.animate(Look.quick) {
-                                proxy.scrollTo(store.currentSpaceID, anchor: .center)
-                            }
-                        }
-                        .onChange(of: layout) {
-                            Motion.animate(Look.quick) {
-                                if store.creatingSpace || gesture.pull > 0 {
-                                    proxy.scrollTo("new-space", anchor: .trailing)
-                                } else {
-                                    proxy.scrollTo(store.currentSpaceID, anchor: .center)
-                                }
-                            }
-                        }
-                    }
-                }
-                NewSpaceButton()
-            } else {
-                Spacer(minLength: 0)
-            }
-        }
-        .font(.system(size: 17, weight: .medium))
-        .frame(height: Look.footer)
-    }
-}
-
 // MARK: - Overlays
 
 /// Arc's Library, at the bottom-left corner of the sidebar: the button that slides the
 /// Library panel out over the sidebar. The panel itself is LibraryWindow.swift.
-private struct LibraryButton: View {
+struct LibraryButton: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
-    @ChromeObserved var store: TabStore
+    /// Only acted on: what the glyph draws is the Library's, never the store's.
+    let store: TabStore
     /// Archive stays scoped to this window's profile; regular downloads span profiles.
     @ObservedObject var archive: Archive
     @ObservedObject var downloads: DownloadLibrary
@@ -7250,7 +7317,6 @@ private struct LibraryButton: View {
             // A ring around the glyph while anything is downloading, so progress is visible
             // without opening the Library to look for it.
             .overlay { DownloadRing(downloads: downloads) }
-            .modifier(DownloadFeedbackAnchor(target: .bucket))
             .buttonStyle(TactileButtonStyle())
     }
 

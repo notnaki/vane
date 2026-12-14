@@ -91,6 +91,22 @@ import os
         let tab = store.newBlankTab(loading: wiki(1000))
         store.palette = nil
         let host = BrowserWindowHost(shown: ShownStore(store))
+        // VANE_UI_TRACE_EARLY=<seconds>: the profile starts before the window is built, so
+        // a SwiftUI trace can name every view, not only those made while it records.
+        var earlyTrace: Process?
+        if let dir = ProcessInfo.processInfo.environment["VANE_UI_TRACE_DIR"],
+           let seconds = ProcessInfo.processInfo.environment["VANE_UI_TRACE_EARLY"] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            p.arguments = ["xctrace", "record", "--template",
+                           ProcessInfo.processInfo.environment["VANE_UI_TRACE_TEMPLATE"] ?? "Time Profiler", "--attach", "\(getpid())",
+                           "--instrument", "Points of Interest", "--time-limit", "\(seconds)s",
+                           "--output", "\(dir)/early.trace", "--no-prompt"]
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            try p.run(); earlyTrace = p
+            try await Task.sleep(for: .milliseconds(5000))  // xctrace attaches slowly
+        }
+        defer { earlyTrace?.waitUntilExit() }
         window.contentView = host
         // VANE_UI_HEADLESS=1: never ordered in, so nothing appears on screen; the window
         // reports itself visible so the app takes its real motion paths. Measures the main
@@ -184,7 +200,7 @@ import os
                 try p.run(); sampler = p
                 try await Task.sleep(for: .milliseconds(4000))  // sample attaches slowly
             }
-            if let dir = ProcessInfo.processInfo.environment["VANE_UI_TRACE_DIR"] {
+            if earlyTrace == nil, let dir = ProcessInfo.processInfo.environment["VANE_UI_TRACE_DIR"] {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
                 let seconds = 5 + repeats * (motion + rest) / 1000

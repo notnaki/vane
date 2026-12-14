@@ -154,7 +154,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         if let window = store.window as? VaneWindow, window.libraryClosePending { window.cancelLibraryClosePreparation() }
         // First, before anything else here changes state: the flush that hands the slide
         // to the render server would otherwise lay that out before it could start.
-        let led = !store.libraryOpen && store.librarySwipeMonitor.slide.lead(to: 1)
+        if !store.libraryOpen { _ = store.librarySwipeMonitor.slide.lead(to: 1) }
         store.librarySwipeMonitor.cancelPendingActivation(toward: true)
         // A private window has no Spaces, and ⇧⌘L must still open *something*: falling back
         // beats a keystroke that silently does nothing and a rail with no tile lit.
@@ -177,16 +177,11 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         // The command bar would stay drawn over the Library and keep every click (⇧⌘L, the
         // Archive menu and toasts can open it under the bar; the swipe clears it the same way).
         if store.palette != nil { store.palette = nil }
-        // Before the cover's own transaction below: bumped after it, the token's change
-        // forced SwiftUI to flush that transaction on the spot, about 8 ms of each open.
+        // Before `libraryOpen` below: bumped after it, the token's change forced SwiftUI to
+        // flush that transaction on the spot, about 8 ms of each open.
         // A field mounted by this open takes the keyboard whatever the token says.
         shared.focusSearch()
-        if !store.libraryOpen {
-            store.libraryOpen = true
-            // The render server is sliding already: cover the sidebar in this same
-            // update rather than with a stall of its own as the slide lands.
-            if led { store.librarySidebarCover.settle() }
-        }
+        if !store.libraryOpen { store.libraryOpen = true }
     }
 
     /// ⇧⌘L and the footer glyph: the same keystroke that opened it closes it again.
@@ -223,7 +218,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
                 return
             }
         }
-        let led = store.libraryOpen && store.librarySwipeMonitor.slide.lead(to: 0)
+        if store.libraryOpen { _ = store.librarySwipeMonitor.slide.lead(to: 0) }
         shared.forgetPrivateQuery(in: store)
         store.librarySwipeMonitor.cancelPendingActivation(toward: false)
         // The prepared panel stays mounted through its exit. Relinquish its responder
@@ -233,10 +228,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
             window.makeFirstResponder(nil)
         }
         if shared.filterSection != nil { shared.filterSection = nil }
-        if store.libraryOpen {
-            store.libraryOpen = false
-            if led { store.librarySidebarCover.settle() }
-        }
+        if store.libraryOpen { store.libraryOpen = false }
         store.focusPage()
     }
 }
@@ -1476,6 +1468,7 @@ private struct ArchivedTabsPane: View {
         let littleOnly: Bool
         let profileIDs: Set<UUID>
     }
+    private struct Refresh: Equatable { let request: Request; let open: Bool }
     private var request: Request {
         Request(revision: archives.revision, query: library.query(in: store), littleOnly: library.littleArcOnly,
                 profileIDs: store.isPrivate ? [] : library.profileFilters[.archived, default: []])
@@ -1515,8 +1508,16 @@ private struct ArchivedTabsPane: View {
                 }
             }
         }
-        .task(id: request) {
+        .task(id: Refresh(request: request, open: store.libraryOpen)) {
             let asked = request
+            // Opening or closing asks only for what is not shown yet.
+            if resultGate.isCurrent(asked, refreshing: false) { searching = false; return }
+            if !store.libraryOpen {
+                // Closed, the panel is still laid out offscreen. A tab archived now must not
+                // re-search and re-lay out the list under the sidebar's own motion, about
+                // 15 ms of it: the list catches up once archiving pauses, or as it opens.
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
             searching = true
             if !asked.query.isEmpty {
                 do { try await Task.sleep(for: LocalSuggestionReader.debounce) } catch { return }

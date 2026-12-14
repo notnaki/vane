@@ -274,10 +274,11 @@ private struct FavouritePreviewModifier: ViewModifier {
     @State private var owner = UUID()
     @StateObject private var escape = FavouritePreviewEscape()
     private var keyboardOpened: Bool { hover.keyboardOpened }
-    @AppStorage("favouritePreviews") private var enabled = true
-    @AppStorage("favouritePreviews.github") private var github = true
-    @AppStorage("favouritePreviews.gmail") private var gmail = true
-    @AppStorage("favouritePreviews.calendar") private var calendar = true
+    // Not `@AppStorage`: see `ScreenPref`. The standard domain, as before.
+    @ScreenPref("favouritePreviews", store: .standard) private var enabled = true
+    @ScreenPref("favouritePreviews.github", store: .standard) private var github = true
+    @ScreenPref("favouritePreviews.gmail", store: .standard) private var gmail = true
+    @ScreenPref("favouritePreviews.calendar", store: .standard) private var calendar = true
 
     private var context: FavouritePreviewContext? {
         (tab.homeURL ?? tab.currentURL).flatMap { FavouritePreviewContext(profileID: tab.profileID, url: $0) }

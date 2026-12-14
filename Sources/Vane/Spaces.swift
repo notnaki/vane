@@ -133,16 +133,41 @@ enum Spaces {
     /// remembers whichever one left it last.
     private static let lastTabKey = "lastSpaceTab"
 
-    static func lastTab(in space: UUID, defaults: UserDefaults = .vane) -> String? {
-        (defaults.dictionary(forKey: lastTabKey) as? [String: String])?[space.uuidString]
+    static func lastTab(in space: UUID, defaults: UserDefaults? = nil) -> String? {
+        guard let defaults else { return MainActor.assumeIsolated { LastTabs.shared.rows[space.uuidString] } }
+        return (defaults.dictionary(forKey: lastTabKey) as? [String: String])?[space.uuidString]
     }
 
     /// A `url` of nil forgets the Space's row. Callers retain web pages and local
     /// Easels, while blank tabs, files and other internal addresses remain transient.
-    static func rememberTab(_ url: String?, in space: UUID, defaults: UserDefaults = .vane) {
+    static func rememberTab(_ url: String?, in space: UUID, defaults: UserDefaults? = nil) {
+        guard let defaults else { return MainActor.assumeIsolated { LastTabs.shared.remember(url, in: space) } }
         var all = (defaults.dictionary(forKey: lastTabKey) as? [String: String]) ?? [:]
         all[space.uuidString] = url
         defaults.set(all, forKey: lastTabKey)
+    }
+
+    /// The rows, read from the defaults once and kept. A switch reads one row and writes
+    /// one, and bridging the whole dictionary in and out for each cost milliseconds of the
+    /// switch's first frame once it had grown (one row per Space ever left).
+    @MainActor private final class LastTabs {
+        static let shared = LastTabs()
+        private(set) lazy var rows = (UserDefaults.vane.dictionary(forKey: Spaces.lastTabKey) as? [String: String]) ?? [:]
+        private var writing = false
+
+        func remember(_ url: String?, in space: UUID) {
+            guard rows[space.uuidString] != url else { return }
+            rows[space.uuidString] = url
+            guard !writing else { return }
+            writing = true
+            // Written after the switch's frame, once for any number of rows it changed.
+            // Through `vaneState`: a write to `vane` redraws every `@AppStorage` reader in
+            // every window.
+            DispatchQueue.main.async { [self] in
+                writing = false
+                UserDefaults.vaneState.set(rows, forKey: Spaces.lastTabKey)
+            }
+        }
     }
 
     // MARK: - Favourites are global

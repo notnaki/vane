@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Keep keyboard focus available after a click, but only draw its indicator when
 /// the user is interacting through the keyboard. One passive monitor serves all controls.
-@MainActor private final class KeyboardFocusVisibility: ObservableObject {
+@MainActor final class KeyboardFocusVisibility: ObservableObject {
     static let shared = KeyboardFocusVisibility()
     @Published private(set) var visible = false
     private var monitor: Any?
@@ -353,6 +353,15 @@ private struct KeyboardAction: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.bufferedSidebarFocus) private var bufferedFocus
     @Environment(\.nativeSidebarNavigationRow) private var nativeNavigation
+    /// The sidebar stays enabled hidden and under the Library (`LibrarySidebarCover`): a
+    /// key reaching one of its controls then acts on nothing. Asked at the key press, not
+    /// read into `body`, so its flips re-render nothing.
+    @Environment(\.windowDragGroundInSidebar) private var inSidebar
+    /// A row a folder's collapse parked is likewise enabled, and refused here.
+    private var inert: Bool {
+        if let row = nativeNavigation, let navigation = row.navigation, !navigation.admits(row.row) { return true }
+        return inSidebar && LibrarySidebarCover.hidesSidebar(in: NSApp.keyWindow)
+    }
     @State private var focusOwner = UUID()
     @FocusState private var focused: Bool
     @ObservedObject private var focusVisibility = KeyboardFocusVisibility.shared
@@ -407,14 +416,14 @@ private struct KeyboardAction: ViewModifier {
                 return NativeSidebarNavigation.moveOuter(from: focusOwner, backwards: backwards) ? .handled : .ignored
             }
             .onKeyPress(keys: [.return, .space], phases: .down) { press in
-                guard focused, enabled, isEnabled, press.modifiers.isEmpty else { return .ignored }
+                guard focused, enabled, isEnabled, !inert, press.modifiers.isEmpty else { return .ignored }
                 focusVisibility.showForKeyboard()
                 InteractionSounds.play(.press)
                 action()
                 return .handled
             }
             .onKeyPress(keys: [.downArrow], phases: .down) { press in
-                guard focused, enabled, isEnabled, press.modifiers.intersection([.command, .control, .option, .shift]) == .option, let previewAction else { return .ignored }
+                guard focused, enabled, isEnabled, !inert, press.modifiers.intersection([.command, .control, .option, .shift]) == .option, let previewAction else { return .ignored }
                 focusVisibility.showForKeyboard()
                 previewAction()
                 return .handled

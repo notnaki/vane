@@ -60,30 +60,3 @@ struct SpaceStripLayout: Equatable {
         showsAllIcons = showIcons
     }
 }
-
-/// Measure the real footer viewport in window coordinates so both sidebar navigation
-/// monitors leave its scroll gestures alone, including in the floating sidebar.
-struct SpaceFooterScrollAnchor: NSViewRepresentable {
-    let gesture: SpaceGesture
-    let enabled: Bool
-
-    final class Anchor: NSView {
-        weak var gesture: SpaceGesture?
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-
-    func makeNSView(context: Context) -> Anchor { Anchor() }
-
-    func updateNSView(_ view: Anchor, context: Context) {
-        if view.gesture !== gesture, view.gesture?.scrollingFooter === view {
-            view.gesture?.scrollingFooter = nil
-        }
-        view.gesture = gesture
-        if enabled { gesture.scrollingFooter = view }
-        else if gesture.scrollingFooter === view { gesture.scrollingFooter = nil }
-    }
-
-    static func dismantleNSView(_ view: Anchor, coordinator: ()) {
-        if view.gesture?.scrollingFooter === view { view.gesture?.scrollingFooter = nil }
-    }
-}

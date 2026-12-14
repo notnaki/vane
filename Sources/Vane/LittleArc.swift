@@ -510,12 +510,13 @@ struct LittleArcView: View {
                     // Over the page it needs a ground of its own; above it, the window's shows.
                     .background { if autoHide { ZStack { WindowGlass(); SpaceGround() } } }
             } page: {
-                WebCard(showsFrame: false)
+                WebCard(store: store, showsFrame: false)
             }
             // Last, so ⌘L's bar composites over the bar as well as the page.
             if let mode = store.palette {
                 PaletteView(mode: mode) { store.palette = nil }
-                    .transition(.opacity)
+                    // It fades itself in (`PaletteAppear`); this is the close's fade.
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
         }
         // `.fullSizeContentView` still leaves SwiftUI a titlebar-sized safe area, which
@@ -546,7 +547,7 @@ struct LittleArcBar: View {
     var body: some View {
         HStack(spacing: Look.inset) {
             Spacer().frame(width: 62)          // traffic lights
-            AddressPill(tab: store.active, showsProfile: true)
+            AddressPill(store: store, tab: store.active, showsProfile: true)
             OpenInButton()
                 .layoutPriority(1)
         }

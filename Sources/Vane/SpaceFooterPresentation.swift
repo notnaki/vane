@@ -364,27 +364,6 @@ extension EnvironmentValues {
     }
 }
 
-struct NativeSpaceFooterMarker: NSViewRepresentable {
-    let presentation: SpaceFooterPresentation
-    let owner: TabStore
-    let id: UUID
-    let icon: String
-    let layout: SpaceStripLayout
-    let hovered: Bool
-    let reduced: Bool
-    @Environment(\.colorScheme) private var scheme
-
-    func makeNSView(context: Context) -> NativeSpaceFooterMarkerView { NativeSpaceFooterMarkerView() }
-    func updateNSView(_ view: NativeSpaceFooterMarkerView, context: Context) {
-        view.presentation = presentation
-        presentation.mount(view, owner: owner, id: id, icon: icon, layout: layout,
-                           hovered: hovered, scheme: scheme, reduced: reduced)
-    }
-    static func dismantleNSView(_ view: NativeSpaceFooterMarkerView, coordinator: ()) {
-        view.presentation?.detach(view)
-    }
-}
-
 @MainActor final class NativeSpaceFooterMarkerView: NSView {
     struct Configuration {
         let id: UUID

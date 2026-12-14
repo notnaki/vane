@@ -108,9 +108,10 @@ struct StatusBarView: View {
     @State private var modifiers: NSEvent.ModifierFlags = []
     @State private var modifierMonitor: Any?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(LinkInteraction.Preferences.littleKey, store: .vane) private var littleLinks = true
-    @AppStorage(LinkInteraction.Preferences.shiftKey, store: .vane) private var shiftPeek = true
-    @AppStorage(Peek.prefKey, store: .vane) private var automaticPeek = true
+    // Not `@AppStorage`: see `ScreenPref`.
+    @ScreenPref(LinkInteraction.Preferences.littleKey) private var littleLinks = true
+    @ScreenPref(LinkInteraction.Preferences.shiftKey) private var shiftPeek = true
+    @ScreenPref(Peek.prefKey) private var automaticPeek = true
 
     private var preferences: LinkInteraction.Preferences {
         .init(littleLinks: littleLinks, shiftPeek: shiftPeek, automaticPeek: automaticPeek)

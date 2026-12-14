@@ -75,7 +75,7 @@ struct WelcomeBrowserPreview: View {
                     BrowserSampleTrafficLights().frame(maxWidth: .infinity).frame(height: Look.lightDisc)
                         .opacity(Look.lightHoverAlpha).allowsHitTesting(false)
                 }.accessibilityHidden(true)
-            AddressPill(tab: nil, displayAddress: "\(sample.work ? "notes" : "fieldnotes").example", layoutWidth: Look.sidebarWidth)
+            AddressPill(store: store, tab: nil, displayAddress: "\(sample.work ? "notes" : "fieldnotes").example", layoutWidth: Look.sidebarWidth)
                 .environmentObject(store).disabled(true).allowsHitTesting(false).accessibilityHidden(true)
                 .overlay {
                     Button { animate { sample.searchOpen.toggle() } } label: { Color.clear.contentShape(.rect) }

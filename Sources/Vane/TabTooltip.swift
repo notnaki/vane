@@ -120,7 +120,7 @@ enum TabTooltipLayout {
     }
 
     private func show(for anchor: TabTooltipAnchorView) {
-        guard anchor.enabled, !SearchCover.covers(anchor), let owner = anchor.window, owner.isKeyWindow, NSApp.isActive,
+        guard anchor.enabled, !SearchCover.covers(anchor), !anchor.sidebarInert, let owner = anchor.window, owner.isKeyWindow, NSApp.isActive,
               !anchor.isHiddenOrHasHiddenAncestor, !anchor.tooltipRect.isEmpty,
               let screen = owner.screen else { dismiss(); return }
         let pointer = anchor.convert(owner.convertPoint(fromScreen: mouseLocation()), from: nil)
@@ -342,6 +342,10 @@ final class TabTooltipAnchorView: NSView {
     private(set) var shortcut: String?
     private(set) var centered = false
     private(set) var enabled = true
+    /// In the sidebar, which stays enabled hidden or under the Library: its tracking area
+    /// still sees the pointer over whatever covers it then (`LibrarySidebarCover`).
+    private(set) var inSidebar = false
+    var sidebarInert: Bool { inSidebar && LibrarySidebarCover.hidesSidebar(in: window) }
     /// Set on sidebar tab rows: the tooltip shows the tab's preview card instead.
     private(set) weak var previewTab: Tab?
     private(set) weak var previewStore: TabStore?
@@ -364,7 +368,8 @@ final class TabTooltipAnchorView: NSView {
 
     func configure(title: String, hint: String? = "Double-click to rename", shortcut: String? = nil,
                    centered: Bool = false, enabled: Bool, theme: SpaceChromeTheme = SpaceChromeTheme(),
-                   preview: Tab? = nil, store: TabStore? = nil) {
+                   preview: Tab? = nil, store: TabStore? = nil, inSidebar: Bool = false) {
+        self.inSidebar = inSidebar
         previewTab = preview
         previewStore = store
         let changed = self.title != title || self.hint != hint || self.shortcut != shortcut
@@ -393,7 +398,7 @@ final class TabTooltipAnchorView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        if enabled, !SearchCover.covers(self) { tooltip.enter(for: self) }
+        if enabled, !SearchCover.covers(self), !sidebarInert { tooltip.enter(for: self) }
     }
     override func mouseExited(with event: NSEvent) { tooltip.exit(for: self) }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -411,10 +416,11 @@ private struct TabTooltipAnchor: NSViewRepresentable {
     var preview: Tab? = nil
     var store: TabStore? = nil
     @Environment(\.spaceChromeTheme) private var theme
+    @Environment(\.windowDragGroundInSidebar) private var inSidebar
     func makeNSView(context: Context) -> TabTooltipAnchorView { TabTooltipAnchorView() }
     func updateNSView(_ view: TabTooltipAnchorView, context: Context) {
         view.configure(title: title, hint: hint, shortcut: shortcut, centered: centered, enabled: enabled, theme: theme,
-                       preview: preview, store: store)
+                       preview: preview, store: store, inSidebar: inSidebar)
     }
     static func dismantleNSView(_ view: TabTooltipAnchorView, coordinator: ()) {
         view.tooltip.dismiss(for: view)

@@ -57,7 +57,7 @@ import SwiftUI
 struct WindowTitleSync: View {
     @EnvironmentObject private var store: TabStore
     @EnvironmentObject private var profiles: ProfileManager
-    @AppStorage(WindowTitle.preferenceKey, store: .vane) private var includePage = true
+    @ScreenPref(WindowTitle.preferenceKey) private var includePage = true
 
     var body: some View {
         let profile = profiles.profiles.first { $0.id == store.profileID } ?? store.profile

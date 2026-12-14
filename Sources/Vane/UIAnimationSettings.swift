@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Speeds are read at the next interaction, including by native completion clocks.
 /// Keep this independent of the main actor: Look also serves headless checks.
@@ -50,7 +51,28 @@ enum UIAnimation: String, CaseIterable, Identifiable, Sendable {
         Self.normalized(defaults.double(forKey: key))
     }
 
-    func duration(_ seconds: Double) -> Double { seconds / speed() }
+    func duration(_ seconds: Double) -> Double { seconds / Self.cachedSpeed(self) }
+
+    /// `speed()` for the app's own defaults, kept until any of them changes. Each read went
+    /// to CFPreferences, delivering every pending change first: about 2 ms of a folder
+    /// toggle, through `Look.quick` and `Look.appear` in the bodies it redraws.
+    private static let cache = OSAllocatedUnfairLock<[UIAnimation: Double]?>(initialState: nil)
+    private static func cachedSpeed(_ animation: UIAnimation) -> Double {
+        if let speed = cache.withLock({ $0?[animation] }) { return speed }
+        _ = invalidation
+        let speed = animation.speed()
+        cache.withLock { $0 = ($0 ?? [:]).merging([animation: speed]) { $1 } }
+        return speed
+    }
+    private static let invalidation: Void = {
+        _ = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
+                                                   queue: nil) { note in
+            // Not for `vaneState`, which a folder folding or a tab opening writes, and
+            // which never holds these keys.
+            guard (note.object as AnyObject?) !== UserDefaults.vaneState else { return }
+            cache.withLock { $0 = nil }
+        }
+    }()
 
     func reset(in defaults: UserDefaults = .vane) { defaults.removeObject(forKey: key) }
 
