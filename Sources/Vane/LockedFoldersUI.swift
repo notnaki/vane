@@ -172,7 +172,7 @@ struct LockedFolderPage: View {
 /// embedded LocalAuthentication view sits under a fingerprint glyph inside it, so the scan
 /// runs in the page rather than in a system sheet; `attached` runs once that view (for each
 /// context) is attached, which is the earliest an embedded evaluation stays inline.
-struct InlineUnlockButton: View {
+package struct InlineUnlockButton: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let context: LAContext
     let inline: Bool
@@ -181,7 +181,17 @@ struct InlineUnlockButton: View {
     var attached: () -> Void = {}
     let action: () -> Void
 
-    var body: some View {
+    package init(context: LAContext, inline: Bool, authenticating: Bool, title: String,
+                 attached: @escaping () -> Void = {}, action: @escaping () -> Void) {
+        self.context = context
+        self.inline = inline
+        self.authenticating = authenticating
+        self.title = title
+        self.attached = attached
+        self.action = action
+    }
+
+    package var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 if inline {

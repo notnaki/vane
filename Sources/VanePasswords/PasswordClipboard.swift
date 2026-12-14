@@ -1,4 +1,5 @@
 import AppKit
+import vane
 
 @MainActor enum PasswordClipboard {
     static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")

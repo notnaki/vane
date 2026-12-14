@@ -3,6 +3,7 @@ import Security
 import SwiftUI
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 @MainActor final class PasswordManagerSearchTests: XCTestCase {
     func testSearchCombinesSiteAndUsernameAndIgnoresExtraWhitespace() {

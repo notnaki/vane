@@ -21,7 +21,7 @@ import Combine
 /// ponytail: NSAccessibility.post rather than SwiftUI's AccessibilityNotification — one
 /// call, no availability dance, and it works from inside any of these views. Ceiling: it
 /// is fire-and-forget, so there is no way to know whether it was actually spoken.
-@MainActor func axAnnounce(_ text: String) {
+@MainActor package func axAnnounce(_ text: String) {
     NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                          userInfo: [.announcement: text,
                                     .priority: NSAccessibilityPriorityLevel.high.rawValue])

@@ -22,10 +22,10 @@ package struct SpaceChromeTheme: Equatable {
     var pillFill: Color { Look.pillFill }
     var controlFill: Color { Look.controlFill }
     var cardFill: Color { Look.cardFill }
-    var barFill: Color { primary == nil ? Look.barFill : bubble }
-    var barSelected: Color { Look.barSelected }
+    package var barFill: Color { primary == nil ? Look.barFill : bubble }
+    package var barSelected: Color { Look.barSelected }
     var barHovered: Color { Look.barHovered }
-    var accentSelected: Color { primary == nil ? Look.accentSelected : tone(0.58).opacity(0.16) }
+    package var accentSelected: Color { primary == nil ? Look.accentSelected : tone(0.58).opacity(0.16) }
     var paneFrame: Color { primary == nil ? Look.paneFrame : tone(0.62).opacity(0.5) }
     var dropHalf: Color { primary == nil ? Look.dropHalf : tone(0.58).opacity(0.22) }
     /// Keep native tinted controls readable even when the primary dot is near black
@@ -67,7 +67,7 @@ private struct SpaceChromeThemeKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    var spaceChromeTheme: SpaceChromeTheme {
+    package var spaceChromeTheme: SpaceChromeTheme {
         get { self[SpaceChromeThemeKey.self] }
         set { self[SpaceChromeThemeKey.self] = newValue }
     }

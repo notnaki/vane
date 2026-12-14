@@ -50,7 +50,7 @@ package struct PasswordOrigin: Hashable, Sendable {
         return parts.url
     }
     /// Never traps: an imported row with an unwritable host became a crash on save.
-    var url: URL { rebuilt ?? URL(string: "https://invalid.invalid")! }
+    package var url: URL { rebuilt ?? URL(string: "https://invalid.invalid")! }
 
     package func key(account: String) -> String {
         // Keep last-used stamps and UI identities for existing default HTTPS credentials.

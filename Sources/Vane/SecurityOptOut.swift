@@ -6,7 +6,7 @@ import CryptoKit
 /// the "off" also needs a marker in this app's own data-protection keychain, which another
 /// program running as the same user cannot create (`defaults write` can edit the plist).
 /// An unsigned build has no such keychain, so its requirements cannot be turned off.
-enum SecurityOptOut {
+package enum SecurityOptOut {
     struct Markers: @unchecked Sendable {
         var has: (String) -> Bool
         var set: (String, Bool) -> Void
@@ -15,11 +15,11 @@ enum SecurityOptOut {
     /// Swapped for an in-memory one under test, so no test touches the real keychain.
     nonisolated(unsafe) static var markers = Markers.keychain
 
-    nonisolated static func isOff(_ key: String) -> Bool {
+    package nonisolated static func isOff(_ key: String) -> Bool {
         UserDefaults.vane.object(forKey: key) as? Bool == false && markers.has(account(key))
     }
 
-    nonisolated static func set(_ key: String, required: Bool) {
+    package nonisolated static func set(_ key: String, required: Bool) {
         markers.set(account(key), !required)
         UserDefaults.vane.set(required, forKey: key)
     }

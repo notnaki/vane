@@ -3,6 +3,7 @@ import Combine
 import AppKit
 import SwiftUI
 @testable import vane
+@testable import VanePasswords
 
 @MainActor final class Feel06ManagementTests: XCTestCase {
     override func setUp() async throws { await MainActor.run { TestEnvironment.prepare() } }

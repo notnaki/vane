@@ -45,7 +45,7 @@ package struct BackupLibrary: @unchecked Sendable {
         if ["certException.", "sitePermission.", "externalApp.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }
         // Turning password authentication off asks for it first; a restored file must not
         // do it without asking. Dropped, so the restore leaves it on (the default).
-        if key == PasswordFillGate.requiredKey || key == PasswordPaneLock.requiredKey { return true }
+        if key == PasswordFillGate.requiredKey || key == PasswordsHooks.paneLockRequiredKey { return true }
         return [HTTPSOnly.exceptionsKey, ExtensionConsent.baseKey].contains { isProfileKey(key, base: $0) }
     }
     /// Per-profile key for `base`: the base itself, or the base with a profile's suffix.
