@@ -2,9 +2,9 @@ import SwiftUI
 
 /// A folder in Arc's Pinned section: a name, a glyph and whether it is folded shut. It holds
 /// no children — see `Pins` for why.
-struct Folder: Identifiable, Codable, Equatable, Sendable {
-    var id = UUID()
-    var name: String
+package struct Folder: Identifiable, Codable, Equatable, Sendable {
+    package var id = UUID()
+    package var name: String
     /// An SF Symbol name, or a single emoji the user picked with ⌃⌘Space. Which of the two
     /// it is, is decided by looking at the string (`isEmoji`) rather than by a second field:
     /// a symbol name is always ASCII and an emoji never is.
@@ -16,7 +16,7 @@ struct Folder: Identifiable, Codable, Equatable, Sendable {
     /// ordinary folder and on every folder saved before Live Folders existed — which is why
     /// it is an Optional with a default rather than a `kind` every folder has to answer.
     /// See LiveFolders.swift.
-    var live: LiveSource? = nil
+    package var live: LiveSource? = nil
     /// The rows the live source put here, by the url each stands for. Written down with the
     /// folder, and the *only* thing that says which rows are the folder's own work: a page
     /// you dragged into a live folder is not in here, so a refresh never closes it, never
@@ -89,14 +89,14 @@ struct Folder: Identifiable, Codable, Equatable, Sendable {
 /// ponytail: nesting is capped at `maxDepth` (three levels). Arc allows deeper; three is
 /// what fits a 250pt sidebar once each level is indented, and the cap lives in one constant
 /// — raising it is changing that number, because nothing else counts levels.
-struct Pins: Codable, Equatable, Sendable {
+package struct Pins: Codable, Equatable, Sendable {
     /// What a row is. A folder carries its own record; a tab carries only its identity.
     enum Row: Codable, Equatable, Sendable {
         case folder(Folder)
         case tab(String)
     }
 
-    struct Entry: Codable, Equatable, Sendable, Identifiable {
+    package struct Entry: Codable, Equatable, Sendable, Identifiable {
         var row: Row
         /// The folder this row sits in, nil at the top of the Pinned section. Always a
         /// folder that appears *earlier* in the array, which is what makes every walk up
@@ -107,13 +107,13 @@ struct Pins: Codable, Equatable, Sendable {
         /// Optional keeps shapes saved before arrival previews decodable.
         var liveArrival: Bool? = nil
 
-        var id: String {
+        package var id: String {
             switch row {
             case .folder(let f): f.id.uuidString
             case .tab(let t): t
             }
         }
-        var folder: Folder? {
+        package var folder: Folder? {
             if case .folder(let f) = row { return f }
             return nil
         }
@@ -123,14 +123,14 @@ struct Pins: Codable, Equatable, Sendable {
         }
     }
 
-    var entries: [Entry] = []
+    package var entries: [Entry] = []
 
     /// Three levels of folder. See the type's own note.
-    static let maxDepth = 2
+    package static let maxDepth = 2
 
     // MARK: Reading
 
-    var isEmpty: Bool { entries.isEmpty }
+    package var isEmpty: Bool { entries.isEmpty }
 
     func index(of id: String) -> Int? { entries.firstIndex { $0.id == id } }
     func index(of folder: UUID) -> Int? { index(of: folder.uuidString) }
@@ -148,7 +148,7 @@ struct Pins: Codable, Equatable, Sendable {
         return out
     }
 
-    func depth(of i: Int) -> Int { ancestors(of: i).count }
+    package func depth(of i: Int) -> Int { ancestors(of: i).count }
 
     /// The row at `i` together with everything nested under it. A tab is its own subtree.
     func subtree(at i: Int) -> Range<Int> {
@@ -160,11 +160,11 @@ struct Pins: Codable, Equatable, Sendable {
 
     /// Every tab id in the section, in drawing order — what the strip is re-sorted to and
     /// what is written down.
-    var tabs: [String] { entries.compactMap(\.tab) }
+    package var tabs: [String] { entries.compactMap(\.tab) }
 
     /// The folder a row sits directly in, nil at the top of the section. What a tab's
     /// accessibility value says after "pinned".
-    func folder(holding id: String) -> Folder? {
+    package func folder(holding id: String) -> Folder? {
         guard let i = index(of: id), let parent = entries[i].parent else { return nil }
         return folder(parent)
     }
@@ -1556,7 +1556,7 @@ extension TabStore {
     /// Space. A sidecar file (the way `Suspension.SpaceState` does it) would be the tidier
     /// home, but this is one `Data` of a few hundred bytes and the flat url list it belongs
     /// to already lives here. `forgetShape` is what takes a deleted Space's key with it.
-    nonisolated static func shapeKey(_ kind: TabKind = .pinned, space: UUID?, profileID: UUID) -> String {
+    package nonisolated static func shapeKey(_ kind: TabKind = .pinned, space: UUID?, profileID: UUID) -> String {
         let name = kind == .today ? "todayShape" : "pinShape"
         return ProfileManager.defaultsKey(space.map { "\(name).\($0.uuidString)" } ?? name,
                                           profileID)
@@ -1596,7 +1596,7 @@ extension TabStore {
 
     /// nil for a Space that has never had folders in that section — and for junk in the key,
     /// which loads as "no folders" rather than as a failure to bring the Space up at all.
-    static func savedShape(_ kind: TabKind = .pinned, space: UUID?, profileID: UUID) -> Pins? {
+    package static func savedShape(_ kind: TabKind = .pinned, space: UUID?, profileID: UUID) -> Pins? {
         if kind != .favourite, let space,
            let saved = ProfileManager.shared.spaces(for: profileID).first(where: { $0.id == space }),
            let layout = saved.layout, layout.matches(saved), (try? layout.validate()) != nil {

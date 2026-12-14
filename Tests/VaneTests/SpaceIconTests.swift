@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneImport
 
 @MainActor final class SpaceIconTests: XCTestCase {
     func testArcEmojiAndObviousBuiltInIconsSurviveParsing() throws {

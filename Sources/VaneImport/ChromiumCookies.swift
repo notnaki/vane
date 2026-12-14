@@ -4,6 +4,7 @@ import Foundation
 import Security
 import SQLite3
 import WebKit
+import vane
 
 /// Chromium macOS v10 AES-CBC. Secrets and decrypted values remain in memory.
 enum SafeStorage {

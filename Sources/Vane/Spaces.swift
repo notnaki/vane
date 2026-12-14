@@ -8,9 +8,9 @@ import Foundation
 /// and appearance; the Favourites grid belongs to the *profile* and shows in every Space of
 /// it. Vane wrote Favourites into each Space (`Space.pinnedURLs`), so switching Space swapped
 /// the grid out — `migrate` is what un-does that on the first read, once, in place.
-enum Spaces {
+package enum Spaces {
     /// Curated SF Symbols offered beside the system emoji picker.
-    static let icons = [
+    package static let icons = [
         "cloud", "star", "bolt", "book", "briefcase", "gamecontroller",
         "music.note", "heart", "leaf", "flame", "house", "cart",
         "graduationcap", "hammer", "paintbrush", "globe", "camera", "film",
@@ -173,7 +173,7 @@ enum Spaces {
     // MARK: - Favourites are global
 
     /// Arc caps the grid at twelve tiles.
-    static let favouritesCap = 12
+    package static let favouritesCap = 12
 
     /// The union of the profile's Favourites and every Space's old per-space grid, in order:
     /// what the profile already had first (it is the newest list, written by the last window
@@ -182,7 +182,7 @@ enum Spaces {
     ///
     /// Pure so the migration can be proved without a disk: this is the one function that can
     /// silently lose somebody's favourites.
-    static func mergedFavourites(existing: [URL], perSpace: [[URL]],
+    package static func mergedFavourites(existing: [URL], perSpace: [[URL]],
                                  cap: Int = favouritesCap) -> [URL] {
         var seen = Set<String>()
         var out: [URL] = []
@@ -364,7 +364,7 @@ enum Spaces {
     }
 
     @discardableResult
-    @MainActor static func delete(_ id: UUID, in profileID: UUID) -> Bool {
+    @MainActor package static func delete(_ id: UUID, in profileID: UUID) -> Bool {
         let showing = TabStore.all.filter { $0.profileID == profileID && $0.currentSpaceID == id }
         // Flush the shared live tabs before reading the saved Space.
         guard canDelete(id, profile: profileID, authentication: .shared),
@@ -442,7 +442,7 @@ enum Spaces {
     /// How many colours a Space's ground is mixed from at most. Arc's editor caps its canvas
     /// at three dots and so does this: a fourth band across a 250pt sidebar is a stop nobody
     /// can see, and the "+" that made it would be a button that does nothing visible.
-    static let maxThemeColors = 3
+    package static let maxThemeColors = 3
 
     /// A Space's colours, first one first. A Space that predates the gradient has only
     /// `colorHex`, and reads as the one-colour theme it is.
@@ -468,7 +468,7 @@ enum Spaces {
         return fallback.compactMap(ThemeColor.init(hex:))
     }
 
-    static func setPalette(_ colors: [ThemeColor], on space: inout Space, harmony: ThemeHarmony? = nil) {
+    package static func setPalette(_ colors: [ThemeColor], on space: inout Space, harmony: ThemeHarmony? = nil) {
         let list = Array(colors.prefix(maxThemeColors))
         setThemeColors(list.map(\.hex), on: &space)
         space.themePalette = list.isEmpty ? nil : list

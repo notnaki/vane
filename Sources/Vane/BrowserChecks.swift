@@ -1345,10 +1345,7 @@ import WebKit
         }
 
         private func arcCookieChecks(_ tab: Tab, profile: UUID) async throws {
-            let row = ArcImport.Vault.Cookie(host: "127.0.0.1", name: "arc_private_fixture", path: "/",
-                                             value: Data(), expires: 0, secure: false,
-                                             httpOnly: true, sameSite: 2)
-            guard let cookie = ArcImport.cookie(row, value: "fixture-token") else {
+            guard let cookie = ImportHooks.arcCookie("127.0.0.1", "arc_private_fixture", "fixture-token") else {
                 throw Failure("Arc's cookie fixture could not be constructed")
             }
             let store = ProfileManager.dataStore(for: profile).httpCookieStore

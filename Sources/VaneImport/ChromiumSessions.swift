@@ -1,4 +1,5 @@
 import Foundation
+import vane
 
 /// A Chromium profile's open windows — tabs in order, pinned state, the page each tab was
 /// showing, and tab groups — read from `Sessions/Session_*` and handed over as one Space.

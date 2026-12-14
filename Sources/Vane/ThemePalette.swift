@@ -4,7 +4,7 @@ import os
 
 /// The editor works in Display P3, as Arc does. Keep the components alongside the legacy
 /// hex fallback: rounding/clipping a P3 green into sRGB changes both the wheel and its wash.
-struct ThemeColor: Codable, Equatable, Hashable, Sendable {
+package struct ThemeColor: Codable, Equatable, Hashable, Sendable {
     var red: Double
     var green: Double
     var blue: Double
@@ -13,7 +13,7 @@ struct ThemeColor: Codable, Equatable, Hashable, Sendable {
         self.red = red; self.green = green; self.blue = blue
     }
 
-    init?(hex: String) {
+    package init?(hex: String) {
         guard let hsb = Look.hsb(hex: hex) else { return nil }
         let rgb = Look.rgb(h: hsb.h, s: hsb.s, b: hsb.b)
         let c = NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
@@ -23,7 +23,7 @@ struct ThemeColor: Codable, Equatable, Hashable, Sendable {
 
     /// Extended-sRGB components, as Arc and most other browsers store a colour. Taken into
     /// P3 rather than through hex, so a wide-gamut pick does not clip on the way in.
-    init?(sRGB red: Double, _ green: Double, _ blue: Double) {
+    package init?(sRGB red: Double, _ green: Double, _ blue: Double) {
         guard [red, green, blue].allSatisfy(\.isFinite) else { return nil }
         let parts = [red, green, blue].map { CGFloat(min(max($0, -1), 2)) } + [1]
         guard let c = NSColor(colorSpace: .extendedSRGB, components: parts, count: 4)
@@ -32,13 +32,13 @@ struct ThemeColor: Codable, Equatable, Hashable, Sendable {
         self.init(red: unit(c.redComponent), green: unit(c.greenComponent), blue: unit(c.blueComponent))
     }
 
-    var isValid: Bool { [red, green, blue].allSatisfy { $0.isFinite && (0...1).contains($0) } }
+    package var isValid: Bool { [red, green, blue].allSatisfy { $0.isFinite && (0...1).contains($0) } }
 
     var nsColor: NSColor {
         NSColor(displayP3Red: red, green: green, blue: blue, alpha: 1)
     }
     var color: Color { Color(nsColor: nsColor) }
-    var hex: String {
+    package var hex: String {
         let c = nsColor.usingColorSpace(.extendedSRGB)!
         func byte(_ v: Double) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
         return String(format: "#%02X%02X%02X", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent))
@@ -133,7 +133,7 @@ struct ThemeColor: Codable, Equatable, Hashable, Sendable {
 
 /// A pad is calibrated when opened or when a preset is chosen. Moving a dot must never
 /// recalibrate its own range: that makes the colour under a stationary pointer drift.
-enum ThemeHarmony: String, Codable, Sendable { case complementary, analogous }
+package enum ThemeHarmony: String, Codable, Sendable { case complementary, analogous }
 
 struct ThemeWheel: Sendable {
     let saturation: Double

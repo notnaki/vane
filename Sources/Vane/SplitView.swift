@@ -10,10 +10,10 @@ import WebKit
 ///
 /// Pure and id-only: no `Tab`, no view, no store. Everything that needs a live tab is in the `TabStore` extension
 /// further down.
-struct Split: Equatable, Sendable {
+package struct Split: Equatable, Sendable {
     /// Arc's ceiling, and a real one: a fifth pane on a 1280pt card is 250pt of page, which
     /// is under most sites' own minimum width.
-    static let maxPanes = 4
+    package static let maxPanes = 4
 
     /// Every route that tries a fifth pane says no the same way: spoken, and the green
     /// top-right notice Battery Saver uses, in the window that asked.
@@ -60,7 +60,7 @@ struct Split: Equatable, Sendable {
     }
 
     /// Weights that always sum to 1, whatever arithmetic produced them.
-    static func normalised(_ w: [Double]) -> [Double] {
+    package static func normalised(_ w: [Double]) -> [Double] {
         let sum = w.reduce(0, +)
         guard sum > 0 else { return equal(w.count) }
         return w.map { $0 / sum }
@@ -247,7 +247,7 @@ struct Split: Equatable, Sendable {
         }
     }
 
-    struct Saved: Codable, Equatable, Sendable {
+    package struct Saved: Codable, Equatable, Sendable {
         var urls: [String]
         var vertical: Bool
         var active: Int

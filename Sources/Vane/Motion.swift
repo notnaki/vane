@@ -18,7 +18,7 @@ import SwiftUI
         try animate(Look.list, body)
     }
 
-    static func animate<T>(_ animation: Animation, _ body: () throws -> T) rethrows -> T {
+    package static func animate<T>(_ animation: Animation, _ body: () throws -> T) rethrows -> T {
         guard reduced else {
             VaneWindow.deferKeyViewLoops(through: keyViewLoopDeferral)
             return try withAnimation(animation, body)

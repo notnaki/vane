@@ -18,9 +18,9 @@ let safariUA = BrowserIdentity.safari
 /// Favourites are the icon-only grid at the top; Pinned are list rows under the space's
 /// name; Today is everything below the New Tab divider. Only Today auto-archives, and only
 /// Today is closed by ⌘W — which is the whole reason the distinction exists.
-enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
+package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     case favourite = 0, pinned = 1, today = 2
-    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+    package static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 }
 // MARK: - Native page link context menu
 
@@ -4005,7 +4005,7 @@ struct Stash {
         if enginePending { enginePending = false }
     }
 
-    let isPrivate: Bool
+    package let isPrivate: Bool
     /// A Little Arc window: one page, no sidebar, no Space. It shares the profile's cookies
     /// and history — it is the same browser, only a different window — but it owns none of
     /// the profile's furniture, so it restores no favourites and no pinned rows and is
@@ -4016,9 +4016,9 @@ struct Stash {
     /// of them can be re-homed under a live web view. A window can still change profile —
     /// Arc's Spaces strip runs across every one of them — by parking this store and showing
     /// another profile's in the same window. See `Windows.hop`.
-    let profileID: UUID
+    package let profileID: UUID
     /// Which space this window is showing, if any. A window shows one space at a time.
-    @Published private(set) var currentSpaceID: UUID?
+    @Published package private(set) var currentSpaceID: UUID?
     /// Presentation only: a Little Vane borrows its Open in destination's look without
     /// joining that Space, restoring its tabs, or changing the page's browsing identity.
     private var sessionDirtyMark: AnyCancellable?
@@ -4254,7 +4254,7 @@ struct Stash {
     /// eight of them at launch are eight processes for pages nobody is looking at.
     /// `parked` may carry the state each one was last on.
     @discardableResult
-    func restore(_ urls: [URL], as kind: TabKind, parked: [String: Parked]) -> [Tab] {
+    package func restore(_ urls: [URL], as kind: TabKind, parked: [String: Parked]) -> [Tab] {
         guard !urls.isEmpty else { return [] }
         if sharingReady { SharedTabs.flush() }
         var seen = Set<Tab.ID>()
@@ -4896,7 +4896,7 @@ struct Stash {
 
     /// The same, applied. Cheap and a no-op on a strip that is already sorted, which is
     /// every strip every other route leaves behind.
-    func normaliseSections() {
+    package func normaliseSections() {
         let order = TabStore.sectionOrder(tabs.map(\.kind))
         guard order != Array(order.indices) else { return }
         tabs = order.map { tabs[$0] }
@@ -5071,7 +5071,7 @@ struct Stash {
     /// is the last reader — it migrates that key into the profile's first Space and deletes
     /// it. ponytail: the key name stays here rather than moving, so there is one place that
     /// says what a profile's defaults are called.
-    nonisolated static func defaultsKey(_ kind: TabKind, _ profileID: UUID) -> String {
+    package nonisolated static func defaultsKey(_ kind: TabKind, _ profileID: UUID) -> String {
         ProfileManager.defaultsKey(kind == .favourite ? "pinnedTabs" : "pinnedRows", profileID)
     }
 
@@ -5456,7 +5456,7 @@ struct Stash {
     /// A Little Arc is neither in a Space nor holding the profile's favourites, and writing
     /// its one tab down as both would empty the grid and the Space it was opened from.
     @discardableResult
-    func saveCurrentSpace() -> Bool {
+    package func saveCurrentSpace() -> Bool {
         SharedTabs.flush()
         guard !isPrivate, !isLittle,
               let id = currentSpaceID, var space = spaces.first(where: { $0.id == id })

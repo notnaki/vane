@@ -5,12 +5,10 @@ import SwiftUI
 struct FirstLaunchView: View {
     @ObservedObject var setup: FirstLaunchSetup
     @ObservedObject private var store: TabStore
-    @ObservedObject private var importer: OnboardingImport
 
     init(setup: FirstLaunchSetup) {
         self.setup = setup
         store = setup.store
-        importer = setup.importer
     }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,6 +18,7 @@ struct FirstLaunchView: View {
     @AccessibilityFocusState private var titleFocused: Bool
 
     private var reduced: Bool { reduceMotion || saver.isActive }
+    private var importing: Bool { setup.importer?.isImporting == true }
     private var palette: WelcomePalette { WelcomePalette(dark: scheme == .dark) }
     private var tint: Color {
         Color(nsColor: (Look.themePresetColors[setup.color] ?? ThemeColor(hex: setup.color)
@@ -55,10 +54,10 @@ struct FirstLaunchView: View {
         .ignoresSafeArea()
         .vaneMotionPolicy()
         .task(id: setup.step) {
-            if setup.step == .bringBrowser && importer.phase == .idle { await importer.scan() }
+            if setup.step == .bringBrowser, let importer = setup.importer, importer.isIdle { await importer.scan() }
         }
         .onChange(of: setup.step) { _, step in
-            if step != .bringBrowser { importer.cancelScan() }
+            if step != .bringBrowser { setup.importer?.cancelScan() }
         }
     }
 
@@ -74,7 +73,7 @@ struct FirstLaunchView: View {
                     Spacer()
                     Button("Skip setup", action: setup.skip)
                         .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(palette.muted)
-                        .padding(8).disabled(importer.phase == .importing)
+                        .padding(8).disabled(importing)
                 }
             }.transition(.opacity)
         } else {
@@ -123,7 +122,7 @@ struct FirstLaunchView: View {
         case .bringBrowser:
             VStack(spacing: compact ? 22 : 28) {
                 copy("Bring the familiar with you.", detail: "We’ll find your browsers. Review what comes over, then make yourself at home.", compact: compact)
-                OnboardingImportView(flow: importer, palette: palette)
+                setup.importer?.view(palette: palette)
             }
         case .ai:
             VStack(spacing: compact ? 18 : 24) {
@@ -188,7 +187,7 @@ struct FirstLaunchView: View {
         if setup.showsSetupControls {
             HStack(spacing: 16) {
                 Button { move(setup.back) } label: { Image(systemName: "chevron.left").frame(width: 28, height: 28) }
-                    .buttonStyle(.plain).accessibilityLabel("Back").disabled(importer.phase == .importing)
+                    .buttonStyle(.plain).accessibilityLabel("Back").disabled(importing)
                 HStack(spacing: 5) {
                     ForEach(WelcomeStep.allCases.filter { $0 != .welcome }, id: \.rawValue) { item in
                         Capsule().fill(palette.ink.opacity(item == setup.step ? 1 : item.rawValue < setup.step.rawValue ? 0.45 : 0.18))
@@ -199,15 +198,15 @@ struct FirstLaunchView: View {
                 .accessibilityLabel("Setup, step \(setup.step.rawValue) of \(WelcomeStep.allCases.count - 1): \(setup.step.label)")
                 Spacer(minLength: 12)
                 if setup.step == .bringBrowser {
-                    if importer.phase == .complete {
+                    if setup.importer?.isComplete == true {
                         primary("Continue") { move(setup.advance) }
                     } else {
                         Button("Start fresh") { move(setup.advance) }.buttonStyle(.plain)
                             .font(.system(size: 12)).foregroundStyle(palette.muted).padding(8)
-                            .disabled(importer.phase == .importing)
-                        primary(importer.phase == .importing ? "Importing…" : "Confirm import") {
-                            Task { await importer.confirm() }
-                        }.disabled(!importer.canConfirm)
+                            .disabled(importing)
+                        primary(importing ? "Importing…" : "Confirm import") {
+                            Task { await setup.importer?.confirm() }
+                        }.disabled(setup.importer?.canConfirm != true)
                     }
                 } else {
                     primary(setup.step == .ready ? "Start browsing" : "Continue") { move(setup.advance) }

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneImport
 
 @MainActor final class ArcRoutingImportTests: XCTestCase {
     func testScanIncludesRoutingFileInImportConsent() async throws {

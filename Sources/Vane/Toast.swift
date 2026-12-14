@@ -15,6 +15,7 @@ import SwiftUI
 /// does not have either.
 @MainActor package final class Toasts: ObservableObject {
     package struct Toast: Identifiable {
+    struct Toast: Identifiable {
         /// Settable so a toast that changes its mind — "Downloading… 42%", then "…43%" —
         /// keeps one identity and rewrites the pill in place instead of sliding a new one
         /// up from the sidebar's edge on every tick.

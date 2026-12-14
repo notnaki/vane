@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import vane
 
 /// Firefox-family `cookies.sqlite` (Firefox, Zen, Floorp, LibreWolf, Waterfox). Values are
 /// plaintext, so no Keychain is involved. Rows become `ChromiumCookies.Row`s so they share

@@ -1,6 +1,7 @@
 import AppKit
 import SQLite3
 import SwiftUI
+import vane
 
 /// One detected profile directory. `path` is the directory that holds the data files, so
 /// callers never have to know a vendor's layout.
@@ -12,24 +13,9 @@ struct BrowserProfile: Sendable {
     var hasBookmarks: Bool
 }
 
-/// Read-only browser snapshots. History/bookmarks remain atomic; supported Chromium
-/// cookies have their own explicit opt-in review and best-effort verified publication.
-enum BrowserImport {
-
-    /// `nonisolated` along with `query` and `guardReadable` below: those three are a file
-    /// copy, a `sqlite3_step` loop and the error it can fail with, and `ArcImport` runs them
-    /// off the main actor so a heavy profile does not freeze the window.
-    nonisolated struct Failure: LocalizedError {
-        enum Kind: Sendable, Equatable { case accessDenied, busy, unavailable }
-        let errorDescription: String?
-        let kind: Kind
-        var code: Int32 = 0
-        init(_ m: String, kind: Kind = .unavailable) { errorDescription = m; self.kind = kind }
-    }
+extension BrowserImport {
 
     // MARK: Detection
-
-    static var sourceHome: URL { LegacyData.realHome }
 
     /// Vendor directory per browser. Opera and Arc are the odd ones — Opera keeps its data
     /// in the vendor directory itself, Arc hides its profiles one level down in "User Data".
