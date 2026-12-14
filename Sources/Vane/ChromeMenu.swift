@@ -252,6 +252,8 @@ private struct ChromeMenuSurface: View {
     @State private var motionSuppressed = false
 
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
+    /// Mac style draws the menu in system material and colours; see `SpaceChromeTheme.floating`.
+    private var surfaceTheme: SpaceChromeTheme { theme.floating }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -259,7 +261,7 @@ private struct ChromeMenuSurface: View {
             surface
             if pointerX != nil && pointerBelow { pointer }
         }
-        .environment(\.colorScheme, .dark)
+        .barColorScheme()
         .animation(reduced ? nil : Look.quick, value: theme)
         .modifier(ChromeMenuReveal(progress: appeared ? 1 : 0,
             anchor: revealAnchor,
@@ -275,7 +277,8 @@ private struct ChromeMenuSurface: View {
 
     private var pointer: some View {
         ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow)
-            .fill(theme.bubble)
+            .fill(surfaceTheme.bubble)
+            .background { if Look.mac { ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow).fill(Look.barMaterial) } }
             .frame(height: ChromeMenuLayout.pointerHeight)
             .accessibilityHidden(true)
     }
@@ -286,7 +289,7 @@ private struct ChromeMenuSurface: View {
                 VStack(spacing: 0) {
                     ForEach(items.indices, id: \.self) { index in
                         if items[index].startsGroup {
-                            Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+                            Rectangle().fill(Look.mac ? Color(nsColor: .separatorColor) : .white.opacity(0.12)).frame(height: 1)
                                 .padding(.horizontal, 10).padding(.vertical, 4)
                                 .accessibilityHidden(true)
                         }
@@ -295,7 +298,7 @@ private struct ChromeMenuSurface: View {
                 }
                 .background(alignment: .top) {
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(theme.bubbleHover)
+                        .fill(surfaceTheme.bubbleHover)
                         .frame(height: ChromeMenuLayout.rowHeight)
                         .offset(y: ChromeMenuLayout.highlightOffset(index: selection.highlightIndex,
                             groupStarts: items.indices.filter { items[$0].startsGroup }))
@@ -314,8 +317,20 @@ private struct ChromeMenuSurface: View {
             }
         }
         .padding(ChromeMenuLayout.inset)
-        .background(theme.bubble, in: .rect(cornerRadius: 10))
+        .background(surfaceTheme.bubble, in: .rect(cornerRadius: 10))
+        .background { if Look.mac { Rectangle().fill(Look.barMaterial) } }
         .clipShape(.rect(cornerRadius: 10))
+    }
+
+    /// Arc's menu is white on its dark bubble; Mac style's is label colour, white on the accent.
+    private func rowInk(_ index: Int) -> Color {
+        guard Look.mac else { return .white.opacity(0.95) }
+        return selection.index == index ? .white : Color(nsColor: .labelColor)
+    }
+
+    private func shortcutInk(_ index: Int) -> Color {
+        guard Look.mac else { return .white.opacity(0.42) }
+        return selection.index == index ? .white.opacity(0.75) : Color(nsColor: .secondaryLabelColor)
     }
 
     private func row(_ index: Int) -> some View {
@@ -335,10 +350,10 @@ private struct ChromeMenuSurface: View {
                 }
                 if !item.shortcut.isEmpty {
                     Text(item.shortcut).font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.42)).accessibilityHidden(true)
+                        .foregroundStyle(shortcutInk(index)).accessibilityHidden(true)
                 }
             }
-            .foregroundStyle(.white.opacity(0.95))
+            .foregroundStyle(rowInk(index))
             .padding(.horizontal, 10)
             .frame(height: ChromeMenuLayout.rowHeight)
             .contentShape(.rect)

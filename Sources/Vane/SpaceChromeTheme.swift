@@ -6,6 +6,9 @@ import SwiftUI
 /// overlays stay neutral, so hovering lifts the surface without adding another hue.
 struct SpaceChromeTheme: Equatable {
     var primary: ThemeColor?
+    /// Mac style's command bar and chrome menus: system material, label colours, and the
+    /// accent for selection, instead of the Space-tinted near-black bubble. See `floating`.
+    var system = false
 
     init(primary: ThemeColor? = nil) { self.primary = primary }
     init(space: Space?, fallback: String) {
@@ -22,9 +25,9 @@ struct SpaceChromeTheme: Equatable {
     var pillFill: Color { Look.pillFill }
     var controlFill: Color { Look.controlFill }
     var cardFill: Color { Look.cardFill }
-    var barFill: Color { primary == nil ? Look.barFill : bubble }
-    var barSelected: Color { Look.barSelected }
-    var barHovered: Color { Look.barHovered }
+    var barFill: Color { system ? MacSurface.fill : primary == nil ? Look.barFill : bubble }
+    var barSelected: Color { system ? .accentColor : Look.barSelected }
+    var barHovered: Color { system ? MacSurface.hovered : Look.barHovered }
     var accentSelected: Color { primary == nil ? Look.accentSelected : tone(0.58).opacity(0.16) }
     var paneFrame: Color { primary == nil ? Look.paneFrame : tone(0.62).opacity(0.5) }
     var dropHalf: Color { primary == nil ? Look.dropHalf : tone(0.58).opacity(0.22) }
@@ -56,10 +59,16 @@ struct SpaceChromeTheme: Equatable {
     // Keep floating surfaces near black in lighter spaces, while allowing dark
     // primaries to take them all the way to black without a brightness floor.
     var bubble: Color {
-        tone(min(0.08, (primary?.hsl.l ?? 0.5) * 0.16), saturation: 0.65)
+        system ? MacSurface.fill : tone(min(0.08, (primary?.hsl.l ?? 0.5) * 0.16), saturation: 0.65)
     }
     var bubbleHint: Color { tone(0.80, saturation: 0.35) }
-    var bubbleHover: Color { Color.white.opacity(0.14) }
+    var bubbleHover: Color { system ? .accentColor : Color.white.opacity(0.14) }
+    /// This theme for the command bar and chrome menus: the system variant in Mac style.
+    var floating: SpaceChromeTheme {
+        var theme = self
+        theme.system = Look.mac
+        return theme
+    }
 }
 
 private struct SpaceChromeThemeKey: EnvironmentKey {

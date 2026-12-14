@@ -18,7 +18,14 @@ struct AppearancePane: View {
                             Text("Streamlined").tag("streamlined")
                             Text("Mac").tag("mac")
                         }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                            .help("Streamlined tightens the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, and a roomier top row. Applies the next time Vane opens.")
+                            .help("Streamlined tightens the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, system colours, and a roomier top row. Applies the next time Vane opens.")
+                    }
+                    // Every sidebar row is laid out on the style's metrics once, at launch,
+                    // so a new style takes a relaunch; offer it rather than leave it pending.
+                    if interfaceStyle != Look.launchedInterfaceStyle {
+                        SettingsRow("Relaunch to apply the new style", icon: "arrow.clockwise", tint: .orange) {
+                            Button("Relaunch Vane") { Updater.shared.restart() }
+                        }
                     }
                 }
             }

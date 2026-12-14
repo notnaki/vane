@@ -13,7 +13,9 @@ enum Look {
     /// style rather than separate presets. Read once at launch: the sidebar's native row caches
     /// are laid out on these numbers, so a change applies the next time Vane opens.
     static let interfaceStyleKey = "interfaceStyle"
-    private static let interfaceStyle = UserDefaults.vane.string(forKey: interfaceStyleKey)
+    /// The style this launch drew with; Settings compares the stored one against it.
+    static let launchedInterfaceStyle = UserDefaults.vane.string(forKey: interfaceStyleKey) ?? "default"
+    private static let interfaceStyle: String? = launchedInterfaceStyle
     /// Interface style › Mac: Safari-like chrome — Liquid Glass buttons in a roomier top row,
     /// Finder's folder icon, a hairline beside a frameless page — on Streamlined's density.
     /// See `MacStyle.swift`.

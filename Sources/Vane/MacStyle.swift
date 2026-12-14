@@ -77,3 +77,39 @@ struct MacSidebarSeparator: View {
             .accessibilityHidden(true)
     }
 }
+
+// MARK: - Floating surfaces
+
+/// Mac style's command bar and chrome menus: the system's popover material and label
+/// colours, which follow Light and Dark Mode, with the accent colour for the selected row,
+/// as Safari's address suggestions and AppKit's menus draw theirs.
+enum MacSurface {
+    /// Thin enough over `Look.barMaterial` that the blur, not a flat ground, is the surface.
+    static let fill = Color(nsColor: .windowBackgroundColor).opacity(0.55)
+    static let hovered = Color(nsColor: .labelColor).opacity(0.06)
+}
+
+/// The command bar's ink. Arc's is white alphas on a ground that is always dark; Mac
+/// style's is the system's label colours on the system material, and white on the accent.
+enum BarInk {
+    static var text: Color { Look.mac ? Color(nsColor: .labelColor) : Look.barText }
+    static var placeholder: Color { Look.mac ? Color(nsColor: .placeholderTextColor) : Look.barPlaceholder }
+    static var trailing: Color { Look.mac ? Color(nsColor: .secondaryLabelColor) : Look.barTrailing }
+    static var glyph: Color { Look.mac ? Color(nsColor: .secondaryLabelColor) : Look.barGlyph }
+    static var chipFill: Color { Look.mac ? Color(nsColor: .labelColor).opacity(0.07) : Look.chipFill }
+    static var stroke: Color { Look.mac ? Color(nsColor: .separatorColor) : Look.barStroke }
+    static var shadow: Color { Look.mac ? Color.black.opacity(0.22) : Look.barShadow }
+    /// The selected row's title: white on Arc's grey or on the accent alike.
+    static var selectedText: Color { Look.barSelectedText }
+
+    /// Secondary ink on a row: on the accent it goes to white, as a selected menu item's does.
+    static func trailing(selected: Bool) -> Color { selected && Look.mac ? .white.opacity(0.85) : trailing }
+    static func glyph(selected: Bool) -> Color { selected && Look.mac ? .white : glyph }
+}
+
+extension View {
+    /// Arc's floating surfaces are dark whatever the appearance; Mac style's follow it.
+    @ViewBuilder func barColorScheme() -> some View {
+        if Look.mac { self } else { environment(\.colorScheme, .dark) }
+    }
+}

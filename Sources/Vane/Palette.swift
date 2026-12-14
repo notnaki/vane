@@ -882,7 +882,8 @@ struct CommandField: NSViewRepresentable {
     let animations: Bool
     let activate: () -> Void
     let forget: () -> Void
-    @Environment(\.spaceChromeTheme) private var chromeTheme
+    @Environment(\.spaceChromeTheme) private var spaceTheme
+    private var chromeTheme: SpaceChromeTheme { spaceTheme.floating }
     // Slots keep their identity while queries replace the result occupying them.
     @State private var hovering = false
     @State private var nativeHover = PaletteNativeHoverExperiment.enabled
@@ -900,31 +901,31 @@ struct CommandField: NSViewRepresentable {
                     } else {
                         SpaceIcon(row.icon)
                             .font(Look.symbol)
-                            .foregroundStyle(Look.barGlyph)
+                            .foregroundStyle(BarInk.glyph(selected: on))
                             .frame(width: Look.rowIcon, height: Look.rowIcon)
                     }
                 }
             } else if row.chip {
                 SpaceIcon(row.icon)
                     .font(Look.chipGlyph)
-                    .foregroundStyle(Look.barGlyph)
+                    .foregroundStyle(BarInk.glyph(selected: on))
                     .frame(width: Look.chip, height: Look.chip)
-                    .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                    .background(BarInk.chipFill, in: .rect(cornerRadius: Look.chipRadius))
                     // The chip is wider than the icon column, and centred on it, so the
                     // titles down the bar stay on one line whether or not a row wears one.
                     .frame(width: Look.rowIcon)
             } else {
                 SpaceIcon(row.icon)
                     .font(Look.symbol)
-                    .foregroundStyle(Look.barGlyph)
+                    .foregroundStyle(BarInk.glyph(selected: on))
                     .frame(width: Look.rowIcon, height: Look.rowIcon)
             }
             // Arc's title is a light grey until the row is the one Return will press,
             // when it goes to full white — the fill alone is not the whole selection here.
             Text(row.title).font(Look.rowText).lineLimit(1)
-                .foregroundStyle(on ? Look.barSelectedText : Look.barText)
+                .foregroundStyle(on ? Look.barSelectedText : BarInk.text)
             if !row.subtitle.isEmpty {
-                Text(row.subtitle).font(Look.text).foregroundStyle(Look.barTrailing).lineLimit(1)
+                Text(row.subtitle).font(Look.text).foregroundStyle(BarInk.trailing(selected: on)).lineLimit(1)
                     .truncationMode(.head).layoutPriority(1)
             }
             Spacer(minLength: Look.inset)
@@ -936,9 +937,9 @@ struct CommandField: NSViewRepresentable {
                 Button(action: forget) {
                     Image(systemName: "xmark")
                         .font(Look.chipGlyph)
-                        .foregroundStyle(Look.barGlyph)
+                        .foregroundStyle(BarInk.glyph)
                         .frame(width: Look.chip, height: Look.chip)
-                        .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                        .background(BarInk.chipFill, in: .rect(cornerRadius: Look.chipRadius))
                 }
                 .buttonStyle(.plain)
                 // Mouse-only, like every button in the bar: the field keeps the keyboard.
@@ -954,18 +955,18 @@ struct CommandField: NSViewRepresentable {
             // selected row's are the bright pair, because that is the one Return presses.
             if !row.shortcut.isEmpty {
                 Text(row.shortcut).font(Look.rowText)
-                    .foregroundStyle(on ? Look.barSelectedText : Look.barTrailing)
+                    .foregroundStyle(on ? Look.barSelectedText : BarInk.trailing)
                     .lineLimit(1).layoutPriority(1)
             }
             if !row.trailing.isEmpty {
                 Text(row.trailing).font(Look.rowText)
-                    .foregroundStyle(on ? Look.barSelectedText : Look.barTrailing)
+                    .foregroundStyle(on ? Look.barSelectedText : BarInk.trailing)
                     .lineLimit(1).layoutPriority(1)
                 Image(systemName: "arrow.right")
                     .font(Look.chipGlyph)
-                    .foregroundStyle(on ? Look.barSelectedText : Look.barGlyph)
+                    .foregroundStyle(on ? Look.barSelectedText : BarInk.glyph)
                     .frame(width: Look.chip, height: Look.chip)
-                    .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                    .background(BarInk.chipFill, in: .rect(cornerRadius: Look.chipRadius))
             }
         }
         .padding(.horizontal, Look.barRowInset)
@@ -1108,7 +1109,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
 @MainActor struct PaletteView: View {
     private let profileManager = ProfileManager.shared
     @StateObject private var spaceCatalog = PaletteSpaceCatalog()
-    @Environment(\.spaceChromeTheme) private var chromeTheme
+    @Environment(\.spaceChromeTheme) private var spaceTheme
+    private var chromeTheme: SpaceChromeTheme { spaceTheme.floating }
     @EnvironmentObject var store: TabStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var sidebar = SidebarWidth.shared
@@ -1384,7 +1386,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                     } else {
                         Image(systemName: actionsOnly ? "command" : "magnifyingglass")
                             .font(Look.fieldIcon)
-                            .foregroundStyle(Look.barPlaceholder)
+                            .foregroundStyle(BarInk.placeholder)
                     }
                 }
                 .frame(width: Look.rowIcon, height: Look.rowIcon)
@@ -1443,9 +1445,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
                             Text("Tab")
                                 .padding(.horizontal, Look.barRowGap * 2)
                                 .padding(.vertical, Look.barRowGap)
-                                .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                                .background(BarInk.chipFill, in: .rect(cornerRadius: Look.chipRadius))
                         }
-                        .font(Look.rowText).foregroundStyle(Look.barTrailing)
+                        .font(Look.rowText).foregroundStyle(BarInk.trailing)
                     }
                     .buttonStyle(.plain).focusable(false).fixedSize()
                     .accessibilityLabel("Search \(candidate.engine.name), press Tab to activate")
@@ -1469,7 +1471,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                         fieldFocusRequest += 1
                     } label: {
                         Text("⇥ Actions").font(Look.rowText)
-                            .foregroundStyle(Look.barTrailing)
+                            .foregroundStyle(BarInk.trailing)
                     }
                     .buttonStyle(.plain).focusable(false).fixedSize()
                     .accessibilityLabel("Search actions, press Tab to activate")
@@ -1516,11 +1518,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 }
         }
         .background(Look.barMaterial, in: .rect(cornerRadius: Look.barRadius))
-        .hairline(radius: Look.barRadius, Look.barStroke)
-        .shadow(color: Look.barShadow, radius: Look.barShadowRadius, y: Look.barShadowY)
+        .hairline(radius: Look.barRadius, BarInk.stroke)
+        .shadow(color: BarInk.shadow, radius: Look.barShadowRadius, y: Look.barShadowY)
         // The bar is dark over anything, including a white page, so the semantic colours
         // inside it have to resolve dark too — otherwise light mode paints black on black.
-        .environment(\.colorScheme, .dark)
+        // Mac style's bar follows the system appearance instead.
+        .barColorScheme()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(mode.title)
         // The bar owns the window while it is up, so everything behind it is noise.

@@ -130,8 +130,10 @@ appearance.
 **Streamlined**, and **Mac**. Streamlined tightens the sidebar and command bar. Mac uses
 Streamlined's spacing and gives the chrome a look closer to Safari's: the sidebar's
 buttons sit on Liquid Glass in a roomier top row, folders use Finder's folder in your
-accent colour, and with the page frame hidden a hairline separates the page from the
-sidebar. The style takes effect the next time Vane opens.
+accent colour, the command bar and the sidebar's menus use the system's material and
+colours with your accent marking the selected row, and with the page frame hidden a
+hairline separates the page from the sidebar. The style takes effect the next time Vane
+opens; after a change, Appearance offers **Relaunch Vane**.
 
 **Page frame.** Turn on **Settings → Appearance → Hide page frame** to
 remove the coloured margin around pages in the main window. With the sidebar hidden,
