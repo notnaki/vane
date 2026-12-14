@@ -19,6 +19,8 @@ struct RootView: View {
     @State private var menu = false
     @State private var away: Date?
     @AppStorage("onboarded") private var onboarded = false
+    /// Drives the onboarding cover. A binding computed from `onboarded` left the cover up after Skip setup or Start browsing until relaunch.
+    @State private var onboarding = !UserDefaults.standard.bool(forKey: "onboarded")
 
     private var space: SpaceRow? { library.space(browser.spaceID) }
     /// How far the keyboard reaches above the bottom safe area.
@@ -185,7 +187,7 @@ struct RootView: View {
         .sheet(isPresented: $switcherDemo) { SpaceSwitcher() }
         .alert("Reader isn't available for this page", isPresented: $noArticle) {}
         .modifier(PageTranslationHost())
-        .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { onboarded = !$0 })) { Onboarding { onboarded = true } }
+        .fullScreenCover(isPresented: $onboarding) { Onboarding { onboarded = true; onboarding = false } }
         .preferredColorScheme(space?.appearance == "dark" ? .dark : space?.appearance == "light" ? .light : nil)
         .tint(.primary)
         // Arc Search opens on a new search: at launch, and when you come back after a while.
