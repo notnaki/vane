@@ -90,7 +90,7 @@ struct SidebarSlideDriver: NSViewRepresentable {
         }
         let width = SidebarWidth.inWindow(store)
         let scale = view.window?.backingScaleFactor ?? 2
-        let pageDelta = ((width - Look.cardGap) * scale).rounded() / scale
+        let pageDelta = ((width - BrowserPageFrame.gap) * scale).rounded() / scale
         let started = store.librarySwipeMonitor.slide.slideSidebar(slide,
             distance: width + 2 * Look.floatingSidebarGap, pageDelta: pageDelta) { [weak store] in
             store?.sidebarSlideState.land()

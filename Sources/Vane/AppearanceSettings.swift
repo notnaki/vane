@@ -3,11 +3,15 @@ import SwiftUI
 
 struct AppearancePane: View {
     @AppStorage(Look.interfaceStyleKey) private var interfaceStyle = "default"
+    @AppStorage(BrowserPageFrame.hiddenKey, store: .vane) private var hidesPageFrame = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.inset * 1.5) {
             SettingsSection("Interface") {
                 SettingsCard {
+                    SettingsRow("Hide page frame", icon: "rectangle.inset.filled", tint: .blue) {
+                        Toggle("Hide page frame", isOn: $hidesPageFrame).labelsHidden()
+                    }
                     SettingsRow("Interface style", icon: "rectangle.compress.vertical", tint: .gray) {
                         Picker("Interface style", selection: $interfaceStyle) {
                             Text("Default").tag("default")

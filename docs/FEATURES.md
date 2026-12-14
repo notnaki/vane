@@ -130,6 +130,10 @@ appearance.
 **Streamlined**. Streamlined tightens the sidebar and command bar. It takes effect the
 next time Vane opens.
 
+**Page frame.** Turn on **Settings → Appearance → Hide page frame** to
+remove the coloured margin around pages in the main window. With the sidebar hidden,
+the page reaches all four window edges.
+
 **App icon.** In **Settings → Appearance → App Icon**, scroll horizontally and click an icon.
 A ring marks the current choice. Options include Normal, Dark, Galaxy, Candy, Neon, Fluted Glass,
 Fluted Glass Dark, Schoolbook, and Luminous. The Dock and Finder update right away. Icon
@@ -140,7 +144,7 @@ Shortcuts are covered in [shortcut settings](BROWSING.md#shortcuts-and-keyboard-
 ## Settings
 
 Press <kbd>⌘,</kbd>. Click any card's header to expand it. **General** holds everyday
-choices, **Updates**, and **Previews**; **Appearance** holds interface style and
+choices, **Updates**, and **Previews**; **Appearance** holds interface style, page frame, and
 app icons; **Advanced** groups Interface, Performance,
 Windows and Tabs, Media, Developer, and Backup and Restore.
 

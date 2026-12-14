@@ -63,6 +63,27 @@ import XCTest
         } catch { settings?.close(); try await loop.close(); throw error }
     }
 
+    func testAppearanceFramePreferenceUpdatesBothRenderingAndBrowserGeometry() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let policy = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(policy) }
+        let loop = try await NativeFixtureApplicationLoop.acquire(activationPolicy: .accessory)
+        let oldFrame = UserDefaults.vane.object(forKey: BrowserPageFrame.hiddenKey)
+        defer { UserDefaults.vane.set(oldFrame, forKey: BrowserPageFrame.hiddenKey) }
+        do {
+            UserDefaults.vane.set(false, forKey: BrowserPageFrame.hiddenKey)
+            XCTAssertEqual(BrowserPageFrame.gap, Look.cardGap)
+            let framed = try renderAppearance()
+            UserDefaults.vane.set(true, forKey: BrowserPageFrame.hiddenKey)
+            XCTAssertEqual(BrowserPageFrame.gap, 0)
+            let frameless = try renderAppearance()
+            XCTAssertNotEqual(framed, frameless,
+                              "Appearance must render the same frame preference the browser reads")
+            try await loop.close()
+        } catch { try await loop.close(); throw error }
+    }
+
     /// The offscreen host can render controls without populating its AX tree.
     /// Compare actual rendered preferences without a foreground/AX prerequisite.
     private func renderAppearance() throws -> Data {

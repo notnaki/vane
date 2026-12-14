@@ -559,6 +559,8 @@ private struct BrowserWindowContent: View {
     @State private var windowWidth: CGFloat = 0
     @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
     @Environment(\.splitShown) private var splitShown
+    @AppStorage(BrowserPageFrame.hiddenKey, store: .vane) private var hidesPageFrame = false
+    private var pageGap: CGFloat { hidesPageFrame ? 0 : Look.cardGap }
 
     /// Whether the window is showing any chrome at all, which is what the traffic lights
     /// follow. The Library counts: it stands where the sidebar does, with the lights' own
@@ -588,10 +590,10 @@ private struct BrowserWindowContent: View {
             LibraryNavigationLayout(gesture: store.libraryGesture,
                 libraryOpen: store.libraryOpen, sidebarShown: store.sidebarShown,
                 floating: store.sidebarFloatingChrome,
-                slideState: store.sidebarSlideState,
+                slideState: store.sidebarSlideState, pageGap: pageGap,
                 panelWidth: libraryWidth, palettePresented: store.palette != nil,
                 monitor: store.librarySwipeMonitor,
-                page: WebCard()
+                page: WebCard(showsFrame: !hidesPageFrame)
                     .modifier(SidebarPageResizeMetadata(sidebarShown: store.sidebarShown,
                         layout: PageResizeLayout(librarySection: store.libraryOpen ? library.section : nil,
                             spaces: spaceCount, isPrivate: store.isPrivate,
@@ -614,6 +616,7 @@ private struct BrowserWindowContent: View {
         // safe area at the top. Without this the sidebar's first row sits *below* the
         // traffic lights instead of beside them, and the card loses its top inset.
         .ignoresSafeArea()
+        .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: hidesPageFrame)
         // Inside the sidebar animations below: a slide on the render server lands at once here.
         .sidebarServerSlide(store)
         .modifier(PeekContentTracking(area: store.peekContent))
@@ -719,7 +722,7 @@ private struct BrowserWindowContent: View {
             .modifier(SidebarSlideInertness(store: store, visible: visible,
                 layout: SidebarSurfaceLayout(store: store, visible: visible, floating: floating,
                     libraryOpen: store.libraryOpen, peeking: !store.sidebarShown && peeking,
-                    toolbar: (showsToolbar || splitShown) && !store.isLittle)))
+                    toolbar: (showsToolbar || splitShown) && !store.isLittle, pageGap: pageGap)))
             .background {
                 SidebarSlideDriver(store: store, shown: store.sidebarShown, peeking: peeking)
                     .frame(width: 0, height: 0)
@@ -788,7 +791,8 @@ private struct SidebarSurfaceLayout: ViewModifier {
     let libraryOpen: Bool
     let peeking: Bool
     /// View › Show Toolbar keeps the lights on its row whether or not the sidebar is there.
-    var toolbar = false
+    let toolbar: Bool
+    let pageGap: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
 
@@ -819,7 +823,7 @@ private struct SidebarSurfaceLayout: ViewModifier {
                 // Sliding out on the render server, it stays drawn while its layer leaves.
                 visibility: visible || store.sidebarSlideState.holdingOut ? 1 : 0,
                 libraryOpen: libraryOpen, peeking: peeking,
-                stay: toolbar ? 1 : 0))
+                stay: toolbar ? 1 : 0, pageGap: pageGap))
             // With the strip's own slide, so the lights arrive and leave with it.
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
     }
@@ -960,22 +964,19 @@ private struct SpaceGroundContent: View {
 
 // MARK: - The page
 
-/// The web view as a rounded card floating on the window's glass, with everything that
-/// hovers over the page (find, the save-password prompt) inside its clip.
+/// The web view and the controls that hover over it, with an optional frame.
 struct WebCard: View {
     @EnvironmentObject var store: TabStore
     @Environment(\.libraryPageLeadingInset) private var libraryPageLeadingInset
     @ObservedObject private var batterySaver = BatterySaver.shared
     @ProfileChromeObserved private var profileManager = ProfileManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Clearance between the chrome and the page; Little Vane uses no gap.
-    var topGap: CGFloat = Look.cardGap
-    /// Little Vane's document meets the native window edges beneath its toolbar.
-    var edgeToEdge = false
-    private var radius: CGFloat { edgeToEdge ? 0 : Look.pageRadius }
+    let showsFrame: Bool
+    private var gap: CGFloat { showsFrame ? Look.cardGap : 0 }
+    private var radius: CGFloat { showsFrame ? Look.pageRadius : 0 }
     @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
     /// View › Show Toolbar belongs to the browser window; Little Vane has its own bar.
-    private var toolbar: Bool { showsToolbar && !edgeToEdge && !store.isLittle }
+    private var toolbar: Bool { showsToolbar && !store.isLittle }
 
     var body: some View {
         // View › Show Toolbar is part of the card, as in Arc: a strip inside its corners
@@ -990,26 +991,25 @@ struct WebCard: View {
             page.anchorPreference(key: PeekContentBounds.self, value: .bounds) { $0 }
         }
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
-        .modifier(BrowserPageSurface(radius: radius, edgeToEdge: edgeToEdge))
+        .modifier(BrowserPageSurface(radius: radius, edgeToEdge: !showsFrame))
         // Not in Little Vane: Arc's welcome back belongs to the browser window.
-        .overlay { if !edgeToEdge { UpdateSheen().clipShape(.rect(cornerRadius: radius)) } }
+        .overlay { if !store.isLittle { UpdateSheen().clipShape(.rect(cornerRadius: radius)) } }
         // Arc's pill sits in the margin above the card, centred on it, clear of the page.
         .overlay(alignment: .top) {
-            if !edgeToEdge, let tab = store.active {
+            if showsFrame, let tab = store.active {
                 LoadingBar(tab: tab).id(tab.id)
-                    .offset(y: Look.loadingInset - topGap)
+                    .offset(y: Look.loadingInset - gap)
             }
         }
         .modifier(ExtensionSidePanelDock(host: store.extensions, store: store, current: store.current,
-                                         radius: radius, edgeToEdge: edgeToEdge))
+                                         radius: radius, edgeToEdge: !showsFrame))
         // The visible card, not its outer gaps: the download box keeps equal insets from it.
         .modifier(DownloadFeedbackAnchor(target: .page))
         // No inset on the leading edge while the sidebar is docked — its own padding
         // already leaves the gap, and doubling it reads as a misaligned card. The Library's
         // column stands in the same place and leaves the same gap.
-        .padding(.leading, edgeToEdge ? 0 : libraryPageLeadingInset ?? (store.sidebarShown || store.libraryOpen ? 0 : Look.cardGap))
-        .padding(.top, topGap)
-        .padding([.trailing, .bottom], edgeToEdge ? 0 : Look.cardGap)
+        .padding(.leading, libraryPageLeadingInset ?? (store.sidebarShown || store.libraryOpen ? 0 : gap))
+        .padding([.top, .trailing, .bottom], gap)
     }
 
     private var page: some View {
@@ -1051,8 +1051,8 @@ struct WebCard: View {
                     }
             }
             OffscreenPages()
-            // Little Vane's page meets the window's edge, so there is no margin to sit in.
-            if edgeToEdge, let tab = store.active {
+            // Without a frame, the loading pill sits inside the page.
+            if !showsFrame, let tab = store.active {
                 LoadingBar(tab: tab, onPage: true, hidden: store.findOpen).id(tab.id)
                     .padding(.top, Look.loadingInset)
             }
@@ -1743,7 +1743,9 @@ private struct NavigationTarget: ViewModifier {
     static let height = Look.pillHeight
     /// With the sidebar away the lights step into the strip: in by the card's margin, and
     /// down onto the strip's centre line.
-    static let lightsShift = CGSize(width: Look.cardGap, height: Look.cardGap + height / 2 - Look.lightsCentre)
+    static func lightsShift(pageGap: CGFloat) -> CGSize {
+        CGSize(width: pageGap, height: pageGap + height / 2 - Look.lightsCentre)
+    }
     static var shown: Bool { UserDefaults.vane.bool(forKey: prefKey) }
     /// The front window's page is painted at its new height first, the way a sidebar
     /// close is, so the slide moves a finished page rather than reflowing it every frame.
