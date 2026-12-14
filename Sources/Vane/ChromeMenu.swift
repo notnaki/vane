@@ -400,6 +400,12 @@ private struct ChromeMenuPointer: Shape {
     fileprivate weak var view: NSView?
     @Published fileprivate(set) var isPresented = false
 
+    /// For an AppKit control that is its own anchor (`NativeTopRow`).
+    func attach(_ view: NSView, theme: SpaceChromeTheme) {
+        self.view = view
+        self.theme = theme
+    }
+
     func show(_ items: [ChromeMenuItem], above: Bool = false, title: String,
               showsPointer: Bool = false) {
         if isPresented {

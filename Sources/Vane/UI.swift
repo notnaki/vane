@@ -1412,7 +1412,8 @@ private struct Sidebar: View {
 
     var body: some View {
         SidebarChrome {
-            TopRow(showsNavigation: !toolbar)
+            // AppKit's, so a tab or Space change does not re-evaluate it (see `NativeTopRow`).
+            NativeTopRow(store: store, showsNavigation: !toolbar)
                 .overlay(alignment: .bottom) {
                     // Where the pill stood, so empty Favourites still opens its drop tile
                     // under the top row while the toolbar has the pill.
