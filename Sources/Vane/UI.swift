@@ -1473,8 +1473,19 @@ private struct Sidebar: View {
                 }
             }
             .padding(.horizontal, -Look.inset)
-            BottomRow(downloadsHover: downloadsHover, hasPreviewItems: !previewItems.isEmpty,
-                      preparePreview: preparePreview)
+            // AppKit's, so a tab or Space change does not re-evaluate it (see `NativeBottomRow`).
+            NativeBottomRow(store: store, downloadsHover: downloadsHover, hasPreviewItems: !previewItems.isEmpty,
+                            preparePreview: preparePreview)
+                .frame(height: Look.footer)
+                .overlay(alignment: .leading) {
+                    // Where a download's flight lands: the Library glyph, measured in this
+                    // graph because the glyph is drawn in a host of its own.
+                    Color.clear
+                        .frame(width: Look.footerControl, height: Look.footerControl)
+                        .modifier(DownloadFeedbackAnchor(target: .bucket))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         }
         // The same motion as the toolbar arriving over the page.
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
@@ -4273,138 +4284,51 @@ private struct SpaceIcons: View {
     }
 }
 
-/// The footer preference chooses icons or dots, independently of strip overflow.
-/// Swipe progress blends emphasis and size continuously between the visible icons.
-/// Only a private window has no Spaces, and it does not draw this at all.
-private struct SpaceDots: View {
-    @Environment(\.spaceChromeTheme) private var chromeTheme
-    @Environment(\.spaceFooterPresentation) private var presentation
-    let layout: SpaceStripLayout
-    let footer: SpaceFooterProgress
-    @ChromeObserved var store: TabStore
-    /// Another window renaming or re-iconing a Space publishes only here.
-    @ProfileChromeObserved private var profiles = ProfileManager.shared
-    @EnvironmentObject private var gesture: SpaceGesture
-    /// *Which* dot's panel is open, not merely whether one is. Every dot draws its own
-    /// `.popover`, so on one shared flag all of them asked to present at once and SwiftUI
-    /// gave the panel to the last dot in the row: right-clicking any other dot opened the
-    /// editor on the *last* Space's colours, hanging off the last Space's dot.
-    @State private var icons: UUID?
-    @State private var theme: UUID?
-    @State private var live: UUID?
-    /// Which dot a drag is over, so only that one lights up.
-    @State private var dropTarget: UUID?
-    @State private var hovered: UUID?
-    @ObservedObject private var spaceDrag = SpaceDragging.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var batterySaver = BatterySaver.shared
+/// A native footer dot's SwiftUI half (`NativeSpaceDotView`): the dot's context
+/// menu, icon and theme popovers and Live Folder sheet, over the dot's slot so each hangs
+/// off it as before. Its host takes only the secondary click.
+struct NativeSpaceDotShell: View {
+    struct Inputs: Equatable {
+        var store: TabStore?
+        var space: Space?
+        var profileVisible = true
+        var environment = NativeFooterEnvironment()
 
-    private var animation: Animation? { reduceMotion || batterySaver.isActive ? nil : Look.quick }
+        static func == (a: Inputs, b: Inputs) -> Bool {
+            a.store === b.store && a.space == b.space && a.profileVisible == b.profileVisible
+                && a.environment == b.environment
+        }
+    }
+
+    let inputs: Inputs
+    @ObservedObject var panels: NativeSpaceDotPanels
 
     var body: some View {
-        // Share the gesture's captured strip with the tint and preview. Reading the
-        // profile files here would decode them again on every icon-blend frame.
-        let strip = store.swipeStrip
-        let list = SpaceDragging.arranged(strip, by: spaceDrag.order)
-        let origin = gesture.outgoing?.space.id ?? store.currentSpaceID
-        let current = list.contains(where: { $0.id == origin }) ? origin : nil
-        HStack(spacing: 0) {
-            ForEach(list) { dot($0, origin: current, strip: strip.map(\.id)).id($0.id) }
-            // The Space a pull is making gets a dot of its own before it exists: it fills
-            // with the pull, and on the form it is simply the one you are on.
-            if store.creatingSpace || gesture.pull > 0 {
-                newDot(lit: store.creatingSpace ? 1 : Double(min(1, gesture.pull / Spaces.Swipe.pullFull)))
-            }
+        if let store = inputs.store, let space = inputs.space {
+            let id = space.id
+            let showIcons = Binding(get: { panels.icons == id }, set: { panels.icons = $0 ? id : nil })
+            let showTheme = Binding(get: { panels.theme == id }, set: { panels.theme = $0 ? id : nil })
+            let showLive = Binding(get: { panels.live == id }, set: { panels.live = $0 ? id : nil })
+            Color.clear
+                .contentShape(.rect)
+                .contextMenu {
+                    SpaceMenu(store: store, space: space, icons: showIcons, theme: showTheme, live: showLive)
+                }
+                .popover(isPresented: showIcons.presented(when: inputs.profileVisible)) {
+                    SpaceIcons(store: store, space: space)
+                }
+                .popover(isPresented: showTheme.presented(when: inputs.profileVisible)) {
+                    ThemeEditor(store: store, space: space)
+                }
+                // In the Space the window is showing, like "New Folder" beside it in the same menu:
+                // a folder belongs to a Pinned section, and this window draws exactly one.
+                .sheet(isPresented: showLive.presented(when: inputs.profileVisible)) {
+                    LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
+                }
+                .accessibilityHidden(true)
+                .nativeFooterEnvironment(inputs.environment, store: store)
         }
-        .animation(animation, value: store.creatingSpace)
-        .animation(animation, value: layout)
-        .animation(animation, value: spaceDrag.order)
-        .onChange(of: list.map(\.id), initial: true) {
-            presentation?.retain(Set(list.map(\.id)), owner: store)
-        }
-        .vaneMotionPolicy()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Spaces")
     }
-
-    private func newDot(lit: Double) -> some View {
-        // A dot like the others — it has no icon yet — that brightens as the pull fills.
-        ZStack {
-            Circle().fill(Look.dotFill).frame(width: layout.dotSize, height: layout.dotSize)
-            Circle().fill(Look.inkPrimary).frame(width: layout.dotSize, height: layout.dotSize)
-                .opacity(lit)
-        }
-        .frame(width: layout.itemWidth, height: Look.spaceDotHit)
-        .id("new-space")
-        .accessibilityLabel("New Space")
-        .accessibilityHidden(!store.creatingSpace)
-    }
-
-    /// Both shapes stay in the tree. A live swipe hands emphasis between visible icons,
-    /// or cross-fades dot and icon when the strip needs compact markers.
-    @ViewBuilder private func dot(_ space: Space, origin: UUID?, strip: [UUID]) -> some View {
-        let here = store.currentSpaceID == space.id
-        let icon = space.icon ?? "cloud"
-        let over = Binding(get: { dropTarget == space.id },
-                           set: { dropTarget = $0 ? space.id : nil })
-        let showIcons = Binding(get: { icons == space.id },
-                                set: { icons = $0 ? space.id : nil })
-        let showTheme = Binding(get: { theme == space.id },
-                                set: { theme = $0 ? space.id : nil })
-        let showLive = Binding(get: { live == space.id },
-                               set: { live = $0 ? space.id : nil })
-        SpaceFooterEmphasis(footer: footer, icon: icon, layout: layout,
-            hovered: hovered == space.id, selected: here,
-            reducedMotion: reduceMotion, spaceID: space.id,
-            currentID: origin,
-            targetID: gesture.neighbour?.id, fallbackDrag: gesture.drag,
-            width: sidebarWidth, swiping: gesture.swiping, animation: animation, owner: store)
-        .frame(width: layout.buttonSize, height: layout.buttonSize)
-        .background(!layout.showsButtonBackground ? .clear : dropTarget == space.id ? chromeTheme.selected : hovered == space.id ? chromeTheme.hovered : .clear,
-                    in: .rect(cornerRadius: Look.chipRadius))
-        .modifier(Feel02PressFeedback(enabled: layout.showsButtonBackground, cornerRadius: Look.chipRadius))
-        .frame(width: layout.itemWidth, height: Look.spaceDotHit)
-        .overlay {
-            if !layout.showsButtonBackground && dropTarget == space.id {
-                Circle().strokeBorder(Look.inkPrimary, lineWidth: 1)
-                    .frame(width: layout.iconSize, height: layout.iconSize)
-                    .allowsHitTesting(false)
-            }
-        }
-        .animation(animation, value: hovered == space.id)
-        .contentShape(.rect)
-        .onHover { over in
-            if over { hovered = space.id }
-            else if hovered == space.id { hovered = nil }
-        }
-        .onTapGesture { gesture.monitor.select(space, in: store) }
-        .vaneKeyboardAction { gesture.monitor.select(space, in: store) }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [store] frame in
-            SpaceFooterTargets.set(frame, for: space.id, in: store.window)
-        }
-        .onDisappear { [store] in SpaceFooterTargets.set(nil, for: space.id, in: store.window) }
-        .onDrag { spaceDragPayload(space) }
-        .onDrop(of: [.plainText], delegate: SpaceDrop(store: store, space: space, strip: strip, over: over))
-        .vaneTooltip(space.name, hint: "Click to switch · Right-click to customize", enabled: icons == nil && theme == nil && live == nil)
-        .contextMenu {
-            SpaceMenu(store: store, space: space, icons: showIcons, theme: showTheme,
-                      live: showLive)
-        }
-        .popover(isPresented: showIcons.presented(when: store.profileVisible)) { SpaceIcons(store: store, space: space) }
-        .popover(isPresented: showTheme.presented(when: store.profileVisible)) { ThemeEditor(store: store, space: space) }
-        // In the Space the window is showing, like "New Folder" beside it in the same menu:
-        // a folder belongs to a Pinned section, and this window draws exactly one.
-        .sheet(isPresented: showLive.presented(when: store.profileVisible)) {
-            LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(space.name)
-        .accessibilityAddTraits(here ? [.isButton, .isSelected] : .isButton)
-        .accessibilityHint("Switches to this space.")
-        .accessibilityAction { gesture.monitor.select(space, in: store) }
-    }
-
-    @WindowSidebarWidth private var sidebarWidth
 }
 
 enum SpaceDotBlend {
@@ -7336,85 +7260,14 @@ struct TabIcon: View {
     }
 }
 
-// MARK: - Sidebar footer
-
-struct BottomRow: View {
-    @EnvironmentObject var store: TabStore
-    let downloadsHover: DownloadsHover
-    let hasPreviewItems: Bool
-    let preparePreview: () -> Bool
-
-    var body: some View {
-        BottomRowContent(store: store, downloadsHover: downloadsHover, hasPreviewItems: hasPreviewItems,
-                         preparePreview: preparePreview)
-    }
-}
-
-private struct BottomRowContent: View {
-    @ScreenPref(SpaceFooterPreferences.showIconsKey) private var showSpaceIcons = true
-    @ScreenPref(SpaceFooterPreferences.iconScaleKey) private var spaceIconScale = 1.0
-    @ChromeObserved var store: TabStore
-    @ObservedObject var downloadsHover: DownloadsHover
-    let hasPreviewItems: Bool
-    let preparePreview: () -> Bool
-    @EnvironmentObject private var gesture: SpaceGesture
-
-    var body: some View {
-        HStack(spacing: Look.inset) {
-            LibraryButton(store: store, archive: Archive.shared(for: store.profileID),
-                          downloads: DownloadLibrary.library(for: store.profileID),
-                          hover: downloadsHover, hasPreviewItems: hasPreviewItems,
-                          preparePreview: preparePreview)
-            // A private window has no Spaces — Arc's incognito has none either — so there
-            // is nothing to draw dots for and nothing a `+` could make. The row keeps its
-            // height regardless: nothing in the sidebar's chrome may come and go.
-            if !store.isPrivate {
-                GeometryReader { geometry in
-                    let count = store.swipeStrip.count + (store.creatingSpace || gesture.pull > 0 ? 1 : 0)
-                    let layout = SpaceStripLayout(count: count, availableWidth: geometry.size.width,
-                                                  showIcons: showSpaceIcons, iconScale: spaceIconScale)
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal) {
-                            SpaceDots(layout: layout, footer: gesture.footer, store: store)
-                                .frame(minWidth: geometry.size.width)
-                        }
-                        .scrollIndicators(.never)
-                        .scrollDisabled(!layout.scrolls)
-                        .defaultScrollAnchor(.center)
-                        .background(SpaceFooterScrollAnchor(gesture: gesture, enabled: layout.scrolls))
-                        .onChange(of: store.currentSpaceID, initial: true) {
-                            Motion.animate(Look.quick) {
-                                proxy.scrollTo(store.currentSpaceID, anchor: .center)
-                            }
-                        }
-                        .onChange(of: layout) {
-                            Motion.animate(Look.quick) {
-                                if store.creatingSpace || gesture.pull > 0 {
-                                    proxy.scrollTo("new-space", anchor: .trailing)
-                                } else {
-                                    proxy.scrollTo(store.currentSpaceID, anchor: .center)
-                                }
-                            }
-                        }
-                    }
-                }
-                NewSpaceButton()
-            } else {
-                Spacer(minLength: 0)
-            }
-        }
-        .font(.system(size: 17, weight: .medium))
-        .frame(height: Look.footer)
-    }
-}
-
 // MARK: - Overlays
 
 /// Arc's Library, at the bottom-left corner of the sidebar: the button that slides the
 /// Library panel out over the sidebar. The panel itself is LibraryWindow.swift.
-private struct LibraryButton: View {
+struct LibraryButton: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
-    @ChromeObserved var store: TabStore
+    /// Only acted on: what the glyph draws is the Library's, never the store's.
+    let store: TabStore
     /// Archive stays scoped to this window's profile; regular downloads span profiles.
     @ObservedObject var archive: Archive
     @ObservedObject var downloads: DownloadLibrary
@@ -7444,7 +7297,6 @@ private struct LibraryButton: View {
             // A ring around the glyph while anything is downloading, so progress is visible
             // without opening the Library to look for it.
             .overlay { DownloadRing(downloads: downloads) }
-            .modifier(DownloadFeedbackAnchor(target: .bucket))
             .buttonStyle(TactileButtonStyle())
     }
 

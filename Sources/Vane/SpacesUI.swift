@@ -3,11 +3,6 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Native finger tracking only republishes the small footer, not sidebar lists or tint.
-@MainActor final class SpaceFooterProgress: ObservableObject {
-    @Published var drag: CGFloat?
-}
-
 /// Only the sliding sections, tint and footer track these per-frame gesture values.
 /// Publishing them on TabStore would invalidate the entire browser on every scroll event.
 @MainActor final class SpaceGesture: ObservableObject {
@@ -84,10 +79,7 @@ import UniformTypeIdentifiers
     var liveContentDrag: CGFloat { profileSliding ? 0 : drag }
 
     /// While native surfaces follow the fingers, keep raw input out of SwiftUI publication.
-    let footer = SpaceFooterProgress()
-    var nativeDrag: CGFloat? {
-        didSet { if footer.drag != nativeDrag { footer.drag = nativeDrag } }
-    }
+    var nativeDrag: CGFloat?
     var trackGround: ((Double) -> Void)?
     // The floating sidebar shares the window's wash without taking ownership of
     // its native gesture callbacks. Both registrations may arrive in either order.
@@ -220,7 +212,9 @@ struct SpaceName: View {
 
 /// The footer's creation menu. Its trigger becomes a close button while the menu is open.
 struct NewSpaceButton: View {
-    @EnvironmentObject var store: TabStore
+    let store: TabStore
+    /// `store.editingSpace`, handed down: the button draws nothing else of the store.
+    let editingSpace: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var menuAnchor = ChromeMenuAnchor()
     @ObservedObject private var batterySaver = BatterySaver.shared
@@ -258,12 +252,12 @@ struct NewSpaceButton: View {
             .vaneTooltip("Create Something", hint: "Folder, Easel, Split, Tab, or Space", enabled: !menuAnchor.isPresented)
             .accessibilityLabel(menuAnchor.isPresented ? "Close creation menu" : "New Folder, Easel, Split, Tab, or Space")
             .onDisappear { if menuAnchor.isPresented { ChromeMenu.shared.dismiss() } }
-            .popover(isPresented: Binding(get: { store.editingSpace != nil },
+            .popover(isPresented: Binding(get: { editingSpace != nil },
                                           set: { if !$0 { store.editingSpace = nil } }),
                      arrowEdge: .top) {
                 // The strip, not this profile's list: `+` can make a Space in another
                 // profile, and the editor that opens on it hangs off this same button.
-                if let id = store.editingSpace, let space = store.strip.first(where: { $0.id == id }) {
+                if let id = editingSpace, let space = store.strip.first(where: { $0.id == id }) {
                     ThemeEditor(store: store, space: space, naming: true)
                 }
             }
@@ -358,7 +352,14 @@ struct SpaceDrop: DropDelegate {
     let strip: [UUID]
     @Binding var over: Bool
 
-    func validateDrop(info: DropInfo) -> Bool {
+    func validateDrop(info: DropInfo) -> Bool { validate() }
+    func dropEntered(info: DropInfo) { entered() }
+    func dropExited(info: DropInfo) { exited() }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool { perform() }
+
+    // The same, for a native dot (`NativeSpaceDotView`): nothing here reads the drop itself.
+    func validate() -> Bool {
         // A tab may not cross profiles: its page belongs to this profile's cookie jar and its
         // history, and `Spaces.move` only ever writes into a Space this store owns. Refused
         // here rather than in `performDrop` so the dot never lights up as somewhere to drop.
@@ -366,14 +367,13 @@ struct SpaceDrop: DropDelegate {
         // The dragged dot itself accepts the drop: it already stands where it will land.
         return SpaceDragging.shared.id != nil
     }
-    func dropEntered(info: DropInfo) {
+    func entered() {
         guard Dragging.shared.tab == nil else { over = true; return }
         if SpaceDragging.shared.id != space.id { SpaceDragging.shared.enter(space.id, strip: strip) }
     }
-    func dropExited(info: DropInfo) { over = false }
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func exited() { over = false }
 
-    func performDrop(info: DropInfo) -> Bool {
+    func perform() -> Bool {
         over = false
         if Dragging.shared.tab != nil {
             // A dragged multi-select moves as one, in the order its rows were drawn.
