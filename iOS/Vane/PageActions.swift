@@ -36,6 +36,13 @@ enum SitePrefs {
     /// without asking: they rarely have certificates, and there's no one in between to warn about.
     nonisolated static func isLocal(_ host: String) -> Bool {
         let host = host.lowercased()
+        if host.contains(":") {
+            // IPv6: loopback, link-local (fe80::/10) or unique local (fc00::/7) only.
+            let host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            if host == "::1" { return true }
+            guard !host.hasPrefix(":"), let first = UInt16(host.prefix { $0 != ":" }, radix: 16) else { return false }
+            return first & 0xffc0 == 0xfe80 || first & 0xfe00 == 0xfc00
+        }
         if host == "localhost" || !host.contains(".") || host.hasSuffix(".local") || host.hasSuffix(".localhost") { return true }
         let parts = host.split(separator: ".").compactMap { Int($0) }
         guard parts.count == 4, host.split(separator: ".").count == 4 else { return false }
@@ -126,7 +133,9 @@ enum SitePrefs {
            let host = url.host()?.lowercased(), !insecureAllowed(host) {
             // A plain http page asks first, rather than load without a word or fail.
             decisionHandler(.cancel, preferences)
-            askInsecure(host) { [weak webView] in webView?.load(action.request) }
+            // A page's own navigation is hushed after a Cancel; one from the address bar always asks.
+            let typed = action.navigationType == .other && url == tab?.typed
+            askInsecure(host, tapped: typed || Self.tapped(action)) { [weak webView] in webView?.load(action.request) }
             return
         }
         if action.targetFrame?.isMainFrame != false {
@@ -182,8 +191,9 @@ enum SitePrefs {
         if tab?.isPrivate == true { tab?.insecureHosts.insert(host) } else { SitePrefs.allowInsecure(host) }
     }
     /// Asks before a page loads over plain http; Continue remembers the site (this tab only in Incognito).
-    private func askInsecure(_ host: String, title: String = "This site isn't secure", then load: @escaping @MainActor () -> Void) {
-        guard questions.mayAsk(tapped: true) else { return }
+    private func askInsecure(_ host: String, title: String = "This site isn't secure", tapped: Bool,
+                             then load: @escaping @MainActor () -> Void) {
+        guard questions.mayAsk(tapped: tapped) else { return }
         let ask = UIAlertController(title: title,
                                     message: "\(host) doesn't use a secure connection, so others on this network could see or change what you send and receive.",
                                     preferredStyle: .alert)
@@ -199,11 +209,15 @@ enum SitePrefs {
         })
         MacBackupImport.present(ask)
     }
-    /// A typed address goes to https first. When the site doesn't answer there (it has no
-    /// https at all, or a broken certificate), offer its plain http version, as Safari does.
+    /// An address typed without a scheme goes to https first. When nothing answers there (the
+    /// site has no https at all), offer its plain http version, as Safari does. Only then: a
+    /// link, a bookmark or a restored tab that fails stays failed.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        // Spent on the first failure, so the http load WebKit upgrades back to https (HSTS) can't fall back again.
+        let guessed = tab?.guessed == true
+        tab?.typed = nil; tab?.guessed = false
         let error = error as NSError
-        guard error.domain == NSURLErrorDomain, Self.httpFallbackCodes.contains(error.code),
+        guard guessed, error.domain == NSURLErrorDomain, Self.httpFallbackCodes.contains(error.code),
               let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, url.scheme?.lowercased() == "https",
               let host = url.host()?.lowercased(),
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
@@ -211,15 +225,16 @@ enum SitePrefs {
         if parts.port == 443 { parts.port = nil }
         guard let http = parts.url else { return }
         if insecureAllowed(host) { webView.load(URLRequest(url: http)); return }
-        askInsecure(host, title: "Open the not secure version?") { [weak webView] in webView?.load(URLRequest(url: http)) }
+        askInsecure(host, title: "Open the not secure version?", tapped: true) { [weak webView] in webView?.load(URLRequest(url: http)) }
     }
+    /// Nothing answered on https. Not a certificate error: that's someone answering, maybe not the site.
     nonisolated static let httpFallbackCodes: Set<Int> = [
-        NSURLErrorCannotConnectToHost, NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted,
-        NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
+        NSURLErrorCannotConnectToHost, NSURLErrorTimedOut, NSURLErrorSecureConnectionFailed,
     ]
     /// The new page is on screen: now its address shows (see Tab's url observer).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         questions.committed()
+        tab?.typed = nil; tab?.guessed = false
         // A new page starts with the bar out, whatever the last one's scroll left it at.
         tab?.collapsed = false
         if let url = webView.url { tab?.show(url) }

@@ -24,10 +24,10 @@ final class AppLinkTests: XCTestCase {
     }
 
     func testOnlyYourOwnNetworkSkipsTheInsecureQuestion() {
-        for host in ["localhost", "router", "printer.local", "192.168.1.1", "10.0.0.1", "172.20.1.1", "127.0.0.1"] {
+        for host in ["localhost", "router", "printer.local", "192.168.1.1", "10.0.0.1", "172.20.1.1", "127.0.0.1", "::1", "fe80::1", "fd12:3456::1", "[::1]"] {
             XCTAssertTrue(SitePrefs.isLocal(host), host)
         }
-        for host in ["m.chathour.com", "172.32.0.1", "8.8.8.8", "192.168.1.1.evil.example", "local.example"] {
+        for host in ["m.chathour.com", "172.32.0.1", "8.8.8.8", "192.168.1.1.evil.example", "local.example", "2001:db8::1", "::ffff:8.8.8.8", "::"] {
             XCTAssertFalse(SitePrefs.isLocal(host), host)
         }
     }

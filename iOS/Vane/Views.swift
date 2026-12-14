@@ -886,7 +886,7 @@ struct SearchSheet: View {
                     Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).opacity(0.5)
                     TextField("Search…", text: Binding(get: { browser.query }, set: { browser.query = $0 }), selection: $selection)
                         .focused($focused).keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .submitLabel(.go).onSubmit { browser.go(browser.destination(for: browser.query)) }
+                        .submitLabel(.go).onSubmit { browser.go(typed: browser.query) }
                     if !text.isEmpty {
                         Button { browser.query = "" } label: { Image(systemName: "xmark.circle.fill").opacity(0.4) }
                             .accessibilityLabel("Clear")
@@ -923,7 +923,7 @@ struct SearchSheet: View {
             .fullScreenCover(isPresented: $scanning) {
                 QRScanner { code in
                     scanning = false
-                    browser.go(browser.destination(for: code))
+                    browser.go(typed: code)
                 }
                 .ignoresSafeArea()
                 .overlay(alignment: .topTrailing) {
@@ -972,7 +972,7 @@ struct SearchSheet: View {
             if UIPasteboard.general.hasStrings || UIPasteboard.general.hasURLs {
                 // The system's paste button reads the clipboard without the paste prompt; it goes straight there.
                 PasteButton(payloadType: String.self) { strings in
-                    Task { @MainActor in browser.go(browser.destination(for: strings.first ?? "")) }
+                    Task { @MainActor in browser.go(typed: strings.first ?? "") }
                 }
                 .buttonBorderShape(.capsule).labelStyle(.titleAndIcon).tint(.secondary)
                 .padding(.top, 6)
@@ -1028,7 +1028,7 @@ struct SearchSheet: View {
             if let destination = browser.destination(for: text) {
                 let search = destination.absoluteString.contains("?q=")
                 Row(title: search ? "Search for \u{201C}\(text)\u{201D}" : destination.absoluteString,
-                    icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { browser.go(destination) }
+                    icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { browser.go(typed: text) }
             }
             ForEach(browser.suggestions(for: text), id: \.self) { visit in
                 Row(title: visit.title, icon: AnyView(SiteIcon(url: visit.url, size: 18))) { browser.go(visit.url) } trailing: {
