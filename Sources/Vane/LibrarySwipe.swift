@@ -40,6 +40,7 @@ struct LibraryNavigationLayout<Page: View, Sidebar: View, Panel: View>: View {
     /// A docked sidebar show/hide playing on the render server. Read here, not in the
     /// window's body: its flip as a slide lands would otherwise re-run the whole window.
     let slideState: SidebarSlideState
+    let pageGap: CGFloat
     @WindowSidebarWidth private var sidebarWidth
     let panelWidth: CGFloat
     let palettePresented: Bool
@@ -54,7 +55,7 @@ struct LibraryNavigationLayout<Page: View, Sidebar: View, Panel: View>: View {
         PaintedLibraryNavigation(gesture: gesture, targetProgress: progress,
             libraryOpen: libraryOpen, sidebarShown: sidebarShown, floating: floating,
             sidebarServerSliding: slideState.dockedSliding,
-            sidebarWidth: sidebarWidth, panelWidth: panelWidth, palettePresented: palettePresented,
+            sidebarWidth: sidebarWidth, pageGap: pageGap, panelWidth: panelWidth, palettePresented: palettePresented,
             monitor: monitor, page: page, sidebar: sidebar, panel: panel)
     }
 }
@@ -69,6 +70,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     let floating: Bool
     let sidebarServerSliding: Bool
     let sidebarWidth: CGFloat
+    let pageGap: CGFloat
     let panelWidth: CGFloat
     let palettePresented: Bool
     let monitor: LibrarySwipeMonitor
@@ -97,20 +99,21 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     }
 
     init(gesture: LibraryGesture, targetProgress: CGFloat, libraryOpen: Bool, sidebarShown: Bool,
-         floating: Bool, sidebarServerSliding: Bool, sidebarWidth: CGFloat, panelWidth: CGFloat, palettePresented: Bool,
+         floating: Bool, sidebarServerSliding: Bool, sidebarWidth: CGFloat, pageGap: CGFloat, panelWidth: CGFloat, palettePresented: Bool,
          monitor: LibrarySwipeMonitor, page: Page, sidebar: Sidebar, panel: Panel) {
         self.gesture = gesture; self.targetProgress = targetProgress
         self.libraryOpen = libraryOpen; self.sidebarShown = sidebarShown; self.floating = floating
         self.sidebarServerSliding = sidebarServerSliding
+        self.pageGap = pageGap
         self.sidebarWidth = sidebarWidth; self.panelWidth = panelWidth; self.palettePresented = palettePresented
         self.monitor = monitor; self.page = page; self.sidebar = sidebar; self.panel = panel
-        sidebarLeading = sidebarShown ? sidebarWidth : Look.cardGap
+        sidebarLeading = sidebarShown ? sidebarWidth : pageGap
         _paint = StateObject(wrappedValue: LibraryNavigationPaint(progress: targetProgress))
         _settled = State(initialValue: targetProgress)
     }
 
     private func pageLeading(at progress: CGFloat, sidebar: CGFloat? = nil) -> CGFloat {
-        let leading = (sidebar ?? (sidebarShown ? sidebarWidth : Look.cardGap)) * (1 - progress)
+        let leading = (sidebar ?? (sidebarShown ? sidebarWidth : pageGap)) * (1 - progress)
             + panelWidth * progress
         return (leading * displayScale).rounded() / displayScale
     }
@@ -150,8 +153,8 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
         // once, keeping the page on that widest edge and cut at the card until it lands.
         let serverSidebarSliding = !sliding && progress == 0 && targetProgress == 0 && sidebarServerSliding
         let sidebarSliding = serverSidebarSliding || !sliding && progress == 0 && targetProgress == 0
-            && abs(sidebarLeading - (sidebarShown ? sidebarWidth : Look.cardGap)) > 0.01
-        let laidOut = sidebarSliding ? Look.cardGap
+            && abs(sidebarLeading - (sidebarShown ? sidebarWidth : pageGap)) > 0.01
+        let laidOut = sidebarSliding ? pageGap
             : sliding ? min(pageLeading(at: 0), pageLeading(at: 1)) : layoutLeading(at: progress)
         let sidebarRest = sidebarWidth + (floating ? 2 * Look.floatingSidebarGap : 0)
         ZStack(alignment: .leading) {
@@ -189,10 +192,10 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
             // update that starts it. Uncut, the plain rectangle covers the rounded one.
             .mask {
                 ZStack {
-                    Rectangle().padding(.trailing, leading - laidOut > 0.5 || serverSidebarSliding
-                                        ? Look.cardGap + Look.pageRadius : 0)
+                    Rectangle().padding(.trailing, pageGap > 0 && (leading - laidOut > 0.5 || serverSidebarSliding)
+                                        ? pageGap + Look.pageRadius : 0)
                     RoundedRectangle(cornerRadius: Look.pageRadius)
-                        .padding([.vertical, .trailing], Look.cardGap)
+                        .padding([.vertical, .trailing], pageGap)
                 }
             }
             // The edge and offset above are already interpolated; animating them
@@ -746,7 +749,7 @@ private struct LibrarySwipe: ViewModifier {
                 settlement = UUID()
                 if sliding, let dragOrigin { store.libraryGesture.paint?.takeOver(at: dragOrigin) }
                 if store.libraryGesture.pageLeadingInset == nil {
-                    store.libraryGesture.pageLeadingInset = store.sidebarShown || store.libraryOpen ? 0 : Look.cardGap
+                    store.libraryGesture.pageLeadingInset = store.sidebarShown || store.libraryOpen ? 0 : BrowserPageFrame.gap
                 }
                 if case .close = action, !sliding, store.libraryOpen, store.libraryGesture.paint?.progress == 1,
                    let window = store.window as? VaneWindow {
