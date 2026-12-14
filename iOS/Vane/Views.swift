@@ -492,15 +492,16 @@ struct PageMenu: View {
             VStack(spacing: 0) {
                 if !space.isIncognito {
                     // Each way to keep the page, filled when it already is one; tapping again undoes it.
+                    // A kept tab stays what it was kept as: adding the other kind keeps that page, not wherever the tab has gone since.
                     let favourite = library.favourites(profile: space.profileID).first { $0.url == (tab.home ?? tab.url) }
                     let pin = library.pinned(space: space.id).first { $0.url == (tab.home ?? tab.url) }
                     item(favourite == nil ? "Add to Favourites" : "Remove from Favourites", favourite == nil ? "star" : "star.fill") {
                         if let favourite { library.remove(favourite.id); browser.release(favourite.url) }
-                        else { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab); Self.confirm() }
+                        else { library.addFavourite(tab.home ?? tab.url, profile: space.profileID); if tab.home == nil { browser.keep(tab) }; Self.confirm() }
                     }
                     item(pin == nil ? "Pin to \(space.name)" : "Unpin", pin == nil ? "pin" : "pin.fill") {
                         if let pin { library.remove(pin.id); browser.release(pin.url) }
-                        else { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab); Self.confirm() }
+                        else { library.addPinned(tab.home ?? tab.url, title: tab.title, space: space); if tab.home == nil { browser.keep(tab) }; Self.confirm() }
                     }
                 }
                 item(tab.reading == nil ? "Reader" : "Close Reader", tab.reading == nil ? "doc.plaintext" : "doc.plaintext.fill") {
@@ -844,12 +845,12 @@ struct TabCard: View {
                     if let favourite {
                         Button("Remove from Favourites", systemImage: "star.slash") { library.remove(favourite.id); browser.release(favourite.url) }
                     } else {
-                        Button("Add to Favourites", systemImage: "star") { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab) }
+                        Button("Add to Favourites", systemImage: "star") { library.addFavourite(tab.home ?? tab.url, profile: space.profileID); if tab.home == nil { browser.keep(tab) } }
                     }
                     if let pin {
                         Button("Unpin", systemImage: "pin.slash") { library.remove(pin.id); browser.release(pin.url) }
                     } else {
-                        Button("Pin to \(space.name)", systemImage: "pin") { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab) }
+                        Button("Pin to \(space.name)", systemImage: "pin") { library.addPinned(tab.home ?? tab.url, title: tab.title, space: space); if tab.home == nil { browser.keep(tab) } }
                     }
                 }
                 Button("Close Tab", systemImage: "xmark", role: .destructive) { close() }
