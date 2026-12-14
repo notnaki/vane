@@ -17,9 +17,11 @@ import Foundation
     private(set) static var active = false
     private static var checking = false
 
-    /// The failures a portal causes. A DNS failure or no network at all is not one.
+    /// The failures a portal causes. A DNS failure or no network at all is not one, and neither
+    /// is a failed http load: a portal answers http (the check itself, its login page).
     nonisolated static func mayBePortal(_ error: Error) -> Bool {
         let e = error as NSError
+        guard (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.scheme?.lowercased() != "http" else { return false }
         return e.domain == NSURLErrorDomain && [
             NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
             NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted,
@@ -43,7 +45,8 @@ import Foundation
     /// check at a time.
     static func check(after error: Error, open: @escaping @MainActor (URL) -> Void,
                       otherwise: @escaping @MainActor () -> Void = {}) {
-        guard mayBePortal(error), !active, !checking else { return otherwise() }
+        // Checks again while a portal is up, so a login page you closed comes back on the next failure.
+        guard mayBePortal(error), !checking else { return otherwise() }
         checking = true
         Task {
             let portal = await isPortalNow()
