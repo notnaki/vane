@@ -1,3 +1,4 @@
+import vane
 import Foundation
 
 /// No cookies, disk cache, or credential-bearing redirects on any AI OAuth/API request.

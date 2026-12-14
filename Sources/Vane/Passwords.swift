@@ -1216,7 +1216,7 @@ package final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("easels", EaselChecks.check),
             ("internal pages", VanePages.check),
             ("downloads", Downloads.check),
-            ("on-device ai", AppleAI.check),
+            ("on-device ai", AIHooks.check),
             ("cloud ai", CloudAI.check),
             ("tidy downloads", TidyDownloads.check),
             ("tab row glyph", TabRowGlyph.check),

@@ -618,7 +618,7 @@ import WebKit
     /// Runs once both gates are open: the pointer settled, and the DOM parsed. Whichever
     /// arrives second starts it.
     private func startSummary(id: Int) {
-        guard settled, domReady, summaryTask == nil, BrowserAI.ready(for: .summaries),
+        guard settled, domReady, summaryTask == nil, AIHooks.ready(.summaries),
               summaryTries < Previews.summaryTryLimit,
               !Previews.stale(request: id, latest: latest), let web else { return }
         summaryTries += 1
@@ -639,11 +639,11 @@ import WebKit
             .trimmingCharacters(in: .whitespacesAndNewlines)
         // AppleAI.truncate cuts at a sentence end where it can, so the model is never handed
         // half a clause. See `summaryBudget` for why this is cut at all.
-        let text = AppleAI.truncate(whole, limit: Previews.summaryBudget)
+        let text = AIHooks.truncate(whole, Previews.summaryBudget)
 
         // Two sentences, not three: this is a hover card, and two is ~30% less generation.
         var fold = Fold()
-        for await element in BrowserAI.summarizeStream(text, sentences: 2, isPrivate: builtFor?.isPrivate ?? true) {
+        for await element in AIHooks.summarizeStream(text, 2, builtFor?.isPrivate ?? true) {
             guard latest == id else { return }        // pointer left; publish nothing more
             let carryOn = fold.take(element)
             edit(id) { $0.summary = fold.text }

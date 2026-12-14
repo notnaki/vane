@@ -3,7 +3,7 @@ import Security
 import LocalAuthentication
 
 /// Local generic-password originals. Optional iCloud Keychain sync uses a separate mirror.
-enum AIKeys {
+package enum AIKeys {
     private static let lane = NSRecursiveLock()
     static func account(provider: AIProvider, baseURL: String) -> String {
         provider == .custom ? provider.rawValue + ":" + (CloudAI.endpoint(baseURL)?.absoluteString ?? baseURL)
@@ -15,7 +15,7 @@ enum AIKeys {
          kSecAttrAccount as String: account,
          kSecAttrSynchronizable as String: false]
     }
-    static func read(account: String, namespace: String?) -> String? {
+    package static func read(account: String, namespace: String?) -> String? {
         try? lane.withLock { try readChecked(account: account, namespace: namespace) }
     }
     private static func readChecked(account: String, namespace: String?) throws -> String? {
@@ -32,7 +32,7 @@ enum AIKeys {
         guard let data = result as? Data, let text = String(data: data, encoding: .utf8) else { throw Passwords.Failure(status: errSecDecode) }
         return text
     }
-    static func save(_ key: String, account: String, namespace: String?) -> OSStatus {
+    package static func save(_ key: String, account: String, namespace: String?) -> OSStatus {
         do { return try saveChecked(key, account: account, namespace: namespace, admission: {}) }
         catch { return errSecUserCanceled }
     }
@@ -55,7 +55,7 @@ enum AIKeys {
             return outcome.status
         }
     }
-    static func remove(account: String, namespace: String?) -> OSStatus {
+    package static func remove(account: String, namespace: String?) -> OSStatus {
         lane.withLock {
             let status = SecItemDelete(query(account: account, namespace: namespace) as CFDictionary)
             if status == errSecSuccess { NotificationCenter.default.post(name: .vaneSecretsChanged, object: nil) }

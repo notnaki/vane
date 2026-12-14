@@ -103,7 +103,7 @@ extension PaletteCommand {
                 PaletteCommand(.find, icon: "magnifyingglass", title: "Find in Page"),
                 PaletteCommand(.closeTab, icon: "archivebox"),
             ]
-            if BrowserAI.askOnPage {
+            if AIHooks.askOnPage() {
                 out.append(PaletteCommand("Ask on Page", icon: "sparkles") { store.openAsk() })
             }
             if PageCapture.available(tab) {

@@ -40,7 +40,7 @@ struct MaxPane: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 12)
-                        Toggle("Enable Max", isOn: BrowserAI.enabledBinding)
+                        Toggle("Enable Max", isOn: AIHooks.enabledBinding())
                             .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
                     .padding(12)
@@ -82,7 +82,7 @@ struct MaxPane: View {
                         Text("Use Apple Intelligence on this Mac, or connect a service of your choice. Choose a connection for each feature below.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        AIProviderSettings()
+                        AIHooks.providerSettings()
                     }
                     .padding(.top, 12)
                 } label: {
@@ -104,7 +104,7 @@ struct MaxPane: View {
         !enabled || blocked.contains(feature)
     }
     private func refreshBlocked() {
-        blocked = Set(AIFeature.allCases.filter { BrowserAI.unavailableReason(for: $0) != nil })
+        blocked = Set(AIFeature.allCases.filter { AIHooks.unavailableReason($0) != nil })
     }
 }
 

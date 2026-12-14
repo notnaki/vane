@@ -796,7 +796,7 @@ extension Notification.Name {
                     throw ICloudFailure.unavailable("This AI key awaits its API connection. Enable portable preferences or restore that connection before retrying. ChatGPT credentials stay local.")
                 }
                 let applied = try await Task.detached { try AIKeys.iCloudApply(account: localAccount, namespace: namespace, value: value, expected: expected, admission: admission) }.value
-                if applied { BrowserAI.settingsChanged() }
+                if applied { AIHooks.settingsChanged() }
                 return applied
             }
         }

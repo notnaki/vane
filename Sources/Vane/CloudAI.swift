@@ -1,8 +1,8 @@
 import Foundation
 
-enum AIProvider: String, CaseIterable, Codable, Sendable {
+package enum AIProvider: String, CaseIterable, Codable, Sendable {
     case apple, groq, openAI, openRouter, custom, chatGPT
-    var title: String {
+    package var title: String {
         switch self {
         case .apple: "Apple (On Device)"
         case .groq: "Groq"
@@ -12,7 +12,7 @@ enum AIProvider: String, CaseIterable, Codable, Sendable {
         case .custom: "OpenAI Compatible"
         }
     }
-    var baseURL: String {
+    package var baseURL: String {
         switch self {
         case .apple: ""
         case .groq: "https://api.groq.com/openai/v1"
@@ -31,14 +31,14 @@ enum AIProvider: String, CaseIterable, Codable, Sendable {
     }
 }
 
-enum CloudAI {
-    struct Configuration: Equatable, Sendable {
-        var provider: AIProvider
-        var baseURL: String
-        var model: String
+package enum CloudAI {
+    package struct Configuration: Equatable, Sendable {
+        package var provider: AIProvider
+        package var baseURL: String
+        package var model: String
     }
 
-    static func endpoint(_ base: String) -> URL? {
+    package static func endpoint(_ base: String) -> URL? {
         guard var parts = URLComponents(string: base.trimmingCharacters(in: .whitespacesAndNewlines)),
               parts.scheme == "https", let host = parts.host, !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil
@@ -95,9 +95,9 @@ enum CloudAI {
         return text
     }
 
-    enum Failure: Error, LocalizedError {
+    package enum Failure: Error, LocalizedError {
         case configuration, unauthorized, rateLimited, service, invalidReply
-        var errorDescription: String? {
+        package var errorDescription: String? {
             switch self {
             case .configuration: "Enter a model, a valid HTTPS base URL, and an API key."
             case .unauthorized: "The provider rejected this API key. Check the key and its permissions."
@@ -125,7 +125,7 @@ enum CloudAI {
         return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
-    static func complete(_ config: Configuration, key: String, prompt: String,
+    package static func complete(_ config: Configuration, key: String, prompt: String,
                          tokens: Int, isPrivate: Bool = false, using client: URLSession? = nil) async throws -> String {
         guard let request = request(config, key: key, prompt: prompt, tokens: tokens, isPrivate: isPrivate)
         else { throw Failure.configuration }
