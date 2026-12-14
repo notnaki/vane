@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
+import vane
 
 /// The WebHID API (`navigator.hid`) for system WebKit, which has none.
 ///

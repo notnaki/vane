@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
+import vane
 
 /// The Web Serial API (`navigator.serial`) for system WebKit, which has none.
 ///

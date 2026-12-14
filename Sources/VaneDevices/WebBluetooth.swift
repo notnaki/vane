@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
+import vane
 
 /// The Web Bluetooth API (`navigator.bluetooth`) for system WebKit, which has none.
 ///

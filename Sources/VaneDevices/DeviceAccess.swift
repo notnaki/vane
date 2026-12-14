@@ -1,15 +1,91 @@
 import AppKit
 import SwiftUI
 import WebKit
+import vane
+
+/// SwiftUI has a `Tab` too; in this module the name means the browser tab.
+typealias Tab = vane.Tab
 
 /// What the device APIs Vane adds to WebKit (Web Serial, WebHID, WebUSB, Web Bluetooth)
 /// have in common: who may ask, how a click is proven, where grants live, the chooser
 /// bubble, and the one place the rest of the app tells them all that a tab, document or
 /// profile ended. Each API's own file holds its page script and its rules.
-@MainActor enum DeviceAccess {
+@MainActor package enum DeviceAccess {
     typealias Scope = SitePermissions.Scope
 
     // MARK: - The app's side
+
+    /// Connects these APIs to the hooks `vane` calls them through.
+    package static func install() {
+        DevicesHooks.install = { c in
+            WebSerial.install(on: c)
+            FileSystemAccess.install(on: c)
+            WebHID.install(on: c)
+            WebUSB.install(on: c)
+            WebBluetooth.install(on: c)
+        }
+        DevicesHooks.attach = { tab, web in
+            web.configuration.userContentController.add(WeakHandler(tab), contentWorld: WebSerial.gestureWorld, name: WebSerial.gestureName)
+            WebSerial.attach(tab, to: web)
+            FileSystemAccess.attach(tab, to: web)
+            web.configuration.userContentController.add(WeakHandler(tab), contentWorld: WebHID.gestureWorld, name: WebHID.gestureName)
+            WebHID.attach(tab, to: web)
+            web.configuration.userContentController.add(WeakHandler(tab), contentWorld: WebUSB.gestureWorld, name: WebUSB.gestureName)
+            WebUSB.attach(tab, to: web)
+            web.configuration.userContentController.add(WeakHandler(tab), contentWorld: WebBluetooth.gestureWorld, name: WebBluetooth.gestureName)
+            WebBluetooth.attach(tab, to: web)
+        }
+        DevicesHooks.detach = { old in
+            WebSerial.detach(from: old)
+            FileSystemAccess.detach(from: old)
+            WebHID.detach(from: old)
+            WebUSB.detach(from: old)
+            WebBluetooth.detach(from: old)
+        }
+        DevicesHooks.gesture = { m, tab in
+            if m.name == WebSerial.gestureName { WebSerial.gesture(m, tab: tab); return true }
+            if m.name == WebHID.gestureName { WebHID.gesture(m, tab: tab); return true }
+            if m.name == WebUSB.gestureName { WebUSB.gesture(m, tab: tab); return true }
+            if m.name == WebBluetooth.gestureName { WebBluetooth.gesture(m, tab: tab); return true }
+            return false
+        }
+        DevicesHooks.forgetPrivate = { tabID in
+            forgetPrivate(tabID: tabID)
+            FileSystemAccess.forgetPrivate(tabID: tabID)
+        }
+        DevicesHooks.endDocument = { tabID, navigationStarted in
+            endDocument(tabID: tabID, navigationStarted: navigationStarted)
+            FileSystemAccess.endDocument(tabID: tabID, navigationStarted: navigationStarted)
+        }
+        DevicesHooks.forgetAll = { forgetAll(profileID: $0) }
+        DevicesHooks.inUse = { inUse(tabID: $0) }
+        DevicesHooks.prompt = { chooser(in: $0) ?? FileSystemAccess.prompt(in: $0) }
+        DevicesHooks.grantNames = { kind, scope in
+            switch kind {
+            case .serial: WebSerial.grants(scope: scope).map(\.name)
+            case .hid: WebHID.grants(scope: scope).map(\.name)
+            case .usb: WebUSB.grants(scope: scope).map(\.name)
+            case .bluetooth: WebBluetooth.grants(scope: scope).map(\.name)
+            }
+        }
+        DevicesHooks.forget = { kind, scope, i in
+            switch kind {
+            case .serial:
+                let all = WebSerial.grants(scope: scope)
+                if all.indices.contains(i) { WebSerial.forget(scope: scope, id: all[i].id) }
+            case .hid:
+                let all = WebHID.grants(scope: scope)
+                if all.indices.contains(i) { WebHID.forget(scope: scope, id: all[i].id) }
+            case .usb:
+                let all = WebUSB.grants(scope: scope)
+                if all.indices.contains(i) { WebUSB.forget(scope: scope, id: all[i].id) }
+            case .bluetooth:
+                let all = WebBluetooth.grants(scope: scope)
+                if all.indices.contains(i) { WebBluetooth.forget(scope: scope, id: all[i].id) }
+            }
+        }
+        DevicesHooks.listed = { listed(profileID: $0) }
+    }
 
     /// A profile is going, or Reset Permissions (every profile when nil).
     static func forgetAll(profileID: UUID? = nil) {
@@ -45,23 +121,24 @@ import WebKit
             ?? WebBluetooth.chooser(in: window)
     }
 
-    /// One row of Settings → Site Permissions for a device a site was given.
-    struct Listed: Identifiable {
-        let id: String
-        let origin: String
-        let text: String
-        let name: String
-        let forget: @MainActor () -> Void
-    }
-
-    /// The USB and Bluetooth devices this profile's sites were given.
-    static func listed(profileID: UUID) -> [Listed] {
-        WebUSB.all(profileID: profileID).map { entry in
-            Listed(id: "usb." + entry.grant.id, origin: entry.scope.origin, text: "USB device: " + entry.grant.name, name: entry.grant.name) {
+    /// Every device this profile's sites were given, one Settings → Site Permissions row each.
+    static func listed(profileID: UUID) -> [DevicesHooks.Listed] {
+        WebSerial.all(profileID: profileID).map { entry in
+            DevicesHooks.Listed(id: "serial." + entry.grant.id, origin: entry.scope.origin, text: "Serial port: " + entry.grant.name, name: entry.grant.name) {
+                WebSerial.forget(scope: entry.scope, id: entry.grant.id)
+                SiteChanges.shared.bump()
+            }
+        } + WebHID.all(profileID: profileID).map { entry in
+            DevicesHooks.Listed(id: "hid." + entry.grant.id, origin: entry.scope.origin, text: "HID device: " + entry.grant.name, name: entry.grant.name) {
+                WebHID.forget(scope: entry.scope, id: entry.grant.id)
+                SiteChanges.shared.bump()
+            }
+        } + WebUSB.all(profileID: profileID).map { entry in
+            DevicesHooks.Listed(id: "usb." + entry.grant.id, origin: entry.scope.origin, text: "USB device: " + entry.grant.name, name: entry.grant.name) {
                 WebUSB.forget(scope: entry.scope, id: entry.grant.id)
             }
         } + WebBluetooth.all(profileID: profileID).map { entry in
-            Listed(id: "bluetooth." + entry.grant.id, origin: entry.scope.origin, text: "Bluetooth device: " + entry.grant.name, name: entry.grant.name) {
+            DevicesHooks.Listed(id: "bluetooth." + entry.grant.id, origin: entry.scope.origin, text: "Bluetooth device: " + entry.grant.name, name: entry.grant.name) {
                 WebBluetooth.forget(scope: entry.scope, id: entry.grant.id)
             }
         }

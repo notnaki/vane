@@ -342,7 +342,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             a.addButton(withTitle: "Reset"); a.addButton(withTitle: "Cancel")
             if a.runModal() == .alertFirstButtonReturn {
                 SitePermissions.resetAll()
-                DeviceAccess.forgetAll()
+                DevicesHooks.forgetAll(nil)
                 SiteChanges.shared.bump()
             }
         },

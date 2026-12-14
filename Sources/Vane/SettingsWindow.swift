@@ -1727,9 +1727,7 @@ struct PrivacyPane: View {
     /// Read once per appearance: they come out of UserDefaults, not out of a publisher.
     @State private var grants: [SitePermissions.Grant] = []
     @State private var httpExceptions: [String] = []
-    @State private var hidGrants: [(scope: SitePermissions.Scope, grant: WebHID.Grant)] = []
-    @State private var serialGrants: [(scope: SitePermissions.Scope, grant: WebSerial.Grant)] = []
-    @State private var deviceGrants: [DeviceAccess.Listed] = []
+    @State private var deviceGrants: [DevicesHooks.Listed] = []
     @State private var clearing: Profile?
     @State private var managingData: Profile?
 
@@ -1766,7 +1764,7 @@ struct PrivacyPane: View {
 
             SettingsSection("Site Permissions") {
                 SettingsCard {
-                    if grants.isEmpty && hidGrants.isEmpty && serialGrants.isEmpty && httpExceptions.isEmpty {
+                    if grants.isEmpty && deviceGrants.isEmpty && httpExceptions.isEmpty {
                         Footnote("No camera, microphone, location, notification, serial port or HID device decisions are saved, and no "
                                  + "site has been allowed to load without encryption.")
                     }
@@ -1780,32 +1778,6 @@ struct PrivacyPane: View {
                             } label: { Image(systemName: "minus.circle") }
                                 .buttonStyle(.plain).foregroundStyle(.secondary)
                                 .accessibilityLabel("Forget \(grant.what.lowercased()) for \(grant.scope.origin)")
-                        }
-                    }
-                    ForEach(serialGrants, id: \.grant.id) { entry in
-                        SettingsRow(entry.scope.origin) {
-                            Text("Serial port: \(entry.grant.name)")
-                                .font(Look.caption).foregroundStyle(Look.inkSecondary)
-                            Button {
-                                WebSerial.forget(scope: entry.scope, id: entry.grant.id)
-                                SiteChanges.shared.bump()
-                                reload()
-                            } label: { Image(systemName: "minus.circle") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
-                                .accessibilityLabel("Forget \(entry.grant.name) for \(entry.scope.origin)")
-                        }
-                    }
-                    ForEach(hidGrants, id: \.grant.id) { entry in
-                        SettingsRow(entry.scope.origin) {
-                            Text("HID device: \(entry.grant.name)")
-                                .font(Look.caption).foregroundStyle(Look.inkSecondary)
-                            Button {
-                                WebHID.forget(scope: entry.scope, id: entry.grant.id)
-                                SiteChanges.shared.bump()
-                                reload()
-                            } label: { Image(systemName: "minus.circle") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
-                                .accessibilityLabel("Forget \(entry.grant.name) for \(entry.scope.origin)")
                         }
                     }
                     ForEach(deviceGrants) { entry in
@@ -1837,12 +1809,12 @@ struct PrivacyPane: View {
                             if confirm("Forget camera, microphone, location, notification, serial port, HID, USB and Bluetooth device permissions for every site in this profile?",
                                        "Reset") {
                                 SitePermissions.resetAll(profileID: profile.id)
-                                DeviceAccess.forgetAll(profileID: profile.id)
+                                DevicesHooks.forgetAll(profile.id)
                                 SiteChanges.shared.bump()
                                 reload()
                             }
                         }
-                        .disabled(grants.isEmpty && hidGrants.isEmpty && serialGrants.isEmpty && deviceGrants.isEmpty)
+                        .disabled(grants.isEmpty && deviceGrants.isEmpty)
                     }
                     SettingsRow("Website Boosts", icon: "paintbrush.fill", tint: .purple) {
                         Button("Reset Boosts…") {
@@ -1905,9 +1877,7 @@ struct PrivacyPane: View {
         blocking = Blocker.enabled(for: profile.id)
         grants = SitePermissions.all(profileID: profile.id)
         httpExceptions = HTTPSOnly.exceptions(profileID: profile.id)
-        hidGrants = WebHID.all(profileID: profile.id)
-        serialGrants = WebSerial.all(profileID: profile.id)
-        deviceGrants = DeviceAccess.listed(profileID: profile.id)
+        deviceGrants = DevicesHooks.listed(profile.id)
     }
 }
 

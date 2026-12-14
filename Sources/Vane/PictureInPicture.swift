@@ -7,7 +7,7 @@ extension WKContentWorld {
     /// worlds cost a few MB per tab plus about 1 MB per iframe. Scripts here keep their
     /// state in closures and `__vane…` names, and each handler name is unique. Autofill,
     /// Boosts and the Chrome Web Store page keep their own worlds on purpose.
-    static let vane = WKContentWorld.world(name: "vane")
+    package static let vane = WKContentWorld.world(name: "vane")
 }
 
 /// Picture-in-picture. WebKit already puts a PiP button in its own media controls, so this

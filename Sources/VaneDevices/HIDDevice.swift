@@ -2,6 +2,7 @@ import Foundation
 import IOKit
 import IOKit.hid
 import Synchronization
+import vane
 
 /// The native half of WebHID: what a report descriptor says, which reports a page may never
 /// touch, which HID interfaces this Mac has, and one open device. Nothing here knows about

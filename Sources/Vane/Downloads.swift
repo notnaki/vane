@@ -7,7 +7,7 @@ import Darwin
 /// ponytail: WKDownload still does the transfer, the resume data and the progress
 /// reporting. What it does not do is remember anything across a launch, so this file is
 /// the destination policy, a JSON list on disk per profile, and the pause/resume plumbing.
-@MainActor final class Downloads: NSObject, ObservableObject, WKDownloadDelegate {
+@MainActor package final class Downloads: NSObject, ObservableObject, WKDownloadDelegate {
 
     fileprivate static var cache: [UUID: Downloads] = [:]
 
@@ -1089,7 +1089,7 @@ import Darwin
 
     /// WKDownload can only allow or cancel a redirect, so reject a cleartext target that
     /// would need upgrading. Local hosts and this profile's explicit exceptions still work.
-    func download(_ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse,
+    package func download(_ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse,
                   newRequest request: URLRequest,
                   decisionHandler: @escaping @MainActor (WKDownload.RedirectPolicy) -> Void) {
         guard acceptsRetryOrigin(download), let url = request.url else { decisionHandler(.cancel); return }
@@ -1105,7 +1105,7 @@ import Darwin
     /// Straight to the profile's download folder, never overwriting — unless the profile
     /// asks to be asked, in which case a save panel decides and cancelling it cancels the
     /// download rather than leaving a row that never starts.
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+    package func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String,
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
         let pending = pendingDownloads[ObjectIdentifier(download)]
@@ -1232,7 +1232,7 @@ import Darwin
         return panel.runModal() == .OK ? panel.url : nil
     }
 
-    func downloadDidFinish(_ download: WKDownload) {
+    package func downloadDidFinish(_ download: WKDownload) {
         resuming.removeValue(forKey: ObjectIdentifier(download))
         retryOrigins.removeValue(forKey: ObjectIdentifier(download))?.item.retryPending = false
         guard let i = item(for: download) else { return }
@@ -1286,7 +1286,7 @@ import Darwin
     /// Explicit rather than trusting WKDownload's defaults: Gatekeeper and "downloaded from"
     /// need the agent, type and (outside private windows) where the file came from.
     @discardableResult
-    nonisolated static func quarantine(_ file: URL, source: URL?, page: URL?, isPrivate: Bool) -> Bool {
+    package nonisolated static func quarantine(_ file: URL, source: URL?, page: URL?, isPrivate: Bool) -> Bool {
         var properties: [String: Any] = [
             kLSQuarantineAgentNameKey as String: "Vane",
             kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
@@ -1301,7 +1301,7 @@ import Darwin
         catch { NSLog("[vane] could not quarantine download: error %ld", (error as NSError).code); return false } // the description names the file
     }
 
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+    package func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         pendingDownloads.removeValue(forKey: ObjectIdentifier(download))
         saveAsDownloads.removeValue(forKey: ObjectIdentifier(download))
         privateSources.removeValue(forKey: ObjectIdentifier(download))

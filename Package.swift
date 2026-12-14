@@ -19,7 +19,7 @@ let package = Package(
     products: [.executable(name: "vane", targets: ["VaneApp"])],
     targets: [
         // The binary keeps the name `vane`; its target is only main.swift.
-        .executableTarget(name: "VaneApp", dependencies: ["vane"], path: "Sources/VaneApp"),
+        .executableTarget(name: "VaneApp", dependencies: ["vane", "VaneDevices"], path: "Sources/VaneApp"),
         .target(
             name: "vane",
             dependencies: ["ExtensionResourceBridge", "VaneCore"],
@@ -33,6 +33,7 @@ let package = Package(
             ]
         ),
         .target(name: "VaneCore", swiftSettings: library),
+        .target(name: "VaneDevices", dependencies: ["vane", "VaneCore"]),
         .target(name: "ExtensionResourceBridge", path: "Sources/ExtensionResourceBridge",
                 publicHeadersPath: "include", linkerSettings: [.linkedFramework("WebKit")]),
         // Only the XCTest bundle links this early, process-local AppKit setup.
@@ -42,6 +43,6 @@ let package = Package(
             publicHeadersPath: "include",
             linkerSettings: [.linkedFramework("AppKit")]
         ),
-        .testTarget(name: "VaneTests", dependencies: ["VaneApp", "vane", "VaneCore", "NativeTestHostBootstrap"])
+        .testTarget(name: "VaneTests", dependencies: ["VaneApp", "vane", "VaneCore", "VaneDevices", "NativeTestHostBootstrap"])
     ]
 )
