@@ -423,10 +423,10 @@ extension SiteControlModel {
             let handler = URL(string: scheme + "://open").flatMap(ExternalApps.handler(for:))
             return App(scheme: scheme, name: ExternalApps.name(of: handler) ?? scheme)
         }
-        serialPorts = WebSerial.grants(scope: SitePermissions.scope(for: tab)).map(\.name)
-        hidDevices = WebHID.grants(scope: SitePermissions.scope(for: tab)).map(\.name)
-        usbDevices = WebUSB.grants(scope: SitePermissions.scope(for: tab)).map(\.name)
-        bluetoothDevices = WebBluetooth.grants(scope: SitePermissions.scope(for: tab)).map(\.name)
+        serialPorts = DevicesHooks.grantNames(.serial, SitePermissions.scope(for: tab))
+        hidDevices = DevicesHooks.grantNames(.hid, SitePermissions.scope(for: tab))
+        usbDevices = DevicesHooks.grantNames(.usb, SitePermissions.scope(for: tab))
+        bluetoothDevices = DevicesHooks.grantNames(.bluetooth, SitePermissions.scope(for: tab))
         if let origin = SiteBoosts.origin(url) { boosted = SiteBoosts.value(origin: origin, tab: tab) != SiteBoost() }
         developer = tab.developer
         actAsChrome = ActAsChrome.isOn(url, profileID: tab.profileID, isPrivate: tab.isPrivate)
@@ -439,8 +439,8 @@ extension SiteControlModel {
 /// One bump off `UserDefaults.didChangeNotification` catches persistent settings. Private
 /// media answers live in memory, so their modal prompt calls `bump()` explicitly. The
 /// popover's own actions also bump directly so their feedback is immediate.
-@MainActor final class SiteChanges: ObservableObject {
-    static let shared = SiteChanges()
+@MainActor package final class SiteChanges: ObservableObject {
+    package static let shared = SiteChanges()
     @Published private(set) var revision = 0
     private var bumping = false
 
@@ -465,7 +465,7 @@ extension SiteControlModel {
         }
     }
 
-    func bump() { revision &+= 1 }
+    package func bump() { revision &+= 1 }
 }
 
 /// The side that writes. Split from the view so a row's action is one named call.
@@ -519,18 +519,14 @@ extension SiteControlModel {
         case .app(let i): forgetApp(i, on: tab)
         case .serial(let i):
             // Indexed and re-read the way `forgetApp` is, so a stale row forgets nothing.
-            let scope = SitePermissions.scope(for: tab), all = WebSerial.grants(scope: scope)
-            if all.indices.contains(i) { WebSerial.forget(scope: scope, id: all[i].id) }
+            DevicesHooks.forget(.serial, SitePermissions.scope(for: tab), i)
         case .hid(let i):
             // Indexed and re-read the way `forgetApp` is, so a stale row forgets nothing.
-            let scope = SitePermissions.scope(for: tab), all = WebHID.grants(scope: scope)
-            if all.indices.contains(i) { WebHID.forget(scope: scope, id: all[i].id) }
+            DevicesHooks.forget(.hid, SitePermissions.scope(for: tab), i)
         case .usb(let i):
-            let scope = SitePermissions.scope(for: tab), all = WebUSB.grants(scope: scope)
-            if all.indices.contains(i) { WebUSB.forget(scope: scope, id: all[i].id) }
+            DevicesHooks.forget(.usb, SitePermissions.scope(for: tab), i)
         case .bluetooth(let i):
-            let scope = SitePermissions.scope(for: tab), all = WebBluetooth.grants(scope: scope)
-            if all.indices.contains(i) { WebBluetooth.forget(scope: scope, id: all[i].id) }
+            DevicesHooks.forget(.bluetooth, SitePermissions.scope(for: tab), i)
         case .clearData: clearSiteData(host: host, tab: tab)
         case .developer: DeveloperMode.toggle(tab)
         case .actAsChrome: ActAsChrome.toggle(tab)

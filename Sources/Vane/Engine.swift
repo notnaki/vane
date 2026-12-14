@@ -432,7 +432,7 @@ struct TitleReveal: Equatable, Sendable {
     var sharedSpaceID: UUID?
     /// Parked rows need only metadata. Reading `web` is an explicit demand for a page;
     /// maintenance and session persistence use `existingWeb` to avoid creating one.
-    private(set) var existingWeb: WKWebView?
+    package private(set) var existingWeb: WKWebView?
     /// Refreshes `previewSnapshot` from a page that is on screen; never wakes or loads one.
     /// Starts at once, so a tab being left is captured before its page leaves the window.
     func refreshPreviewSnapshot(then done: (@MainActor () -> Void)? = nil) {
@@ -799,7 +799,7 @@ struct TitleReveal: Equatable, Sendable {
     private var parkedState: Data?
     private let navigationState = NavigationState()
     @Published private(set) var displayingNavigationError = false
-    private(set) var tornDown = false
+    package private(set) var tornDown = false
     /// Set when a page is being edited in the URL field, so KVO doesn't fight the user.
     var editing = false
     private var obs: [NSKeyValueObservation] = []
@@ -858,9 +858,9 @@ struct TitleReveal: Equatable, Sendable {
         PrivateBrowsing.endSession()
     }
 
-    let isPrivate: Bool
+    package let isPrivate: Bool
     /// Which profile's data this tab reads and writes. Never changes for the life of the tab.
-    let profileID: UUID
+    package let profileID: UUID
 
     /// The profile-scoped singletons this tab must use. Anything resolved through the *active*
     /// profile is the wrong one for a background window.
@@ -955,11 +955,7 @@ struct TitleReveal: Equatable, Sendable {
                                     forMainFrameOnly: false, in: .page))
         c.addUserScript(WKUserScript(source: SitePermissionDocument.script, injectionTime: .atDocumentStart,
                                     forMainFrameOnly: true, in: SitePermissionDocument.world))
-        WebSerial.install(on: c)
-        FileSystemAccess.install(on: c)
-        WebHID.install(on: c)
-        WebUSB.install(on: c)
-        WebBluetooth.install(on: c)
+        DevicesHooks.install(c)
         c.addUserScript(
             WKUserScript(source: Autofill.script, injectionTime: .atDocumentEnd,
                          forMainFrameOnly: false, in: Autofill.world))
@@ -1022,15 +1018,7 @@ struct TitleReveal: Equatable, Sendable {
         web.configuration.userContentController.add(draftProtection, contentWorld: DraftProtection.world, name: DraftProtection.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: SiteBoostScripts.world, name: SiteBoostScripts.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: ChromeWebStorePage.world, name: ChromeWebStorePage.messageName)
-        web.configuration.userContentController.add(WeakHandler(self), contentWorld: WebSerial.gestureWorld, name: WebSerial.gestureName)
-        WebSerial.attach(self, to: web)
-        FileSystemAccess.attach(self, to: web)
-        web.configuration.userContentController.add(WeakHandler(self), contentWorld: WebHID.gestureWorld, name: WebHID.gestureName)
-        WebHID.attach(self, to: web)
-        web.configuration.userContentController.add(WeakHandler(self), contentWorld: WebUSB.gestureWorld, name: WebUSB.gestureName)
-        WebUSB.attach(self, to: web)
-        web.configuration.userContentController.add(WeakHandler(self), contentWorld: WebBluetooth.gestureWorld, name: WebBluetooth.gestureName)
-        WebBluetooth.attach(self, to: web)
+        DevicesHooks.attach(self, web)
         NativePiPHostBridge.register(tab: self, web: web)
         WebNotifications.attach(self, web)
         if let linkView = web as? LinkContextWebView {
@@ -1253,7 +1241,7 @@ struct TitleReveal: Equatable, Sendable {
     /// The url this tab is on, live or parked. Everything that writes a tab down — pins,
     /// the session, spaces — has to come through here, or a suspended tab quietly vanishes
     /// from all of them.
-    var currentURL: URL? {
+    package var currentURL: URL? {
         easelID.map(EaselAddress.url) ?? vanePage?.url
             ?? (existingWeb != nil ? committedURL ?? initialRequestedURL : parkedURL)
     }
@@ -1539,11 +1527,7 @@ struct TitleReveal: Equatable, Sendable {
             forName: LinkContextWebView.messageName, contentWorld: LinkContextWebView.world)
         old.configuration.userContentController.removeScriptMessageHandler(forName: SiteBoostScripts.messageName, contentWorld: SiteBoostScripts.world)
         old.configuration.userContentController.removeScriptMessageHandler(forName: ChromeWebStorePage.messageName, contentWorld: ChromeWebStorePage.world)
-        WebSerial.detach(from: old)
-        FileSystemAccess.detach(from: old)
-        WebHID.detach(from: old)
-        WebUSB.detach(from: old)
-        WebBluetooth.detach(from: old)
+        DevicesHooks.detach(old)
         old.configuration.userContentController.removeScriptMessageHandler(
             forName: DraftProtection.messageName, contentWorld: DraftProtection.world)
         old.uiDelegate = nil
@@ -1618,7 +1602,7 @@ struct TitleReveal: Equatable, Sendable {
         easelSession?.liveItems.removeAll()
         easelObservation = nil
         vanePageObservation = nil
-        if isPrivate { SitePermissions.forgetPrivate(tabID: id); ExternalApps.forgetPrivate(tabID: id); DeviceAccess.forgetPrivate(tabID: id); FileSystemAccess.forgetPrivate(tabID: id) }
+        if isPrivate { SitePermissions.forgetPrivate(tabID: id); ExternalApps.forgetPrivate(tabID: id); DevicesHooks.forgetPrivate(id) }
         release()
         TabAudio.forget(id)
         if isPrivate { Self.clearPrivateHTTPSStateIfUnused() }
@@ -2920,10 +2904,7 @@ struct TitleReveal: Equatable, Sendable {
         guard !tornDown, let currentWeb = existingWeb, m.webView === currentWeb else { return }
         if m.name == ChromeWebStorePage.messageName { ChromeWebStorePage.receive(m, tab: self); return }
         if m.name == SiteBoostScripts.messageName { SiteBoosts.receive(m, tab: self); return }
-        if m.name == WebSerial.gestureName { WebSerial.gesture(m, tab: self); return }
-        if m.name == WebHID.gestureName { WebHID.gesture(m, tab: self); return }
-        if m.name == WebUSB.gestureName { WebUSB.gesture(m, tab: self); return }
-        if m.name == WebBluetooth.gestureName { WebBluetooth.gesture(m, tab: self); return }
+        if DevicesHooks.gesture(m, self) { return }
         if m.name == LinkContextWebView.messageName {
             guard let linkView = existingWeb as? LinkContextWebView else { return }
             linkView.receiveContextLink(m.body, sourceURL: m.frameInfo.request.url)
@@ -3900,7 +3881,7 @@ struct Stash {
     /// a moment (a shortcut acted on it), and a nonzero hold keeps it up while its Open in
     /// menu, an extension popup or a permission prompt is open. See `CompactBar`.
     @Published var barReveal = 0
-    @Published var barHeld = 0
+    @Published package var barHeld = 0
     /// “Open “Zoom”?” — a link in this window that leads out of the browser, waiting for
     /// an answer. Per window, like the command bar: the card is anchored to the page that
     /// asked, so a background window’s `zoommtg:` link cannot put a sheet over whatever is
@@ -4029,7 +4010,7 @@ struct Stash {
     /// and history — it is the same browser, only a different window — but it owns none of
     /// the profile's furniture, so it restores no favourites and no pinned rows and is
     /// never written into the session. See LittleArc.swift.
-    let isLittle: Bool
+    package let isLittle: Bool
     /// The profile this *store* belongs to. Fixed for its life: the data store, the cookie
     /// jar, the history, the favicons and the extension host are all built from it, and none
     /// of them can be re-homed under a live web view. A window can still change profile —
@@ -4042,7 +4023,7 @@ struct Stash {
     /// joining that Space, restoring its tabs, or changing the page's browsing identity.
     private var sessionDirtyMark: AnyCancellable?
     @Published var littleDestinationSpace: Space?
-    weak var window: NSWindow? {
+    package weak var window: NSWindow? {
         didSet {
             mountedAddressEndpoint?.registerOwner()
             if window !== oldValue { sidebarChromeSlice.objectWillChange.send() }   // its pointer
@@ -4067,7 +4048,7 @@ struct Stash {
     var tabArrival: (tab: UUID, at: Date)?
     /// Every live store, oldest first — the parked ones included.
     static let storesChanged = PassthroughSubject<Void, Never>()
-    static var all: [TabStore] = [] {
+    package static var all: [TabStore] = [] {
         didSet {
             Suspension.updateLifecycle()
             if oldValue.contains(where: \.isPrivate) { Tab.clearPrivateHTTPSStateIfUnused() }
@@ -4799,7 +4780,7 @@ struct Stash {
         // it leaves it exactly as it is, and only Unfavourite/Unpin ever takes it out.
         // Nothing is "closed", so nothing is pushed for Reopen Closed Tab either.
         if !outcome.keep {
-            if isPrivate { SitePermissions.forgetPrivate(tabID: id); ExternalApps.forgetPrivate(tabID: id); DeviceAccess.forgetPrivate(tabID: id); FileSystemAccess.forgetPrivate(tabID: id) }
+            if isPrivate { SitePermissions.forgetPrivate(tabID: id); ExternalApps.forgetPrivate(tabID: id); DevicesHooks.forgetPrivate(id) }
             if TabStore.remembersClosed(keep: outcome.keep, byScript: byScript,
                                         isPrivate: isPrivate, moving: moving) { ClosedTabs.push(tab) }
             SharedTabs.remove(id, from: self)

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
+import vane
 
 /// The WebUSB API (`navigator.usb`) for system WebKit, which has none.
 ///

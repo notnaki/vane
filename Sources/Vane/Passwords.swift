@@ -1076,10 +1076,10 @@ struct PasswordChoice: Equatable {
 
 /// WKUserContentController retains its handlers, and the handler here is the Tab that owns
 /// the web view that owns the controller. Break the cycle.
-final class WeakHandler: NSObject, WKScriptMessageHandler {
+package final class WeakHandler: NSObject, WKScriptMessageHandler {
     weak var target: WKScriptMessageHandler?
-    init(_ target: WKScriptMessageHandler) { self.target = target }
-    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+    package init(_ target: WKScriptMessageHandler) { self.target = target }
+    package func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         target?.userContentController(c, didReceive: m)
     }
 }

@@ -2,6 +2,7 @@ import Foundation
 import IOKit
 import IOKit.usb
 import IOKit.usb.IOUSBLib
+import vane
 
 /// The native half of WebUSB: what a device's descriptors say, which devices and interfaces
 /// a page may never touch, which devices this Mac has, and one open device. Nothing here

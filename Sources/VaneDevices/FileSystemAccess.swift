@@ -1,6 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 import WebKit
+import vane
 
 /// The File System Access pickers (`showOpenFilePicker`, `showSaveFilePicker`,
 /// `showDirectoryPicker`) for system WebKit, which ships the handle classes for the origin

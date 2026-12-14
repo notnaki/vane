@@ -1,5 +1,6 @@
 @preconcurrency import CoreBluetooth
 import Foundation
+import vane
 
 /// The native half of Web Bluetooth: UUIDs, the GATT blocklist, and the radio. Nothing here
 /// knows about pages, origins or grants; see WebBluetooth.swift for those.

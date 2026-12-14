@@ -2,6 +2,7 @@ import Foundation
 import IOKit
 import IOKit.serial
 import Synchronization
+import vane
 
 /// The native half of Web Serial: which serial devices this Mac has, and one open port.
 /// Nothing here knows about pages, origins or grants; see WebSerial.swift for those.

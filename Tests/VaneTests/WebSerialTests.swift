@@ -2,6 +2,7 @@ import Darwin
 import os
 import XCTest
 @testable import vane
+@testable import VaneDevices
 
 /// A pseudo-terminal standing in for a serial adapter: the port opens the slave by path,
 /// the fixture plays the device on the master. No window, no hardware.

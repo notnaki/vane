@@ -3,16 +3,18 @@ import UniformTypeIdentifiers
 
 /// What a page is told when a file operation fails: a DOMException name (or `TypeError`)
 /// and the text Chrome uses for it.
-struct FileAccessError: Error, Equatable, Sendable {
-    let name: String
-    let message: String
+package struct FileAccessError: Error, Equatable, Sendable {
+    package let name: String
+    package let message: String
 
-    static func type(_ message: String) -> FileAccessError { FileAccessError(name: "TypeError", message: message) }
-    static func notAllowed(_ message: String = "The request is not allowed by the user agent or the platform in the current context.")
+    package init(name: String, message: String) { self.name = name; self.message = message }
+
+    package static func type(_ message: String) -> FileAccessError { FileAccessError(name: "TypeError", message: message) }
+    package static func notAllowed(_ message: String = "The request is not allowed by the user agent or the platform in the current context.")
         -> FileAccessError { FileAccessError(name: "NotAllowedError", message: message) }
-    static let badName = type("Name is not allowed.")
-    static let abort = FileAccessError(name: "AbortError", message: "The user aborted a request.")
-    static let notFound = FileAccessError(
+    package static let badName = type("Name is not allowed.")
+    package static let abort = FileAccessError(name: "AbortError", message: "The user aborted a request.")
+    package static let notFound = FileAccessError(
         name: "NotFoundError", message: "A requested file or directory could not be found at the time an operation was processed.")
     static let typeMismatch = FileAccessError(name: "TypeMismatchError", message: "The path supplied exists, but was not an entry of requested type.")
     static let notEmpty = FileAccessError(name: "InvalidModificationError", message: "The object can not be modified in this way.")
@@ -45,14 +47,14 @@ struct FileAccessError: Error, Equatable, Sendable {
 /// Every operation resolves its entry again and checks the result is still inside, so a
 /// symlink that leads out is refused at the moment it is used, whatever it pointed at
 /// earlier. Names are single components: no `/`, no NUL, never `.` or `..`.
-enum FileAccessDisk {
-    enum Kind: String, Sendable { case file, directory }
+package enum FileAccessDisk {
+    package enum Kind: String, Sendable { case file, directory }
 
-    nonisolated static func isValidName(_ name: String) -> Bool {
+    package nonisolated static func isValidName(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
     }
 
-    nonisolated static func real(_ path: String) -> String? {
+    package nonisolated static func real(_ path: String) -> String? {
         guard let resolved = realpath(path, nil) else { return nil }
         defer { free(resolved) }
         return String(cString: resolved)
@@ -63,7 +65,7 @@ enum FileAccessDisk {
     }
 
     /// Follows links; callers pass paths that are already real.
-    nonisolated static func kind(_ path: String) -> Kind? {
+    package nonisolated static func kind(_ path: String) -> Kind? {
         var info = stat()
         guard stat(path, &info) == 0 else { return nil }
         switch info.st_mode & S_IFMT {
@@ -75,7 +77,7 @@ enum FileAccessDisk {
 
     /// The real path of `components` under `root`. The root itself must still be where it
     /// was picked: a folder renamed, deleted, or swapped for a link is gone.
-    nonisolated static func resolve(root: String, _ components: [String]) throws(FileAccessError) -> String {
+    package nonisolated static func resolve(root: String, _ components: [String]) throws(FileAccessError) -> String {
         guard components.allSatisfy(isValidName) else { throw .badName }
         guard real(root) == root else { throw .notFound }
         guard let resolved = real(components.reduce(root) { $0 + "/" + $1 }) else { throw .notFound }
@@ -90,7 +92,7 @@ enum FileAccessDisk {
     }
 
     /// `getFileHandle` / `getDirectoryHandle`: the entry exists with that kind afterwards.
-    nonisolated static func child(root: String, _ components: [String], name: String, kind wanted: Kind,
+    package nonisolated static func child(root: String, _ components: [String], name: String, kind wanted: Kind,
                                   create: Bool) throws(FileAccessError) {
         guard isValidName(name) else { throw .badName }
         let parent = try directory(root: root, components)
@@ -128,7 +130,7 @@ enum FileAccessDisk {
 
     /// A directory's entries. Links are listed only when they land inside the root; sockets,
     /// devices and dangling links are left out, as Chrome leaves them out.
-    nonisolated static func list(root: String, _ components: [String]) throws(FileAccessError) -> [(name: String, kind: Kind)] {
+    package nonisolated static func list(root: String, _ components: [String]) throws(FileAccessError) -> [(name: String, kind: Kind)] {
         let path = try directory(root: root, components)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { throw .notFound }
         return names.compactMap { name in
@@ -148,7 +150,7 @@ enum FileAccessDisk {
     }
 
     /// `removeEntry`. A link is removed itself, never what it points at.
-    nonisolated static func remove(root: String, _ components: [String], name: String,
+    package nonisolated static func remove(root: String, _ components: [String], name: String,
                                    recursive: Bool) throws(FileAccessError) {
         guard isValidName(name) else { throw .badName }
         let parent = try directory(root: root, components)
@@ -178,7 +180,7 @@ enum FileAccessDisk {
     }
 
     /// `resolve()` and `isSameEntry()` across roots: the components from one real path to another.
-    nonisolated static func relative(from parent: String, to child: String) -> [String]? {
+    package nonisolated static func relative(from parent: String, to child: String) -> [String]? {
         if parent == child { return [] }
         guard child.hasPrefix(parent.hasSuffix("/") ? parent : parent + "/") else { return nil }
         return child.dropFirst(parent.count).split(separator: "/").map(String.init)
@@ -186,11 +188,11 @@ enum FileAccessDisk {
 
     // MARK: - Reading
 
-    struct Chunk: Sendable {
-        let data: Data
-        let size: Int64
+    package struct Chunk: Sendable {
+        package let data: Data
+        package let size: Int64
         /// Milliseconds since 1970, as `File.lastModified` has it.
-        let modified: Int64
+        package let modified: Int64
     }
 
     /// One piece of a file. `expect` is the size and time the first piece saw: a file that
@@ -199,7 +201,7 @@ enum FileAccessDisk {
     /// left to take the content process down.
     nonisolated static let maxReadSize: Int64 = 2 << 30
 
-    nonisolated static func read(_ path: String, at offset: Int64, length: Int,
+    package nonisolated static func read(_ path: String, at offset: Int64, length: Int,
                                  expect: (size: Int64, modified: Int64)?) throws(FileAccessError) -> Chunk {
         let fd = open(path, O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard fd >= 0 else { throw .errno() }
@@ -223,7 +225,7 @@ enum FileAccessDisk {
         return Chunk(data: data, size: size, modified: modified)
     }
 
-    nonisolated static func mimeType(of name: String) -> String {
+    package nonisolated static func mimeType(of name: String) -> String {
         let ext = (name as NSString).pathExtension
         return ext.isEmpty ? "" : UTType(filenameExtension: ext)?.preferredMIMEType ?? ""
     }
@@ -234,20 +236,20 @@ enum FileAccessDisk {
     /// on `close()`, so an abandoned, aborted or crashed write leaves the file as it was.
     /// Everything that touches `fd` or `cursor` runs on `queue`, so a discard from a document
     /// going away can't close the descriptor (and let it be reused) under a write in flight.
-    final class Swap: @unchecked Sendable {
+    package final class Swap: @unchecked Sendable {
         let temp: String
         /// The item-replacement directory holding `temp`, removed with it.
         let holder: String?
         var fd: Int32
-        var cursor: Int64 = 0
-        let queue = DispatchQueue(label: "vane.file-access.swap", qos: .userInitiated)
+        package var cursor: Int64 = 0
+        package let queue = DispatchQueue(label: "vane.file-access.swap", qos: .userInitiated)
         init(temp: String, holder: String?, fd: Int32) { self.temp = temp; self.holder = holder; self.fd = fd }
     }
 
     /// The copy lives where macOS's own safe-save puts it (`.itemReplacementDirectory`, on the
     /// target's volume), because a sandboxed app picked a single file may not create files
     /// beside it. Where that is refused, beside the target like Chrome's `.crswap`.
-    nonisolated static func openSwap(_ target: String, keepExistingData: Bool) throws(FileAccessError) -> Swap {
+    package nonisolated static func openSwap(_ target: String, keepExistingData: Bool) throws(FileAccessError) -> Swap {
         guard !isWriteBlocked(target, file: true) else { throw .writeBlocked }
         let source = open(target, O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard source >= 0 else { throw .errno() }
@@ -276,7 +278,7 @@ enum FileAccessDisk {
     }
 
     /// At `position` when given (past the end leaves zeros between), else at the cursor.
-    nonisolated static func write(_ swap: Swap, _ data: Data, at position: Int64?) throws(FileAccessError) {
+    package nonisolated static func write(_ swap: Swap, _ data: Data, at position: Int64?) throws(FileAccessError) {
         guard swap.fd >= 0 else { throw .type("The stream is closed.") }
         if let position { swap.cursor = position }
         var done = 0
@@ -289,7 +291,7 @@ enum FileAccessDisk {
         swap.cursor += Int64(done)
     }
 
-    nonisolated static func truncate(_ swap: Swap, to size: Int64) throws(FileAccessError) {
+    package nonisolated static func truncate(_ swap: Swap, to size: Int64) throws(FileAccessError) {
         guard swap.fd >= 0 else { throw .type("The stream is closed.") }
         guard ftruncate(swap.fd, off_t(size)) == 0 else { throw .errno() }
         swap.cursor = min(swap.cursor, size)
@@ -297,7 +299,7 @@ enum FileAccessDisk {
 
     /// `close()`: the copy replaces `target`, which is resolved again first. The original's
     /// permissions and other metadata are kept.
-    nonisolated static func commit(_ swap: Swap, root: String, _ components: [String]) throws(FileAccessError) -> String {
+    package nonisolated static func commit(_ swap: Swap, root: String, _ components: [String]) throws(FileAccessError) -> String {
         defer { discard(swap) }
         guard swap.fd >= 0 else { throw .type("The stream is closed.") }
         guard fsync(swap.fd) == 0 else { throw .errno() }
@@ -325,7 +327,7 @@ enum FileAccessDisk {
     }
 
     /// `abort()`, a failed write, or the document going away: the copy goes, the file stays.
-    nonisolated static func discard(_ swap: Swap) {
+    package nonisolated static func discard(_ swap: Swap) {
         if swap.fd >= 0 { close(swap.fd); swap.fd = -1 }
         unlink(swap.temp)
         if let holder = swap.holder { rmdir(holder) }
@@ -338,7 +340,7 @@ enum FileAccessDisk {
     /// is blocked (the home folder itself, or a folder holding this app or its data); otherwise
     /// the deepest rule above it decides, and `children` says whether things inside may still
     /// be picked: a project folder in the home folder can be.
-    struct Rule: Equatable, Sendable {
+    package struct Rule: Equatable, Sendable {
         let path: String
         let children: Bool
     }
@@ -360,7 +362,7 @@ enum FileAccessDisk {
 
     /// Case-insensitive like APFS: a name that doesn't exist yet keeps the case it was typed
     /// in, and `~/.ZSHRC` is the file zsh opens as `.zshrc`.
-    nonisolated static func isBlocked(_ path: String, rules: [Rule]) -> Bool {
+    package nonisolated static func isBlocked(_ path: String, rules: [Rule]) -> Bool {
         let path = path.lowercased()
         let rules = rules.map { Rule(path: $0.path.lowercased(), children: $0.children) }
         if rules.contains(where: { contains(path, $0.path) }) { return true }
@@ -384,7 +386,7 @@ enum FileAccessDisk {
         "objects", "refs", "logs", "head", "index", "packed-refs", "orig_head", "fetch_head", "merge_head",
         "commit_editmsg", "shallow"]
 
-    nonisolated static func isWriteBlocked(_ path: String, file: Bool) -> Bool {
+    package nonisolated static func isWriteBlocked(_ path: String, file: Bool) -> Bool {
         let parts = path.split(separator: "/").map { $0.lowercased() }    // APFS is case-insensitive
         if file, parts.last == ".git" { return true }
         for (i, part) in parts.enumerated().dropLast() {
@@ -413,20 +415,20 @@ enum FileAccessDisk {
 
     /// `suggestedName` made safe: no leading dots (a hidden file the user can't see being
     /// made), and a launchable kind gets `.download` after it, as Chrome does for downloads.
-    nonisolated static func safeSaveName(_ name: String) -> String? {
+    package nonisolated static func safeSaveName(_ name: String) -> String? {
         let trimmed = String(name.drop { $0 == "." })
         guard isValidName(trimmed) else { return nil }
         return isLaunchable(trimmed) ? trimmed + ".download" : trimmed
     }
 
     /// The real home folder: inside the sandbox `NSHomeDirectory()` is the container.
-    nonisolated static var home: String {
+    package nonisolated static var home: String {
         let path = getpwuid(getuid()).flatMap { $0.pointee.pw_dir.map { String(cString: $0) } } ?? NSHomeDirectory()
         return real(path) ?? path
     }
 
     /// This app and its own data are never a site's to read.
-    nonisolated static var defaultRules: [Rule] {
+    package nonisolated static var defaultRules: [Rule] {
         let home = home
         var extra = [Bundle.main.bundleURL.path]
         if let container = real(NSHomeDirectory()), container != home { extra.append(container) }
@@ -436,7 +438,7 @@ enum FileAccessDisk {
     /// What the picker returned, made real and checked. A save target is judged by its
     /// folder's real path and its name before anything is made there, then created, or, when
     /// it exists, emptied: the user agreed to replace it, and Chrome truncates it the same way.
-    nonisolated static func picked(_ path: String, kind wanted: Kind, create: Bool,
+    package nonisolated static func picked(_ path: String, kind wanted: Kind, create: Bool,
                                    rules: [Rule]) throws(FileAccessError) -> String {
         if create {
             let url = URL(fileURLWithPath: path)

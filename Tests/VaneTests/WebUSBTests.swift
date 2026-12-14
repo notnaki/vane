@@ -3,6 +3,7 @@ import os
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneDevices
 
 /// Devices as their descriptors describe them.
 enum USBFixtures {

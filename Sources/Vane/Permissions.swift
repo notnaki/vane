@@ -4,7 +4,7 @@ import WebKit
 /// Camera, microphone, and location answers are scoped to a Web origin and profile. Private tab
 /// answers live in memory only and disappear when the tab closes. One-time grants
 /// belong to a single tab document and are never written to defaults.
-@MainActor enum SitePermissions {
+@MainActor package enum SitePermissions {
     enum Kind: String, CaseIterable, Hashable, Sendable {
         case camera, microphone, cameraAndMicrophone, location
         /// A `window.open` nothing the user did asked for. Never prompted: Ask is "block it
@@ -84,14 +84,14 @@ import WebKit
     private static var pending: [UUID: Pending] = [:]
     private static let prefix = "sitePermission.v2."
 
-    struct Scope: Hashable, Sendable {
-        let scheme: String
-        let host: String
+    package struct Scope: Hashable, Sendable {
+        package let scheme: String
+        package let host: String
         let port: Int
-        let profileID: UUID
-        let privateTabID: UUID?
+        package let profileID: UUID
+        package let privateTabID: UUID?
 
-        init?(scheme: String, host: String, port: Int, profileID: UUID,
+        package init?(scheme: String, host: String, port: Int, profileID: UUID,
               privateTabID: UUID? = nil) {
             let scheme = scheme.lowercased(), host = host.lowercased()
             guard (scheme == "https" || scheme == "http"), !host.isEmpty,
@@ -103,20 +103,20 @@ import WebKit
             self.privateTabID = privateTabID
         }
 
-        init?(url: URL?, profileID: UUID, privateTabID: UUID? = nil) {
+        package init?(url: URL?, profileID: UUID, privateTabID: UUID? = nil) {
             guard let url, let scheme = url.scheme, let host = url.host else { return nil }
             self.init(scheme: scheme, host: host, port: url.port ?? 0,
                       profileID: profileID, privateTabID: privateTabID)
         }
 
-        var origin: String {
+        package var origin: String {
             let hostname = host.contains(":") ? "[\(host)]" : host
             let defaultPort = scheme == "https" ? 443 : 80
             return "\(scheme)://\(hostname)" + (port == defaultPort ? "" : ":\(port)")
         }
     }
 
-    static func scope(for tab: Tab) -> Scope? {
+    package static func scope(for tab: Tab) -> Scope? {
         Scope(url: tab.currentURL, profileID: tab.profileID,
               privateTabID: tab.isPrivate ? tab.id : nil)
     }
@@ -245,9 +245,8 @@ import WebKit
     }
 
     /// The device choosers (DeviceAccess) and file access questions are these bubbles too, and nothing may stack on them.
-    static func activePrompt(in window: NSWindow) -> SitePermissionPrompt? {
-        pending.values.first { $0.window === window }?.presentation ?? DeviceAccess.chooser(in: window)
-            ?? FileSystemAccess.prompt(in: window)
+    package static func activePrompt(in window: NSWindow) -> SitePermissionPrompt? {
+        pending.values.first { $0.window === window }?.presentation ?? DevicesHooks.prompt(window)
     }
 
     /// Capture public lifecycle identity synchronously at the delegate boundary. A

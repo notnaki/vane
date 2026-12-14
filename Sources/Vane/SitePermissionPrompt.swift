@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A native, nonmodal permission bubble. The policy owner still validates the document
 /// after this returns; closing the bubble is never a saved denial.
-@MainActor final class SitePermissionPrompt: NSObject, NSPopoverDelegate {
+@MainActor package final class SitePermissionPrompt: NSObject, NSPopoverDelegate {
     let popover = NSPopover()
     let messageText: String
     let informativeText: String
@@ -26,7 +26,7 @@ import SwiftUI
         return !grants || shownAt.map { now - $0 >= armDelay } == true
     }
 
-    init(message: String, information: String, persistentAllowTitle: String, symbol: String) {
+    package init(message: String, information: String, persistentAllowTitle: String, symbol: String) {
         self.messageText = message
         self.informativeText = information
         self.persistentAllowTitle = persistentAllowTitle
@@ -36,13 +36,13 @@ import SwiftUI
         popover.delegate = self
     }
 
-    convenience init(width: CGFloat, content: @escaping (@escaping (NSApplication.ModalResponse) -> Void) -> AnyView) {
+    package convenience init(width: CGFloat, content: @escaping (@escaping (NSApplication.ModalResponse) -> Void) -> AnyView) {
         self.init(message: "", information: "", persistentAllowTitle: "", symbol: "")
         self.width = width
         self.content = content
     }
 
-    func present(in window: NSWindow, tabID: UUID) async -> NSApplication.ModalResponse {
+    package func present(in window: NSWindow, tabID: UUID) async -> NSApplication.ModalResponse {
         guard var content = window.contentView, window.isVisible else { return .abort }
         var anchor = SitePermissionAnchor.find(tabID: tabID, in: content)
         // A Little Vane's auto-hidden bar is sliding back for this; point at it once it is in.
@@ -86,7 +86,7 @@ import SwiftUI
         }
     }
 
-    func finish(_ response: NSApplication.ModalResponse) {
+    package func finish(_ response: NSApplication.ModalResponse) {
         guard let continuation else { aborted = true; return }
         self.continuation = nil
         popover.animates = !Motion.reduced
@@ -94,7 +94,7 @@ import SwiftUI
         continuation.resume(returning: response)
     }
 
-    func popoverDidClose(_ notification: Notification) { finish(.abort) }
+    package func popoverDidClose(_ notification: Notification) { finish(.abort) }
 }
 
 private struct PermissionPromptContent: View {
@@ -156,10 +156,12 @@ private struct PermissionPromptContent: View {
     }
 }
 
-struct PermissionButtonStyle: ButtonStyle {
+package struct PermissionButtonStyle: ButtonStyle {
     var emphasized = false
 
-    func makeBody(configuration: Configuration) -> some View {
+    package init(emphasized: Bool = false) { self.emphasized = emphasized }
+
+    package func makeBody(configuration: Configuration) -> some View {
         Face(label: configuration.label, pressed: configuration.isPressed, emphasized: emphasized)
     }
 
