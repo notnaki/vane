@@ -4,7 +4,7 @@
 - Each module under Sources/ stays within its line budget, so no module grows back into
   a single compile that needs more memory than a CI runner has.
 - VaneCore imports no platform UI framework: the iOS app compiles that folder as-is.
-- Every Sources/…/*.swift path named by a script, workflow or project file still exists,
+- Every Sources/…/*.swift path named by a script, workflow, project file or doc still exists,
   so moving a file into another module cannot silently break a harness that compiles it.
 """
 import pathlib
@@ -16,7 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUDGET = {"Vane": 175_000}
 DEFAULT_BUDGET = 60_000
 PLATFORM_NEUTRAL = {"VaneCore": {"AppKit", "Cocoa", "UIKit", "Carbon"}}
-PATH_REFERENCES = ["scripts", "make-app.sh", ".github", "iOS/project.yml", "Tests"]
+PATH_REFERENCES = ["scripts", "make-app.sh", ".github", "iOS/project.yml", "Tests", "docs", "AGENTS.md", "README.md"]
 
 
 def main():
