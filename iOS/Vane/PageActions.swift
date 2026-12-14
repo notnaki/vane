@@ -155,7 +155,12 @@ enum SitePrefs {
             return
         }
         if action.targetFrame?.isMainFrame != false {
-            preferences.preferredContentMode = (tab?.desktop ?? SitePrefs.desktop(url)) ? .desktop : .recommended
+            let desktop = tab?.desktop ?? SitePrefs.desktop(url)
+            preferences.preferredContentMode = desktop ? .desktop : .recommended
+            // WebKit appends the phone suffix to its Mac user agent too, so a desktop request
+            // sends Safari's Mac one whole instead.
+            let agent = desktop ? Tab.desktopUserAgent : nil
+            if webView.customUserAgent != agent { webView.customUserAgent = agent }
         }
         guard action.shouldPerformDownload else { return decisionHandler(Self.allowHere, preferences) }
         confirmDownload(Downloads.safeName(url.lastPathComponent), from: action.sourceFrame.securityOrigin.host,

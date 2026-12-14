@@ -57,7 +57,10 @@ struct Onboarding: View {
             }
             HStack {
                 Spacer()
-                Button("Skip setup", action: done).font(.footnote).foregroundStyle(muted).padding(.horizontal, 20)
+                // The last step's Start browsing does the same thing.
+                if step != .ready {
+                    Button("Skip setup", action: done).font(.footnote).foregroundStyle(muted).padding(.horizontal, 20)
+                }
             }
         }
     }
@@ -84,7 +87,8 @@ struct Onboarding: View {
             .padding(.vertical, 40)
         case .theme:
             page("A space that feels like you.", "Pick a colour for your first Space. Every Space can have its own.") {
-                let chosen = color ?? library.spaces.first?.palette.first ?? "#6E7DD2"
+                let current = library.spaces.first?.palette.first ?? "#6E7DD2"
+                let chosen = color ?? current
                 Wash(space: themed, full: true)
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .overlay(alignment: .bottom) {
@@ -93,15 +97,19 @@ struct Onboarding: View {
                     .frame(height: 150)
                     .animation(.easeOut(duration: 0.3), value: chosen)
                 HStack(spacing: 14) {
-                    ForEach(colors, id: \.0) { hex, name in
-                        Button { color = hex } label: {
-                            Circle().fill(Color(hex: hex)!).frame(width: 40, height: 40)
+                    // The Space's own colour leads when it isn't one of the five, so the preview's colour is always a selected swatch.
+                    let swatches = colors.contains { $0.0.caseInsensitiveCompare(current) == .orderedSame } ? colors
+                        : [(current, current.uppercased() == "#6E7DD2" ? "Indigo" : "Current")] + colors
+                    ForEach(swatches, id: \.0) { hex, name in
+                        // The Space's own colour means keep it as it is, so a gradient palette isn't flattened to one colour.
+                        Button { color = hex.caseInsensitiveCompare(current) == .orderedSame ? nil : hex } label: {
+                            Circle().fill(Color(hex: hex) ?? .gray).frame(width: 40, height: 40)
                                 .overlay(Circle().strokeBorder(line, lineWidth: 1))
                                 .padding(3)
-                                .overlay(Circle().strokeBorder(ink, lineWidth: chosen == hex ? 1.6 : 0))
+                                .overlay(Circle().strokeBorder(ink, lineWidth: chosen.caseInsensitiveCompare(hex) == .orderedSame ? 1.6 : 0))
                         }
                         .accessibilityLabel(name)
-                        .accessibilityAddTraits(chosen == hex ? .isSelected : [])
+                        .accessibilityAddTraits(chosen.caseInsensitiveCompare(hex) == .orderedSame ? .isSelected : [])
                     }
                 }
             }

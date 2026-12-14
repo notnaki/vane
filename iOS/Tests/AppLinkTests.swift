@@ -32,6 +32,12 @@ final class AppLinkTests: XCTestCase {
         }
     }
 
+    func testUserAgentEndsLikeSafari() {
+        let os = OperatingSystemVersion(majorVersion: 27, minorVersion: 1, patchVersion: 2)
+        XCTAssertEqual(Tab.userAgentSuffix(os), "Version/27.1 Mobile/15E148 Safari/604.1")
+        XCTAssertEqual(Tab.desktopUserAgent(os), "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.1 Safari/605.1.15")
+    }
+
     func testAnAddressOnlyShowsOnceItsPageCommits() {
         let shown = URL(string: "https://evil.example/")!
         XCTAssertTrue(Tab.pending(URL(string: "https://bank.example:81/")!, shown: shown, loading: true))
