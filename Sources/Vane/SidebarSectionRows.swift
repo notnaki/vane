@@ -8,6 +8,8 @@ struct SidebarSectionRows<Content: View>: View {
     @State private var buffersRows = BufferedSidebarRowsExperiment.enabled
     @State private var virtualizesRetainedRows = RetainedRowVirtualizationExperiment.enabled
     @Environment(\.nativeCachedSidebarBatches) private var groupedNativeRows
+    /// A preview's own surface; the live strip leaves it unset, as it changes with every
+    /// Space and every cached row root inherits this section's environment.
     @Environment(\.sidebarNativeReadinessScope) private var nativeReadinessScope
     @ObservedObject private var dragging = Dragging.shared
     /// Folding reaches it as a new `snapshot`.
@@ -36,15 +38,15 @@ struct SidebarSectionRows<Content: View>: View {
             NativeCachedSidebarBatchSectionRows(rows: rows, modelIDs: snapshot.structuralRowIDs,
                 lockedRows: snapshot.lockedRowIDs, folded: collapsed ? [] : snapshot.foldedRows,
                 protectedRows: editingRows.union(Set([dragging.tab?.uuidString, dragging.folder?.uuidString].compactMap { $0 })),
-                readinessSection: readinessSection, owner: store,
+                readinessSection: readinessSection,
+                scope: nativeReadinessScope ?? SidebarNativeReadinessScope(store: store, spaceID: store.currentSpaceID),
+                owner: store,
                 stability: pullRequests.map { NativeSidebarContentStability(source: snapshot, pullRequests: $0) }) { row, index, total in
                     // Each native owner is a separate hosting root. Row menus
                     // need the real store explicitly, without transplanting the
                     // outer host's private focus or presentation environment.
                     content(row, index, total).environmentObject(store)
                 }
-                .environment(\.sidebarNativeReadinessScope, nativeReadinessScope
-                    ?? SidebarNativeReadinessScope(store: store, spaceID: store.currentSpaceID))
         } else if buffersRows && snapshot.retainedRows == nil {
             BufferedSidebarSectionRows(rows: rows,
                 editingRows: editingRows,

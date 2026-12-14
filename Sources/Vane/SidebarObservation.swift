@@ -44,10 +44,14 @@ private func sidebarChange<P: Publisher>(_ publisher: P) -> AnyPublisher<Void, N
     /// completed state, before returning to the caller. Sending at the first write
     /// lets another hosting root flush and retain an intermediate outline instead.
     /// The original model and snapshot/protection publishers still send immediately.
+    var isMutating: Bool { mutationDepth > 0 }
+    private weak var store: TabStore?
+
     func withCompletedChanges<T>(_ body: () throws -> T) rethrows -> T {
         mutationDepth += 1
         defer {
             mutationDepth -= 1
+            if mutationDepth == 0 { store?.refreshRowOutlines() }
             if mutationDepth == 0, pendingChange {
                 pendingChange = false
                 objectWillChange.send()
@@ -79,6 +83,7 @@ private func sidebarChange<P: Publisher>(_ publisher: P) -> AnyPublisher<Void, N
     }
 
     init(store: TabStore) {
+        self.store = store
         unfoldedPins = Self.unfolded(store.pins)
         pinsSubscription = store.$pins.dropFirst().sink { [weak self] pins in
             guard let self else { return }

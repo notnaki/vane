@@ -496,6 +496,13 @@ import SwiftUI
     func accessibilityChildrenInNavigationOrder() -> [any NSAccessibilityElementProtocol] {
         accessibilityChildren().compactMap { $0 as? any NSAccessibilityElementProtocol }
     }
+    /// Out of the key loop while its rows are kept for a later visit, which `configure`
+    /// resumes; their controls stay registered.
+    func suspend() {
+        let controls = self.controls, rows = self.rows
+        detach()
+        self.controls = controls; self.rows = rows
+    }
     func detach() {
         prepareRow?(nil)
         controls.removeAll(); rows.removeAll(); activeToken = nil; pending = nil

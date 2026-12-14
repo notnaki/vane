@@ -495,7 +495,6 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
             favorites.offset(x: gesture.travelsFavorites ? gesture.liveContentDrag : 0)
             ZStack(alignment: .topLeading) {
                 sections.spaceSlide(store)
-                    .environment(\.sidebarNativeReadinessScope, readinessScope)
                     .environment(\.sidebarNativeReadinessOwnerID, readinessOwnerID)
                     .transaction(value: store.currentSpaceID) {
                         if gesture.swiping {

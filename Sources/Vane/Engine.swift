@@ -3554,7 +3554,6 @@ struct Stash {
     lazy var webCardSlice = TabStore.webCardSlice(self)
     lazy var pillSlice = TabStore.pillSlice(self)
     lazy var sidebarRowSlice = TabStore.sidebarRowSlice(self)
-    lazy var sidebarOutlineSlice = TabStore.sidebarOutlineSlice(self)
     /// Above zero while `current` or `selection` is being published. `ChromeObservation`
     /// skips exactly those, and `didSet` publishes as usual. A `$current`/`$selection` sink
     /// runs inside the window, so a store write it makes synchronously is hidden from chrome:
@@ -3562,7 +3561,7 @@ struct Stash {
     private(set) var selectionPublications = 0
     var sharingReady = false
     var sharedUpdateQueued = false
-    @Published var tabs: [Tab] = [] { didSet { SharedTabs.schedule(from: self); rowLookup = nil } }
+    @Published var tabs: [Tab] = [] { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
     /// The tab whose row is a name field right now. One at a time, per window — and one
     /// between the two: arming either name field puts the other away, or two rows in the
     /// same list are both waiting to be typed into and only one of them can be.
@@ -3616,12 +3615,12 @@ struct Stash {
     /// Arc's Folders: the shape of the Pinned section — which tabs sit in which folder, and
     /// the order the rows are drawn in. `tabs` still holds the tabs themselves; this only
     /// says how they are arranged. See `Pins` in Folders.swift.
-    @Published var pins = Pins() { didSet { SharedTabs.schedule(from: self); rowLookup = nil } }
+    @Published var pins = Pins() { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
     /// The same, for Today — which is where a tidy's folders go. A second instance of the
     /// same value rather than a section field on every row, so a tab in a folder here stays
     /// an ordinary Today tab: it keeps auto-archiving, ⌘W archives it, and Clear takes it.
     /// See `TabStore.shape(of:)`, which is what tells the shared rows which one they are on.
-    @Published var todayShape = Pins() { didSet { SharedTabs.schedule(from: self); rowLookup = nil } }
+    @Published var todayShape = Pins() { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
     /// What every mounted row's accessibility value looks up on each sidebar update, a tab
     /// switch included: built once per change to the tabs or a shape, not once per row.
     struct RowLookup {
@@ -3630,6 +3629,37 @@ struct Stash {
         let todayFolder: [String: Folder]
     }
     private var rowLookup: RowLookup?
+    private var rowOutlines: [Tab.ID: SidebarRowOutline] = [:]
+    private var rowOutlinesStale = false
+    func rowOutline(for tab: Tab) -> SidebarRowOutline {
+        if let outline = rowOutlines[tab.id] { return outline }
+        let outline = SidebarRowOutline(outlinePlace(of: tab))
+        rowOutlines[tab.id] = outline
+        return outline
+    }
+    private func outlinePlace(of tab: Tab) -> SidebarRowOutline.Place {
+        let lookup = rowLookups
+        let folder: Folder? = switch tab.kind {
+        case .favourite: nil
+        case .pinned: lookup.pinnedFolder[tab.id.uuidString]
+        case .today: lookup.todayFolder[tab.id.uuidString]
+        }
+        return SidebarRowOutline.Place(position: lookup.position[tab.id], count: tabs.count, folder: folder)
+    }
+    private func outlineChanged() {
+        rowLookup = nil
+        guard !rowOutlines.isEmpty else { return }
+        rowOutlinesStale = true
+        // A Space switch or a peer's sync writes the tabs and both shapes in turn; rows hear
+        // only the finished outline, so one the switch leaves where it was hears nothing.
+        if !sidebarObservation.isMutating { refreshRowOutlines() }
+    }
+    /// Only the strip's own tabs: another Space's rows keep what they said until it is back.
+    func refreshRowOutlines() {
+        guard rowOutlinesStale else { return }
+        rowOutlinesStale = false
+        for tab in tabs { rowOutlines[tab.id]?.set(outlinePlace(of: tab)) }
+    }
     var rowLookups: RowLookup {
         if let rowLookup { return rowLookup }
         var position: [Tab.ID: Int] = [:]

@@ -25,6 +25,8 @@ struct NativeCachedSidebarBatchCounts: Sendable {
     var graphDetaches = 0
     var graphEvictions = 0
     var rootUpdates = 0
+    /// Owners an update left as they were: their root would have captured the same.
+    var keptRoots = 0
     /// Section updates SwiftUI delivered; each one resubmits every cached owner's root.
     var configures = 0
     /// Of those, updates with the same structural revision: only the environment changed.
@@ -311,11 +313,19 @@ extension View {
     func configure(row: String, generation: UInt64, committed: @escaping (NativeSidebarRowLayoutView) -> Void) {
         self.rowID = row
         self.committed = committed
+        // A kept root still carries the generation it was set with; `reissue` moved past it.
+        let generation = max(generation, self.generation)
         if self.generation != generation || committedGeneration == nil {
             self.generation = generation
             committedGeneration = nil
             needsLayout = true
         }
+    }
+    /// The owner kept this row's root through an update; its layout commits the new one.
+    func reissue(_ generation: UInt64) {
+        self.generation = generation
+        committedGeneration = nil
+        needsLayout = true
     }
     override func layout() {
         super.layout()
@@ -559,6 +569,9 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
         if window != nil, NativeSidebarLiveScroll.scrolls(self) { needsLayout = true }
         NativeSidebarLiveScroll.install()
     }
+    func reissue(_ generation: UInt64) {
+        for row in rowAnchors.values { row.view?.reissue(generation) }
+    }
     func record(_ anchor: NativeSidebarRowLayoutView) {
         guard occupiedRows[anchor.rowID] != nil else { return }
         rowAnchors[anchor.rowID] = WeakRow(anchor)
@@ -723,6 +736,11 @@ private final class NativeBatchMouseObservation {
         /// Whether Core Animation carries it, until that motion settles. Later updates in
         /// the meantime must not hand its rows back to a SwiftUI slide still running.
         var carried = false
+        /// What its root captured, when a later update capturing the same may keep it.
+        var kept: Kept?
+        /// Slots its rows moved, all alike, since the root captured them. The carrier is
+        /// offset by as much instead of setting the root again.
+        var drift = 0
         let key: UUID
         init(key: UUID, host: NativeSidebarBatchHostingView<Content>, generation: UInt64,
              carrier: NativeSidebarBatchCarrier) {
@@ -738,7 +756,46 @@ private final class NativeBatchMouseObservation {
         let entries: [UUID: Entry]
         let ownership: [String: UUID]
         let budget: UUID
+        /// What the kept roots captured, so a return finds them current and keeps them.
+        let visit: Visit
     }
+    private struct Visit {
+        let id: UUID
+        let lease: InteractionLease?
+        let viewport: SidebarRowsViewport
+        let navigation: NativeSidebarNavigation
+        let environment: NativeSidebarInheritedEnvironment
+    }
+    /// What a root captures beyond its rows' places. Rows' builders read only their row
+    /// and `contentKey`; see `NativeSidebarContentStability`.
+    struct Kept: Equatable {
+        struct Slot: Equatable {
+            let entry: Pins.Entry
+            let depth: Int
+            let tab: ObjectIdentifier?
+            let index: Int
+            let parked: Bool
+        }
+        let slots: [Slot]
+        let parked: [String]
+        let content: [GitHub.Row?]
+        let visit: UUID
+        /// How many slots every row moved to be `now`, when that is all that differs.
+        func shift(to now: Kept) -> Int? {
+            guard parked == now.parked, content == now.content, visit == now.visit,
+                  slots.count == now.slots.count, let first = slots.first, let next = now.slots.first else {
+                return slots.isEmpty && self == now ? 0 : nil
+            }
+            let shift = next.index - first.index
+            for (old, new) in zip(slots, now.slots) {
+                guard new.index - old.index == shift, old.entry == new.entry, old.depth == new.depth,
+                      old.tab == new.tab, old.parked == new.parked else { return nil }
+            }
+            return shift
+        }
+    }
+    /// Nil when the rows' builder reads more than its row: then every update sets the root.
+    private var contentKey: [GitHub.Row?]?
     private weak var supplyingStore: TabStore?
     private var ownerObservations: [AnyCancellable] = []
     private var visitMayBeArchived = true
@@ -936,6 +993,8 @@ private final class NativeBatchMouseObservation {
 
     func discardInactiveOwners(in scope: SidebarNativeReadinessScope) {
         if let retained = inactiveOwners.removeValue(forKey: scope) {
+            for entry in retained.entries.values { entry.carrier.removeFromSuperview() }
+            retained.visit.navigation.detach()
             SidebarWarmOwnerBudget.release(retained.budget)
             batchCounts.inactiveScopeEvictions += 1
         }
@@ -944,7 +1003,11 @@ private final class NativeBatchMouseObservation {
 
     func revokeInactiveOwners() {
         visitMayBeArchived = false
-        for retained in inactiveOwners.values { SidebarWarmOwnerBudget.release(retained.budget) }
+        for retained in inactiveOwners.values {
+            for entry in retained.entries.values { entry.carrier.removeFromSuperview() }
+            retained.visit.navigation.detach()
+            SidebarWarmOwnerBudget.release(retained.budget)
+        }
         inactiveOwners.removeAll()
         inactiveOrder.removeAll()
         // Authentication can change beneath an already-collapsed outer folder
@@ -991,7 +1054,7 @@ private final class NativeBatchMouseObservation {
         SidebarNativeReadinessCoordinator.shared.unregister(readiness)
         readiness = nil
         sampledGeometryRevision = nil
-        for entry in cache.values { entry.carrier.removeFromSuperview() }
+        var retainedKeys: Set<UUID> = []
         if visitMayBeArchived, let previous = activeScope, mayRetain(previous) {
             // Retain only mounted owners, never every graph visited while scrolling.
             // Five eight-row roots per Space, three inactive Spaces per section.
@@ -1002,10 +1065,23 @@ private final class NativeBatchMouseObservation {
             if let store = supplyingStore,
                let budget = SidebarWarmOwnerBudget.retain(self, scope: previous, graphs: entries.count, store: store) {
                 inactiveOwners[previous] = InactiveOwners(entries: entries,
-                    ownership: ownership.filter { entries[$0.value] != nil }, budget: budget)
+                    ownership: ownership.filter { entries[$0.value] != nil }, budget: budget,
+                    visit: Visit(id: visit, lease: interactionLease, viewport: viewport,
+                                 navigation: navigation, environment: sharedEnvironment))
+                retainedKeys = Set(entries.keys)
                 inactiveOrder.removeAll { $0 == previous }
                 inactiveOrder.append(previous)
             }
+        }
+        // Kept owners stay in the window, hidden: taking them out and back rebuilt every
+        // row's anchors, about 30 ms of each return to the Space. Moving them to a still
+        // parking view instead cost about as much again on each move.
+        if let window, let responder = window.firstResponder as? NSView,
+           retainedKeys.contains(where: { cache[$0].map { responder.isDescendant(of: $0.carrier) } ?? false }) {
+            window.makeFirstResponder(nil)
+        }
+        for entry in cache.values {
+            if retainedKeys.contains(entry.key) { entry.carrier.isHidden = true } else { entry.carrier.removeFromSuperview() }
         }
         // A visit is never left, or found, mid-motion.
         for entry in cache.values { resetMotion(entry) }
@@ -1013,18 +1089,30 @@ private final class NativeBatchMouseObservation {
         motionEnd = 0
         NativeSidebarFlipFollowers.cancel(around: self)
         cache.removeAll(); mounted.removeAll(); groups.removeAll(); parked.removeAll(); ownership.removeAll(); anchors.removeAll()
-        // Parked roots keep the old box, frozen; a drag or theme change here must not
-        // invalidate other Spaces' rows. Reactivated roots are rebuilt with this one.
-        let fresh = NativeSidebarInheritedEnvironment()
-        fresh.values = sharedEnvironment.values
-        sharedEnvironment = fresh
         interactions.removeAll(); pressedRows.removeAll(); menuRows.removeAll(); requestedProtection.removeAll()
-        visit = UUID()
-        interactionLease = InteractionLease(owner: self, visit: visit)
         focusObservation = nil
-        navigation.detach()
-        navigation = NativeSidebarNavigation()
-        viewport = SidebarRowsViewport()
+        // A kept visit's navigation keeps its rows' controls for when it is back.
+        if retainedKeys.isEmpty { navigation.detach() } else { navigation.suspend() }
+        if let back = arriving?.visit {
+            // The kept roots captured these; restoring them lets an unchanged root stay.
+            visit = back.id
+            interactionLease = back.lease
+            viewport = back.viewport
+            navigation = back.navigation
+            sharedEnvironment = back.environment
+            // `configure` then writes the box only if the rows' environment moved on since.
+            inherited = back.environment.values
+        } else {
+            // Parked roots keep the old box, frozen; a drag or theme change here must not
+            // invalidate other Spaces' rows.
+            let fresh = NativeSidebarInheritedEnvironment()
+            fresh.values = sharedEnvironment.values
+            sharedEnvironment = fresh
+            visit = UUID()
+            interactionLease = InteractionLease(owner: self, visit: visit)
+            navigation = NativeSidebarNavigation()
+            viewport = SidebarRowsViewport()
+        }
         focusedRows.removeAll()
         accessibilityRowsExpanded = false
         observeViewport()
@@ -1053,9 +1141,10 @@ private final class NativeBatchMouseObservation {
     func configure(rows supplied: [SidebarRows.Row], modelIDs: Set<String>, environment: EnvironmentValues,
                    lockedRows: Set<String> = [], folded: [SidebarRows.Row] = [],
                    protectedRows: Set<String> = [], readinessSection: String? = nil, transaction: Transaction = Transaction(),
-                   owner: TabStore? = nil,
+                   owner: TabStore? = nil, contentKey: [GitHub.Row?]? = nil,
                    content: @escaping (SidebarRows.Row, Int, Int) -> Content) {
         guard !disposed else { return }
+        self.contentKey = contentKey
         batchCounts.configures += 1
         let oldHeight = sectionHeight
         let sameScope = activeScope == environment.sidebarNativeReadinessScope
@@ -1682,13 +1771,25 @@ private final class NativeBatchMouseObservation {
     }
     /// Place an owner where it rests, clipped at its strip's reveal edge while it rolls.
     private func place(_ entry: Entry, slots: [NativeSidebarOwnedSlot]) {
-        entry.carrier.place(entry.host, size: batchSize(for: slots), offset: entry.offset, edge: entry.edge)
+        entry.carrier.place(entry.host, size: batchSize(for: slots),
+                            offset: entry.offset + CGFloat(entry.drift) * pitch, edge: entry.edge)
+    }
+    /// Nil for a root that plays a motion or a rollout of its own: it is always set anew.
+    private func kept(_ slots: [NativeSidebarOwnedSlot], parked: [NativeSidebarOwnedSlot]) -> Kept? {
+        guard let contentKey, !slots.contains(where: { $0.rollout != nil }) else { return nil }
+        return Kept(slots: slots.map {
+            Kept.Slot(entry: $0.row.visible.entry, depth: $0.row.visible.depth,
+                      tab: $0.row.tab.map(ObjectIdentifier.init), index: $0.index, parked: $0.parked)
+        }, parked: parked.map(\.id), content: contentKey, visit: visit)
     }
     private func setRoot(_ entry: Entry, slots: [NativeSidebarOwnedSlot], animate: Bool = true) {
+        let placement = animate ? placements[entry.key] : nil
+        let carried = animate && (carriedOwners.contains(entry.key) || entry.carried)
+        entry.kept = placement == nil && !carried ? kept(slots, parked: parked[entry.key] ?? []) : nil
+        entry.drift = 0
         place(entry, slots: slots)
         entry.host.rootView = makeRoot(slots: slots, parked: parked[entry.key] ?? [],
-                                       placement: animate ? placements[entry.key] : nil,
-                                       carried: animate && (carriedOwners.contains(entry.key) || entry.carried))
+                                       placement: placement, carried: carried)
         entry.host.needsFreshLayout()
         batchCounts.rootUpdates += 1
     }
@@ -1707,6 +1808,19 @@ private final class NativeBatchMouseObservation {
 
     private func update(_ entry: Entry, slots: [NativeSidebarOwnedSlot], animate: Bool = true) {
         guard entry.generation != generation else { return }
+        // A root that would capture what it already holds is kept: setting it again
+        // re-evaluated every row it draws, most of a Space switch's sidebar cost. So is one
+        // whose rows all moved alike, as a tab opened or closed above moves them: drawn at
+        // rest and carried whole, it differs from the one it would get only by its offset.
+        if let kept = entry.kept, placements[entry.key] == nil || carriedOwners.contains(entry.key),
+           let now = self.kept(slots, parked: parked[entry.key] ?? []), let shift = kept.shift(to: now) {
+            entry.drift = shift
+            place(entry, slots: slots)
+            entry.host.reissue(generation)
+            entry.generation = generation
+            batchCounts.keptRoots += 1
+            return
+        }
         setRoot(entry, slots: slots, animate: animate)
         entry.generation = generation
     }
@@ -1724,10 +1838,11 @@ private final class NativeBatchMouseObservation {
         }
     }
 
-    private func schedulePrewarm() {
+    /// A moment after the section settles, then an owner per tenth of a second.
+    private func schedulePrewarm(after delay: TimeInterval = 0.3) {
         guard !prewarmScheduled, !foldedRows.isEmpty else { return }
         prewarmScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             prewarmScheduled = false
             prewarmNext()
@@ -1769,7 +1884,7 @@ private final class NativeBatchMouseObservation {
         entry.carrier.layoutSubtreeIfNeeded()
         entry.carrier.isHidden = true
         batchCounts.coldGraphCreates += 1
-        schedulePrewarm()
+        schedulePrewarm(after: 0.1)
     }
 
     /// ponytail: one cap for the whole section, topmost rows first. A huge folder's tail
@@ -1958,7 +2073,14 @@ private final class NativeBatchMouseObservation {
 private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresentable, Equatable {
     /// The revision stands for every structural input. Environment changes still
     /// reach `updateNSView` on their own.
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.revision == rhs.revision }
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.revision == rhs.revision && lhs.scope == rhs.scope && lhs.readinessOwnerID == rhs.readinessOwnerID
+    }
+    /// The Space's readiness keys, handed over directly rather than through the environment:
+    /// every cached root inherits this view's environment, and a key that changes with each
+    /// Space pushed a new one into every row of every retained owner on each switch.
+    let scope: SidebarNativeReadinessScope?
+    let readinessOwnerID: UUID?
     let rows: [SidebarRows.Row]
     let modelIDs: Set<String>
     let revision: UUID
@@ -1967,6 +2089,8 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
     var protectedRows: Set<String> = []
     var readinessSection: String? = nil
     var owner: TabStore? = nil
+    /// What the builder reads beyond its row, when that is all; see `NativeSidebarContentStability`.
+    var contentKey: [GitHub.Row?]? = nil
     let content: (SidebarRows.Row, Int, Int) -> Content
     final class Coordinator {
         var revision: UUID?
@@ -1974,14 +2098,17 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NativeCachedSidebarBatchesView<Content> { NativeCachedSidebarBatchesView(frame: .zero) }
     func updateNSView(_ view: NativeCachedSidebarBatchesView<Content>, context: Context) {
+        var environment = context.environment
+        environment.sidebarNativeReadinessScope = scope
+        environment.sidebarNativeReadinessOwnerID = readinessOwnerID
         if context.coordinator.revision == revision {
             view.batchCounts.environmentConfigures += 1
-            if view.refreshEnvironment(context.environment) { return }
+            if view.refreshEnvironment(environment) { return }
         }
         context.coordinator.revision = revision
-        view.configure(rows: rows, modelIDs: modelIDs, environment: context.environment, lockedRows: lockedRows,
+        view.configure(rows: rows, modelIDs: modelIDs, environment: environment, lockedRows: lockedRows,
                        folded: folded, protectedRows: protectedRows, readinessSection: readinessSection,
-                       transaction: context.transaction, owner: owner, content: content)
+                       transaction: context.transaction, owner: owner, contentKey: contentKey, content: content)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeCachedSidebarBatchesView<Content>, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 0,
@@ -1994,12 +2121,14 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
 /// native view plays the list's motion in Core Animation; see `NativeSidebarFlip`.
 struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
     @State private var revisions = NativeSidebarStructuralRevision()
+    @Environment(\.sidebarNativeReadinessOwnerID) private var readinessOwnerID
     let rows: [SidebarRows.Row]
     let modelIDs: Set<String>
     var lockedRows: Set<String> = []
     var folded: [SidebarRows.Row] = []
     var protectedRows: Set<String> = []
     var readinessSection: String? = nil
+    var scope: SidebarNativeReadinessScope? = nil
     var owner: TabStore? = nil
     /// Nil reconfigures on every pass, as a caller with an arbitrary row builder needs.
     var stability: NativeSidebarContentStability? = nil
@@ -2009,8 +2138,10 @@ struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
             NativeSidebarStructuralKey(content: $0, rowCount: rows.count, protectedRows: protectedRows,
                 readinessSection: readinessSection, owner: owner.map(ObjectIdentifier.init))
         })
-        return NativeCachedSidebarBatchesBridge(rows: rows, modelIDs: modelIDs, revision: revision,
-            lockedRows: lockedRows, folded: folded, protectedRows: protectedRows, readinessSection: readinessSection, owner: owner, content: content)
+        return NativeCachedSidebarBatchesBridge(scope: scope, readinessOwnerID: readinessOwnerID,
+            rows: rows, modelIDs: modelIDs, revision: revision,
+            lockedRows: lockedRows, folded: folded, protectedRows: protectedRows, readinessSection: readinessSection, owner: owner,
+            contentKey: stability?.pullRequests, content: content)
             .equatable()
             .frame(height: max(0, CGFloat(rows.count) * (Look.rowHeight + Look.rowGap) - Look.rowGap))
             .vaneMotionPolicy()

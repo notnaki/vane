@@ -1224,39 +1224,10 @@ struct LoadingBar: View {
 
     private var still: Bool { reduceMotion || batterySaver.isActive }
 
-    /// One pose, drawn; the frame is always the wide width so nothing beside it moves.
-    struct PoseView: View {
-        var pose: Pose
-        var onPage = false
-        // On the chrome, ink; on a page of any colour, a grey that shows on white and black.
-        private var fill: Color { onPage ? Color(white: 0.5) : Look.loadingFill }
-        private var track: Color { onPage ? Color(white: 0.5).opacity(0.3) : Look.loadingTrack }
-        var body: some View {
-            ZStack(alignment: .leading) {
-                Capsule().fill(track).opacity(pose.track)
-                Capsule().fill(fill).opacity(pose.track > 0 ? 0 : 1)
-                if let sweep = pose.sweep {
-                    Rectangle().fill(fill)
-                        .frame(width: pose.width * (sweep.upperBound - sweep.lowerBound))
-                        .offset(x: pose.width * sweep.lowerBound)
-                }
-            }
-            .frame(width: pose.width, height: Look.loadingPill.height)
-            // The sweep is lit track, so its inner ends are square, as Arc's are.
-            .clipShape(Capsule())
-            .opacity(pose.opacity)
-            .frame(width: Look.loadingWide)
-        }
-    }
-
     var body: some View {
-        TimelineView(.animation(paused: began == nil || still || hidden)) { context in
-            let now = context.date
-            let shape = began.map { b in
-                Pose.at(now.timeIntervalSince(b), since: ended.map { now.timeIntervalSince($0) }, still: still)
-            } ?? Pose(width: Look.loadingPill.width, opacity: 0)
-            PoseView(pose: shape, onPage: onPage).opacity(hidden ? 0 : 1)
-        }
+        // Core Animation plays the poses on the render server. A TimelineView here redrew the
+        // window's whole SwiftUI graph on every frame of every page load.
+        LoadingPillLayers(began: began, ended: ended, still: still, hidden: hidden, onPage: onPage)
         .onAppear { if tab.loading { began = .now } }
         .onChange(of: tab.loading) { _, loading in
             // A load that picks up again mid-fade carries on from where the pill was.
@@ -1278,6 +1249,122 @@ struct LoadingBar: View {
         .vaneMotionPolicy()
     }
 }
+
+/// The loading pill: `Pose.at` sampled once into keyframes, so a load costs the main
+/// thread nothing per frame. Its frame is always the wide width so nothing beside it moves;
+/// on a page of any colour the ink is a grey that shows on white and black.
+private struct LoadingPillLayers: NSViewRepresentable {
+    let began: Date?, ended: Date?, still: Bool, hidden: Bool, onPage: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    func makeNSView(context: Context) -> View { View(frame: NSRect(x: 0, y: 0, width: Look.loadingWide, height: Look.loadingPill.height)) }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: View, context: Context) -> CGSize? {
+        CGSize(width: Look.loadingWide, height: Look.loadingPill.height)
+    }
+    func updateNSView(_ view: View, context: Context) {
+        view.apply(.init(began: began, ended: ended, still: still, hidden: hidden, onPage: onPage, dark: scheme == .dark))
+    }
+
+    final class View: NSView {
+        struct State: Equatable { var began: Date?, ended: Date?, still: Bool, hidden: Bool, onPage: Bool, dark: Bool }
+        private let pill = CALayer(), track = CALayer(), fill = CALayer(), sweep = CALayer()
+        private var state: State?
+        typealias Pose = LoadingBar.Pose
+        static let rate = 120.0
+        /// Up to the first full lap of the wide phase, then one lap that repeats.
+        static let wide = (Pose.stretchAfter / Pose.pulse).rounded(.up) * Pose.pulse
+        static let intro = (0...Int((wide + Pose.lap) * rate)).map { Pose.at(Double($0) / rate) }
+        static let lap = (0...Int(Pose.lap * rate)).map { Pose.at(wide + Pose.lap + Double($0) / rate) }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            let h = Look.loadingPill.height
+            pill.bounds = CGRect(x: 0, y: 0, width: Look.loadingPill.width, height: h)
+            pill.cornerRadius = h / 2
+            pill.masksToBounds = true
+            for layer in [track, fill] {
+                layer.anchorPoint = .zero
+                layer.frame = CGRect(x: 0, y: 0, width: Look.loadingWide, height: h)
+                pill.addSublayer(layer)
+            }
+            sweep.anchorPoint = CGPoint(x: 0, y: 0.5)
+            sweep.bounds = CGRect(x: 0, y: 0, width: 0, height: h)
+            sweep.position = CGPoint(x: 0, y: h / 2)
+            pill.addSublayer(sweep)
+            layer?.addSublayer(pill)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func layout() {
+            super.layout()
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            pill.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            CATransaction.commit()
+        }
+
+        func apply(_ new: State) {
+            guard new != state else { return }
+            let old = state
+            state = new
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            let ink = new.onPage ? NSColor(white: 0.5, alpha: 1) : NSColor(white: new.dark ? 1 : 0, alpha: 0.74)
+            let trackInk = new.onPage ? NSColor(white: 0.5, alpha: 0.3) : NSColor(white: new.dark ? 1 : 0, alpha: 0.23)
+            fill.backgroundColor = ink.cgColor; sweep.backgroundColor = ink.cgColor
+            track.backgroundColor = trackInk.cgColor
+            isHidden = new.hidden
+            guard old?.began != new.began || old?.ended != new.ended || old?.still != new.still
+                    || old?.hidden != new.hidden else { return }
+            for layer in [pill, track, fill, sweep] { layer.removeAllAnimations() }
+            guard let began = new.began, !new.hidden else { set(Pose(width: Look.loadingPill.width, opacity: 0)); return }
+            if new.still { set(Pose.at(0, since: new.ended == nil ? nil : 1, still: true)); return }
+            let now = Date(), media = pill.convertTime(CACurrentMediaTime(), from: nil)
+            let t = now.timeIntervalSince(began)
+            if let ended = new.ended {
+                let since = now.timeIntervalSince(ended), at = ended.timeIntervalSince(began)
+                set(Pose.at(at + Pose.fade, since: Pose.fade))
+                guard since < Pose.fade else { return }
+                let poses = (0...Int(Pose.fade * Self.rate)).map { Pose.at(at + Double($0) / Self.rate, since: Double($0) / Self.rate) }
+                play(poses, begin: media - since, repeats: false)
+                return
+            }
+            set(Self.lap[0])
+            play(Self.intro, begin: media - t, repeats: false)
+            let lapStart = Self.wide + Pose.lap
+            play(Self.lap, begin: media - t + lapStart, repeats: true)
+        }
+
+        private func set(_ pose: Pose) {
+            pill.bounds.size.width = pose.width
+            pill.opacity = Float(pose.opacity)
+            track.opacity = Float(pose.track)
+            fill.opacity = pose.track > 0 ? 0 : 1
+            sweep.position.x = pose.width * (pose.sweep?.lowerBound ?? 0)
+            sweep.bounds.size.width = pose.sweep.map { pose.width * ($0.upperBound - $0.lowerBound) } ?? 0
+        }
+
+        private func play(_ poses: [Pose], begin: CFTimeInterval, repeats: Bool) {
+            func add(_ layer: CALayer, _ path: String, _ values: [Double]) {
+                let a = CAKeyframeAnimation(keyPath: path)
+                a.values = values
+                a.duration = Double(poses.count - 1) / Self.rate
+                a.beginTime = begin
+                a.repeatCount = repeats ? .infinity : 1
+                a.isRemovedOnCompletion = !repeats
+                layer.add(a, forKey: "\(path)\(repeats ? ".lap" : "")")
+            }
+            add(pill, "bounds.size.width", poses.map { $0.width })
+            add(pill, "opacity", poses.map { $0.opacity })
+            add(track, "opacity", poses.map { $0.track })
+            add(fill, "opacity", poses.map { $0.track > 0 ? 0 : 1 })
+            add(sweep, "position.x", poses.map { $0.width * ($0.sweep?.lowerBound ?? 0) })
+            add(sweep, "bounds.size.width", poses.map { p in p.sweep.map { p.width * ($0.upperBound - $0.lowerBound) } ?? 0 })
+        }
+    }
+}
+
 
 // MARK: - Sidebar
 
@@ -2874,12 +2961,10 @@ private struct FavoriteTile: View {
 }
 
 /// Everything a tab row says with a picture, a position or a colour instead of words.
-@MainActor private func tabState(_ tab: Tab, in store: TabStore) -> String {
+@MainActor private func tabState(_ tab: Tab, at place: SidebarRowOutline.Place, in store: TabStore) -> String {
     var bits: [String] = []
-    // Every mounted row asks this on every outline publication: one lookup, never a scan.
-    let lookup = store.rowLookups
-    if let i = lookup.position[tab.id] {
-        bits.append("tab \(i + 1) of \(store.tabs.count)")
+    if let i = place.position {
+        bits.append("tab \(i + 1) of \(place.count)")
     }
     switch tab.kind {
     case .favourite: bits.append("favourite")
@@ -2887,7 +2972,7 @@ private struct FavoriteTile: View {
         bits.append("pinned")
         // The indent is the only thing on screen that says a tab is inside a folder, and an
         // indent is not something VoiceOver can read out.
-        if let folder = lookup.pinnedFolder[tab.id.uuidString] {
+        if let folder = place.folder {
             bits.append("in \(folder.name)")
             // The secondary line belongs to the same VoiceOver element: a row reads as one
             // element, so what it means belongs here rather than as a second thing to find.
@@ -2899,7 +2984,7 @@ private struct FavoriteTile: View {
         }
     case .today:
         // The same indent, saying the same thing, in the section a tidy's folders live in.
-        if let folder = lookup.todayFolder[tab.id.uuidString] {
+        if let folder = place.folder {
             bits.append("in \(folder.name)")
         }
     }
@@ -4437,6 +4522,13 @@ struct SpaceSectionsLayout<Header: View, Rows: View>: View {
     var body: some View {
         VStack(spacing: Look.rowGap) {
             header()
+            // A barrier: a section's height change re-lays the scroll content only, never the
+            // header and the window above it. Its proposal is the space left, as before.
+            GeometryReader { _ in scroller }
+        }
+    }
+
+    private var scroller: some View {
             ScrollView {
                 rowStack
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport.measure($0) }
@@ -4470,7 +4562,6 @@ struct SpaceSectionsLayout<Header: View, Rows: View>: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport.height = $0 }
             .onHover { viewport.hover($0) }
             .onChange(of: resetIdentity) { viewport.held = 0 }
-        }
     }
 
     @ViewBuilder private var rowStack: some View {
@@ -6089,12 +6180,22 @@ private struct TabRow: View {
 
 /// A row's spoken value, the one part of it that follows the whole outline.
 private struct TabRowSpokenState: ViewModifier {
-    @SliceObserved<SidebarOutlineSlice> var store: TabStore
+    let store: TabStore
     @ObservedObject var tab: Tab
+    @ObservedObject private var outline: SidebarRowOutline
     let suffix: String
     /// An input only, so a refreshed live folder re-reads the state that speaks it.
     var pr: GitHub.Row? = nil
-    func body(content: Content) -> some View { content.accessibilityValue(tabState(tab, in: store) + suffix) }
+    init(store: TabStore, tab: Tab, suffix: String, pr: GitHub.Row? = nil) {
+        self.store = store
+        _tab = ObservedObject(wrappedValue: tab)
+        _outline = ObservedObject(wrappedValue: store.rowOutline(for: tab))
+        self.suffix = suffix
+        self.pr = pr
+    }
+    func body(content: Content) -> some View {
+        content.accessibilityValue(tabState(tab, at: outline.place, in: store) + suffix)
+    }
 }
 
 private struct TabRowContent: View {

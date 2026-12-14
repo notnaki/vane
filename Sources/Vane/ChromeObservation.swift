@@ -49,6 +49,13 @@ import SwiftUI
     static func change<P: Publisher>(_ publisher: P) -> AnyPublisher<Void, Never> where P.Failure == Never {
         publisher.dropFirst().map { _ in () }.eraseToAnyPublisher()
     }
+
+    /// Only a write that changes the value. A Space switch writes `splits` twice even when
+    /// both Spaces have none, and each write redrew every row of every kept Space.
+    static func distinct<P: Publisher>(_ publisher: P) -> AnyPublisher<Void, Never>
+    where P.Failure == Never, P.Output: Equatable {
+        publisher.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher()
+    }
 }
 
 extension TabStore {
@@ -65,13 +72,7 @@ extension TabStore {
 
     /// What a sidebar row draws from the store beyond its own tab and `SidebarRowMarks`.
     static func sidebarRowSlice(_ store: TabStore) -> StoreSlice {
-        StoreSlice([StoreSlice.change(store.$renamingTab), StoreSlice.change(store.$splits)])
-    }
-
-    /// The outline a row's spoken position and folder come from (`TabStore.rowLookups`).
-    static func sidebarOutlineSlice(_ store: TabStore) -> StoreSlice {
-        StoreSlice([StoreSlice.change(store.$tabs), StoreSlice.change(store.$pins),
-                    StoreSlice.change(store.$todayShape), StoreSlice.change(store.$splits)])
+        StoreSlice([StoreSlice.distinct(store.$renamingTab), StoreSlice.distinct(store.$splits)])
     }
 
     /// What `PillBody` draws from the store: the selected tab, its split, the profile's
@@ -118,7 +119,6 @@ extension TabStore {
 @MainActor protocol StoreSliceKey { static var slice: KeyPath<TabStore, StoreSlice> { get } }
 enum WindowContentSlice: StoreSliceKey { static var slice: KeyPath<TabStore, StoreSlice> { \.windowContentSlice } }
 enum SidebarRowSlice: StoreSliceKey { static var slice: KeyPath<TabStore, StoreSlice> { \.sidebarRowSlice } }
-enum SidebarOutlineSlice: StoreSliceKey { static var slice: KeyPath<TabStore, StoreSlice> { \.sidebarOutlineSlice } }
 enum PillSlice: StoreSliceKey { static var slice: KeyPath<TabStore, StoreSlice> { \.pillSlice } }
 enum WebCardSlice: StoreSliceKey { static var slice: KeyPath<TabStore, StoreSlice> { \.webCardSlice } }
 enum GroundSlice: StoreSliceKey { static var slice: KeyPath<TabStore, StoreSlice> { \.groundSlice } }
@@ -136,6 +136,20 @@ enum SidebarChromeSlice: StoreSliceKey { static var slice: KeyPath<TabStore, Sto
 
     var wrappedValue: TabStore { target }
     var projectedValue: ObservedObject<TabStore>.Wrapper { ObservedObject(wrappedValue: target).projectedValue }
+}
+
+/// Where one row sits in the outline, for its spoken value; see `TabStore.rowOutline(for:)`.
+/// Written only when it changes, and only while its tab is in the Space on screen: every row
+/// used to hear every tab opened or closed, another Space's kept rows included.
+@MainActor final class SidebarRowOutline: ObservableObject {
+    struct Place: Equatable {
+        var position: Int?
+        var count = 0
+        var folder: Folder?
+    }
+    @Published private(set) var place: Place
+    init(_ place: Place) { self.place = place }
+    func set(_ place: Place) { if self.place != place { self.place = place } }
 }
 
 /// One row's selection state; see `TabStore.rowMarks(for:)`. Written only when it changes:
