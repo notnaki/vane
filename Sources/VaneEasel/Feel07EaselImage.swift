@@ -1,4 +1,5 @@
 import AppKit
+import vane
 import SwiftUI
 
 /// A card owns its decoded image. Geometry/selection changes reuse it; crop/undo

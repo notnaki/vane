@@ -17,7 +17,7 @@ package enum Look {
     /// Settings cards, the find bar, and compact popovers. Arc's card corner is tight —
     /// 5–6pt fitted to the 2x corner profile — while their rows are round; they are not one
     /// family.
-    static let cardRadius: CGFloat = 6
+    package static let cardRadius: CGFloat = 6
     /// Floating sidebar and page are sibling surfaces with matching corners.
     static let floatingSidebarRadius: CGFloat = pageRadius
     /// Equal clearance from the window edges, independent of the page card spacing.
@@ -39,7 +39,7 @@ package enum Look {
     static let pageShadowRadius: CGFloat = 3
     /// The address pill, favourites tiles, sidebar rows, buttons. Fitted at 12 (a 24px arc
     /// at 2x); 10 undershot every sample.
-    static let pillRadius: CGFloat = 12
+    package static let pillRadius: CGFloat = 12
     /// The sidebar's three heights, one family: a row, the address pill above it, and a
     /// favourites tile — Arc's, measured off the reference at 2x (36 on a 41 pitch, 36, 46).
     static let rowHeight: CGFloat = streamlined ? 30 : 36
@@ -375,7 +375,7 @@ package enum Look {
         static let tileLabel = Style(size: 10, weight: .medium)
     }
 
-    static let text = Typography.body.font
+    package static let text = Typography.body.font
     /// A sidebar row's title and New Tab: Arc sets these a point larger than
     /// body ("Vesta macOS Terminal" is 288px wide at 2x — 14 regular to the pixel).
     static let rowTitle = Typography.sidebar.font
@@ -386,7 +386,7 @@ package enum Look {
     /// Tidy | Clear: a point under caption, heavy, so the pair stays narrow.
     static let sectionCaption = Typography.compactCaption.font
     /// A settings footnote. Arc's are 12, a step under the rows they explain.
-    static let footnote = Typography.secondary.font
+    package static let footnote = Typography.secondary.font
     static let heading = Typography.heading.font
     static let dialogTitle = Typography.dialog.font
     static let shortcut = Typography.shortcut.font
@@ -443,6 +443,8 @@ package enum Look {
     package static let inkSecondary = ink(0.60)
     static let inkTertiary = ink(0.45)
     static let inkQuiet = ink(0.30)
+    package static let inkTertiary = ink(0.45)
+    package static let inkQuiet = ink(0.30)
     /// A disabled glyph (Arc's forward arrow with nowhere to go: 115 on 66).
     static let inkDisabled = ink(0.26)
 
@@ -451,10 +453,10 @@ package enum Look {
     /// one step (84 on 66), the selection two (102 on 66), and a hovered pill or tile takes
     /// the selection's step because it is a button, not a row among rows.
     static let hoveredAlpha = 0.10
-    static let hovered = ink(hoveredAlpha)
+    package static let hovered = ink(hoveredAlpha)
     static let pillFill = ink(hoveredAlpha)
     static let selectedAlpha = 0.19
-    static let selected = ink(selectedAlpha)
+    package static let selected = ink(selectedAlpha)
     /// A selection that belongs to the user's accent rather than to the surface: the
     /// Profiles list, where the selected row is the one whose controls are shown. Arc's is
     /// a whisper of blue (29,34,46 on 27).
@@ -515,7 +517,7 @@ package enum Look {
     }
 
     /// A settings button or popup's fill (45 on 30), 24 tall.
-    static let controlFill = ink(0.08)
+    package static let controlFill = ink(0.08)
     static let control: CGFloat = 24
     /// A footer dot for a space that is not the current one (101 on 66, 16px).
     static let dotFill = ink(0.20)
@@ -724,7 +726,7 @@ package enum Look {
     static var pillChange: Animation { .easeOut(duration: UIAnimation.feedback.duration(0.18)) }
     static let pillPromptTravel: CGFloat = 16
     /// Frequent pointer feedback should finish before the next action begins.
-    static var feedback: Animation { .easeOut(duration: UIAnimation.feedback.duration(0.12)) }
+    package static var feedback: Animation { .easeOut(duration: UIAnimation.feedback.duration(0.12)) }
     /// A floating surface appearing: scale from `appearScale` and fade, together. The
     /// duration is spelled out because a surface that is a *window* of its own — a Peek —
     /// has to stay alive for exactly as long as its own fade, and `Animation` will not say.
@@ -754,7 +756,7 @@ package enum Look {
     /// when you let go, and the real row can only come back once it has arrived.
     static let defaultListSeconds: Double = 0.28
     static var listSeconds: Double { UIAnimation.tabList.duration(defaultListSeconds) }
-    static var list: Animation { .spring(duration: listSeconds, bounce: 0.12) }
+    package static var list: Animation { .spring(duration: listSeconds, bounce: 0.12) }
     /// Closing should finish near the departing row's fade, without a reorder spring's tail.
     static var tabCloseSeconds: Double { UIAnimation.tabClosing.duration(0.14) }
     static var tabClose: Animation { .easeOut(duration: tabCloseSeconds) }
@@ -865,7 +867,7 @@ package enum Look {
 extension Color {
     /// `#RRGGBB` as written in a Profile or a Space. ponytail: no alpha, no short form — the
     /// only producers of these strings are `Look.themeSwatches` and `ProfileManager.palette`.
-    init?(hex: String) {
+    package init?(hex: String) {
         var v: UInt64 = 0
         let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
         guard digits.count == 6, Scanner(string: digits).scanHexInt64(&v) else { return nil }

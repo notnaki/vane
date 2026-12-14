@@ -1157,7 +1157,7 @@ final class TrafficLightRest: NSView {
     /// the one the front window has parked behind the profile it is showing, else its restored
     /// session, else a fresh window. This is what a "Profiles" menu item calls.
     @discardableResult
-    static func switchTo(profile: Profile) -> TabStore {
+    package static func switchTo(profile: Profile) -> TabStore {
         ProfileManager.shared.active = profile
         if let existing = current(in: profile.id) {
             existing.window?.makeKeyAndOrderFront(nil)

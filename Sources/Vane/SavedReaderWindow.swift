@@ -68,8 +68,8 @@ import Combine
     }
 }
 
-@MainActor enum SavedReaderLivePage {
-    @discardableResult static func open(_ url: URL, profileID: UUID) -> TabStore? {
+@MainActor package enum SavedReaderLivePage {
+    @discardableResult package static func open(_ url: URL, profileID: UUID) -> TabStore? {
         guard profileID != Profile.incognito.id,
               let profile = ProfileManager.shared.profiles.first(where: { $0.id == profileID }) else { return nil }
         if ReadingArticleCodec.webURL(url.absoluteString) != nil {

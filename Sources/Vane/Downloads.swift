@@ -11,7 +11,7 @@ import Darwin
 
     fileprivate static var cache: [UUID: Downloads] = [:]
 
-    static func manager(for id: UUID) -> Downloads {
+    package static func manager(for id: UUID) -> Downloads {
         if let hit = cache[id] { return hit }
         let fresh = Downloads(profileID: id, directory: Store.directory)
         cache[id] = fresh
@@ -144,8 +144,8 @@ import Darwin
     /// The row as it is shown and as it is stored. `state` is deliberately still the three
     /// cases it always had, because UI.swift switches over it exhaustively and I cannot
     /// edit that file; `status` is the honest one. ponytail: two fields beat forking the UI.
-    @MainActor final class Item: ObservableObject, Identifiable {
-        let id: UUID
+    @MainActor package final class Item: ObservableObject, Identifiable {
+        package let id: UUID
         /// Retained across launches so downloads from different profiles have one order.
         let started: Date
         /// Distinct per loaded instance, since a check or another manager can open the
@@ -662,7 +662,7 @@ import Darwin
 
     /// Captures are saved files in the existing Media pipeline, not a second library.
     /// Publish only after both the PNG and the shared saved-file index are durable.
-    @discardableResult func saveCapture(_ png: Data, title: String, source: URL?) async throws -> Item {
+    @discardableResult package func saveCapture(_ png: Data, title: String, source: URL?) async throws -> Item {
         guard !invalidated, profileID != Profile.incognito.id,
               !AppLifecycle.shared.persistenceExitInProgress else { throw CaptureSaveError.unavailable }
         let root = directory
@@ -2819,5 +2819,17 @@ extension Downloads {
                 }
             }
         }
+    }
+}
+
+extension Downloads {
+    /// A finished row for a file macOS wrote. `grant` is the folder's bookmark, so the row
+    /// reopens the file after relaunch the way a download's row reopens its folder.
+    package func addScreenshot(_ file: URL, created: Date, grant: Data?) {
+        let path = file.standardizedFileURL.path
+        guard !items.contains(where: { $0.url?.standardizedFileURL.path == path }) else { return }
+        let size = Self.validFileSize(file) ?? 0
+        add(Record(name: file.lastPathComponent, destination: file, total: size, received: size,
+                   state: "done", completed: created, destinationBookmark: grant, started: created, screenshot: true))
     }
 }

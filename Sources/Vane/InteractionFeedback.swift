@@ -177,10 +177,11 @@ struct CopyLinkGlyph: View {
 }
 
 /// Pointer feedback uses the button's own pressed state, preserving native activation.
-struct TactileButtonStyle: ButtonStyle {
+package struct TactileButtonStyle: ButtonStyle {
     var scales = true
+    package init(scales: Bool = true) { self.scales = scales }
 
-    func makeBody(configuration: Configuration) -> some View {
+    package func makeBody(configuration: Configuration) -> some View {
         TactileButtonBody(configuration: configuration, scales: scales)
     }
 }

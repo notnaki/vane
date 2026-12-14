@@ -515,7 +515,7 @@ struct TitleReveal: Equatable, Sendable {
         preparedFirstPage = nil
     }
 
-    var web: WKWebView {
+    package var web: WKWebView {
         if let existingWeb { return existingWeb }
         let fresh: WKWebView
         if !isPrivate, let prepared = Self.preparedFirstPage, prepared.profileID == profileID {
@@ -533,7 +533,7 @@ struct TitleReveal: Equatable, Sendable {
     }
     /// Frozen per-row name for a workspace copy; empty explicitly restores the page title.
     @Published var workspaceName: String?
-    @Published var title = "New Tab"
+    @Published package var title = "New Tab"
     @Published private(set) var easelSession: EaselSession?
     var easelID: UUID? { easelSession?.selected }
     private var easelObservation: AnyCancellable?
@@ -3542,7 +3542,7 @@ struct Stash {
     private(set) var selectionPublications = 0
     var sharingReady = false
     var sharedUpdateQueued = false
-    @Published var tabs: [Tab] = [] { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
+    @Published package var tabs: [Tab] = [] { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
     /// The tab whose row is a name field right now. One at a time, per window — and one
     /// between the two: arming either name field puts the other away, or two rows in the
     /// same list are both waiting to be typed into and only one of them can be.
@@ -3682,7 +3682,7 @@ struct Stash {
     let folderAccessIndex = FolderAccessIndex()
     @Published var lockedFolderBackdrop: NSImage?
     @Published var folderUnlockRequest: FolderUnlockRequest?
-    @Published var current: Tab.ID? {
+    @Published package var current: Tab.ID? {
         willSet { selectionPublications += 1 }
         didSet {
             selectionPublications -= 1
@@ -4031,7 +4031,7 @@ struct Stash {
     }
     /// Cached roots remain mounted for WebKit continuity, but only the shown profile
     /// may own presentation bindings and window-level gesture monitors.
-    @Published var profileVisible = true
+    @Published package var profileVisible = true
     /// The window this store is parked behind while that window shows another profile.
     ///
     /// A window keeps one store per profile it has been in: the one on screen owns `window`,
@@ -4056,7 +4056,7 @@ struct Stash {
         }
     }
 
-    var profile: Profile {
+    package var profile: Profile {
         isPrivate ? .incognito
             : ProfileManager.shared.profiles.first { $0.id == profileID } ?? ProfileManager.shared.active
     }
@@ -4284,7 +4284,7 @@ struct Stash {
         return restored
     }
 
-    var active: Tab? {
+    package var active: Tab? {
         // No selection is the usual state of a window with the command bar up; it has no
         // tab to look for, and every tab's id is a separate load.
         guard let current else { return nil }
@@ -5270,7 +5270,7 @@ struct Stash {
         return spaces.first { $0.id == currentSpaceID }
     }
 
-    var chromeSpace: Space? { isLittle ? littleDestinationSpace : currentSpace }
+    package var chromeSpace: Space? { isLittle ? littleDestinationSpace : currentSpace }
 
     /// A space being edited right now and not yet written down. The theme editor puts every
     /// frame of a drag here so the window's ground follows the fingers, and writes the space
@@ -5966,7 +5966,7 @@ struct Stash {
     /// The Library panel in this window, opened from the footer, ⇧⌘L, or an edge swipe.
     /// Kept in `windowChrome` rather than `@Published`: a toggle redraws only the views
     /// that read it instead of every view observing the store.
-    var libraryOpen: Bool {
+    package var libraryOpen: Bool {
         get { windowChrome.libraryOpen }
         set {
             let oldValue = windowChrome.libraryOpen

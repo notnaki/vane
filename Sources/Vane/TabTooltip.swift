@@ -454,7 +454,7 @@ extension View {
     }
 
     /// Custom chrome hints share the tabs' passive panel and cancellation rules.
-    func vaneTooltip(_ title: String, hint: String? = nil, shortcut: String? = nil,
+    package func vaneTooltip(_ title: String, hint: String? = nil, shortcut: String? = nil,
                      enabled: Bool = true) -> some View {
         let shortcut = shortcut == "" || shortcut == Keybinding.unassigned.display ? nil : shortcut
         return modifier(TabTooltipModifier(title: title, hint: hint,

@@ -1,4 +1,5 @@
 import AppKit
+import vane
 import SwiftUI
 
 @MainActor final class CaptureResultState: ObservableObject {

@@ -1,32 +1,7 @@
 import AppKit
+import vane
 import CoreText
 import SwiftUI
-
-struct EaselObjectStyle: Codable, Equatable, Sendable {
-    enum FontFamily: String, Codable, CaseIterable, Sendable { case handwritten, normal, code }
-    enum TextAlignment: String, Codable, CaseIterable, Sendable { case left, center, right }
-    enum Stroke: String, Codable, CaseIterable, Sendable { case solid, dashed, dotted }
-    enum Fill: String, Codable, CaseIterable, Sendable { case solid, hachure, crosshatch }
-    enum Edges: String, Codable, CaseIterable, Sendable { case sharp, round }
-    var fontFamily = FontFamily.normal
-    var textAlignment = TextAlignment.left
-    var stroke = Stroke.solid
-    var fill = Fill.solid
-    var edges = Edges.sharp
-    var roughness = 0.0
-    var opacity = 1.0
-    func validate() throws {
-        guard roughness.isFinite, (0...2).contains(roughness), opacity.isFinite, (0...1).contains(opacity)
-        else { throw EaselStore.Failure.invalid }
-    }
-    func strokeStyle(_ width: Double) -> StrokeStyle {
-        StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round,
-                    dash: stroke == .dashed ? [width * 4, width * 3] : stroke == .dotted ? [0.1, width * 3] : [])
-    }
-    var alignment: SwiftUI.TextAlignment {
-        switch textAlignment { case .left: .leading; case .center: .center; case .right: .trailing }
-    }
-}
 
 @MainActor enum EaselTypography {
     private static let loaded: Void = {

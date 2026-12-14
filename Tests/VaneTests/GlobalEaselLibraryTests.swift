@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneEasel
 
 @MainActor final class GlobalEaselLibraryTests: XCTestCase {
     private func manager() throws -> ProfileManager {

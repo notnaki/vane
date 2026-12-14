@@ -815,7 +815,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
         var view = window.firstResponder as? NSView
         while let v = view {
             if v is NSText || v is WKWebView { return nil }  // a text field or live web item
-            if let host = v as? EaselHostingView { return host.session === session ? duplicate : nil }
+            if let host = v as? any EaselPageHost { return host.session === session ? duplicate : nil }
             view = v.superview
         }
         return nil

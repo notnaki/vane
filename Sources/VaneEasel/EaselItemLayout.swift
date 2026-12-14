@@ -1,4 +1,5 @@
 import Foundation
+import vane
 
 /// Object geometry uses screen-space drag deltas, converted once to canvas points.
 @MainActor enum EaselItemLayout {

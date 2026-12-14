@@ -70,7 +70,7 @@ import VaneCore
     /// Attach the compiled list to a web view that is about to be created. Synchronous and
     /// cheap; if the first compile has not finished yet this does nothing and `refresh()`
     /// picks the tab up when it lands.
-    static func apply(to configuration: WKWebViewConfiguration,
+    package static func apply(to configuration: WKWebViewConfiguration,
                       profileID: UUID = ProfileManager.shared.active.id) {
         apply(to: configuration.userContentController, profileID: profileID)
     }

@@ -1,4 +1,5 @@
 import AppKit
+import vane
 import Combine
 import PDFKit
 import SwiftUI
@@ -7,16 +8,9 @@ import WebKit
 
 /// A native selection overlay keeps capture controls out of the page DOM and image.
 /// WebKit supplies page pixels, so no macOS screen-recording permission is needed.
-@MainActor enum PageCapture {
+extension PageCapture {
     private static var session: CaptureSession?
     private static var result: CaptureResultController?
-
-    static func available(_ tab: Tab?) -> Bool {
-        guard let tab, tab.easelID == nil, !tab.needsRecovery,
-              let web = tab.existingWeb else { return false }
-        return web.window != nil && !web.isHiddenOrHasHiddenAncestor
-            && !web.isLoading && web.url != nil && !web.bounds.isEmpty
-    }
 
     static func start(_ tab: Tab?, fullPage: Bool = false) {
         session?.cancel()

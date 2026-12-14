@@ -33,7 +33,7 @@ enum TabAddress {
 
 extension TabStore {
     /// Opening an existing board focuses its tab in this Space; a new board is pinned.
-    @discardableResult func openEasel(_ boardID: UUID? = nil, create: Bool = false) -> Tab? {
+    @discardableResult package func openEasel(_ boardID: UUID? = nil, create: Bool = false) -> Tab? {
         guard !isPrivate, !isLittle else { return nil }
         let repository = EaselStore.shared(profileID: profileID, directory: Store.directory)
         if repository.background && (repository.loading || create || (boardID == nil && repository.boards.isEmpty)) {
@@ -67,7 +67,7 @@ extension TabStore {
         }
     }
 
-    @discardableResult func openEaselAsync(_ boardID: UUID? = nil, create: Bool = false) async -> Tab? {
+    @discardableResult package func openEaselAsync(_ boardID: UUID? = nil, create: Bool = false) async -> Tab? {
         guard !isPrivate, !isLittle else { return nil }
         // Several UI requests can arrive while the initial library is loading. Share
         // the default-open operation so an empty library receives just one first board.
@@ -101,7 +101,7 @@ extension TabStore {
         guard let tab = active, ownsPage(tab), !tab.needsRecovery else { return nil }
         if tab.vanePage != nil { return nil }
         if let session = tab.easelSession {
-            return EaselHostingView.find(session, in: window?.contentView)
+            return EaselTabPage.host(session, in: window?.contentView)
         }
         return tab.web
     }
@@ -112,13 +112,18 @@ struct EaselTabPage: NSViewRepresentable {
     let session: EaselSession
     let store: TabStore
 
-    func makeNSView(context: Context) -> EaselHostingView {
-        EaselHostingView(rootView: EaselWorkspace(session: session, browser: store))
+    func makeNSView(context: Context) -> NSView {
+        EaselHooks.page(session, store)
     }
-    func updateNSView(_ view: EaselHostingView, context: Context) {
-        view.rootView = EaselWorkspace(session: session, browser: store)
+    func updateNSView(_ view: NSView, context: Context) {
+        (view as? any EaselPageHost)?.update(session, browser: store)
     }
-    static func dismantleNSView(_ view: EaselHostingView, coordinator: ()) {
-        view.session.liveItems.removeAll()
+    static func dismantleNSView(_ view: NSView, coordinator: ()) {
+        (view as? any EaselPageHost)?.session.liveItems.removeAll()
+    }
+    static func host(_ session: EaselSession, in view: NSView?) -> (any EaselPageHost)? {
+        guard let view else { return nil }
+        if let host = view as? any EaselPageHost, host.session === session { return host }
+        return view.subviews.lazy.compactMap { host(session, in: $0) }.first
     }
 }

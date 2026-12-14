@@ -105,7 +105,7 @@ extension Transaction {
 extension View {
     /// An outer animated transaction must not re-enable motion in a descendant.
     /// Observe both policies so an already-visible interface responds to changes.
-    func vaneMotionPolicy() -> some View { modifier(VaneMotionPolicy()) }
+    package func vaneMotionPolicy() -> some View { modifier(VaneMotionPolicy()) }
 }
 
 private struct VaneMotionPolicy: ViewModifier {

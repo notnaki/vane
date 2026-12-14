@@ -1,4 +1,5 @@
 import AppKit
+import vane
 import QuartzCore
 
 /// The cutout and outline share one short transition. Selection geometry remains

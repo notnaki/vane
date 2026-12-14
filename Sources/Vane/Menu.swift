@@ -775,10 +775,10 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             NSApp.keyWindow?.styleMask.contains(.closable) ?? false
         },
         .separator(),
-        validated(item(.capturePage) { PageCapture.start(Windows.current?.active) }) {
+        validated(item(.capturePage) { EaselHooks.capture(Windows.current?.active, false) }) {
             PageCapture.available(Windows.current?.active)
         },
-        validated(item(.captureFullPage) { PageCapture.start(Windows.current?.active, fullPage: true) }) {
+        validated(item(.captureFullPage) { EaselHooks.capture(Windows.current?.active, true) }) {
             PageCapture.available(Windows.current?.active)
         },
         item(.savePageAs) { savePageAs() },

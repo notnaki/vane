@@ -11,6 +11,7 @@ import SwiftUI
 /// configures before presenting. Only `isEnabled` follows changes while visible.
 @MainActor package final class StyledAlert {
     package final class Button: ObservableObject {
+    final class Button: ObservableObject {
         var title: String
         /// "\r" is the default button, "\u{1b}" the cancel one, "" neither — as on NSButton.
         var keyEquivalent: String
@@ -23,6 +24,7 @@ import SwiftUI
     package var messageText = ""
     package var informativeText = ""
     package var alertStyle: NSAlert.Style = .warning
+    var alertStyle: NSAlert.Style = .warning
     /// An SF Symbol. Nil picks one from `alertStyle`.
     package var symbol: String?
     var accessoryView: NSView?
