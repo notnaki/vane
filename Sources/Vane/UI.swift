@@ -1424,7 +1424,15 @@ private struct Sidebar: View {
                 }
             // View › Show Toolbar takes the pill and buttons up to its own row, as Arc does.
             if !pillAway {
-                ActiveAddressPill().transition(.opacity)
+                // AppKit's, so a tab or Space change does not re-evaluate it (see `NativeAddressPill`).
+                NativeAddressPill(store: store, pointer: pointer, dragPreview: dragPreview)
+                    // Arc's "drag a tab to the top of the sidebar" to make it a favourite: the
+                    // pill is the top of the sidebar, and it is what the empty grid was dropped on.
+                    .onDrop(of: [.plainText, .url],
+                            delegate: TabDrop(store: store, target: nil, into: .favourite,
+                                              axis: .horizontal, extent: 0, marker: dropMarker, side: .constant(nil),
+                                              favouritePreview: dragPreview))
+                    .transition(.opacity)
             }
             ZStack {
             if store.creatingSpace {
@@ -1587,14 +1595,6 @@ private struct Sidebar: View {
         return EaselStore.shared(profileID: store.profileID, directory: Store.directory)
             .$boards.dropFirst().eraseToAnyPublisher()
     }
-}
-
-/// The pill for whichever tab is selected. On its own so that selecting one redraws the
-/// pill and not the sidebar around it.
-private struct ActiveAddressPill: View {
-    @EnvironmentObject private var store: TabStore
-
-    var body: some View { AddressPill(store: store, tab: store.active) }
 }
 
 /// The same, for the page's navigation buttons.
@@ -2135,7 +2135,6 @@ private struct PillBody: View {
     /// Width of the hover glyphs, and whether any is showing: hidden, they lend it to the host.
     @State private var glyphsWidth: CGFloat = 0
     @State private var glyphsShown = false
-    @StateObject private var overflowAnchor = ActionAnchor()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
@@ -2332,64 +2331,16 @@ private struct PillBody: View {
     }
 
     private var overflowMenu: some View {
-        Menu {
-            Button("Copy Link", action: copyLink).disabled(tab == nil)
-            Button("Browser Settings") { SettingsWindow.show() }
-            if let tab, tab.easelID == nil, !address.isEmpty {
-                Button("Site Controls") { showingSiteControls = true }
-                if tab.readerAvailable || Reader.isOn(tab) {
-                    Button(Reader.isOn(tab) ? "Exit Reader" : "Enter Reader") { Reader.toggle(tab) }
-                    ReaderPreferencesMenu(tab: tab)
-                }
-                Button(PageTranslation.title(for: tab)) { PageTranslation.toggle(tab, in: store) }
-                Button(store.isPrivate ? "Save for Offline (Unavailable in Private Browsing)" : "Save for Offline") {
-                    Task { await ReadingQueueCapture.shared.save(tab: tab, in: store) }
-                }.disabled(!ReadingQueueCapture.canSave(tab: tab, in: store))
-                if !store.isPrivate { Button("Reading Queue") { Library.open(.readingQueue, in: store) } }
-            }
-            if let zoom, let tab {
-                Button("Actual Size (\(zoom))") { Zoom.reset(tab) }
-            }
-            PinnedExtensionMenu(store: store, tab: tab, anchor: overflowAnchor)
-        } label: {
-            Image(systemName: "ellipsis")
-        }
-        .menuStyle(.borderlessButton).tint(showsProfile ? .white : Look.inkSecondary)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .actionAnchor(overflowAnchor)
-        .background { if let tab { SitePermissionAnchor(tabID: tab.id) } }
-        .vaneTooltip("Page Actions", hint: "Copy, reader, site controls, and extensions")
-        .accessibilityLabel("Page Actions")
-        .popover(isPresented: $showingSiteControls.presented(when: store.profileVisible), arrowEdge: .bottom) {
-            if let tab { SiteControlPopover(tab: tab) }
-        }
+        PillOverflowMenu(store: store, tab: tab, address: address, zoom: zoom, showsProfile: showsProfile,
+                         profileVisible: store.profileVisible, showingSiteControls: $showingSiteControls,
+                         copyLink: copyLink)
     }
 
     private var revealed: Bool { hovering || pillFocused || sidebarPointer?.inside == true }
 
     private var fullContent: some View {
         HStack(spacing: Look.pillGlyphGap) {
-            ZStack(alignment: .leading) {
-                if address.isEmpty {
-                    HStack(spacing: Look.pillGlyphGap) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 13))
-                            .accessibilityHidden(true)
-                        Text("Search or Enter URL…").font(Look.heading).lineLimit(1)
-                    }
-                    .transition(.offset(x: -Look.pillPromptTravel).combined(with: .opacity))
-                } else {
-                    FadingHost(host: host)
-                        .vaneTooltip(address)
-                        .transition(.opacity)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityHidden(true)
-            // Rebuild only the label when policy changes, settling a running transition
-            // without replacing the pill's keyboard owner or its native buttons.
-            .id(reduced)
+            PillAddressLabel(address: address, host: host, reduced: reduced)
             if let zoom, let tab { ZoomChip(label: zoom, tab: tab) }
         }
         // Arc's order: pinned extensions, Copy Link, Site Controls, all hidden until the
@@ -2400,7 +2351,8 @@ private struct PillBody: View {
                 PinnedExtensions(store: store, tab: tab, revealed: revealed, reduced: reduced)
                 if !address.isEmpty, let tab, tab.easelID == nil {
                     PillHoverGlyphs(tab: tab, site: site, showingSiteControls: $showingSiteControls,
-                                    feedback: store.feedback, address: address,
+                                    copied: store.feedback.copiedURL == address,
+                                    profileVisible: store.profileVisible, address: address,
                                     revealed: revealed, copyLink: copyLink)
                         .transition(.opacity)
                 }
@@ -2440,15 +2392,17 @@ private struct PillBody: View {
     }
 }
 
-/// Copy Link and Site Settings, the two glyphs Arc's pill grows on hover.
-private struct PillHoverGlyphs: View {
-    @EnvironmentObject private var store: TabStore
+/// Copy Link and Site Settings, the two glyphs Arc's pill grows on hover. Handed what it
+/// draws of the store rather than observing it, so a tab opening does not re-run it.
+struct PillHoverGlyphs: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let tab: Tab
     let site: SiteControlModel
     @Binding var showingSiteControls: Bool
-    @ObservedObject var feedback: InteractionFeedback
+    /// The link was just copied (`InteractionFeedback.copiedURL`).
+    let copied: Bool
+    let profileVisible: Bool
     let address: String
     let revealed: Bool
     let copyLink: () -> Void
@@ -2457,7 +2411,6 @@ private struct PillHoverGlyphs: View {
     @State private var siteFocused = false
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     private var visible: Bool { revealed || copyFocused || siteFocused || showingSiteControls }
-    private var copied: Bool { feedback.copiedURL == address }
     var body: some View {
         // Arc sets these two 28pt apart, centre to centre, tighter than the pill's other glyphs.
         HStack(spacing: Look.pillGlyphGap / 2) {
@@ -2498,7 +2451,7 @@ private struct PillHoverGlyphs: View {
             .accessibilityLabel("Site Controls")
             .accessibilityValue([site.connection, site.badge].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint("Shows what this site is allowed to do, and its zoom, extensions and data.")
-            .popover(isPresented: $showingSiteControls.presented(when: store.profileVisible), arrowEdge: .bottom) {
+            .popover(isPresented: $showingSiteControls.presented(when: profileVisible), arrowEdge: .bottom) {
                 SiteControlPopover(tab: tab)
             }
         }
@@ -2508,8 +2461,87 @@ private struct PillHoverGlyphs: View {
     }
 }
 
+/// The full pill's label: the search prompt sliding in from the left, or the host fading in.
+struct PillAddressLabel: View {
+    let address: String
+    let host: String
+    let reduced: Bool
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if address.isEmpty {
+                HStack(spacing: Look.pillGlyphGap) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13))
+                        .accessibilityHidden(true)
+                    Text("Search or Enter URL…").font(Look.heading).lineLimit(1)
+                }
+                .transition(.offset(x: -Look.pillPromptTravel).combined(with: .opacity))
+            } else {
+                FadingHost(host: host)
+                    .vaneTooltip(address)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityHidden(true)
+        // Rebuild only the label when policy changes, settling a running transition
+        // without replacing the pill's keyboard owner or its native buttons.
+        .id(reduced)
+    }
+}
+
+/// The pill's ellipsis: its page actions, and Site Controls' popover where the narrow pill
+/// has no glyph for it.
+struct PillOverflowMenu: View {
+    let store: TabStore
+    let tab: Tab?
+    let address: String
+    let zoom: String?
+    var showsProfile = false
+    let profileVisible: Bool
+    @Binding var showingSiteControls: Bool
+    let copyLink: () -> Void
+    @StateObject private var overflowAnchor = ActionAnchor()
+
+    var body: some View {
+        Menu {
+            Button("Copy Link", action: copyLink).disabled(tab == nil)
+            Button("Browser Settings") { SettingsWindow.show() }
+            if let tab, tab.easelID == nil, !address.isEmpty {
+                Button("Site Controls") { showingSiteControls = true }
+                if tab.readerAvailable || Reader.isOn(tab) {
+                    Button(Reader.isOn(tab) ? "Exit Reader" : "Enter Reader") { Reader.toggle(tab) }
+                    ReaderPreferencesMenu(tab: tab)
+                }
+                Button(PageTranslation.title(for: tab)) { PageTranslation.toggle(tab, in: store) }
+                Button(store.isPrivate ? "Save for Offline (Unavailable in Private Browsing)" : "Save for Offline") {
+                    Task { await ReadingQueueCapture.shared.save(tab: tab, in: store) }
+                }.disabled(!ReadingQueueCapture.canSave(tab: tab, in: store))
+                if !store.isPrivate { Button("Reading Queue") { Library.open(.readingQueue, in: store) } }
+            }
+            if let zoom, let tab {
+                Button("Actual Size (\(zoom))") { Zoom.reset(tab) }
+            }
+            PinnedExtensionMenu(store: store, tab: tab, anchor: overflowAnchor)
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuStyle(.borderlessButton).tint(showsProfile ? .white : Look.inkSecondary)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .actionAnchor(overflowAnchor)
+        .background { if let tab { SitePermissionAnchor(tabID: tab.id) } }
+        .vaneTooltip("Page Actions", hint: "Copy, reader, site controls, and extensions")
+        .accessibilityLabel("Page Actions")
+        .popover(isPresented: $showingSiteControls.presented(when: profileVisible), arrowEdge: .bottom) {
+            if let tab { SiteControlPopover(tab: tab) }
+        }
+    }
+}
+
 /// Arc's overlong host: no ellipsis; the end of the host stays put and its start fades out.
-private struct FadingHost: View {
+struct FadingHost: View {
     let host: String
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -2544,7 +2576,7 @@ private struct SiteControlsSliders: Shape {
 }
 
 /// Whether any of the pill's hover glyphs is showing, so the host knows to make room.
-private struct PillGlyphsShown: PreferenceKey {
+struct PillGlyphsShown: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
@@ -2567,7 +2599,7 @@ private struct PillGlyphReveal: ViewModifier {
 /// ponytail: no reserved slot. An unpinned browser's pill is exactly the pill it was, and
 /// the width goes when the pin is made rather than being held empty against the chance of
 /// one. In the sidebar pill they fade in with Copy Link and Site Controls, as in Arc.
-private struct PinnedExtensions: View {
+struct PinnedExtensions: View {
     /// The window, not the tab, decides which extensions are pinned here: the pill keeps its
     /// glyphs with no tab open, the way the back and forward buttons keep theirs.
     let store: TabStore
@@ -2686,7 +2718,7 @@ private struct ExtensionGlyph: View {
 }
 
 /// "125%" in the pill while the page is zoomed. A click is Actual Size.
-private struct ZoomChip: View {
+struct ZoomChip: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let label: String
     let tab: Tab

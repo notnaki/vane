@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Keep keyboard focus available after a click, but only draw its indicator when
 /// the user is interacting through the keyboard. One passive monitor serves all controls.
-@MainActor private final class KeyboardFocusVisibility: ObservableObject {
+@MainActor final class KeyboardFocusVisibility: ObservableObject {
     static let shared = KeyboardFocusVisibility()
     @Published private(set) var visible = false
     private var monitor: Any?
