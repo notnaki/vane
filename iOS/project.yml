@@ -71,6 +71,9 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+        # Pages may load over plain http (Vane asks first); Vane's own requests stay on https.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
         # Required to be offered as the default browser.
         CFBundleURLTypes:
           - CFBundleURLName: Web

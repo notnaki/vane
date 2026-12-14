@@ -40,6 +40,8 @@ import WebKit
     /// Incognito's text size and desktop mode: this tab only, never written to disk.
     var zoom: CGFloat?
     var desktop: Bool?
+    /// Incognito's not-secure (http) sites allowed in this tab: never written to disk.
+    var insecureHosts: Set<String> = []
     /// The tab was opened straight onto a file that downloaded instead: nothing is left to show.
     var onDownloadOnly: () -> Void = {}
     /// Set when a drag starts at the top of the page: travel down counts from 0 and the page's
@@ -105,7 +107,8 @@ import WebKit
             } },
             web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated {
                 guard let self else { return }
-                self.progress = web.estimatedProgress
+                // A failed load reports its last progress after isLoading has gone false; only a load in flight shows the bar.
+                self.progress = web.isLoading ? web.estimatedProgress : 0
                 // Half loaded, the page has usually drawn its top: the status bar takes its colour now, not at the end.
                 // Once per load, not on every progress step after.
                 if web.estimatedProgress < 0.5 { self.sampledHalf = false }

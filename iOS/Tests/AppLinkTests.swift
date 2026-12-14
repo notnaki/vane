@@ -23,6 +23,15 @@ final class AppLinkTests: XCTestCase {
         XCTAssertEqual(URL.shownParts("https://a.example?r=https://b.example").site, "a.example")
     }
 
+    func testOnlyYourOwnNetworkSkipsTheInsecureQuestion() {
+        for host in ["localhost", "router", "printer.local", "192.168.1.1", "10.0.0.1", "172.20.1.1", "127.0.0.1"] {
+            XCTAssertTrue(SitePrefs.isLocal(host), host)
+        }
+        for host in ["m.chathour.com", "172.32.0.1", "8.8.8.8", "192.168.1.1.evil.example", "local.example"] {
+            XCTAssertFalse(SitePrefs.isLocal(host), host)
+        }
+    }
+
     func testAnAddressOnlyShowsOnceItsPageCommits() {
         let shown = URL(string: "https://evil.example/")!
         XCTAssertTrue(Tab.pending(URL(string: "https://bank.example:81/")!, shown: shown, loading: true))

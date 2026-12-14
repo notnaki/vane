@@ -25,6 +25,26 @@ enum SitePrefs {
         if on { all.insert(host) } else { all.remove(host) }
         UserDefaults.standard.set(all.sorted(), forKey: "desktopSites")
     }
+    /// Sites you chose to open over plain http, asked once per host.
+    static func insecureAllowed(_ host: String) -> Bool { UserDefaults.standard.stringArray(forKey: "insecureSites")?.contains(host) == true }
+    static func allowInsecure(_ host: String) {
+        var all = Set(UserDefaults.standard.stringArray(forKey: "insecureSites") ?? [])
+        all.insert(host)
+        UserDefaults.standard.set(all.sorted(), forKey: "insecureSites")
+    }
+    /// Addresses on your own network (a router, a printer, a dev server) load over http
+    /// without asking: they rarely have certificates, and there's no one in between to warn about.
+    nonisolated static func isLocal(_ host: String) -> Bool {
+        let host = host.lowercased()
+        if host == "localhost" || !host.contains(".") || host.hasSuffix(".local") || host.hasSuffix(".localhost") { return true }
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4, host.split(separator: ".").count == 4 else { return false }
+        switch (parts[0], parts[1]) {
+        case (10, _), (127, _), (192, 168), (169, 254): return true
+        case (172, 16...31): return true
+        default: return false
+        }
+    }
 }
 
 /// The tab's navigation delegate: files become downloads, a site's desktop mode and text size apply.
@@ -102,6 +122,13 @@ enum SitePrefs {
             }
             return decisionHandler(.cancel, preferences)
         }
+        if action.targetFrame?.isMainFrame != false, url.scheme?.lowercased() == "http",
+           let host = url.host()?.lowercased(), !insecureAllowed(host) {
+            // A plain http page asks first, rather than load without a word or fail.
+            decisionHandler(.cancel, preferences)
+            askInsecure(host) { [weak webView] in webView?.load(action.request) }
+            return
+        }
         if action.targetFrame?.isMainFrame != false {
             preferences.preferredContentMode = (tab?.desktop ?? SitePrefs.desktop(url)) ? .desktop : .recommended
         }
@@ -148,6 +175,48 @@ enum SitePrefs {
         // A tab opened straight onto a file has nothing to show: it goes, as in Safari.
         if webView.backForwardList.currentItem == nil, let tab { tab.onDownloadOnly() }
     }
+    private func insecureAllowed(_ host: String) -> Bool {
+        SitePrefs.isLocal(host) || (tab?.insecureHosts.contains(host) ?? false) || (tab?.isPrivate != true && SitePrefs.insecureAllowed(host))
+    }
+    private func allowInsecure(_ host: String) {
+        if tab?.isPrivate == true { tab?.insecureHosts.insert(host) } else { SitePrefs.allowInsecure(host) }
+    }
+    /// Asks before a page loads over plain http; Continue remembers the site (this tab only in Incognito).
+    private func askInsecure(_ host: String, title: String = "This site isn't secure", then load: @escaping @MainActor () -> Void) {
+        guard questions.mayAsk(tapped: true) else { return }
+        let ask = UIAlertController(title: title,
+                                    message: "\(host) doesn't use a secure connection, so others on this network could see or change what you send and receive.",
+                                    preferredStyle: .alert)
+        ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+            MainActor.assumeIsolated { self?.questions.answered(yes: false) }
+        })
+        ask.addAction(UIAlertAction(title: "Continue", style: .default) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.questions.answered(yes: true)
+                self?.allowInsecure(host)
+                load()
+            }
+        })
+        MacBackupImport.present(ask)
+    }
+    /// A typed address goes to https first. When the site doesn't answer there (it has no
+    /// https at all, or a broken certificate), offer its plain http version, as Safari does.
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        let error = error as NSError
+        guard error.domain == NSURLErrorDomain, Self.httpFallbackCodes.contains(error.code),
+              let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, url.scheme?.lowercased() == "https",
+              let host = url.host()?.lowercased(),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+        parts.scheme = "http"
+        if parts.port == 443 { parts.port = nil }
+        guard let http = parts.url else { return }
+        if insecureAllowed(host) { webView.load(URLRequest(url: http)); return }
+        askInsecure(host, title: "Open the not secure version?") { [weak webView] in webView?.load(URLRequest(url: http)) }
+    }
+    nonisolated static let httpFallbackCodes: Set<Int> = [
+        NSURLErrorCannotConnectToHost, NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted,
+        NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
+    ]
     /// The new page is on screen: now its address shows (see Tab's url observer).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         questions.committed()
