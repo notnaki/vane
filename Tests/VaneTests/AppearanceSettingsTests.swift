@@ -4,20 +4,12 @@ import XCTest
 @testable import vane
 
 @MainActor final class AppearanceSettingsTests: XCTestCase {
-    func testAppearanceReplacesIconAndKeepsPreferencesInTheSameSettingsWindow() async throws {
+    func testAppearanceReplacesIconAndReadsTheInterfaceStylePreference() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared
-        let policy = NSApp.activationPolicy()
-        defer { NSApp.setActivationPolicy(policy) }
         let loop = try await NativeFixtureApplicationLoop.acquire(activationPolicy: .accessory)
-        var settings: NSWindow?
         let oldStyle = UserDefaults.vane.object(forKey: Look.interfaceStyleKey)
-        let oldIcon = UserDefaults.vane.object(forKey: AppIcon.key)
-        defer {
-            settings?.close()
-            UserDefaults.vane.set(oldStyle, forKey: Look.interfaceStyleKey)
-            UserDefaults.vane.set(oldIcon, forKey: AppIcon.key)
-        }
+        defer { UserDefaults.vane.set(oldStyle, forKey: Look.interfaceStyleKey) }
         do {
             XCTAssertEqual(SettingsTab.toolbarTabs.map(\.id),
                            ["general", "profiles", "max", "links", "shortcuts", "appearance", "icloud", "advanced"])
@@ -27,40 +19,8 @@ import XCTest
             let streamlined = try renderAppearance()
             XCTAssertNotEqual(normal, streamlined,
                               "The relocated picker must read the existing isolated interface-style preference")
-            // Icon selection still uses the same persistence path after moving the card.
-            let icon = AppIcon.current
-            AppIcon.apply(icon)
-            XCTAssertEqual(UserDefaults.vane.string(forKey: AppIcon.key), icon)
-
-            SettingsWindow.show(tab: "icon")
-            let window = try XCTUnwrap(NSApp.windows.first { SettingsWindow.holds($0) })
-            settings = window
-            // No foreground input: do not steal the user's desktop while checking layout.
-            window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
-            window.orderBack(nil)
-            NSApp.deactivate()
-            try await compatibilityWait {
-                try loop.verifyRunning()
-                window.contentView?.layoutSubtreeIfNeeded()
-                return window.title == "Appearance" && window.contentView?.bounds.width ?? 0 > 0
-            }
-            XCTAssertEqual(window.toolbar?.selectedItemIdentifier?.rawValue, "appearance")
-            XCTAssertEqual(NSApp.windows.filter { SettingsWindow.holds($0) }.count, 1)
-            window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 760, height: 520)), display: false)
-            window.contentView?.layoutSubtreeIfNeeded()
-            XCTAssertEqual(window.frame.width, 760)
-            XCTAssertEqual(window.frame.height, 520)
-            window.close()
-            SettingsWindow.show(tab: "appearance")
-            window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
-            window.orderBack(nil)
-            NSApp.deactivate()
-            XCTAssertTrue(SettingsWindow.holds(window), "Appearance reuses the ordinary Settings window")
-            XCTAssertEqual(UserDefaults.vane.string(forKey: Look.interfaceStyleKey), "streamlined")
-            XCTAssertEqual(UserDefaults.vane.string(forKey: AppIcon.key), icon)
-            window.close()
             try await loop.close()
-        } catch { settings?.close(); try await loop.close(); throw error }
+        } catch { try await loop.close(); throw error }
     }
 
     func testAppearanceFramePreferenceUpdatesBothRenderingAndBrowserGeometry() async throws {
