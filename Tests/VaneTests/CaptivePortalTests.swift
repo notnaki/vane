@@ -4,9 +4,11 @@ import XCTest
 @MainActor final class CaptivePortalTests: XCTestCase {
     func testOnlyApplesSuccessPageMeansNoPortal() {
         let apple = "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
-        XCTAssertFalse(CaptivePortal.isPortal(status: 200, body: apple))
-        XCTAssertTrue(CaptivePortal.isPortal(status: 302, body: ""), "a portal's redirect to its login page")
-        XCTAssertTrue(CaptivePortal.isPortal(status: 200, body: "<html><title>Hotel Wi-Fi Login</title></html>"))
+        XCTAssertEqual(CaptivePortal.isPortal(status: 200, body: apple), false)
+        XCTAssertEqual(CaptivePortal.isPortal(status: 302, body: ""), true, "a portal's redirect to its login page")
+        XCTAssertEqual(CaptivePortal.isPortal(status: 200, body: "<html><title>Hotel Wi-Fi Login</title></html>"), true)
+        XCTAssertNil(CaptivePortal.isPortal(status: 403, body: ""), "a proxy's block says nothing either way")
+        XCTAssertNil(CaptivePortal.isPortal(status: 503, body: ""))
     }
 
     func testOnlyConnectionFailuresAskTheNetwork() {

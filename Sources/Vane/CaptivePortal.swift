@@ -28,9 +28,14 @@ import Foundation
         ].contains(e.code)
     }
 
-    /// Apple's page says Success and nothing else of note; anything else is the network's.
-    nonisolated static func isPortal(status: Int, body: String) -> Bool {
-        !(status == 200 && body.contains("<TITLE>Success</TITLE>"))
+    /// Apple's page says Success. A redirect, or a page of the network's own, is a portal; an
+    /// error (a proxy's 403, a 5xx) says nothing either way: nil.
+    nonisolated static func isPortal(status: Int, body: String) -> Bool? {
+        switch status {
+        case 300..<400: return true
+        case 200: return !body.contains("<TITLE>Success</TITLE>")
+        default: return nil
+        }
     }
 
     /// After a page failed with `error`: if a portal is in the way, `open` gets the address
@@ -61,7 +66,7 @@ import Foundation
         }
     }
 
-    /// nil when the check itself couldn't complete (offline): that says nothing either way.
+    /// nil when the check itself couldn't complete (offline) or got an error: that says nothing either way.
     private static func isPortalNow() async -> Bool? {
         var request = URLRequest(url: probe, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 5)
         request.httpShouldHandleCookies = false
