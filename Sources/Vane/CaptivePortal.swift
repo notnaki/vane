@@ -10,7 +10,7 @@ import Foundation
 /// can show its login page, and HTTPS-Only steps aside until the network lets Apple answer.
 @MainActor enum CaptivePortal {
     /// Answers `Success` on an open network; a portal redirects it or answers with its own page.
-    /// ATS allows this one host over http (`NSExceptionDomains` in make-app.sh).
+    /// ATS allows this one host over http (`NSExceptionDomains` in make-app.sh and iOS/project.yml).
     nonisolated static let probe = URL(string: "http://captive.apple.com/hotspot-detect.html")!
 
     /// A portal is in the way: HTTPS-Only lets main-frame http through until it's gone.
@@ -34,14 +34,16 @@ import Foundation
     }
 
     /// After a page failed with `error`: if a portal is in the way, `open` gets the address
-    /// to load so the network shows its login page. At most one check at a time.
-    static func check(after error: Error, open: @escaping @MainActor (URL) -> Void) {
-        guard mayBePortal(error), !active, !checking else { return }
+    /// to load so the network shows its login page; otherwise `otherwise` runs. At most one
+    /// check at a time.
+    static func check(after error: Error, open: @escaping @MainActor (URL) -> Void,
+                      otherwise: @escaping @MainActor () -> Void = {}) {
+        guard mayBePortal(error), !active, !checking else { return otherwise() }
         checking = true
         Task {
             let portal = await isPortalNow()
             checking = false
-            guard portal == true else { return }
+            guard portal == true else { return otherwise() }
             active = true
             open(probe)
         }
