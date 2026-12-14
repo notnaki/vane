@@ -16,7 +16,7 @@ import WebKit
 /// silent fallback is exactly the downgrade this is meant to stop. Ceiling: the user pays
 /// one connection timeout on a genuinely http-only host — see `check()`'s notes and the
 /// timings in the harness.
-@MainActor enum HTTPSOnly {
+@MainActor package enum HTTPSOnly {
 
     /// Swapped out under `check()` so assertions never touch the user's real preferences.
     static var defaults: UserDefaults = .vane
@@ -27,7 +27,7 @@ import WebKit
     /// browse in the clear" is not a thing anyone wants; the *exceptions* are what needs to
     /// be per profile, and they are. Upgrade path if that is ever wrong: the same
     /// `ProfileManager.defaultsKey` trick used below.
-    static var enabled: Bool {
+    package static var enabled: Bool {
         get { defaults.object(forKey: "httpsOnly") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "httpsOnly") }
     }
@@ -106,7 +106,7 @@ import WebKit
     /// read the stored exceptions. `enabled` is deliberately *not* consulted here; whether
     /// the feature is on is `decide`'s question, and keeping it out makes this assertable
     /// either way round.
-    static func upgrade(_ url: URL, profileID: UUID = ProfileManager.activeProfileID) -> URL? {
+    package static func upgrade(_ url: URL, profileID: UUID = ProfileManager.activeProfileID) -> URL? {
         guard url.scheme?.lowercased() == "http" else { return nil }
         guard let host = url.host, !host.isEmpty else { return nil }
         guard !isLocal(host) else { return nil }

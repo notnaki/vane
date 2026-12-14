@@ -1,4 +1,5 @@
 import SwiftUI
+import vane
 import WebKit
 
 /// Live views are opt-in and ephemeral. Reopening a board displays its saved capture.

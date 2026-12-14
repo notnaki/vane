@@ -5,7 +5,7 @@ import SwiftUI
     /// stalls or resets (CI's paravirtual GPU does so for seconds at a time) they return a
     /// correctly sized, fully transparent image without any error. Drawing the same display
     /// list into a CPU bitmap never touches Metal, so artwork cannot silently come out blank.
-    var cpuImage: CGImage? {
+    package var cpuImage: CGImage? {
         var image: CGImage?
         let scale = scale
         render(rasterizationScale: scale) { size, draw in

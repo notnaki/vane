@@ -1,4 +1,5 @@
 import AppKit
+import vane
 import SwiftUI
 
 /// A single pointer surface avoids competing scroll, tap, and drag recognizers.

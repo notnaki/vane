@@ -1,4 +1,5 @@
 import SwiftUI
+import vane
 import AppKit
 
 /// A capture can be trimmed after collecting it, without giving up its source link.

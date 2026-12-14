@@ -2,8 +2,8 @@ import Foundation
 
 /// Packaged apps keep SwiftPM's resource bundle under Contents/Resources. Older SwiftPM
 /// accessors search beside the app or at the original build path and can trap after install.
-enum AppResources {
-    static let bundle = resolve(appBundle: .main) { Bundle.module }
+package enum AppResources {
+    package static let bundle = resolve(appBundle: .main) { Bundle.module }
 
     /// Keep the generated accessor inside a closure: it must never initialize when the
     /// installed app already supplies its resources. Command-line builds use its fallback.

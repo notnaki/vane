@@ -3,45 +3,60 @@ import Combine
 import ImageIO
 import VaneCore
 
-struct EaselPoint: Codable, Equatable, Sendable { var x: Double; var y: Double }
+package struct EaselPoint: Codable, Equatable, Sendable {
+    package var x: Double; package var y: Double
+    package init(x: Double, y: Double) { self.x = x; self.y = y }
+}
 
-struct EaselItem: Identifiable, Codable, Equatable, Sendable {
-    enum Kind: String, Codable, Sendable { case note, link, image, drawing, text, ellipse, rectangle, diamond, arrow, line }
-    var id = UUID()
-    var kind: Kind
-    var text = ""
-    var source = ""
-    var image: Data?
-    var points: [EaselPoint] = []
-    var color = "yellow"
-    var strokeWidth: Double?
-    var fillColor: String?
-    var fontSize: Double?
-    var style: EaselObjectStyle?
-    var x: Double = 160
-    var y: Double = 160
-    var width: Double = 280
-    var height: Double = 200
+package struct EaselItem: Identifiable, Codable, Equatable, Sendable {
+    package enum Kind: String, Codable, Sendable { case note, link, image, drawing, text, ellipse, rectangle, diamond, arrow, line }
+    package var id = UUID()
+    package var kind: Kind
+    package var text = ""
+    package var source = ""
+    package var image: Data?
+    package var points: [EaselPoint] = []
+    package var color = "yellow"
+    package var strokeWidth: Double?
+    package var fillColor: String?
+    package var fontSize: Double?
+    package var style: EaselObjectStyle?
+    package var x: Double = 160
+    package var y: Double = 160
+    package var width: Double = 280
+    package var height: Double = 200
+    package init(id: UUID = UUID(), kind: Kind, text: String = "", source: String = "", image: Data? = nil,
+                 points: [EaselPoint] = [], color: String = "yellow", strokeWidth: Double? = nil,
+                 fillColor: String? = nil, fontSize: Double? = nil, style: EaselObjectStyle? = nil,
+                 x: Double = 160, y: Double = 160, width: Double = 280, height: Double = 200) {
+        self.id = id; self.kind = kind; self.text = text; self.source = source; self.image = image
+        self.points = points; self.color = color; self.strokeWidth = strokeWidth; self.fillColor = fillColor
+        self.fontSize = fontSize; self.style = style; self.x = x; self.y = y; self.width = width; self.height = height
+    }
 
-    var textSize: Double { fontSize ?? (kind == .note ? 18 : kind == .text ? 28 : 20) }
+    package var textSize: Double { fontSize ?? (kind == .note ? 18 : kind == .text ? 28 : 20) }
 
-    static func validColor(_ value: String) -> Bool {
+    package static func validColor(_ value: String) -> Bool {
         ["yellow", "pink", "blue", "green", "ink", "orange", "red", "cyan", "purple", "white", "gray"].contains(value)
             || (value.count == 7 && value.first == "#" && UInt32(value.dropFirst(), radix: 16) != nil)
     }
-    static func webURL(_ value: String) -> URL? {
+    package static func webURL(_ value: String) -> URL? {
         guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               url.host?.isEmpty == false else { return nil }
         return url
     }
 }
 
-struct EaselBoard: Identifiable, Codable, Equatable, Sendable {
-    var version = 1
-    var id = UUID()
-    var title = "Untitled Easel"
-    var modified = Date.now
-    var items: [EaselItem] = []
+package struct EaselBoard: Identifiable, Codable, Equatable, Sendable {
+    package var version = 1
+    package var id = UUID()
+    package var title = "Untitled Easel"
+    package var modified = Date.now
+    package var items: [EaselItem] = []
+    package init(version: Int = 1, id: UUID = UUID(), title: String = "Untitled Easel", modified: Date = .now,
+                 items: [EaselItem] = []) {
+        self.version = version; self.id = id; self.title = title; self.modified = modified; self.items = items
+    }
 }
 
 /// A repository-owned executor caches encoded boards. An edit validates/encodes only
@@ -107,10 +122,10 @@ nonisolated enum EaselIntentContext {
 
 /// One repository per profile. Writes are atomic and published only after they succeed.
 /// Images are embedded in the document so export/import never relies on an outside path.
-@MainActor final class EaselStore: ObservableObject {
+@MainActor package final class EaselStore: ObservableObject {
     private static var retiredTasks: [URL: Task<Void, Never>] = [:]
     private static var stores: [URL: EaselStore] = [:]
-    static func shared(profileID: UUID, directory: URL, background: Bool = true,
+    package static func shared(profileID: UUID, directory: URL, background: Bool = true,
                        inspection: @escaping @Sendable (String) throws -> Void = { _ in }) -> EaselStore {
         let key = file(profileID: profileID, directory: directory).standardizedFileURL
         if let store = stores[key] { return store }
@@ -144,9 +159,9 @@ nonisolated enum EaselIntentContext {
         if let pending = retiredTasks[key] { await pending.value }
     }
 
-    enum Failure: LocalizedError {
+    package enum Failure: LocalizedError {
         case damaged, invalid, tooLarge, missing, loading, exiting
-        var errorDescription: String? {
+        package var errorDescription: String? {
             switch self {
             case .damaged: "The saved Easels could not be read. The original file has been kept. Restore it from a backup, then choose Retry."
             case .invalid: "This Easel contains unsupported or invalid content."
@@ -158,16 +173,16 @@ nonisolated enum EaselIntentContext {
         }
     }
     struct Archive: Codable, Sendable { var version = 1; var boards: [EaselBoard] }
-    nonisolated static let canvasWidth = 6000.0
-    nonisolated static let canvasHeight = 4000.0
+    package nonisolated static let canvasWidth = 6000.0
+    package nonisolated static let canvasHeight = 4000.0
     nonisolated static let imageLimit = 8 * 1024 * 1024
-    nonisolated static let fileLimit = 64 * 1024 * 1024
-    let profileID: UUID
+    package nonisolated static let fileLimit = 64 * 1024 * 1024
+    package let profileID: UUID
     let directory: URL
-    @Published private(set) var boards: [EaselBoard] = []
-    @Published private(set) var error: String?
-    @Published private(set) var loading = false
-    @Published private(set) var pendingWrites = 0
+    @Published package private(set) var boards: [EaselBoard] = []
+    @Published package private(set) var error: String?
+    @Published package private(set) var loading = false
+    @Published package private(set) var pendingWrites = 0
     let background: Bool
     private var tail: Task<Void, Never>?
     private var pauseWaiters: [CheckedContinuation<Void, Never>] = []
@@ -195,7 +210,7 @@ nonisolated enum EaselIntentContext {
     }
     /// The synchronous constructor/mutations support offline checks and fixture callers.
     /// Every shared UI repository uses this ordered background path.
-    func reload() {
+    package func reload() {
         guard !invalidated else { return }
         hasMutationIntent = false
         if background {
@@ -240,7 +255,7 @@ nonisolated enum EaselIntentContext {
         try archive.boards.forEach(validate)
         return archive.boards.sorted { $0.modified > $1.modified }
     }
-    func waitUntilReady() async { if let tail { await tail.value } }
+    package func waitUntilReady() async { if let tail { await tail.value } }
     func flush(allowUnreadableOriginal: Bool = false) async throws {
         // Include work admitted while waiting, rather than returning an older generation.
         while true {
@@ -317,7 +332,7 @@ nonisolated enum EaselIntentContext {
     }
     /// Reads wait for every earlier admitted mutation intent, including another session's
     /// queued edit. The admission cutoff excludes later actions and prevents wait cycles.
-    func snapshotAsync(_ id: UUID) async throws -> EaselBoard {
+    package func snapshotAsync(_ id: UUID) async throws -> EaselBoard {
         let cutoff = EaselIntentContext.intentOrder ?? (generation + 1)
         let earlier = intents.values.filter { $0.mutation && $0.order < cutoff }.map(\.task)
         for task in earlier { await task.value }
@@ -392,7 +407,7 @@ nonisolated enum EaselIntentContext {
         }
     }
 
-    func deleteAsync(_ id: UUID) async throws {
+    package func deleteAsync(_ id: UUID) async throws {
         try await ordered { [self] in
             try await commitAsync(boards.filter { $0.id != id }, changed: [])
             past[id] = nil; future[id] = nil
@@ -412,7 +427,7 @@ nonisolated enum EaselIntentContext {
             future[id]?.removeLast(); past[id, default: []].append(current)
         }
     }
-    @discardableResult func importBoardAsync(_ data: Data) async throws -> EaselBoard {
+    @discardableResult package func importBoardAsync(_ data: Data) async throws -> EaselBoard {
         try await ordered { [self] in
             let board = try await Task.detached(priority: .userInitiated) {
                 guard data.count <= Self.fileLimit else { throw Failure.tooLarge }
@@ -440,9 +455,9 @@ nonisolated enum EaselIntentContext {
         guard !invalidated else { throw Failure.missing }
         boards = candidate.sorted { $0.modified > $1.modified }; error = nil
     }
-    func board(_ id: UUID) -> EaselBoard? { boards.first { $0.id == id } }
-    func canUndo(_ id: UUID) -> Bool { !(past[id] ?? []).isEmpty }
-    func canRedo(_ id: UUID) -> Bool { !(future[id] ?? []).isEmpty }
+    package func board(_ id: UUID) -> EaselBoard? { boards.first { $0.id == id } }
+    package func canUndo(_ id: UUID) -> Bool { !(past[id] ?? []).isEmpty }
+    package func canRedo(_ id: UUID) -> Bool { !(future[id] ?? []).isEmpty }
 
     @discardableResult func create(title: String = "Untitled Easel") throws -> EaselBoard {
         let board = EaselBoard(title: title)
@@ -459,7 +474,7 @@ nonisolated enum EaselIntentContext {
         if past[board.id]!.count > 50 { past[board.id]!.removeFirst() }
         future[board.id] = []
     }
-    func delete(_ id: UUID) throws {
+    package func delete(_ id: UUID) throws {
         try commit(boards.filter { $0.id != id })
         past[id] = nil; future[id] = nil
     }

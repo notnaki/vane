@@ -1,4 +1,5 @@
 import AppKit
+import vane
 
 /// Start immediately, keep one WebKit lookup in flight, and follow the newest
 /// pointer position rather than waiting for the pointer to stop moving.

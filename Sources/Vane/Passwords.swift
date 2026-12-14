@@ -1230,7 +1230,7 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             ("self-update", Release.check),
             ("quit question", QuitAsk.check),
             ("bundle replacement", BundleReplacement.check),
-            ("page capture", PageCapture.check),
+            ("page capture", { EaselHooks.captureChecks() }),
             ("drm probe", DRMCheck.check),
             ("pinned folders", Pins.check),
             ("local files", Files.check),

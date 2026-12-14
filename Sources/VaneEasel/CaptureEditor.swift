@@ -1,4 +1,5 @@
 import AppKit
+import vane
 import SwiftUI
 
 enum CaptureMarkupTool: String, CaseIterable, Identifiable {

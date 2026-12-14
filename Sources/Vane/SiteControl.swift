@@ -511,7 +511,7 @@ extension SiteControlModel {
         case .translateOffers:
             let never = PageTranslation.neverListed(host, in: PageTranslation.neverTranslated(profileID: tab.profileID))
             PageTranslation.setOffers(never, host: host, tab: tab)
-        case .capture: PageCapture.start(tab)
+        case .capture: EaselHooks.capture(tab, false)
         case .boost: SiteBoostEditor.open(tab: tab)
         case .ext(let i): toggleExtension(i, on: tab)
         // The switch is on because the answer exists; the only thing it can do is take it

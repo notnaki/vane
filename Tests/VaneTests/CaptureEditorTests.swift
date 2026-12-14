@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import vane
+@testable import VaneEasel
 
 @MainActor final class CaptureEditorTests: XCTestCase {
     // Catch lost Retina backing resolution and a vertically inverted crop.

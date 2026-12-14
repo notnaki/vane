@@ -315,7 +315,7 @@ import WebKit
         guard tab.presentationOwner != store.windowID else { return }
         if let session = tab.easelSession,
            let previous = TabStore.all.first(where: { $0.windowID == tab.presentationOwner }),
-           let host = EaselHostingView.find(session, in: previous.window?.contentView),
+           let host = EaselTabPage.host(session, in: previous.window?.contentView),
            let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
             host.cacheDisplay(in: host.bounds, to: bitmap)
             let image = NSImage(size: host.bounds.size)

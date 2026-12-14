@@ -3,6 +3,7 @@ import WebKit
 import SwiftUI
 import XCTest
 @testable import vane
+@testable import VaneEasel
 
 @MainActor final class Feel07CreativeTests: XCTestCase {
     func testIdleResizePreservesExactStrokeCoordinates() {

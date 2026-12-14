@@ -4,7 +4,7 @@ import os
 
 /// The editor works in Display P3, as Arc does. Keep the components alongside the legacy
 /// hex fallback: rounding/clipping a P3 green into sRGB changes both the wheel and its wash.
-struct ThemeColor: Codable, Equatable, Hashable, Sendable {
+package struct ThemeColor: Codable, Equatable, Hashable, Sendable {
     var red: Double
     var green: Double
     var blue: Double

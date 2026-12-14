@@ -130,7 +130,7 @@ import WebKit
     /// It is a comparison of hosts, not of origins: the scheme and the port are deliberately
     /// ignored, so http→https and `:8000`→`:8001` are the same site and stay in the tab.
     /// A url with no host is nobody's site, itself included.
-    nonisolated static func sameSite(_ a: URL, _ b: URL) -> Bool {
+    package nonisolated static func sameSite(_ a: URL, _ b: URL) -> Bool {
         guard let x = registrable(a), let y = registrable(b) else { return false }
         return x == y
     }

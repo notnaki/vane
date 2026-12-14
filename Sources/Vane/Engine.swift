@@ -432,7 +432,7 @@ struct TitleReveal: Equatable, Sendable {
     var sharedSpaceID: UUID?
     /// Parked rows need only metadata. Reading `web` is an explicit demand for a page;
     /// maintenance and session persistence use `existingWeb` to avoid creating one.
-    private(set) var existingWeb: WKWebView?
+    package private(set) var existingWeb: WKWebView?
     /// Refreshes `previewSnapshot` from a page that is on screen; never wakes or loads one.
     /// Starts at once, so a tab being left is captured before its page leaves the window.
     func refreshPreviewSnapshot(then done: (@MainActor () -> Void)? = nil) {
@@ -515,7 +515,7 @@ struct TitleReveal: Equatable, Sendable {
         preparedFirstPage = nil
     }
 
-    var web: WKWebView {
+    package var web: WKWebView {
         if let existingWeb { return existingWeb }
         let fresh: WKWebView
         if !isPrivate, let prepared = Self.preparedFirstPage, prepared.profileID == profileID {
@@ -533,7 +533,7 @@ struct TitleReveal: Equatable, Sendable {
     }
     /// Frozen per-row name for a workspace copy; empty explicitly restores the page title.
     @Published var workspaceName: String?
-    @Published var title = "New Tab"
+    @Published package var title = "New Tab"
     @Published private(set) var easelSession: EaselSession?
     var easelID: UUID? { easelSession?.selected }
     private var easelObservation: AnyCancellable?
@@ -860,7 +860,7 @@ struct TitleReveal: Equatable, Sendable {
 
     let isPrivate: Bool
     /// Which profile's data this tab reads and writes. Never changes for the life of the tab.
-    let profileID: UUID
+    package let profileID: UUID
 
     /// The profile-scoped singletons this tab must use. Anything resolved through the *active*
     /// profile is the wrong one for a background window.
@@ -1253,7 +1253,7 @@ struct TitleReveal: Equatable, Sendable {
     /// The url this tab is on, live or parked. Everything that writes a tab down — pins,
     /// the session, spaces — has to come through here, or a suspended tab quietly vanishes
     /// from all of them.
-    var currentURL: URL? {
+    package var currentURL: URL? {
         easelID.map(EaselAddress.url) ?? vanePage?.url
             ?? (existingWeb != nil ? committedURL ?? initialRequestedURL : parkedURL)
     }
@@ -3561,7 +3561,7 @@ struct Stash {
     private(set) var selectionPublications = 0
     var sharingReady = false
     var sharedUpdateQueued = false
-    @Published var tabs: [Tab] = [] { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
+    @Published package var tabs: [Tab] = [] { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
     /// The tab whose row is a name field right now. One at a time, per window — and one
     /// between the two: arming either name field puts the other away, or two rows in the
     /// same list are both waiting to be typed into and only one of them can be.
@@ -3701,7 +3701,7 @@ struct Stash {
     let folderAccessIndex = FolderAccessIndex()
     @Published var lockedFolderBackdrop: NSImage?
     @Published var folderUnlockRequest: FolderUnlockRequest?
-    @Published var current: Tab.ID? {
+    @Published package var current: Tab.ID? {
         willSet { selectionPublications += 1 }
         didSet {
             selectionPublications -= 1
@@ -4024,25 +4024,25 @@ struct Stash {
         if enginePending { enginePending = false }
     }
 
-    let isPrivate: Bool
+    package let isPrivate: Bool
     /// A Little Arc window: one page, no sidebar, no Space. It shares the profile's cookies
     /// and history — it is the same browser, only a different window — but it owns none of
     /// the profile's furniture, so it restores no favourites and no pinned rows and is
     /// never written into the session. See LittleArc.swift.
-    let isLittle: Bool
+    package let isLittle: Bool
     /// The profile this *store* belongs to. Fixed for its life: the data store, the cookie
     /// jar, the history, the favicons and the extension host are all built from it, and none
     /// of them can be re-homed under a live web view. A window can still change profile —
     /// Arc's Spaces strip runs across every one of them — by parking this store and showing
     /// another profile's in the same window. See `Windows.hop`.
-    let profileID: UUID
+    package let profileID: UUID
     /// Which space this window is showing, if any. A window shows one space at a time.
     @Published private(set) var currentSpaceID: UUID?
     /// Presentation only: a Little Vane borrows its Open in destination's look without
     /// joining that Space, restoring its tabs, or changing the page's browsing identity.
     private var sessionDirtyMark: AnyCancellable?
     @Published var littleDestinationSpace: Space?
-    weak var window: NSWindow? {
+    package weak var window: NSWindow? {
         didSet {
             mountedAddressEndpoint?.registerOwner()
             if window !== oldValue { sidebarChromeSlice.objectWillChange.send() }   // its pointer
@@ -4050,7 +4050,7 @@ struct Stash {
     }
     /// Cached roots remain mounted for WebKit continuity, but only the shown profile
     /// may own presentation bindings and window-level gesture monitors.
-    @Published var profileVisible = true
+    @Published package var profileVisible = true
     /// The window this store is parked behind while that window shows another profile.
     ///
     /// A window keeps one store per profile it has been in: the one on screen owns `window`,
@@ -4067,7 +4067,7 @@ struct Stash {
     var tabArrival: (tab: UUID, at: Date)?
     /// Every live store, oldest first — the parked ones included.
     static let storesChanged = PassthroughSubject<Void, Never>()
-    static var all: [TabStore] = [] {
+    package static var all: [TabStore] = [] {
         didSet {
             Suspension.updateLifecycle()
             if oldValue.contains(where: \.isPrivate) { Tab.clearPrivateHTTPSStateIfUnused() }
@@ -4075,7 +4075,7 @@ struct Stash {
         }
     }
 
-    var profile: Profile {
+    package var profile: Profile {
         isPrivate ? .incognito
             : ProfileManager.shared.profiles.first { $0.id == profileID } ?? ProfileManager.shared.active
     }
@@ -4303,7 +4303,7 @@ struct Stash {
         return restored
     }
 
-    var active: Tab? {
+    package var active: Tab? {
         // No selection is the usual state of a window with the command bar up; it has no
         // tab to look for, and every tab's id is a separate load.
         guard let current else { return nil }
@@ -4335,7 +4335,7 @@ struct Stash {
         return tabs.last
     }
 
-    func newTab(_ url: URL?) {
+    package func newTab(_ url: URL?) {
         guard !AppLifecycle.shared.persistenceExitInProgress else { return }
         // One page per Little Arc: ⌘T, the palette's New Tab and everything else that asks
         // this window for a tab gets another Little Arc instead of a second page hidden
@@ -5289,7 +5289,7 @@ struct Stash {
         return spaces.first { $0.id == currentSpaceID }
     }
 
-    var chromeSpace: Space? { isLittle ? littleDestinationSpace : currentSpace }
+    package var chromeSpace: Space? { isLittle ? littleDestinationSpace : currentSpace }
 
     /// A space being edited right now and not yet written down. The theme editor puts every
     /// frame of a drag here so the window's ground follows the fingers, and writes the space
@@ -5985,7 +5985,7 @@ struct Stash {
     /// The Library panel in this window, opened from the footer, ⇧⌘L, or an edge swipe.
     /// Kept in `windowChrome` rather than `@Published`: a toggle redraws only the views
     /// that read it instead of every view observing the store.
-    var libraryOpen: Bool {
+    package var libraryOpen: Bool {
         get { windowChrome.libraryOpen }
         set {
             let oldValue = windowChrome.libraryOpen

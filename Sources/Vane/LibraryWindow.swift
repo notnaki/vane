@@ -17,10 +17,10 @@ import UniformTypeIdentifiers
 
 /// Library destinations. History remains a hover-preview destination and opens the
 /// searchable history window (⌘Y); it has no tile in the rail.
-enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
+package enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     case media, downloads, readingQueue, easels, boosts, spaces, archived, history
 
-    var id: String { rawValue }
+    package var id: String { rawValue }
 
     var title: String {
         switch self {
@@ -78,8 +78,8 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
 /// What the Library is showing. App-wide rather than per window: which section you were last
 /// looking at is a preference, not a property of a window, and every window's Library opening
 /// on the section you left is what Arc does.
-@MainActor @Observable final class Library {
-    static let shared = Library()
+@MainActor @Observable package final class Library {
+    package static let shared = Library()
 
     /// Never `.history`: that destination raises a window instead of changing the pane, so ⇧⌘L can
     /// never come back to a section that would raise it again.
@@ -87,7 +87,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     /// The pane's search field, live as it is typed. One field for whichever section is
     /// showing: it is the same box in the same place, and a query left behind from the
     /// section before would silently hide rows.
-    var query = ""
+    package var query = ""
 
     /// Private searches belong to their originating window and never enter the normal query.
     private var privateQueries: [ObjectIdentifier: String] = [:]
@@ -127,7 +127,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     /// Bumped to put the keyboard in the pane's search field — on opening, and on ⌘F, which
     /// while the Library is up means this box rather than the find bar over a hidden page.
     /// Each explicit request is heard once, including consecutive requests in one section.
-    private(set) var focusToken = 0
+    package private(set) var focusToken = 0
 
     func focusSearch() {
         if filterSection != nil { filterSection = nil }
@@ -139,7 +139,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     static func focusSearch() { shared.focusSearch() }
 
     /// Opening at a section — the footer glyph, the Archive menu, ⇧⌘J, "Manage Spaces…".
-    static func open(_ requested: LibrarySection, in store: TabStore?) {
+    package static func open(_ requested: LibrarySection, in store: TabStore?) {
         // History is a window of its own. Raising it must not become the rail's section,
         // or every later ⇧⌘L would raise it again.
         guard requested != .history else {
@@ -208,7 +208,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     /// Escape) paints the page's wider viewport before it slides
     /// (`VaneWindow.prepareLibraryClose`). Every other close goes at once, taking over any
     /// close still waiting; `toggled` (a second ⇧⌘L or glyph click) takes it back instead.
-    static func close(_ store: TabStore, paintFirst: Bool = false, toggled: Bool = false) {
+    package static func close(_ store: TabStore, paintFirst: Bool = false, toggled: Bool = false) {
         (store.window as? VaneWindow)?.deferKeyViewLoop(through: Look.appearDuration + 0.15)  // see `open`
         if let window = store.window as? VaneWindow, !window.isCommittingLibraryClose {
             if window.libraryClosePending {
@@ -240,7 +240,7 @@ extension Library {
     /// fuzzy — the Library lists things the user has actually seen, and they type the word
     /// they remember. The fields are whatever the row shows: a title and an address, a
     /// filename and where it came from.
-    nonisolated static func matches(_ fields: [String], _ query: String) -> Bool {
+    package nonisolated static func matches(_ fields: [String], _ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
         let how: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
@@ -846,7 +846,7 @@ extension Look {
     /// and one grey line, and a title that runs half a window wide is not read, it is
     /// scanned past.
     static let libraryList: CGFloat = 304
-    static let easelLibraryList: CGFloat = 330
+    package static let easelLibraryList: CGFloat = 330
     /// What the page keeps, however many Spaces the Spaces section wants to show side by
     /// side. Past this the cards scroll instead of the panel growing. The card's own gaps are
     /// in it, so this is the width of the *page*, not of the space it is given.
@@ -881,7 +881,7 @@ extension Look {
     static let librarySubtitleText = LibraryTextStyle(size: 13, weight: .regular)
     /// Above that field, measured from the window's top edge (the column runs to it).
     /// Arc's field sits 10pt down, a little below the traffic lights' line.
-    static let libraryHead: CGFloat = 10
+    package static let libraryHead: CGFloat = 10
     /// A Space's card in the Spaces section, and the air around it. Each card wears its own
     /// Space's ground, so the gap between two of them has to read as a gap.
     static let spaceCard: CGFloat = 180
@@ -987,7 +987,7 @@ private struct LibraryPanelSurface: View {
         case .media:     MediaPane(store: store, downloads: DownloadLibrary.library(for: store.profileID))
         case .downloads: DownloadsPane(store: store, downloads: DownloadLibrary.library(for: store.profileID))
         case .readingQueue where !store.isPrivate: ReadingQueueHost(origin: store)
-        case .easels where !store.isPrivate: GlobalEaselsPane()
+        case .easels where !store.isPrivate: EaselHooks.libraryPane()
         case .boosts where !store.isPrivate: BoostsPane(store: store)
         case .spaces where !store.isPrivate: SpacesPane(catalog: catalog, managesCatalog: managesCatalog)
         // History never becomes the section, and Spaces is not offered in a private
@@ -2019,7 +2019,7 @@ struct ThumbnailRequest: Equatable {
         let image: NSImage?
         let signature: String
         let bytes: Int
-        init(_ result: Feel05ThumbnailLoader.Result) {
+        package init(_ result: Feel05ThumbnailLoader.Result) {
             image = result.image; signature = result.signature; bytes = max(1, result.bytes)
         }
     }

@@ -3,13 +3,18 @@ import SwiftUI
 
 /// In-window chrome menus share a solid surface, independent of the macOS menu theme.
 /// The menu bar and WebKit's page menus still belong to their respective responders.
-@MainActor struct ChromeMenuItem {
+@MainActor package struct ChromeMenuItem {
     let title: String
     let symbol: String
     var shortcut: String = ""
     var checked = false
     var startsGroup = false
     let action: () -> Void
+    package init(title: String, symbol: String, shortcut: String = "", checked: Bool = false,
+                 startsGroup: Bool = false, action: @escaping () -> Void) {
+        self.title = title; self.symbol = symbol; self.shortcut = shortcut
+        self.checked = checked; self.startsGroup = startsGroup; self.action = action
+    }
 }
 
 enum ChromeMenuLayout {
@@ -81,8 +86,8 @@ struct ChromeMenuTypeahead {
 }
 
 /// One transient panel at a time. Every exit removes monitors and releases its actions.
-@MainActor final class ChromeMenu {
-    static let shared = ChromeMenu()
+@MainActor package final class ChromeMenu {
+    package static let shared = ChromeMenu()
     private var panel: NSPanel?
     private weak var owner: NSWindow?
     private weak var source: ChromeMenuAnchor?
@@ -175,7 +180,7 @@ struct ChromeMenuTypeahead {
             })
     }
 
-    func dismiss() {
+    package func dismiss() {
         guard let panel else { return }
         self.panel = nil
         source?.isPresented = false
@@ -391,14 +396,15 @@ private struct ChromeMenuPointer: Shape {
 }
 
 /// A noninteractive anchor lets the SwiftUI button retain its normal accessibility.
-@MainActor final class ChromeMenuAnchor: ObservableObject {
+@MainActor package final class ChromeMenuAnchor: ObservableObject {
+    package init() {}
     fileprivate var theme = SpaceChromeTheme() {
         didSet {
             if theme != oldValue { ChromeMenu.shared.refreshTheme(for: self) }
         }
     }
     fileprivate weak var view: NSView?
-    @Published fileprivate(set) var isPresented = false
+    @Published package fileprivate(set) var isPresented = false
 
     /// For an AppKit control that is its own anchor (`NativeTopRow`).
     func attach(_ view: NSView, theme: SpaceChromeTheme) {
@@ -406,7 +412,7 @@ private struct ChromeMenuPointer: Shape {
         self.theme = theme
     }
 
-    func show(_ items: [ChromeMenuItem], above: Bool = false, title: String,
+    package func show(_ items: [ChromeMenuItem], above: Bool = false, title: String,
               showsPointer: Bool = false) {
         if isPresented {
             ChromeMenu.shared.dismiss()
@@ -419,13 +425,14 @@ private struct ChromeMenuPointer: Shape {
     }
 }
 
-struct ChromeMenuAnchorView: NSViewRepresentable {
+package struct ChromeMenuAnchorView: NSViewRepresentable {
     let anchor: ChromeMenuAnchor
+    package init(anchor: ChromeMenuAnchor) { self.anchor = anchor }
     @Environment(\.spaceChromeTheme) private var theme
-    func makeNSView(context: Context) -> NSView {
+    package func makeNSView(context: Context) -> NSView {
         let view = NSView()
         anchor.view = view
         return view
     }
-    func updateNSView(_ view: NSView, context: Context) { anchor.view = view; anchor.theme = theme }
+    package func updateNSView(_ view: NSView, context: Context) { anchor.view = view; anchor.theme = theme }
 }

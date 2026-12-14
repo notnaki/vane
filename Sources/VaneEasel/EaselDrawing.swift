@@ -1,4 +1,5 @@
 import SwiftUI
+import vane
 
 struct EaselPalette: View {
     let color: String

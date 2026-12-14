@@ -9,7 +9,7 @@ import SwiftUI
 ///
 /// ponytail: button titles and keys are read once, when the alert is shown — every caller
 /// configures before presenting. Only `isEnabled` follows changes while visible.
-@MainActor final class StyledAlert {
+@MainActor package final class StyledAlert {
     final class Button: ObservableObject {
         var title: String
         /// "\r" is the default button, "\u{1b}" the cancel one, "" neither — as on NSButton.
@@ -20,11 +20,11 @@ import SwiftUI
         init(title: String, keyEquivalent: String) { self.title = title; self.keyEquivalent = keyEquivalent }
     }
 
-    var messageText = ""
-    var informativeText = ""
+    package var messageText = ""
+    package var informativeText = ""
     var alertStyle: NSAlert.Style = .warning
     /// An SF Symbol. Nil picks one from `alertStyle`.
-    var symbol: String?
+    package var symbol: String?
     var accessoryView: NSView?
     /// SwiftUI content under the text, for screens that are more than a question.
     var accessory: AnyView?
@@ -46,7 +46,7 @@ import SwiftUI
         weak var alert: StyledAlert?
     }
 
-    init() { window.alert = self }
+    package init() { window.alert = self }
 
     let window: Panel = {
         let panel = Panel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView],
@@ -135,7 +135,7 @@ import SwiftUI
         return response
     }
 
-    func beginSheetModal(for parent: NSWindow,
+    package func beginSheetModal(for parent: NSWindow,
                          completionHandler: ((NSApplication.ModalResponse) -> Void)? = nil) {
         prepare { [weak self] response in
             guard let self, let parent = self.window.sheetParent else { return }

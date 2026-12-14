@@ -1,4 +1,5 @@
 import AppKit
+import vane
 import Darwin
 
 /// System screenshots (⌘⇧3, ⌘⇧4, ⌘⇧5) in Media, ready to drag onto a page. Opt-in.
@@ -112,14 +113,3 @@ import Darwin
     }
 }
 
-extension Downloads {
-    /// A finished row for a file macOS wrote. `grant` is the folder's bookmark, so the row
-    /// reopens the file after relaunch the way a download's row reopens its folder.
-    func addScreenshot(_ file: URL, created: Date, grant: Data?) {
-        let path = file.standardizedFileURL.path
-        guard !items.contains(where: { $0.url?.standardizedFileURL.path == path }) else { return }
-        let size = Self.validFileSize(file) ?? 0
-        add(Record(name: file.lastPathComponent, destination: file, total: size, received: size,
-                   state: "done", completed: created, destinationBookmark: grant, started: created, screenshot: true))
-    }
-}

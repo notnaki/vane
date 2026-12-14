@@ -7,11 +7,11 @@ import Darwin
 /// ponytail: WKDownload still does the transfer, the resume data and the progress
 /// reporting. What it does not do is remember anything across a launch, so this file is
 /// the destination policy, a JSON list on disk per profile, and the pause/resume plumbing.
-@MainActor final class Downloads: NSObject, ObservableObject, WKDownloadDelegate {
+@MainActor package final class Downloads: NSObject, ObservableObject, WKDownloadDelegate {
 
     fileprivate static var cache: [UUID: Downloads] = [:]
 
-    static func manager(for id: UUID) -> Downloads {
+    package static func manager(for id: UUID) -> Downloads {
         if let hit = cache[id] { return hit }
         let fresh = Downloads(profileID: id, directory: Store.directory)
         cache[id] = fresh
@@ -144,8 +144,8 @@ import Darwin
     /// The row as it is shown and as it is stored. `state` is deliberately still the three
     /// cases it always had, because UI.swift switches over it exhaustively and I cannot
     /// edit that file; `status` is the honest one. ponytail: two fields beat forking the UI.
-    @MainActor final class Item: ObservableObject, Identifiable {
-        let id: UUID
+    @MainActor package final class Item: ObservableObject, Identifiable {
+        package let id: UUID
         /// Retained across launches so downloads from different profiles have one order.
         let started: Date
         /// Distinct per loaded instance, since a check or another manager can open the
@@ -662,7 +662,7 @@ import Darwin
 
     /// Captures are saved files in the existing Media pipeline, not a second library.
     /// Publish only after both the PNG and the shared saved-file index are durable.
-    @discardableResult func saveCapture(_ png: Data, title: String, source: URL?) async throws -> Item {
+    @discardableResult package func saveCapture(_ png: Data, title: String, source: URL?) async throws -> Item {
         guard !invalidated, profileID != Profile.incognito.id,
               !AppLifecycle.shared.persistenceExitInProgress else { throw CaptureSaveError.unavailable }
         let root = directory
@@ -1089,7 +1089,7 @@ import Darwin
 
     /// WKDownload can only allow or cancel a redirect, so reject a cleartext target that
     /// would need upgrading. Local hosts and this profile's explicit exceptions still work.
-    func download(_ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse,
+    package func download(_ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse,
                   newRequest request: URLRequest,
                   decisionHandler: @escaping @MainActor (WKDownload.RedirectPolicy) -> Void) {
         guard acceptsRetryOrigin(download), let url = request.url else { decisionHandler(.cancel); return }
@@ -1105,7 +1105,7 @@ import Darwin
     /// Straight to the profile's download folder, never overwriting — unless the profile
     /// asks to be asked, in which case a save panel decides and cancelling it cancels the
     /// download rather than leaving a row that never starts.
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+    package func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String,
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
         let pending = pendingDownloads[ObjectIdentifier(download)]
@@ -1232,7 +1232,7 @@ import Darwin
         return panel.runModal() == .OK ? panel.url : nil
     }
 
-    func downloadDidFinish(_ download: WKDownload) {
+    package func downloadDidFinish(_ download: WKDownload) {
         resuming.removeValue(forKey: ObjectIdentifier(download))
         retryOrigins.removeValue(forKey: ObjectIdentifier(download))?.item.retryPending = false
         guard let i = item(for: download) else { return }
@@ -1301,7 +1301,7 @@ import Darwin
         catch { NSLog("[vane] could not quarantine download: error %ld", (error as NSError).code); return false } // the description names the file
     }
 
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+    package func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         pendingDownloads.removeValue(forKey: ObjectIdentifier(download))
         saveAsDownloads.removeValue(forKey: ObjectIdentifier(download))
         privateSources.removeValue(forKey: ObjectIdentifier(download))
@@ -2819,5 +2819,17 @@ extension Downloads {
                 }
             }
         }
+    }
+}
+
+extension Downloads {
+    /// A finished row for a file macOS wrote. `grant` is the folder's bookmark, so the row
+    /// reopens the file after relaunch the way a download's row reopens its folder.
+    package func addScreenshot(_ file: URL, created: Date, grant: Data?) {
+        let path = file.standardizedFileURL.path
+        guard !items.contains(where: { $0.url?.standardizedFileURL.path == path }) else { return }
+        let size = Self.validFileSize(file) ?? 0
+        add(Record(name: file.lastPathComponent, destination: file, total: size, received: size,
+                   state: "done", completed: created, destinationBookmark: grant, started: created, screenshot: true))
     }
 }

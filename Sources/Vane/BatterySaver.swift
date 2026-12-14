@@ -53,7 +53,7 @@ import IOKit.ps
     }
 
     @Published private(set) var mode: Mode
-    @Published private(set) var isActive: Bool
+    @Published package private(set) var isActive: Bool
     struct Notice: Identifiable {
         let id = UUID()
         let isActive: Bool

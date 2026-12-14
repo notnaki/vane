@@ -1,4 +1,5 @@
 import SwiftUI
+import vane
 
 /// Only this surface updates for each raw pointer sample. The populated board and
 /// its controls remain outside the stroke's state dependency. No delayed smoothing.

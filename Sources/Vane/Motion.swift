@@ -11,14 +11,14 @@ import SwiftUI
 /// list's identity is a set of tabs, and there is no single value that says "changed" —
 /// wrapping the writes is what makes an archive from ⌘W, the menu, the × and the auto-archive
 /// sweep all move the same way without any of them knowing about the sidebar.
-@MainActor enum Motion {
+@MainActor package enum Motion {
     /// Run `body` with the list animation — or without any, when the user asked for less
     /// motion. Every write to the strip goes through here.
     static func list<T>(_ body: () throws -> T) rethrows -> T {
         try animate(Look.list, body)
     }
 
-    static func animate<T>(_ animation: Animation, _ body: () throws -> T) rethrows -> T {
+    package static func animate<T>(_ animation: Animation, _ body: () throws -> T) rethrows -> T {
         guard reduced else {
             VaneWindow.deferKeyViewLoops(through: keyViewLoopDeferral)
             return try withAnimation(animation, body)
@@ -61,7 +61,7 @@ import SwiftUI
 
     /// System-wide Reduce Motion. Read from AppKit rather than the SwiftUI environment
     /// because the writes this guards happen in the model, where there is no environment.
-    static var reduced: Bool {
+    package static var reduced: Bool {
         spaceReduced || BatterySaver.shared.isActive
     }
 
@@ -105,7 +105,7 @@ extension Transaction {
 extension View {
     /// An outer animated transaction must not re-enable motion in a descendant.
     /// Observe both policies so an already-visible interface responds to changes.
-    func vaneMotionPolicy() -> some View { modifier(VaneMotionPolicy()) }
+    package func vaneMotionPolicy() -> some View { modifier(VaneMotionPolicy()) }
 }
 
 private struct VaneMotionPolicy: ViewModifier {

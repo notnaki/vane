@@ -17,7 +17,7 @@ import VaneCore
 /// ponytail: one `[Data]` list per UserDefaults key, so a caller that was storing `[String]`
 /// paths swaps three call sites and keeps its own shape. Keep the URL that actually
 /// started each extension so replacing or deleting a choice can close it.
-@MainActor enum ScopedPaths {
+@MainActor package enum ScopedPaths {
     private enum Owner: Hashable {
         case preference(ObjectIdentifier, String)
         case download(UUID)
@@ -66,7 +66,7 @@ import VaneCore
 
     /// Resolve a single saved choice without deleting it when a drive is temporarily
     /// unavailable. Callers can fall back now and regain the choice on a later launch.
-    static func availableURL(_ key: String, in defaults: UserDefaults = .vane) -> URL? {
+    package static func availableURL(_ key: String, in defaults: UserDefaults = .vane) -> URL? {
         guard let data = raw(key, in: defaults).first,
               let url = resolve(data), start(url, for: owner(key, defaults)) else { return nil }
         return url
@@ -114,7 +114,7 @@ import VaneCore
     /// bookmark and access are valid. A sandboxed caller must not fall back to a plain
     /// bookmark: it would appear to work until the panel's grant expires at relaunch.
     @discardableResult
-    static func replace(_ url: URL?, at key: String, in defaults: UserDefaults = .vane) -> Bool {
+    package static func replace(_ url: URL?, at key: String, in defaults: UserDefaults = .vane) -> Bool {
         let holder = owner(key, defaults)
         guard let url else {
             defaults.removeObject(forKey: key)
@@ -138,7 +138,7 @@ import VaneCore
 
     /// The original bytes identify an unavailable choice even when URL resolution fails.
     /// Reading its embedded path also lets legacy consumers follow Finder relocation.
-    static func savedChoices(_ key: String, in defaults: UserDefaults = .vane) -> [(data: Data, url: URL?, originalPath: String?)] {
+    package static func savedChoices(_ key: String, in defaults: UserDefaults = .vane) -> [(data: Data, url: URL?, originalPath: String?)] {
         raw(key, in: defaults).map { data in
             let original = (NSURL.resourceValues(forKeys: [.pathKey], fromBookmarkData: data)?[.pathKey] as? String)
                 .map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
@@ -346,8 +346,8 @@ package struct Profile: Identifiable, Codable, Equatable, Hashable {
                                    name: "Incognito", colorHex: "#000000")
 
     package let id: UUID
-    var name: String
-    var colorHex: String
+    package var name: String
+    package var colorHex: String
 
     init(id: UUID = UUID(), name: String, colorHex: String = "#6E7DD2") {
         self.id = id
@@ -430,11 +430,11 @@ package struct Space: Identifiable, Codable, Equatable {
 
     /// `000056616E65` is 'Vane' in ASCII. Fixed, because it is what makes the pre-profiles
     /// data land in the default profile rather than being orphaned.
-    nonisolated static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000056616E65")!
+    package nonisolated static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000056616E65")!
 
     /// Where profiles.json and every per-profile file lives. Injectable so `check()` can run
     /// against a temp directory instead of the user's real Application Support folder.
-    let directory: URL
+    package let directory: URL
     /// A sandboxed manager touches only files under `directory` — never the keychain, the
     /// shared caches, UserDefaults or WebKit's data stores. `check()` uses one.
     let sandboxed: Bool
@@ -991,7 +991,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
     /// Private tabs use .nonPersistent() instead. Cache keys are profile IDs because
     /// VANE_DATA_DIR is fixed for the process's lifetime.
-    static func dataStore(for id: UUID) -> WKWebsiteDataStore {
+    package static func dataStore(for id: UUID) -> WKWebsiteDataStore {
         if id == Profile.incognito.id { return .nonPersistent() }
         guard let storeID = dataStoreIdentifier(for: id, dataDirectory: Store.overrideDirectory)
         else { return .default() }

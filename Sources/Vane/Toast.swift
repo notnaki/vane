@@ -13,7 +13,7 @@ import SwiftUI
 /// whatever happens next, because the verb on the newest is the only one anybody is
 /// reaching for. Ceiling: a Notification-Center-style drawer of past toasts, which Arc
 /// does not have either.
-@MainActor final class Toasts: ObservableObject {
+@MainActor package final class Toasts: ObservableObject {
     struct Toast: Identifiable {
         /// Settable so a toast that changes its mind — "Downloading… 42%", then "…43%" —
         /// keeps one identity and rewrites the pill in place instead of sliding a new one
@@ -102,7 +102,7 @@ import SwiftUI
     /// window, which is where the shortcut was pressed.
     /// Automatic page notices may fill an empty ordinary slot, but must not replace an
     /// action the user can still take — including one held past its expiry by hovering.
-    static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
+    package static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
                      in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false,
                      raisedByPage: Bool = false) {
         guard replacingCurrent || shared.queue.latest == nil else { return }
