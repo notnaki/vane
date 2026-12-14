@@ -17,19 +17,22 @@ struct SidebarTrafficLightMotion: AnimatableModifier {
     /// peeking panel's inset while it is out. A fraction, so the lights travel with the
     /// strip as it slides in or out rather than jumping ahead of it.
     var stay: CGFloat = 0
+    var pageGap: CGFloat
 
     private var stayingOffset: CGPoint {
-        CGPoint(x: lightsInset + (1 - visibility) * MainToolbar.lightsShift.width,
-                y: lightsInset + (1 - visibility) * MainToolbar.lightsShift.height)
+        let shift = MainToolbar.lightsShift(pageGap: pageGap)
+        return CGPoint(x: lightsInset + (1 - visibility) * shift.width,
+                       y: lightsInset + (1 - visibility) * shift.height)
     }
 
     nonisolated var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>,
-                                                   AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat>> {
-        get { AnimatablePair(AnimatablePair(slide, inset), AnimatablePair(AnimatablePair(lightsInset, visibility), stay)) }
+                                                   AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>>> {
+        get { AnimatablePair(AnimatablePair(slide, inset),
+                             AnimatablePair(AnimatablePair(lightsInset, visibility), AnimatablePair(stay, pageGap))) }
         set {
             slide = newValue.first.first; inset = newValue.first.second
             lightsInset = newValue.second.first.first; visibility = newValue.second.first.second
-            stay = newValue.second.second
+            stay = newValue.second.second.first; pageGap = newValue.second.second.second
         }
     }
 

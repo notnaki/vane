@@ -1956,6 +1956,11 @@ import WebKit
     // MARK: UI
 
     func chooseStoreInstall() {
+        // After the calling button's action returns: see `StyledAlert.runModal`.
+        Task { chooseStoreInstallNow() }
+    }
+
+    private func chooseStoreInstallNow() {
         guard profileID != Profile.incognito.id, !invalidated else { return }
         let alert = StyledAlert()
         alert.symbol = "puzzlepiece.extension"

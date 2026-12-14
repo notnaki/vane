@@ -119,7 +119,7 @@ final class VaneWindow: NSWindow {
         guard store.libraryOpen, store.libraryGesture.progress == nil, !store.spaceSwiping,
               !Motion.isInstant, !slide.isSliding, !sidebarPageSliding, isVisible, !isPreparingPageResize,
               !inLiveResize, let root = contentView,
-              let expansion = slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : Look.cardGap),
+              let expansion = slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : BrowserPageFrame.gap),
               expansion > 0.5 else { return nil }
         // From the open Library at rest; a swipe that just let go leaves the hosts' layout
         // flagged disabled until the window next lays it out.
@@ -228,7 +228,7 @@ final class VaneWindow: NSWindow {
     func prepareSidebarClose(_ store: TabStore) -> Bool {
         guard !sidebarPageSliding, isVisible, !isPreparingPageResize, !inLiveResize, let root = contentView,
               store.sidebarShown, !store.libraryOpen else { return false }
-        let expansion = SidebarWidth.inWindow(store) - Look.cardGap
+        let expansion = SidebarWidth.inWindow(store) - BrowserPageFrame.gap
         let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size,
                                                     leadingExpansion: expansion)
         guard !pages.isEmpty else { return false }

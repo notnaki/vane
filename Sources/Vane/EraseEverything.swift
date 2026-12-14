@@ -15,6 +15,11 @@ import WebKit
     }
 
     static func ask() {
+        // After the Settings button's action returns: see `StyledAlert.runModal`.
+        Task { askNow() }
+    }
+
+    private static func askNow() {
         let alert = StyledAlert()
         alert.alertStyle = .critical
         alert.messageText = "Erase everything and start Vane over?"

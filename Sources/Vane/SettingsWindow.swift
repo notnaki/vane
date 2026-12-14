@@ -158,8 +158,9 @@ enum LinkTarget {
     /// "the setting you are after is over there".
     /// Passwords, Privacy and Search live in a vane://settings tab — see VanePages.swift.
     static func show(tab: String) {
-        // Select before installing or revealing the hosting view.
-        selection.id = tab
+        // Select before installing or revealing the hosting view. Keep old Icon links
+        // pointed at the picker in its new home.
+        selection.id = tab == "icon" ? "appearance" : tab
         show()
     }
 
@@ -216,8 +217,8 @@ enum LinkTarget {
               pane: { _ in AnyView(LinksPane()) }),
         .init(id: "shortcuts", title: "Shortcuts", icon: "keyboard",
               pane: { _ in AnyView(ShortcutsPane()) }),
-        .init(id: "icon", title: "Icon", icon: "v.square",
-              pane: { _ in AnyView(IconPane()) }),
+        .init(id: "appearance", title: "Appearance", icon: "paintpalette",
+              pane: { _ in AnyView(AppearancePane()) }),
         .init(id: "icloud", title: "iCloud", icon: "icloud",
               pane: { _ in AnyView(ICloudSettings(controller: .shared)) }),
         .init(id: "advanced", title: "Advanced", icon: "slider.horizontal.3",
@@ -594,7 +595,6 @@ private struct GeneralPane: View {
     @AppStorage(TrackpadHaptics.preferenceKey) private var trackpadHaptics = true
     @AppStorage(SpaceFooterPreferences.showIconsKey) private var showSpaceIcons = true
     @AppStorage(SpaceFooterPreferences.iconScaleKey) private var spaceIconScale = 1.0
-    @AppStorage(Look.interfaceStyleKey) private var interfaceStyle = "default"
     @AppStorage(TabRowGlyph.favouriteGoHomeKey, store: .vane) private var favouriteGoHome = true
     @State private var isDefault = URLHandling.isDefaultBrowser
 
@@ -639,13 +639,6 @@ private struct GeneralPane: View {
                 SettingsRow("Back to Pinned URL button on favourites", icon: "arrow.uturn.backward", tint: .purple) {
                     Toggle("Show the Back to Pinned URL button on favourites", isOn: $favouriteGoHome).labelsHidden()
                         .help("Show a corner button on a favourite that has left its saved page. Back to Pinned URL stays in its right-click menu.")
-                }
-                SettingsRow("Interface style", icon: "rectangle.compress.vertical", tint: .gray) {
-                    Picker("Interface style", selection: $interfaceStyle) {
-                        Text("Default").tag("default")
-                        Text("Streamlined").tag("streamlined")
-                    }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                        .help("Streamlined tightens the sidebar and command bar. Applies the next time Vane opens.")
                 }
             }
 
@@ -1357,53 +1350,6 @@ struct SearchPane: View {
             n += 1
         }
         return candidate
-    }
-}
-
-// MARK: - Icon
-
-private struct IconPane: View {
-    @State private var chosen = AppIcon.current
-    var body: some View {
-        Pane {
-            SettingsCard {
-                ForEach(AppIcon.variants, id: \.name) { variant in
-                    iconRow(variant.image, title: variant.name, selected: chosen == variant.name) {
-                        AppIcon.apply(variant.name)
-                        chosen = AppIcon.current
-                    }
-                }
-            }
-        }
-    }
-
-    private func iconRow(_ image: NSImage, title: String, selected: Bool,
-                         action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 24) {
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 21))
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                Image(nsImage: image).resizable().scaledToFit()
-                    .frame(width: 52, height: 52)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(Look.Typography.sidebarHeading.font)
-                        .foregroundStyle(Look.inkPrimary)
-                    if selected {
-                        Text("CURRENT ICON").font(Look.Typography.compactCaption.font)
-                            .foregroundStyle(Color.accentColor)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 24)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 

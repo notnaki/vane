@@ -32,14 +32,18 @@ import SwiftUI
     static let clearAllText = "Local recovery points are also deleted. Bookmarks, saved passwords and exported backups are not affected."
 
     static func showWriteFailure(_ store: Store) {
-        let alert = StyledAlert()
-        alert.symbol = "clock.arrow.circlepath"
-        alert.alertStyle = .warning
-        alert.messageText = "Could not update browsing history"
-        alert.informativeText = (store.lastHistoryError ?? "The history database could not be written.")
+        let detail = (store.lastHistoryError ?? "The history database could not be written.")
             + "\n\nYour history has not been changed. Try again after resolving the storage problem."
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+        // After the calling button's action returns: see `StyledAlert.runModal`.
+        Task {
+            let alert = StyledAlert()
+            alert.symbol = "clock.arrow.circlepath"
+            alert.alertStyle = .warning
+            alert.messageText = "Could not update browsing history"
+            alert.informativeText = detail
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+        }
     }
 
     static func show(profileID: UUID = Windows.current?.profileID ?? ProfileManager.activeProfileID) {
