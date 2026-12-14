@@ -132,7 +132,8 @@ struct NativePillEnvironment: Equatable {
             .sink { [weak self] _ in self?.queueRefresh(read: true) }
             .store(in: &appWatch)
         SidebarWidth.shared.$width.dropFirst()
-            .sink { [weak self] _ in DispatchQueue.main.async { self?.updateContent() } }
+            // Across the compact width the glyphs come or go with the face.
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.updateContent(); self?.updateGlyphs() } }
             .store(in: &appWatch)
         // Search takes hover from everything behind it as it opens.
         NotificationCenter.default.publisher(for: SearchCover.opened)

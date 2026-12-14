@@ -3659,6 +3659,12 @@ struct Stash {
         guard rowOutlinesStale else { return }
         rowOutlinesStale = false
         for tab in tabs { rowOutlines[tab.id]?.set(outlinePlace(of: tab)) }
+        // A closed tab's, or one gone to another window, goes with it; other Spaces' stay.
+        if rowOutlines.count > tabs.count + stashes.values.reduce(0, { $0 + $1.tabs.count }) {
+            var kept = Set(tabs.map(\.id))
+            for stash in stashes.values { kept.formUnion(stash.tabs.map(\.id)) }
+            rowOutlines = rowOutlines.filter { kept.contains($0.key) }
+        }
     }
     var rowLookups: RowLookup {
         if let rowLookup { return rowLookup }

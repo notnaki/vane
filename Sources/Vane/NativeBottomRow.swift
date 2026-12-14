@@ -303,6 +303,7 @@ extension View {
     private var scrolledInitially = false
     private var refreshQueued = false
     private var storeWatch: Set<AnyCancellable> = []
+    private var windowWatch: AnyCancellable?
     private var appWatch: Set<AnyCancellable> = []
 
     override var isFlipped: Bool { true }
@@ -618,6 +619,11 @@ extension View {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // A taller or shorter window moves the footer within it, but not within its row.
+        windowWatch = window.map {
+            NotificationCenter.default.publisher(for: NSWindow.didResizeNotification, object: $0)
+                .sink { [weak self] _ in self?.reportTargets() }
+        }
         if window != nil, configured {
             dots.forEach { $0.remount() }
             refresh()
@@ -969,6 +975,22 @@ extension View {
         guard controlEnabled else { return false }
         activate()
         return true
+    }
+    /// VoiceOver's Show Menu: the Space's context menu, as a right-click on the dot opens it.
+    override func accessibilityPerformShowMenu() -> Bool {
+        guard controlEnabled, let (menu, event) = contextMenu() else { return false }
+        NSMenu.popUpContextMenu(menu, with: event, for: shell)
+        return true
+    }
+
+    func contextMenu() -> (NSMenu, NSEvent)? {
+        guard let window else { return nil }
+        let location = shell.convert(NSPoint(x: shell.bounds.midX, y: shell.bounds.midY), to: nil)
+        guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [], timestamp: 0,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                             clickCount: 1, pressure: 1),
+              let menu = shell.menu(for: event), !menu.items.isEmpty else { return nil }
+        return (menu, event)
     }
 
     /// `gesture.monitor.select`: what a click, a key and VoiceOver all do.

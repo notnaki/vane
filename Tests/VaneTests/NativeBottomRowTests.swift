@@ -95,9 +95,14 @@ import XCTest
     /// rounded once from where the HStack put it, and an overflowing strip's content is
     /// whole pixels wide with the HStack centred in it.
     private func markers(count: Int, width: CGFloat = Look.sidebarWidth - Look.inset * 2) -> [CGFloat] {
-        let store = fixture(count: count)
+        // The strip is every profile's Spaces: any that another test left count toward the row.
+        TestEnvironment.prepare()
+        let others = ProfileManager.shared.allSpaces.count
+        XCTAssertLessThan(others, count)
+        let store = fixture(count: count - others)
         let (_, _, row) = mount(store, width: width)
-        return ours(row.strip).map { $0.marker.convert($0.marker.bounds, to: row).minX }
+        XCTAssertEqual(row.strip.dots.count, count)
+        return row.strip.dots.map { $0.marker.convert($0.marker.bounds, to: row).minX }
     }
 
     func testNarrowStripMarkersSitOnTheSwiftUIRowsPixels() {
@@ -122,6 +127,7 @@ import XCTest
         XCTAssertEqual(dots.map { $0.isAccessibilitySelected() }, [true, false, false])
         XCTAssertEqual(dots[1].accessibilityRole(), .button)
         XCTAssertEqual(dots[1].accessibilityHelp(), "Switches to this space.")
+        XCTAssertNotNil(dots[1].contextMenu(), "VoiceOver's Show Menu reaches the Space's menu")
         XCTAssertEqual(row.strip.content.accessibilityLabel(), "Spaces")
         let hosts = (row.libraryHost.rootView.inputs, row.newSpaceHost.rootView.inputs)
 
