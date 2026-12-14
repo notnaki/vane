@@ -220,6 +220,9 @@ struct SpaceName: View {
 
 /// The footer's creation menu. Its trigger becomes a close button while the menu is open.
 struct NewSpaceButton: View {
+    /// Where the button stands: Arc's footer, or Mac style's spot beside the address pill.
+    enum Placement { case footer, header }
+    var placement: Placement = .footer
     @EnvironmentObject var store: TabStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var menuAnchor = ChromeMenuAnchor()
@@ -242,13 +245,14 @@ struct NewSpaceButton: View {
                 },
                 ChromeMenuItem(title: "New Tab", symbol: "plus.square",
                                shortcut: shortcut == .unassigned ? "" : shortcut.display) { store.newTab(nil) },
-            ], above: true, title: "Create", showsPointer: true)
+            ], above: placement == .footer, title: "Create", showsPointer: true)
         } label: {
             Image(systemName: "plus")
                 .rotationEffect(.degrees(menuAnchor.isPresented ? 45 : 0))
                 .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick,
                            value: menuAnchor.isPresented)
                 .id(reduceMotion || batterySaver.isActive)
+                .font(placement == .header ? Look.headerIcon : nil)
                 .frame(width: Look.footerControl, height: Look.footerControl).contentShape(.rect)
         }
             .buttonStyle(TactileButtonStyle())
@@ -261,7 +265,7 @@ struct NewSpaceButton: View {
             .onDisappear { if menuAnchor.isPresented { ChromeMenu.shared.dismiss() } }
             .popover(isPresented: Binding(get: { store.editingSpace != nil },
                                           set: { if !$0 { store.editingSpace = nil } }),
-                     arrowEdge: .top) {
+                     arrowEdge: placement == .footer ? .top : .bottom) {
                 // The strip, not this profile's list: `+` can make a Space in another
                 // profile, and the editor that opens on it hangs off this same button.
                 if let id = store.editingSpace, let space = store.strip.first(where: { $0.id == id }) {

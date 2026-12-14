@@ -129,3 +129,20 @@ struct MacRowGlass: View {
             .accessibilityHidden(true)
     }
 }
+
+// MARK: - Space dock
+
+extension View {
+    /// Mac style's footer: the Space icons gathered into one capsule of Liquid Glass,
+    /// centred, like the tab bars of Apple's own apps. Static glass: the icons inside are
+    /// the buttons, so the capsule takes no press response of its own.
+    @ViewBuilder func macSpaceDock(_ on: Bool) -> some View {
+        if on {
+            padding(.horizontal, 8)
+                .frame(height: Look.footer)
+                .glassEffect(.regular, in: .capsule)
+        } else {
+            self
+        }
+    }
+}

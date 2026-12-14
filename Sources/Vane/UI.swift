@@ -1340,7 +1340,17 @@ private struct Sidebar: View {
                 }
             // View › Show Toolbar takes the pill and buttons up to its own row, as Arc does.
             if !pillAway {
-                ActiveAddressPill().transition(.opacity)
+                if Look.mac && !store.isPrivate {
+                    // Mac style: Create sits beside the address, as Safari's + sits in its
+                    // toolbar, and the footer is left to the Spaces.
+                    HStack(spacing: Look.inset) {
+                        ActiveAddressPill()
+                        NewSpaceButton(placement: .header)
+                    }
+                    .transition(.opacity)
+                } else {
+                    ActiveAddressPill().transition(.opacity)
+                }
             }
             ZStack {
             if store.creatingSpace {
@@ -1382,7 +1392,7 @@ private struct Sidebar: View {
             }
             .padding(.horizontal, -Look.inset)
             BottomRow(downloadsHover: downloadsHover, hasPreviewItems: !previewItems.isEmpty,
-                      preparePreview: preparePreview)
+                      preparePreview: preparePreview, macDock: Look.mac && !pillAway)
         }
         // The same motion as the toolbar arriving over the page.
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
@@ -7191,10 +7201,12 @@ struct BottomRow: View {
     let downloadsHover: DownloadsHover
     let hasPreviewItems: Bool
     let preparePreview: () -> Bool
+    /// Mac style's footer: the Spaces alone in a glass dock, + up beside the address.
+    var macDock = false
 
     var body: some View {
         BottomRowContent(store: store, downloadsHover: downloadsHover, hasPreviewItems: hasPreviewItems,
-                         preparePreview: preparePreview)
+                         preparePreview: preparePreview, macDock: macDock)
     }
 }
 
@@ -7205,14 +7217,20 @@ private struct BottomRowContent: View {
     @ObservedObject var downloadsHover: DownloadsHover
     let hasPreviewItems: Bool
     let preparePreview: () -> Bool
+    var macDock = false
     @EnvironmentObject private var gesture: SpaceGesture
 
     var body: some View {
         HStack(spacing: Look.inset) {
-            LibraryButton(store: store, archive: Archive.shared(for: store.profileID),
-                          downloads: DownloadLibrary.library(for: store.profileID),
-                          hover: downloadsHover, hasPreviewItems: hasPreviewItems,
-                          preparePreview: preparePreview)
+            if macDock {
+                // The Library is ⇧⌘L and the Archive menu; its button comes back only to
+                // show a download's progress ring, then goes again.
+                MacDownloadsSlot(downloads: DownloadLibrary.library(for: store.profileID)) {
+                    libraryButton
+                }
+            } else {
+                libraryButton
+            }
             // A private window has no Spaces — Arc's incognito has none either — so there
             // is nothing to draw dots for and nothing a `+` could make. The row keeps its
             // height regardless: nothing in the sidebar's chrome may come and go.
@@ -7224,6 +7242,7 @@ private struct BottomRowContent: View {
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal) {
                             SpaceDots(layout: layout, footer: gesture.footer, store: store)
+                                .macSpaceDock(macDock)
                                 .frame(minWidth: geometry.size.width)
                         }
                         .scrollIndicators(.never)
@@ -7246,13 +7265,32 @@ private struct BottomRowContent: View {
                         }
                     }
                 }
-                NewSpaceButton()
+                if !macDock { NewSpaceButton() }
             } else {
                 Spacer(minLength: 0)
             }
         }
         .font(.system(size: 17, weight: .medium))
         .frame(height: Look.footer)
+    }
+
+    private var libraryButton: some View {
+        LibraryButton(store: store, archive: Archive.shared(for: store.profileID),
+                      downloads: DownloadLibrary.library(for: store.profileID),
+                      hover: downloadsHover, hasPreviewItems: hasPreviewItems,
+                      preparePreview: preparePreview)
+    }
+}
+
+/// Mac style's Library button, shown only while something is downloading.
+private struct MacDownloadsSlot<Content: View>: View {
+    @ObservedObject var downloads: DownloadLibrary
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if downloads.items.contains(where: { $0.state == .running }) {
+            content().transition(.opacity)
+        }
     }
 }
 
