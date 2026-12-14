@@ -126,18 +126,16 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 **Themes.** Right-click a Space to edit its colours, gradient, grain, and light/dark
 appearance.
 
-**Interface style.** **Settings → Appearance → Interface style** offers **Default** and
-**Streamlined**. Streamlined tightens the sidebar and command bar. It takes effect the
-next time Vane opens.
+**Interface style.** **Settings → Appearance → Interface style** offers **Default**,
+**Streamlined**, and **Mac**. Streamlined tightens the sidebar and command bar. Mac uses
+Streamlined's spacing and gives the chrome a look closer to Safari's: the sidebar's
+buttons sit on Liquid Glass in a roomier top row, folders use Finder's folder in your
+accent colour, and with the page frame hidden a hairline separates the page from the
+sidebar. The style takes effect the next time Vane opens.
 
 **Page frame.** Turn on **Settings → Appearance → Hide page frame** to
 remove the coloured margin around pages in the main window. With the sidebar hidden,
 the page reaches all four window edges.
-
-**Mac style.** Turn on **Settings → Appearance → Mac style** for chrome closer to Safari's:
-the sidebar's buttons sit on Liquid Glass, folders use Finder's folder in your accent
-colour, and a frameless page meets the sidebar at a hairline. Mac style also uses
-Streamlined's tighter sidebar spacing, which takes effect the next time Vane opens.
 
 **App icon.** In **Settings → Appearance → App Icon**, scroll horizontally and click an icon.
 A ring marks the current choice. Options include Normal, Dark, Galaxy, Candy, Neon, Fluted Glass,
@@ -149,7 +147,7 @@ Shortcuts are covered in [shortcut settings](BROWSING.md#shortcuts-and-keyboard-
 ## Settings
 
 Press <kbd>⌘,</kbd>. Click any card's header to expand it. **General** holds everyday
-choices, **Updates**, and **Previews**; **Appearance** holds interface style, page frame, Mac style, and
+choices, **Updates**, and **Previews**; **Appearance** holds interface style, page frame, and
 app icons; **Advanced** groups Interface, Performance,
 Windows and Tabs, Media, Developer, and Backup and Restore.
 

@@ -2,9 +2,8 @@ import AppKit
 import SwiftUI
 
 struct AppearancePane: View {
-    @AppStorage(Look.interfaceStyleKey) private var interfaceStyle = "default"
+    @AppStorage(Look.interfaceStyleKey, store: .vane) private var interfaceStyle = "default"
     @AppStorage(BrowserPageFrame.hiddenKey, store: .vane) private var hidesPageFrame = false
-    @AppStorage(MacStyle.key, store: .vane) private var macStyle = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.inset * 1.5) {
@@ -13,16 +12,13 @@ struct AppearancePane: View {
                     SettingsRow("Hide page frame", icon: "rectangle.inset.filled", tint: .blue) {
                         Toggle("Hide page frame", isOn: $hidesPageFrame).labelsHidden()
                     }
-                    SettingsRow("Mac style", icon: "macwindow", tint: .cyan) {
-                        Toggle("Mac style", isOn: $macStyle).labelsHidden()
-                            .help("Liquid Glass buttons, Finder-style folder icons, and a hairline beside a frameless page. Its tighter sidebar spacing applies the next time Vane opens.")
-                    }
                     SettingsRow("Interface style", icon: "rectangle.compress.vertical", tint: .gray) {
                         Picker("Interface style", selection: $interfaceStyle) {
                             Text("Default").tag("default")
                             Text("Streamlined").tag("streamlined")
+                            Text("Mac").tag("mac")
                         }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                            .help("Streamlined tightens the sidebar and command bar. Applies the next time Vane opens.")
+                            .help("Streamlined tightens the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, and a roomier top row. Applies the next time Vane opens.")
                     }
                 }
             }

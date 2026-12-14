@@ -1,14 +1,12 @@
 import SwiftUI
 
-/// Appearance › Mac style: Vane's chrome dressed the way macOS's own apps are. The sidebar's
-/// buttons sit on Liquid Glass in the round and capsule groups Safari uses, folders take
-/// Finder's symbol in the system accent colour, and the sidebar is spaced like a source
-/// list. One app-wide setting; off keeps Vane's original look.
-///
-/// Kept in this file so the shared views only gain a modifier or a branch each.
-enum MacStyle {
-    static let key = "macStyle"
-}
+// Interface style › Mac (`Look.mac`): Vane's chrome dressed the way macOS's own apps are.
+// The sidebar's buttons sit on Liquid Glass in the round and capsule groups Safari uses,
+// in a roomier top row; folders take Finder's symbol in the system accent colour; and a
+// frameless page meets the sidebar at a hairline. Read once at launch, like Streamlined,
+// whose density it shares: the top row's height places the traffic lights.
+//
+// Kept in this file so the shared views only gain a modifier or a branch each.
 
 /// The shape a glass group takes: one button is a circle, a run of them a capsule.
 enum MacGlassShape {
@@ -17,31 +15,25 @@ enum MacGlassShape {
 }
 
 private struct MacGlassGroup: ViewModifier {
-    @AppStorage(MacStyle.key, store: .vane) private var macStyle = false
     let shape: MacGlassShape
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
 
     func body(content: Content) -> some View {
-        if macStyle {
-            GlassEffectContainer {
-                switch shape {
-                case .circle:
-                    content.glassEffect(.regular.interactive(), in: .circle)
-                case .capsule:
-                    content
-                        .padding(.horizontal, MacStyleMetrics.capsulePadding)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                }
+        if Look.mac {
+            // The glass's own press response is motion too: Reduce Motion and Battery
+            // Saver keep the glass and drop the response. No padding at a capsule's ends —
+            // the 32pt targets already clear its curve, and `SidebarChromeLayout` counts
+            // the targets alone.
+            let glass = Glass.regular.interactive(!(reduceMotion || batterySaver.isActive))
+            switch shape {
+            case .circle: content.glassEffect(glass, in: .circle)
+            case .capsule: content.glassEffect(glass, in: .capsule)
             }
         } else {
             content
         }
     }
-}
-
-enum MacStyleMetrics {
-    /// Breathing room at a capsule's round ends, so the first and last glyphs are not
-    /// pressed against the curve.
-    static let capsulePadding: CGFloat = 2
 }
 
 extension View {

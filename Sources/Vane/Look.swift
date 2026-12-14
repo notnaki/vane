@@ -9,13 +9,16 @@ enum Look {
     /// The hazard tape round a Developer Mode page, and its "DEV" tag.
     static let developerYellow = Color(red: 1.0, green: 0.82, blue: 0.0)
     static let sidebarWidth: CGFloat = 228
-    /// Interface style: Default, or Streamlined — a denser sidebar and command bar, set as one
+    /// Interface style: Default, Streamlined — a denser sidebar and command bar — or Mac, set as one
     /// style rather than separate presets. Read once at launch: the sidebar's native row caches
     /// are laid out on these numbers, so a change applies the next time Vane opens.
     static let interfaceStyleKey = "interfaceStyle"
-    /// Appearance › Mac style brings Streamlined's source-list density with it.
-    static let streamlined = UserDefaults.vane.string(forKey: interfaceStyleKey) == "streamlined"
-        || UserDefaults.vane.bool(forKey: MacStyle.key)
+    private static let interfaceStyle = UserDefaults.vane.string(forKey: interfaceStyleKey)
+    /// Interface style › Mac: Safari-like chrome — Liquid Glass buttons in a roomier top row,
+    /// Finder's folder icon, a hairline beside a frameless page — on Streamlined's density.
+    /// See `MacStyle.swift`.
+    static let mac = interfaceStyle == "mac"
+    static let streamlined = interfaceStyle == "streamlined" || mac
     /// Settings cards, the find bar, and compact popovers. Arc's card corner is tight —
     /// 5–6pt fitted to the 2x corner profile — while their rows are round; they are not one
     /// family.
@@ -224,13 +227,13 @@ enum Look {
     /// The sidebar's two fixed strips: traffic lights and navigation above, library and
     /// spaces below. Arc's top strip is 45 tall with the lights and glyphs centred at 22.5;
     /// its footer glyphs sit 24 above the window's bottom edge.
-    static let topRow: CGFloat = 28
+    static let topRow: CGFloat = mac ? 36 : 28
     /// Above the top row, so its centre line is `lightsCentre` below the window's edge — the
     /// line the traffic lights are brought down to in `VaneWindow`. The lights move to the
     /// row, not the row to the lights.
     static let topInset: CGFloat = 9
     /// The traffic lights' centre line, and so the top row's.
-    static let lightsCentre: CGFloat = 23
+    static let lightsCentre: CGFloat = topInset + topRow / 2
     /// A light's disc: AppKit's own, which fills its 14pt button edge to edge. Ours is laid
     /// exactly over it — a point smaller and the grey underneath shows as a halo.
     static let lightDisc: CGFloat = 14
@@ -397,6 +400,8 @@ enum Look {
     /// The sidebar's symbol buttons: the top row and the footer (16 medium: sidebar.left
     /// 37×29px, arrow.left 30×24, plus 28×28).
     static let icon = Font.system(size: 16, weight: .medium)
+    /// The top row's glyphs: Mac style draws them lighter, as Safari's toolbar does.
+    static let headerIcon = mac ? Font.system(size: 15, weight: .regular) : icon
     /// The address pill's two glyphs, a step smaller than the top row's (link 29×29px).
     static let pillGlyph = Font.system(size: 14, weight: .medium)
     /// A split's row: one row-height container with a pill per pane in it. The inset is what
@@ -519,6 +524,9 @@ enum Look {
     /// A settings button or popup's fill (45 on 30), 24 tall.
     static let controlFill = ink(0.08)
     static let control: CGFloat = 24
+    /// The top row's buttons: Mac style seats them on 32pt glass, as roomy as Safari's.
+    static let headerControl: CGFloat = mac ? macHeaderControl : control
+    static let macHeaderControl: CGFloat = 32
     /// A footer dot for a space that is not the current one (101 on 66, 16px).
     static let dotFill = ink(0.20)
 

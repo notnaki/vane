@@ -19,6 +19,9 @@ import XCTest
             let streamlined = try renderAppearance()
             XCTAssertNotEqual(normal, streamlined,
                               "The relocated picker must read the existing isolated interface-style preference")
+            UserDefaults.vane.set("mac", forKey: Look.interfaceStyleKey)
+            let mac = try renderAppearance()
+            XCTAssertNotEqual(streamlined, mac, "The picker must offer Mac as its own interface style")
             try await loop.close()
         } catch { try await loop.close(); throw error }
     }
@@ -42,6 +45,15 @@ import XCTest
                               "Appearance must render the same frame preference the browser reads")
             try await loop.close()
         } catch { try await loop.close(); throw error }
+    }
+
+    /// Mac's roomier top row moves the traffic lights with it, and its 32pt glass buttons
+    /// still fit beside them in a default-width sidebar without falling back to the menu.
+    func testMacHeaderKeepsTheLightsCentredAndFitsTheDefaultSidebar() {
+        XCTAssertEqual(Look.lightsCentre, Look.topInset + Look.topRow / 2)
+        XCTAssertLessThanOrEqual(Look.inset * 2 + Look.trafficLights + Look.macHeaderControl * 4,
+                                 Look.sidebarWidth)
+        XCTAssertFalse(SidebarChromeLayout(width: Look.sidebarWidth).usesOverflow)
     }
 
     /// The offscreen host can render controls without populating its AX tree.

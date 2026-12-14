@@ -972,7 +972,6 @@ struct WebCard: View {
     @ProfileChromeObserved private var profileManager = ProfileManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let showsFrame: Bool
-    @AppStorage(MacStyle.key, store: .vane) private var macStyle = false
     private var gap: CGFloat { showsFrame ? Look.cardGap : 0 }
     private var radius: CGFloat { showsFrame ? Look.pageRadius : 0 }
     @AppStorage(MainToolbar.prefKey, store: .vane) private var showsToolbar = false
@@ -996,7 +995,7 @@ struct WebCard: View {
         // Mac style: a frameless page meets the docked sidebar at a hairline, as in Finder
         // and Safari, so a page the colour of the sidebar still has an edge.
         .overlay(alignment: .leading) {
-            if !showsFrame, macStyle, store.sidebarShown, !store.isLittle {
+            if !showsFrame, Look.mac, store.sidebarShown, !store.libraryOpen, !store.isLittle {
                 MacSidebarSeparator()
             }
         }
@@ -1553,18 +1552,30 @@ private struct TopRowContent: View {
     var body: some View {
         HStack(spacing: layout.headerSpacing) {
             if !fullScreen { Spacer().frame(width: Look.trafficLights) }
-            // Narrow, the toggle rides with the buttons; with them gone it stands alone.
-            if !layout.usesOverflow || !showsNavigation { toggle.chromeGlass(.circle) }
-            Spacer(minLength: 0)
-            if showsNavigation {
-                ActiveNavButtons(spacing: layout.navigationSpacing, showsSidebarToggle: layout.usesOverflow)
-                    .chromeGlass(.capsule)
-                    .transition(.opacity)
+            if Look.mac, showsNavigation {
+                // Mac style groups the toggle with the page's buttons in one glass capsule
+                // at the trailing edge, as Safari groups its sidebar's, which leaves the
+                // lights clear room at a default width.
+                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    if !layout.usesOverflow { toggle }
+                    ActiveNavButtons(spacing: 0, showsSidebarToggle: layout.usesOverflow)
+                }
+                .chromeGlass(.capsule)
+                .transition(.opacity)
+            } else {
+                // Narrow, the toggle rides with the buttons; with them gone it stands alone.
+                if !layout.usesOverflow || !showsNavigation { toggle.chromeGlass(.circle) }
+                Spacer(minLength: 0)
+                if showsNavigation {
+                    ActiveNavButtons(spacing: layout.navigationSpacing, showsSidebarToggle: layout.usesOverflow)
+                        .transition(.opacity)
+                }
             }
         }
         .frame(height: Look.topRow)
         .buttonStyle(TactileButtonStyle())
-        .font(Look.icon)
+        .font(Look.headerIcon)
         .foregroundStyle(Look.inkSecondary)
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: layout.usesOverflow)
         .onAppear { syncFullScreen() }
@@ -1725,7 +1736,6 @@ private struct NavGlyphs: View {
 /// pill's trailing edge. Equal slots also keep Stop from moving its neighbours.
 private struct NavigationTarget: ViewModifier {
     @Environment(\.spaceChromeTheme) private var chromeTheme
-    @AppStorage(MacStyle.key, store: .vane) private var glass = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
@@ -1733,9 +1743,9 @@ private struct NavigationTarget: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .frame(width: Look.control, height: Look.control)
+            .frame(width: Look.headerControl, height: Look.headerControl)
             .background(enabled && hovering ? chromeTheme.hovered : .clear,
-                        in: ChromeGlassHoverShape(round: glass))
+                        in: ChromeGlassHoverShape(round: Look.mac))
             .contentShape(.rect)
             .searchGatedHover($hovering)
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: enabled && hovering)
@@ -1808,6 +1818,7 @@ struct MainToolbarBar: View {
                     TopRow(showsNavigation: false).fixedSize().transition(.opacity)
                 }
                 NavButtons(tab: tab, reloads: !trimmed)
+                    .chromeGlass(.capsule)
             }
             // The host, then its page actions: two of the row's three parts.
             AddressPill(tab: tab, plain: true, actions: !trimmed,
@@ -4986,8 +4997,10 @@ struct FolderGlyph: View {
     var showsArrivals = false
     /// The default icon opens on its own layer; see `NativeSidebarDecoration`.
     var native = false
-    @AppStorage(MacStyle.key, store: .vane) private var macStyle = false
     private var arrivalMark: Bool { showsArrivals && folder.collapsed && !dropOpen }
+    /// Arc's folder artwork, whose front panel a source badge is projected onto. Mac
+    /// style's Finder symbol has no panel, so its badges sit in the corner as on a custom icon.
+    private var faceArtwork: Bool { folder.icon == Folder.defaultIcon && !Look.mac }
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     private var expanded: Bool { !folder.collapsed || dropOpen }
     private var previewing: Bool { allowsHoverPreview && hovering && !reduced }
@@ -4995,7 +5008,7 @@ struct FolderGlyph: View {
     private var openness: CGFloat { iconOpen ? 1 : 0 }
     var body: some View {
         Group {
-            if folder.icon == Folder.defaultIcon, macStyle {
+            if folder.icon == Folder.defaultIcon, Look.mac {
                 MacFolderIcon()
                     .frame(width: Look.tileIcon, height: Look.tileIcon)
             } else if folder.icon == Folder.defaultIcon, native {
@@ -5020,7 +5033,7 @@ struct FolderGlyph: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 9, weight: .bold))
                 .offset(y: 1.5)
-                .opacity(arrivalMark && (folder.icon != Folder.defaultIcon || live == nil) ? 1 : 0)
+                .opacity(arrivalMark && (!faceArtwork || live == nil) ? 1 : 0)
                 .animation(reduced ? nil : Look.quick, value: arrivalMark)
                 .transaction { if reduced { $0.disablesAnimations = true } }
                 .allowsHitTesting(false)
@@ -5031,7 +5044,7 @@ struct FolderGlyph: View {
         // their corner badge because their artwork has no folder face to project.
         .overlay(alignment: .bottomTrailing) {
             if folder.live != nil, let live {
-                if folder.icon == Folder.defaultIcon {
+                if faceArtwork {
                     LiveBadge(live: live, folder: folder.id, showsArrivals: arrivalMark)
                         .offset(FolderFace.badgeOffset)
                         .frame(width: Look.tileIcon, height: Look.tileIcon)
@@ -5045,7 +5058,7 @@ struct FolderGlyph: View {
             } else if let owner = folder.extensionOwner {
                 // An extension's folder wears its icon, as a live folder wears GitHub's.
                 let badge = ExtensionFolderBadge(owner: owner)
-                if folder.icon == Folder.defaultIcon {
+                if faceArtwork {
                     badge.opacity(arrivalMark ? 0 : 1)
                         .offset(FolderFace.badgeOffset)
                         .frame(width: Look.tileIcon, height: Look.tileIcon)
@@ -7246,7 +7259,6 @@ private struct LibraryButton: View {
 
     private var filled: Bool { !archive.entries.isEmpty || !downloads.items.isEmpty || hasPreviewItems }
     private var hoverActive: Bool { hovered || hover.isVisible }
-    @AppStorage(MacStyle.key, store: .vane) private var macStyle = false
 
     private var control: some View {
         // Never disabled any more: the panel has this profile's Spaces and its history in
@@ -7260,7 +7272,7 @@ private struct LibraryButton: View {
                 .offset(y: -4)
                 .frame(width: Look.footerControl, height: Look.footerControl)
                 .background(hoverActive ? chromeTheme.hovered : .clear,
-                            in: macStyle ? AnyShape(.circle) : AnyShape(.rect(cornerRadius: 8)))
+                            in: Look.mac ? AnyShape(.circle) : AnyShape(.rect(cornerRadius: 8)))
                 .contentShape(.rect)
         }
             // A ring around the glyph while anything is downloading, so progress is visible
