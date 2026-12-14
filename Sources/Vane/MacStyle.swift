@@ -113,3 +113,19 @@ extension View {
         if Look.mac { self } else { environment(\.colorScheme, .dark) }
     }
 }
+
+// MARK: - Sidebar rows
+
+/// The selected sidebar row in Mac style: a capsule of Liquid Glass, as Safari's sidebar
+/// marks its current tab. Static glass: the row itself answers the pointer, so the glass
+/// takes no press response, and nothing about it moves under Reduce Motion.
+struct MacRowGlass: View {
+    let radius: CGFloat
+
+    var body: some View {
+        Color.clear
+            .glassEffect(.regular, in: .rect(cornerRadius: radius, style: .continuous))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}

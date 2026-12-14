@@ -49,11 +49,13 @@ enum Look {
     static let pillRadius: CGFloat = 12
     /// The sidebar's three heights, one family: a row, the address pill above it, and a
     /// favourites tile — Arc's, measured off the reference at 2x (36 on a 41 pitch, 36, 46).
-    static let rowHeight: CGFloat = streamlined ? 30 : 36
+    /// Mac style sits between the two, on a roomier pitch than Streamlined's, the way
+    /// Safari's sidebar spaces its tabs.
+    static let rowHeight: CGFloat = mac ? 34 : streamlined ? 30 : 36
     /// Between rows, so a selected fill never touches its neighbour's. `rowHeight + rowGap`
     /// is the 41pt pitch the whole sidebar is laid out on (Vesta 474 → NoNote 556 → … every
     /// row 82px apart in ref 1).
-    static let rowGap: CGFloat = streamlined ? 2 : 5
+    static let rowGap: CGFloat = mac ? 4 : streamlined ? 2 : 5
     static let pillHeight: CGFloat = 36
     static let tileHeight: CGFloat = 46
     /// The go-home badge in a favourite tile's top-right corner: disc, glyph, and inset.
@@ -67,8 +69,9 @@ enum Look {
     /// at 2x beside it: 20px from page to window edge.
     static let cardGap: CGFloat = 10
     /// Inside a row: from its fill to the favicon, and from the favicon to the title.
-    static let rowInset: CGFloat = 10
-    static let rowSpacing: CGFloat = streamlined ? 9 : 11
+    /// Mac style gives the favicon more room from the row's edge, as Safari's sidebar does.
+    static let rowInset: CGFloat = mac ? 14 : 10
+    static let rowSpacing: CGFloat = mac ? 10 : streamlined ? 9 : 11
     /// A wandered pin's Return tile draws around the ordinary favicon slot.
     static let returnTileSize: CGFloat = rowHeight
     static let returnMarkerGap: CGFloat = 3

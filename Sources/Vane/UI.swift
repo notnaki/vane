@@ -5316,7 +5316,14 @@ struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
         .padding(.trailing, trailingInset)
         .frame(width: morph?.width, height: morph?.height ?? Look.rowHeight)
         .background {
-            RoundedRectangle(cornerRadius: Look.pillRadius)
+            // Mac style: the selected row is a Liquid Glass capsule, as in Safari's sidebar.
+            if glassSelected {
+                MacRowGlass(radius: highlightRadius)
+                    .opacity(1 - (morph?.progress ?? 0))
+            }
+        }
+        .background {
+            RoundedRectangle(cornerRadius: highlightRadius, style: Look.mac ? .continuous : .circular)
                 // Fade one ink colour rather than interpolating toward transparent black.
                 .fill(Look.ink(1))
                 .padding(.leading, selected || ticked ? 0 : hoverLeadingInset)
@@ -5328,7 +5335,7 @@ struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
                            value: highlightOpacity)
                 .id(reduceMotion || batterySaver.isActive)
         }
-        .hairline(radius: Look.pillRadius, ticked && selected
+        .hairline(radius: highlightRadius, ticked && selected
                   ? chromeTheme.selectedEdge.opacity(1 - (morph?.progress ?? 0)) : .clear)
         .overlay {
             if let morph {
@@ -5340,7 +5347,15 @@ struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     }
 
     private var highlightOpacity: Double {
-        selected || ticked ? Look.selectedAlpha : ((held || hovering) && hoverHighlight ? Look.hoveredAlpha : 0)
+        if glassSelected { return 0 }
+        return selected || ticked ? Look.selectedAlpha : ((held || hovering) && hoverHighlight ? Look.hoveredAlpha : 0)
+    }
+
+    private var glassSelected: Bool { Look.mac && (selected || ticked) }
+
+    /// Mac style rounds a row's highlight into a capsule; Arc's is a rounded rectangle.
+    private var highlightRadius: CGFloat {
+        Look.mac ? (morph?.height ?? Look.rowHeight) / 2 : Look.pillRadius
     }
 }
 
