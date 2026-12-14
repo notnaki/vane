@@ -59,6 +59,11 @@
 	<string>public.app-category.productivity</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Vane uses the camera to scan QR codes, and when a website you're visiting asks to use it.</string>
 	<key>NSFaceIDUsageDescription</key>

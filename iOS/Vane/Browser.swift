@@ -40,6 +40,12 @@ import WebKit
     /// Incognito's text size and desktop mode: this tab only, never written to disk.
     var zoom: CGFloat?
     var desktop: Bool?
+    /// Incognito's not-secure (http) sites allowed in this tab: never written to disk.
+    var insecureHosts: Set<String> = []
+    /// What the address bar last sent here, until it commits or fails: Vane started it, so its
+    /// questions ask even after a Cancel. `guessed` when Vane put the https:// in front itself.
+    var typed: URL?
+    var guessed = false
     /// The tab was opened straight onto a file that downloaded instead: nothing is left to show.
     var onDownloadOnly: () -> Void = {}
     /// Set when a drag starts at the top of the page: travel down counts from 0 and the page's
@@ -108,7 +114,8 @@ import WebKit
             } },
             web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated {
                 guard let self else { return }
-                self.progress = web.estimatedProgress
+                // A failed load reports its last progress after isLoading has gone false; only a load in flight shows the bar.
+                self.progress = web.isLoading ? web.estimatedProgress : 0
                 // Half loaded, the page has usually drawn its top: the status bar takes its colour now, not at the end.
                 // Once per load, not on every progress step after.
                 if web.estimatedProgress < 0.5 { self.sampledHalf = false }
@@ -570,7 +577,16 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     func go(_ url: URL?) {
         guard let url else { return }
         open(url, newTab: editing == .newTab || selected == nil)
+        selected?.typed = url
+        selected?.guessed = false
         editing = nil
+    }
+    /// Typed text, read as `destination(for:)` does. A bare address Vane sent to https itself may
+    /// offer its http version if nothing answers there (PageDelegate).
+    func go(typed text: String) {
+        let url = destination(for: text)
+        go(url)
+        if let url, url == Self.guess(text) { selected?.guessed = true }
     }
 
     /// Text from the address field: a URL if it looks like one, otherwise a search.
@@ -578,8 +594,13 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         if let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host() != nil { return url }
-        if !text.contains(" "), text.contains("."), let url = URL(string: "https://" + text), url.host()?.contains(".") == true { return url }
-        return engine.url(for: text)
+        return Self.guess(text) ?? engine.url(for: text)
+    }
+    /// An address typed without a scheme: https first.
+    private static func guess(_ text: String) -> URL? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.contains(" "), text.contains("."), let url = URL(string: "https://" + text), url.host()?.contains(".") == true else { return nil }
+        return url
     }
     func suggestions(for text: String) -> [Visit] {
         guard !text.isEmpty else { return [] }
