@@ -2,6 +2,7 @@ import AppKit
 import LocalAuthentication
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 /// Records whether the lock took its prompt down. Never evaluated, so never on screen.
 final class SpyContext: LAContext {

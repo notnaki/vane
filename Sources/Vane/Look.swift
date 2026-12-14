@@ -55,7 +55,7 @@ package enum Look {
     static let goHomeBadgeInset: CGFloat = 3
     static let goHomeBadgeDelay: Duration = .milliseconds(600)
     /// The sidebar's side padding, and the gap between a pill's edge and the card.
-    static let inset: CGFloat = 8
+    package static let inset: CGFloat = 8
     /// Clearance around the page card on its top, trailing and bottom edges. Arc's, measured
     /// at 2x beside it: 20px from page to window edge.
     static let cardGap: CGFloat = 10
@@ -83,7 +83,7 @@ package enum Look {
     /// is the target; the glyph is only what you can see of it.
     static let rowTarget: CGFloat = control
     /// From the address pill's fill to its host text.
-    static let pillInset: CGFloat = 14
+    package static let pillInset: CGFloat = 14
     /// Between the pill's glyphs and the host between them. An action badge is sized against
     /// it: a badge wider than its icon plus this gap would touch the glyph beside it.
     static let pillGlyphGap: CGFloat = 8
@@ -191,13 +191,13 @@ package enum Look {
     static let splitDropBand: CGFloat = 0.25
 
     // Settings. Arc's rows are 43 (86px), its link rows 34, its list rows 32 on a 40 pitch.
-    static let settingsRow: CGFloat = 43
+    package static let settingsRow: CGFloat = 43
     /// Settings fields and search share a comfortable height, independently of compact browser chrome.
     static let settingsControl: CGFloat = 32
     static let settingsSearch: CGFloat = 36
     static let settingsPicker: CGFloat = 200
     /// From a card's edge to its row content, and where its dividers start and stop.
-    static let cardInset: CGFloat = inset + 6
+    package static let cardInset: CGFloat = inset + 6
     /// A row that is only a title and an arrow ("Your Data and Settings").
     static let linkRow: CGFloat = 34
     /// A row of the Profiles list: its fill, and the vertical margin that makes the pitch.
@@ -335,7 +335,7 @@ package enum Look {
     /// own extension has disabled for this page, or a pinned glyph on a pill with no tab.
     static let dimmed: Double = 0.4
     /// Between a title and the caption under it — a site row and the popover's header.
-    static let captionGap: CGFloat = 2
+    package static let captionGap: CGFloat = 2
     /// A site row's vertical padding. Derived so a row with one line of title is exactly
     /// `rowHeight` tall with a `control` in it, and a row with a caption grows from there.
     static let rowPadding: CGFloat = (rowHeight - control) / 2
@@ -348,20 +348,20 @@ package enum Look {
 
     /// Text uses the same system face and metrics in SwiftUI and AppKit. Keep SF Symbols
     /// separate: their optical size and weight belong to the icon, not to its label.
-    enum Typography {
-        struct Style {
+    package enum Typography {
+        package struct Style {
             let size: CGFloat
             let weight: NSFont.Weight
 
             var native: NSFont { .systemFont(ofSize: size, weight: weight) }
-            var font: Font { Font(native) }
+            package var font: Font { Font(native) }
         }
 
         static let body = Style(size: 13, weight: .regular)
         static let sidebar = Style(size: Look.streamlined ? 13 : 14, weight: .regular)
         static let sidebarHeading = Style(size: Look.streamlined ? 13 : 14, weight: .semibold)
         static let caption = Style(size: 11, weight: .regular)
-        static let secondary = Style(size: 12, weight: .regular)
+        package static let secondary = Style(size: 12, weight: .regular)
         static let heading = Style(size: 13, weight: .semibold)
         static let result = Style(size: 13, weight: .medium)
         /// The sidebar URL editor keeps the sidebar's scale inside its compact field row.
@@ -370,7 +370,7 @@ package enum Look {
         static let featureHeading = Style(size: 16, weight: .semibold)
         static let compactCaption = Style(size: 10, weight: .semibold)
         static let dialog = Style(size: 20, weight: .semibold)
-        static let shortcut = Style(size: 12, weight: .semibold)
+        package static let shortcut = Style(size: 12, weight: .semibold)
         static let badge = Style(size: 8, weight: .semibold)
         static let tileLabel = Style(size: 10, weight: .medium)
     }
@@ -382,12 +382,12 @@ package enum Look {
     /// Space headers are compact; folder names keep the row size. Both are semibold.
     static let spaceTitle = Typography.heading.font
     static let folderTitle = Typography.sidebarHeading.font
-    static let caption = Typography.caption.font
+    package static let caption = Typography.caption.font
     /// Tidy | Clear: a point under caption, heavy, so the pair stays narrow.
     static let sectionCaption = Typography.compactCaption.font
     /// A settings footnote. Arc's are 12, a step under the rows they explain.
     package static let footnote = Typography.secondary.font
-    static let heading = Typography.heading.font
+    package static let heading = Typography.heading.font
     static let dialogTitle = Typography.dialog.font
     static let shortcut = Typography.shortcut.font
     /// Secondary type: the find field, a download's name, the current space's dot.
@@ -468,7 +468,7 @@ package enum Look {
     /// Something is wrong with the page rather than with the chrome: a connection that is
     /// not secure. The one colour in the window that is not `ink` or the user's accent,
     /// because a warning set in the same grey as everything else is not a warning.
-    static let warning = Color.orange
+    package static let warning = Color.orange
 
     /// The one-pixel lines: dividers, field borders.
     static let hairline = ink(0.08)
@@ -516,7 +516,7 @@ package enum Look {
 
     /// A settings button or popup's fill (45 on 30), 24 tall.
     package static let controlFill = ink(0.08)
-    static let control: CGFloat = 24
+    package static let control: CGFloat = 24
     /// A footer dot for a space that is not the current one (101 on 66, 16px).
     static let dotFill = ink(0.20)
 
@@ -687,10 +687,10 @@ package enum Look {
     /// The one blur allowed on a floating surface, *under* `barFill`. Arc's bar is flat —
     /// no Liquid Glass, no specular rim, no refraction — but the page behind it is still
     /// softened rather than merely dimmed, which is what this does and all it does.
-    static let barMaterial = AnyShapeStyle(Material.regular)
+    package static let barMaterial = AnyShapeStyle(Material.regular)
     /// The bar's stroke (74 on 20): brighter than a hairline because it sits on the darkest
     /// surface in the app and has a shadow outside it to hold against.
-    static let barStroke = Color.white.opacity(0.22)
+    package static let barStroke = Color.white.opacity(0.22)
     /// Command bar row fills (42 on 20). Quieter than the sidebar's: the bar's ground is
     /// already dark, and a strong grey block there reads as a button, not a highlight.
     static let barSelected = Color.white.opacity(0.10)
@@ -700,19 +700,19 @@ package enum Look {
     static let chipFill = Color.white.opacity(0.05)
     /// The bar's type: a title (208 on 20), the placeholder (149), a trailing verb (97), and
     /// the selected row's, which is white.
-    static let barText = Color.white.opacity(0.80)
+    package static let barText = Color.white.opacity(0.80)
     static let barPlaceholder = Color.white.opacity(0.55)
     static let barTrailing = Color.white.opacity(0.33)
     static let barGlyph = Color.white.opacity(0.68)
-    static let barSelectedText = Color.white
+    package static let barSelectedText = Color.white
     static let barShadow = Color.black.opacity(0.5)
     static let barShadowRadius: CGFloat = 30
     static let barShadowY: CGFloat = 12
     /// The small floaters inside the card — find, the save-password prompt. Lighter and
     /// tighter than the bar's: they sit on the page, not over the whole window.
-    static let floatShadow = Color.black.opacity(0.3)
-    static let floatShadowRadius: CGFloat = 12
-    static let floatShadowY: CGFloat = 4
+    package static let floatShadow = Color.black.opacity(0.3)
+    package static let floatShadowRadius: CGFloat = 12
+    package static let floatShadowY: CGFloat = 4
     /// How far down the slot a lifted row leaves goes: still a row, plainly not the one in
     /// your hand.
     static let lifted: Double = 0.3
@@ -820,7 +820,7 @@ package enum Look {
 
     // Toasts: a pill above the sidebar's footer, gone after `Prefs.toastSeconds` —
     // `toastDuration` is where that starts — unless the pointer is holding it there.
-    static let toastHeight: CGFloat = 32
+    package static let toastHeight: CGFloat = 32
     static let toastDuration: Double = 3
     /// Quit confirmation: a dark glass card, with room outside its hosting view's content
     /// for the soft shadow to fade instead of being cut at the card's bounds.

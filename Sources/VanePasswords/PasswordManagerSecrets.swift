@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import LocalAuthentication
+import vane
 
 /// The manager's temporary plaintext, separate from its names-only login list. Settings
 /// retains its hosting view on close, so these values need an explicit window lifetime.
@@ -82,7 +83,7 @@ import LocalAuthentication
     typealias Authenticate = @MainActor (String, @escaping @MainActor (Bool) -> Void) -> LAContext?
     /// Evaluates Touch ID on the pane's embedded context.
     typealias Inline = @MainActor (LAContext, String, @escaping @MainActor (Bool) -> Void) -> LAContext?
-    nonisolated static let requiredKey = "passwordsRequireAuthentication"
+    nonisolated static let requiredKey = PasswordsHooks.paneLockRequiredKey
     static var required: Bool { !SecurityOptOut.isOff(requiredKey) }
     static let shared = PasswordPaneLock(observing: true)
 

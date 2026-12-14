@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VanePasswords
 import VaneCore
 
 @MainActor final class BackupRestoreTests: XCTestCase {

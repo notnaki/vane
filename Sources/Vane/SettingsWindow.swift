@@ -5,7 +5,7 @@ import SwiftUI
 /// a home (`Settings` in Develop.swift, `Blocker.enabled(for:)`, `Search.current`) and is read
 /// straight from there.
 @MainActor package enum Prefs {
-    static var folderUnlockMethod: FolderUnlockMethod {
+    package static var folderUnlockMethod: FolderUnlockMethod {
         get { FolderUnlockMethod(rawValue: UserDefaults.vane.string(forKey: FolderUnlockMethod.key) ?? "") ?? .touchID }
         set { UserDefaults.vane.set(newValue.rawValue, forKey: FolderUnlockMethod.key) }
     }
@@ -83,9 +83,9 @@ import SwiftUI
     }
 }
 
-enum FolderUnlockMethod: String, CaseIterable {
+package enum FolderUnlockMethod: String, CaseIterable {
     case touchID, system
-    static let key = "folderUnlockMethod"
+    package static let key = "folderUnlockMethod"
 }
 
 /// The two answers the Links pane's "Open links from other apps in" offers.
@@ -98,9 +98,9 @@ package enum LinkTarget {
 /// The settings window. ponytail: one NSWindow we own, made once and reused — the app has
 /// no AppDelegate and no `Settings` scene to hang a SwiftUI settings scene off, and the
 /// frame autosave gives "remembers where it was" for free.
-@MainActor enum SettingsWindow {
+@MainActor package enum SettingsWindow {
     private static var window: NSWindow?
-    static let presentationRequest = Notification.Name("VaneSettingsPresentation")
+    package static let presentationRequest = Notification.Name("VaneSettingsPresentation")
     /// The selected tab, shared by the toolbar (AppKit) and the panes (SwiftUI).
     private static let selection = SettingsSelection()
     private static let tabs = SettingsToolbar(selection)
@@ -172,18 +172,18 @@ package enum LinkTarget {
     /// monitor is app-wide, so a keystroke anywhere else is not the shortcut being typed —
     /// see `ShortcutsPane.reach`. False once the window is closed, which is the case that
     /// left the recorder eating every key in the browser.
-    static func holds(_ candidate: NSWindow?) -> Bool {
+    package static func holds(_ candidate: NSWindow?) -> Bool {
         guard let candidate, let window else { return false }
         return candidate === window && window.isVisible
     }
 
     /// Settings is open and in front, so a pane may start an unlock on its own.
-    static var isKey: Bool { window.map { $0.isVisible && $0.isKeyWindow } ?? false }
+    package static var isKey: Bool { window.map { $0.isVisible && $0.isKeyWindow } ?? false }
 
     /// Told when this window closes; the token unregisters it again. Recorders and password
     /// drafts must let go of their temporary state as soon as Settings closes. The pane's
     /// `.onDisappear` never fires because its hosting view is kept for the next opening.
-    static func onClose(_ then: @escaping @MainActor () -> Void) -> Any? {
+    package static func onClose(_ then: @escaping @MainActor () -> Void) -> Any? {
         guard let window else { return nil }
         return NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main
@@ -338,17 +338,17 @@ struct SettingsToggleStyle: ToggleStyle {
 /// A grouped card. `_VariadicView` is how a container gets at its children one by one —
 /// without it a ViewBuilder is one opaque blob and there is nowhere to put the hairlines.
 /// `divided: false` for a card of links, which Arc runs together without lines.
-struct SettingsCard<Content: View>: View {
+package struct SettingsCard<Content: View>: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     var divided = true
     @ViewBuilder var content: Content
 
-    init(divided: Bool = true, @ViewBuilder content: () -> Content) {
+    package init(divided: Bool = true, @ViewBuilder content: () -> Content) {
         self.divided = divided
         self.content = content()
     }
 
-    var body: some View {
+    package var body: some View {
         Group {
             if divided {
                 _VariadicView.Tree(DividedRows()) { content }
@@ -376,11 +376,16 @@ private struct DividedRows: _VariadicView_MultiViewRoot {
 }
 
 /// Decorative wayfinding shared by preference rows and navigation links.
-struct SettingsIcon: View {
+package struct SettingsIcon: View {
     let symbol: String
     let tint: Color
 
-    var body: some View {
+    package init(symbol: String, tint: Color) {
+        self.symbol = symbol
+        self.tint = tint
+    }
+
+    package var body: some View {
         Image(systemName: symbol).font(Look.glyph)
             .foregroundStyle(.white)
             .frame(width: Look.iconTile, height: Look.iconTile)
@@ -390,13 +395,13 @@ struct SettingsIcon: View {
 }
 
 /// A title on the left, one control on the right.
-struct SettingsRow<Trailing: View>: View {
+package struct SettingsRow<Trailing: View>: View {
     let title: String
     let icon: String?
     let tint: Color
     @ViewBuilder var trailing: Trailing
 
-    init(_ title: String, icon: String? = nil, tint: Color = .blue,
+    package init(_ title: String, icon: String? = nil, tint: Color = .blue,
          @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.icon = icon
@@ -404,7 +409,7 @@ struct SettingsRow<Trailing: View>: View {
         self.trailing = trailing()
     }
 
-    var body: some View {
+    package var body: some View {
         HStack(spacing: Look.inset) {
             if let icon { SettingsIcon(symbol: icon, tint: tint) }
             Text(title).font(Look.text).foregroundStyle(Look.inkPrimary)
@@ -422,10 +427,10 @@ struct SettingsRow<Trailing: View>: View {
 
 /// The grey sentence that explains a card, as its last row — under a hairline, inside the
 /// stroke, the way Arc keeps an explanation with the thing it explains.
-struct Footnote: View {
+package struct Footnote: View {
     let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
+    package init(_ text: String) { self.text = text }
+    package var body: some View {
         // Arc's footnotes are a size down and a quiet grey (115 on 30).
         Text(text).font(Look.footnote).foregroundStyle(Look.inkQuiet)
             .fixedSize(horizontal: false, vertical: true)
@@ -437,16 +442,16 @@ struct Footnote: View {
 
 /// A grey title over a card ("Your Data and Settings", "File"), set in from the margin by
 /// the same inset as the rows beneath it, so it lines up with their text.
-struct SettingsSection<Content: View>: View {
+package struct SettingsSection<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
 
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+    package init(_ title: String, @ViewBuilder content: () -> Content) {
         self.title = title
         self.content = content()
     }
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: Look.inset - 2) {
             // Caption-sized, the way Arc heads "Your Data and Settings" (11pt, 109 on 27).
             Text(title).font(Look.caption).foregroundStyle(Look.inkQuiet)
@@ -535,7 +540,7 @@ private struct FieldStyle: ViewModifier {
 }
 
 /// One search treatment throughout Settings, including focus and clear behavior.
-struct SettingsSearchField: View {
+package struct SettingsSearchField: View {
     let placeholder: String
     @Binding var text: String
     var label: String
@@ -544,7 +549,7 @@ struct SettingsSearchField: View {
     @FocusState private var focused: Bool
     @Environment(\.spaceChromeTheme) private var chromeTheme
 
-    init(_ placeholder: String, text: Binding<String>, label: String? = nil,
+    package init(_ placeholder: String, text: Binding<String>, label: String? = nil,
          hint: String = "", focus: FocusState<Bool>.Binding? = nil) {
         self.placeholder = placeholder
         _text = text
@@ -553,7 +558,7 @@ struct SettingsSearchField: View {
         self.focus = focus
     }
 
-    var body: some View {
+    package var body: some View {
         let fieldFocus = focus ?? $focused
         HStack(spacing: Look.inset) {
             Image(systemName: "magnifyingglass").font(Look.fieldIcon)

@@ -149,7 +149,7 @@ enum VanePage: Equatable, Sendable {
 
 // MARK: - Opening one
 
-@MainActor enum VanePages {
+@MainActor package enum VanePages {
     /// Show `page` in this window's settings tab, or a new one, with `profileID`'s data.
     ///
     /// Always an ordinary browser window: `source` when it is one, else the frontmost, else
@@ -195,7 +195,7 @@ enum VanePage: Equatable, Sendable {
 
     /// The Passwords lock counts activity in, and may prompt over, a window whose page is
     /// vane://settings/passwords — as it does for the Settings window.
-    static func showsPasswords(in window: NSWindow?) -> Bool {
+    package static func showsPasswords(in window: NSWindow?) -> Bool {
         guard let window else { return false }
         return TabStore.all.contains {
             $0.window === window && $0.active?.vanePage?.section == .passwords && $0.active?.suspended == false
@@ -413,10 +413,10 @@ struct VanePageView: View {
         VStack(alignment: .leading, spacing: 0) {
             switch section {
             case .passwords:
-                PasswordsPane(settingsProfileID: profile.id)
+                PasswordsHooks.pane(profile.id)
                     // Leaving the section, the tab or the window is this page's "closing
                     // Settings": the list locks, so coming back asks again.
-                    .onDisappear { PasswordPaneLock.shared.lock() }
+                    .onDisappear { PasswordsHooks.lockPane() }
             case .search: SearchPane()
             default: PrivacyPane(selection: selection)
             }
