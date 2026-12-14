@@ -99,6 +99,12 @@ enum SitePrefs {
         guard action.responds(to: sel), let imp = action.method(for: sel) else { return false }
         return unsafeBitCast(imp, to: Getter.self)(action, sel)
     }
+    /// Same scheme, host and port: WebKit hands back `http://site.com` as `http://site.com/`.
+    nonisolated static func sameSite(_ a: URL, _ b: URL?) -> Bool {
+        guard let b, let scheme = a.scheme?.lowercased(), scheme == b.scheme?.lowercased() else { return false }
+        let port = { (u: URL) in u.port ?? (scheme == "https" ? 443 : 80) }
+        return a.host()?.lowercased() == b.host()?.lowercased() && port(a) == port(b)
+    }
     private static func tapped(_ action: WKNavigationAction) -> Bool {
         [.linkActivated, .formSubmitted].contains(action.navigationType) && userInitiated(action)
     }
@@ -133,9 +139,11 @@ enum SitePrefs {
            let host = url.host()?.lowercased(), !insecureAllowed(host) {
             // A plain http page asks first, rather than load without a word or fail.
             decisionHandler(.cancel, preferences)
-            // A page's own navigation is hushed after a Cancel; one from the address bar always asks.
-            let typed = action.navigationType == .other && url == tab?.typed
-            askInsecure(host, tapped: typed || Self.tapped(action)) { [weak webView] in webView?.load(action.request) }
+            // A page's own navigation is hushed after a Cancel; one from the address bar (once: a page
+            // sending itself there again doesn't count) or the back and forward buttons always asks.
+            let typed = action.navigationType == .other && Self.sameSite(url, tab?.typed)
+            if typed { tab?.typed = nil }
+            askInsecure(host, tapped: typed || action.navigationType == .backForward || Self.tapped(action)) { [weak webView] in webView?.load(action.request) }
             return
         }
         if action.targetFrame?.isMainFrame != false {
@@ -194,25 +202,25 @@ enum SitePrefs {
     private func askInsecure(_ host: String, title: String = "This site isn't secure", tapped: Bool,
                              then load: @escaping @MainActor () -> Void) {
         guard questions.mayAsk(tapped: tapped) else { return }
+        // Gone without an answer (dismissed with the sheet it sat on, or never shown) counts as Cancel.
+        let done = Once { [weak self] yes in
+            self?.questions.answered(yes: yes)
+            if yes { self?.allowInsecure(host); load() }
+        }
         let ask = UIAlertController(title: title,
                                     message: "\(host) doesn't use a secure connection, so others on this network could see or change what you send and receive.",
                                     preferredStyle: .alert)
-        ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
-            MainActor.assumeIsolated { self?.questions.answered(yes: false) }
-        })
-        ask.addAction(UIAlertAction(title: "Continue", style: .default) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.questions.answered(yes: true)
-                self?.allowInsecure(host)
-                load()
-            }
-        })
+        ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } })
+        ask.addAction(UIAlertAction(title: "Continue", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
         MacBackupImport.present(ask)
     }
     /// An address typed without a scheme goes to https first. When nothing answers there (the
     /// site has no https at all), offer its plain http version, as Safari does. Only then: a
     /// link, a bookmark or a restored tab that fails stays failed.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        // Replaced by a newer load (typed, or a policy change): the markers are that load's now.
+        let e = error as NSError
+        if (e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
         // Spent on the first failure, so the http load WebKit upgrades back to https (HSTS) can't fall back again.
         let guessed = tab?.guessed == true
         tab?.typed = nil; tab?.guessed = false
