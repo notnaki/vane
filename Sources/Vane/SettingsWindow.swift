@@ -89,8 +89,8 @@ enum FolderUnlockMethod: String, CaseIterable {
 }
 
 /// The two answers the Links pane's "Open links from other apps in" offers.
-enum LinkTarget {
-    static let key = "externalLinks"
+package enum LinkTarget {
+    package static let key = "externalLinks"
     static let littleArc = "little"
     static let currentSpace = "space"
 }

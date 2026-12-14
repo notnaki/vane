@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import vane
 
 /// Spaces, pinned tabs, folders, open tabs and favourites from the small Arc-replacement Mac
 /// browsers, each read from its own file format into the same `ArcSidebar` the Arc and Zen

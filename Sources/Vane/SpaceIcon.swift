@@ -23,7 +23,7 @@ struct SpaceIcon: View {
 
 extension Spaces {
     /// One extended grapheme, including joined emoji, flags and variation selectors.
-    static func emojiIcon(_ input: String) -> String? {
+    package static func emojiIcon(_ input: String) -> String? {
         guard let first = input.trimmingCharacters(in: .whitespacesAndNewlines).first else { return nil }
         let scalars = first.unicodeScalars
         let explicitEmoji = scalars.contains { $0.value == 0xFE0F || $0.value == 0x20E3 }

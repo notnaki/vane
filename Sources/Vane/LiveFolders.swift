@@ -11,7 +11,7 @@ import SwiftUI
 /// (Linear issues, a Jira filter) is another case and another `fetch`; nothing about
 /// `Folder`, the sidebar or the reconcile changes for it. A protocol here would be a
 /// dispatch table with one entry.
-enum LiveSource: Codable, Equatable, Sendable {
+package enum LiveSource: Codable, Equatable, Sendable {
     case github(GitHubQuery)
 
     /// What the folder's "Edit…" sheet opens on, and what a nameless folder is called.
@@ -24,10 +24,10 @@ enum LiveSource: Codable, Equatable, Sendable {
 
 /// What a GitHub live folder tracks: one of Arc's four "about me" filters, optionally
 /// narrowed to a single repository.
-struct GitHubQuery: Codable, Equatable, Sendable {
+package struct GitHubQuery: Codable, Equatable, Sendable {
     /// Arc's four. Each is one GitHub search qualifier and nothing else, which is why
     /// there is no free-text query box: a folder is a saved *view*, not a search bar.
-    enum Filter: String, Codable, CaseIterable, Sendable, Identifiable {
+    package enum Filter: String, Codable, CaseIterable, Sendable, Identifiable {
         /// GitHub's `involves:` — authored, assigned, mentioned or asked to review, in one
         /// search. What Arc's "pull requests from you and your team" actually means: a
         /// folder that only held review requests sat empty for anyone whose own pull
@@ -36,7 +36,7 @@ struct GitHubQuery: Codable, Equatable, Sendable {
         /// repository involves you in nothing until you touch it.
         case involved, reviewRequested, assigned, created, mentioned, onMyRepos
 
-        var id: String { rawValue }
+        package var id: String { rawValue }
 
         var title: String {
             switch self {
@@ -67,10 +67,10 @@ struct GitHubQuery: Codable, Equatable, Sendable {
     /// busy account fills up with pull requests nobody has touched in months, and Optional is
     /// what says "any time" — the default, the answer for every folder saved before this
     /// existed, and the one that adds no qualifier to the search at all.
-    enum Age: String, Codable, CaseIterable, Sendable, Identifiable {
+    package enum Age: String, Codable, CaseIterable, Sendable, Identifiable {
         case week, month, quarter
 
-        var id: String { rawValue }
+        package var id: String { rawValue }
 
         var title: String {
             switch self {
@@ -91,7 +91,7 @@ struct GitHubQuery: Codable, Equatable, Sendable {
 
     var filter: Filter = .involved
     /// "owner/name", or nil for every repository the token can see.
-    var repo: String?
+    package var repo: String?
     /// How recently the pull request was touched, or nil for any time.
     var age: Age? = nil
 }
@@ -104,7 +104,7 @@ struct GitHubQuery: Codable, Equatable, Sendable {
 extension GitHubQuery {
     private enum Keys: String, CodingKey { case filter, repo, age, onMyRepos }
 
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         filter = (try? c.decode(Filter.self, forKey: .filter)) ?? .involved
         if try c.decodeIfPresent(Bool.self, forKey: .onMyRepos) == true { filter = .onMyRepos }
@@ -112,7 +112,7 @@ extension GitHubQuery {
         age = try c.decodeIfPresent(Age.self, forKey: .age)
     }
 
-    func encode(to encoder: Encoder) throws {
+    package func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         try c.encode(filter == .onMyRepos ? .involved : filter, forKey: .filter)
         if filter == .onMyRepos { try c.encode(true, forKey: .onMyRepos) }
@@ -766,7 +766,7 @@ enum GitHubOAuth {
 /// Either way the token ends up in the same place — an Internet password for api.github.com,
 /// through `Passwords` — so it is revocable from Settings ▸ Passwords whichever way it
 /// arrived, and nothing below this line knows which way that was.
-@MainActor final class LiveFolders: ObservableObject {
+@MainActor package final class LiveFolders: ObservableObject {
 
     /// How often a folder refreshes on its own, and the floor under every other trigger.
     /// GitHub's search allowance is 30 requests a minute for a token; five minutes a folder
@@ -780,7 +780,7 @@ enum GitHubOAuth {
     /// narrowing to one is a thing you discover you want later, in "Edit Live Folder…",
     /// not a question to be asked first.
     nonisolated static let pullRequests = "Pull Requests"
-    nonisolated static let defaultQuery = GitHubQuery(filter: .involved, repo: nil)
+    package nonisolated static let defaultQuery = GitHubQuery(filter: .involved, repo: nil)
 
     private static var byProfile: [UUID: LiveFolders] = [:]
 

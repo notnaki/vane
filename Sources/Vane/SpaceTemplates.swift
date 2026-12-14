@@ -2,7 +2,7 @@ import Foundation
 import VaneCore
 
 /// Address-only sidebar state. No WebKit archives or website data belong here.
-struct SpaceLayout: Codable, Equatable {
+package struct SpaceLayout: Codable, Equatable {
     struct Page: Codable, Equatable, Identifiable {
         var id: UUID
         var url: URL
@@ -15,7 +15,7 @@ struct SpaceLayout: Codable, Equatable {
     var tabs: [Page]
     var pins: Pins
     var today: Pins
-    var splits: [Split.Saved]
+    package var splits: [Split.Saved]
     var selected: UUID?
     var omitted: Int = 0
 

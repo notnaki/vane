@@ -3,18 +3,18 @@ import Security
 
 /// A saved credential's web origin. Paths are not origin boundaries; scheme and port are.
 /// Legacy Vane items omit their port and mean HTTPS on 443.
-struct PasswordOrigin: Hashable, Sendable {
-    let host: String
+package struct PasswordOrigin: Hashable, Sendable {
+    package let host: String
     let scheme: String
     let port: Int
 
-    init(host: String, scheme: String = "https", port: Int? = nil) {
+    package init(host: String, scheme: String = "https", port: Int? = nil) {
         self.host = host.lowercased()
         self.scheme = scheme
         self.port = port ?? (scheme == "http" ? 80 : 443)
     }
 
-    init?(url: URL) {
+    package init?(url: URL) {
         guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
               url.port.map({ (1...65535).contains($0) }) ?? true else { return nil }
@@ -52,7 +52,7 @@ struct PasswordOrigin: Hashable, Sendable {
     /// Never traps: an imported row with an unwritable host became a crash on save.
     var url: URL { rebuilt ?? URL(string: "https://invalid.invalid")! }
 
-    func key(account: String) -> String {
+    package func key(account: String) -> String {
         // Keep last-used stamps and UI identities for existing default HTTPS credentials.
         let site = scheme == "https" && isDefaultPort ? host : url.absoluteString
         return site + "\n" + account

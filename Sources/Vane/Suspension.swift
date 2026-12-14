@@ -91,7 +91,7 @@ package struct Parked: Equatable, Sendable {
     var page: URL?
     var needsRecovery: Bool
 
-    init(title: String = "", state: Data? = nil, page: URL? = nil, needsRecovery: Bool = false) {
+    package init(title: String = "", state: Data? = nil, page: URL? = nil, needsRecovery: Bool = false) {
         self.title = title
         self.state = state
         self.page = page
@@ -752,7 +752,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
         }
 
         @discardableResult
-        static func saveAsync(_ parked: [String: Parked], space: UUID,
+        package static func saveAsync(_ parked: [String: Parked], space: UUID,
                               profileID: UUID, in dir: URL) async -> Bool {
             guard enqueueSave(parked, space: space, profileID: profileID, in: dir) else { return false }
             return await SessionPersistence.shared.flush()

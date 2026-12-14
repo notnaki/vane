@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import vane
 
 /// Read-only discovery and an explicit commit of the selected, reviewed source.
 /// No source passwords are opened, no Keychain access occurs, and nothing is written

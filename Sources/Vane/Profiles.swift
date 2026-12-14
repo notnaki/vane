@@ -326,10 +326,10 @@ import VaneCore
 }
 
 /// The user's real home, for the read-only browser-import exceptions in Vane.entitlements.
-@MainActor enum LegacyData {
+@MainActor package enum LegacyData {
     /// The *real* home directory. `NSHomeDirectory()` is redirected into the container
     /// under the sandbox; the passwd entry is not.
-    nonisolated static let realHome: URL = {
+    package nonisolated static let realHome: URL = {
         guard let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir else {
             return URL(fileURLWithPath: NSHomeDirectory())
         }
@@ -346,7 +346,7 @@ package struct Profile: Identifiable, Codable, Equatable, Hashable {
                                    name: "Incognito", colorHex: "#000000")
 
     package let id: UUID
-    var name: String
+    package var name: String
     var colorHex: String
 
     init(id: UUID = UUID(), name: String, colorHex: String = "#6E7DD2") {
@@ -365,23 +365,23 @@ package struct Profile: Identifiable, Codable, Equatable, Hashable {
 /// spaces are stored in a per-profile file rather than one global list.
 package struct Space: Identifiable, Codable, Equatable {
     package let id: UUID
-    var name: String
+    package var name: String
     var profileID: UUID
-    var tabURLs: [URL]
+    package var tabURLs: [URL]
     /// The Favourites grid. The key is `pinnedURLs` because it predates the split between
     /// Favourites and Pinned; renaming it would drop every existing space's grid.
     var pinnedURLs: [URL]
     /// Arc's Pinned section — the list rows between the space's name and the New Tab
     /// divider. Optional so a spaces.json written before the split still decodes.
-    var pinnedTabURLs: [URL]?
+    package var pinnedTabURLs: [URL]?
     /// The space's look. All optional, so a spaces.json written before any of this existed
     /// still decodes — an Optional property gets `decodeIfPresent` for free. `icon` is an SF
     /// Symbol name or emoji, `appearance` is "light"/"dark" (nil follows the system) and `tint` is how
     /// strongly `colorHex` washes over the window ground, 0…1.
     var colorHex: String?
-    var icon: String?
-    var appearance: String?
-    var tint: Double?
+    package var icon: String?
+    package var appearance: String?
+    package var tint: Double?
     /// Every colour the ground is mixed from, first one first. `colorHex` is that first
     /// colour, kept in step by `Spaces.setThemeColors`, so a space written before the theme
     /// editor could hold more than one still reads as a one-colour theme and everything that
@@ -392,9 +392,9 @@ package struct Space: Identifiable, Codable, Equatable {
     /// Preset harmony survives neutral endpoints, where RGB no longer retains hue.
     var themeHarmony: ThemeHarmony? = nil
     /// How much static noise the ground wears, 0…1. See `Look.grain`.
-    var grain: Double?
+    package var grain: Double?
     /// Address-only row identities and layout, atomically committed with template-created Spaces.
-    var layout: SpaceLayout? = nil
+    package var layout: SpaceLayout? = nil
 
     init(id: UUID = UUID(), name: String, profileID: UUID,
          tabURLs: [URL] = [], pinnedURLs: [URL] = [], pinnedTabURLs: [URL]? = nil,
@@ -430,7 +430,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
     /// `000056616E65` is 'Vane' in ASCII. Fixed, because it is what makes the pre-profiles
     /// data land in the default profile rather than being orphaned.
-    nonisolated static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000056616E65")!
+    package nonisolated static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000056616E65")!
 
     /// Where profiles.json and every per-profile file lives. Injectable so `check()` can run
     /// against a temp directory instead of the user's real Application Support folder.
@@ -496,7 +496,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// infect Import.swift, which is not this file's to change.
     /// ponytail: every call site is on the main thread; off it there is no safe way to read
     /// the manager at all, so the default profile is the only honest answer.
-    nonisolated static var activeProfileID: UUID {
+    package nonisolated static var activeProfileID: UUID {
         Thread.isMainThread ? MainActor.assumeIsolated { shared.active.id } : defaultID
     }
 
@@ -638,7 +638,7 @@ package struct Space: Identifiable, Codable, Equatable {
     static let palette = ["#6E7DD2", "#D2795E", "#4FA07A", "#B45FA8", "#C7A03E", "#5AA3C7"]
 
     @discardableResult
-    func create(name: String, colorHex: String? = nil) -> Profile {
+    package func create(name: String, colorHex: String? = nil) -> Profile {
         let p = Profile(name: name, colorHex: colorHex ?? Self.palette[profiles.count % Self.palette.count])
         Suspension.SpaceState.registerNewProfile(profileID: p.id, in: directory)
         profiles.append(p)
@@ -991,7 +991,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
     /// Private tabs use .nonPersistent() instead. Cache keys are profile IDs because
     /// VANE_DATA_DIR is fixed for the process's lifetime.
-    static func dataStore(for id: UUID) -> WKWebsiteDataStore {
+    package static func dataStore(for id: UUID) -> WKWebsiteDataStore {
         if id == Profile.incognito.id { return .nonPersistent() }
         guard let storeID = dataStoreIdentifier(for: id, dataDirectory: Store.overrideDirectory)
         else { return .default() }
@@ -1009,7 +1009,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
     /// Read filters on `profileID` as well as reading the profile's own file, so a space can
     /// never surface under a profile that does not own it even if the file is edited by hand.
-    func spaces(for profileID: UUID) -> [Space] {
+    package func spaces(for profileID: UUID) -> [Space] {
         // Views ask on every store publication. The file stays the only source of truth:
         // its identity, size and both timestamps are checked on each call, taken before the
         // read, so any writer — this process or another — is seen by the next caller.
@@ -1230,7 +1230,7 @@ package struct Space: Identifiable, Codable, Equatable {
     }
 
     @discardableResult
-    func createSpace(name: String, in profileID: UUID) -> Space {
+    package func createSpace(name: String, in profileID: UUID) -> Space {
         let space = Space(name: name, profileID: profileID)
         saveSpaces(spaces(for: profileID) + [space], for: profileID)
         return space
@@ -1238,7 +1238,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
     /// Insert-or-replace, into the file of the profile the space says it belongs to.
     @discardableResult
-    func updateSpace(_ space: Space) -> Bool {
+    package func updateSpace(_ space: Space) -> Bool {
         var all = spaces(for: space.profileID)
         if let i = all.firstIndex(where: { $0.id == space.id }) { all[i] = space } else { all.append(space) }
         return saveSpaces(all, for: space.profileID)

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 enum WelcomeStep: Int, CaseIterable {
@@ -17,10 +18,10 @@ enum WelcomeStep: Int, CaseIterable {
     }
 }
 
-enum WelcomeImportSource: String, CaseIterable, Identifiable {
+package enum WelcomeImportSource: String, CaseIterable, Identifiable {
     case arc = "Arc", chrome = "Chrome", safari = "Safari", firefox = "Firefox", brave = "Brave"
     case zen = "Zen", orion = "Orion", edge = "Edge", chromium = "Chromium", vivaldi = "Vivaldi", opera = "Opera"
-    var id: String { rawValue }
+    package var id: String { rawValue }
     var bundleID: String {
         switch self {
         case .arc: "company.thebrowser.Browser"
@@ -36,11 +37,11 @@ enum WelcomeImportSource: String, CaseIterable, Identifiable {
         case .opera: "com.operasoftware.Opera"
         }
     }
-    @MainActor var icon: NSImage? {
+    @MainActor package var icon: NSImage? {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
             .map { NSWorkspace.shared.icon(forFile: $0.path) }
     }
-    @MainActor static var installedNames: Set<String> {
+    @MainActor package static var installedNames: Set<String> {
         Set(allCases.compactMap { source in
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: source.bundleID),
                   FileManager.default.fileExists(atPath: url.path),
@@ -56,15 +57,17 @@ enum WelcomeImportSource: String, CaseIterable, Identifiable {
     @Published private(set) var color: String
     @Published private(set) var engine = Search.current
     let store: TabStore
-    let importer: OnboardingImport
+    let importer: (any WelcomeImport)?
+    private var importerChanges: AnyCancellable?
     private let finish: () -> Void
     var showsSetupControls: Bool { step != .welcome }
 
     init(store: TabStore, importHome: URL = BrowserImport.sourceHome, finish: @escaping () -> Void) {
         self.store = store
         self.finish = finish
-        importer = OnboardingImport(store: store, home: importHome)
+        importer = ImportHooks.welcome(store, importHome)
         color = store.currentSpace?.colorHex ?? "#F2EAE4"
+        importerChanges = importer?.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     }
 
     func advance() {
@@ -87,11 +90,11 @@ enum WelcomeImportSource: String, CaseIterable, Identifiable {
     }
 }
 
-struct WelcomePalette {
+package struct WelcomePalette {
     let dark: Bool
-    var ink: Color { dark ? Color(white: 0.94) : Color(red: 0.15, green: 0.17, blue: 0.15) }
-    var muted: Color { dark ? Color(red: 0.66, green: 0.69, blue: 0.67) : Color(red: 0.36, green: 0.40, blue: 0.37) }
+    package var ink: Color { dark ? Color(white: 0.94) : Color(red: 0.15, green: 0.17, blue: 0.15) }
+    package var muted: Color { dark ? Color(red: 0.66, green: 0.69, blue: 0.67) : Color(red: 0.36, green: 0.40, blue: 0.37) }
     var paper: Color { dark ? Color(white: 0.035) : Color(red: 0.96, green: 0.96, blue: 0.94) }
-    var surface: Color { dark ? Color(white: 0.09) : Color(red: 0.91, green: 0.93, blue: 0.90) }
+    package var surface: Color { dark ? Color(white: 0.09) : Color(red: 0.91, green: 0.93, blue: 0.90) }
     var line: Color { ink.opacity(dark ? 0.15 : 0.18) }
 }

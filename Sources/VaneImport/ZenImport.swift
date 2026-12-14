@@ -1,6 +1,7 @@
 import Compression
 import Foundation
 import SQLite3
+import vane
 
 /// Zen's sidebar — Spaces, their pinned tabs and folders, open tabs, and Essentials — read
 /// into the same `ArcSidebar` the Arc import writes, so a Zen Space comes up through exactly

@@ -138,7 +138,7 @@ package enum Passwords {
     // MARK: Reading and writing
 
     @discardableResult
-    static func save(origin: PasswordOrigin, account: String, password: String,
+    package static func save(origin: PasswordOrigin, account: String, password: String,
                      profileID: UUID = ProfileManager.activeProfileID, replacingExisting: Bool = true) -> Bool {
         do {
             try saveChecked(origin: origin, account: account, password: password, profileID: profileID,
@@ -1184,11 +1184,7 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
         for (label, block) in [
             ("tab archive", Archive.check),
             ("content blocker", Blocker.check),
-            ("browser import", BrowserImport.check),
-            ("import from arc", ArcImport.check),
-            ("import from zen", ZenImport.check),
-            ("chromium open tabs", ChromiumSessions.check),
-            ("import from arc replacements", IndieImport.check),
+            ("browser import", ImportHooks.selfCheck),
             ("bookmark manager", BookmarkManager.check),
             ("icloud bookmark folders", Store.iCloudFolderCheck),
             ("icloud history twins", Store.iCloudVisitCheck),

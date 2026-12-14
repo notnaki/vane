@@ -296,7 +296,7 @@ import SwiftUI
                 Button("Import passwords…") {
                     // A delete still on its toast must not race the imported items.
                     deletion.commit()
-                    PasswordImport.chooseAndImport(profileID: profileID); reload()
+                    ImportHooks.choosePasswords(profileID); reload()
                 }
             } label: { Image(systemName: "ellipsis").frame(height: 16) }
                 .menuStyle(.button).buttonStyle(.bordered).menuIndicator(.hidden).fixedSize()

@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 /// Rules are ordered and the first match wins, so a specific rule sits above a general one
 /// — exactly the way a firewall or a mail filter reads. There is no "otherwise" row: falling
 /// off the end is the preference, which is a rule the user already wrote.
-@MainActor enum AirTraffic {
+@MainActor package enum AirTraffic {
 
     // MARK: - The rule
 
@@ -67,8 +67,8 @@ import UniformTypeIdentifiers
 
     /// One row of the list. `id` is only ever the list's identity — it is never matched on,
     /// and it is what a drag carries.
-    struct Rule: Codable, Identifiable, Equatable, Sendable {
-        var id = UUID()
+    package struct Rule: Codable, Identifiable, Equatable, Sendable {
+        package var id = UUID()
         var match: Match = .contains
         var pattern: String = ""
         var destination: String = Destination.littleTag
@@ -226,7 +226,7 @@ import UniformTypeIdentifiers
     /// also what makes `VANE_DATA_DIR` isolate it for free.
     static let key = "airTrafficRules"
 
-    static var rules: [Rule] {
+    package static var rules: [Rule] {
         get { decode(UserDefaults.vane.data(forKey: key)) }
         set {
             guard let data = try? JSONEncoder().encode(newValue) else { return }

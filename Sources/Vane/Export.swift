@@ -16,23 +16,23 @@ import UniformTypeIdentifiers
 /// `at`), so the rows are read straight from the profile's SQLite file with a second
 /// read-only connection. ponytail: that duplicates two SELECTs rather than widening Store's
 /// API for one caller; if a third caller ever needs dated rows, move it into Store.
-enum Export {
+package enum Export {
 
     enum Kind: Sendable {
         case bookmarks, historyJSON, historyCSV, passwords
     }
 
     /// A dated url. Bookmarks and history are the same three columns in this app.
-    struct Row: Equatable, Sendable {
-        let url: String
-        let title: String
+    package struct Row: Equatable, Sendable {
+        package let url: String
+        package let title: String
         let at: Date
     }
 
-    struct BookmarkEntry: Equatable, Sendable {
-        let row: Row
-        let folder: String?
-        let importedAt: Date?
+    package struct BookmarkEntry: Equatable, Sendable {
+        package let row: Row
+        package let folder: String?
+        package let importedAt: Date?
 
         init(row: Row, folder: String?, importedAt: Date? = nil) {
             self.row = row; self.folder = folder; self.importedAt = importedAt
@@ -248,7 +248,7 @@ enum Export {
         (try? netscapeEntries(html, validate: false)) ?? []
     }
 
-    static func checkedNetscapeEntries(_ html: String) throws -> [BookmarkEntry] {
+    package static func checkedNetscapeEntries(_ html: String) throws -> [BookmarkEntry] {
         try netscapeEntries(html, validate: true)
     }
 

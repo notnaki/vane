@@ -292,7 +292,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?
                 .fillPassword(announcing: true)
         },
-        item(.importPasswords) { PasswordImport.chooseAndImport() },
+        item(.importPasswords) { ImportHooks.choosePasswords(ProfileManager.activeProfileID) },
         .separator(),
         item("Export Passwords…", "") { Export.chooseAndExport(.passwords) },
         item(.manageSavedPasswords) {
@@ -702,7 +702,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 /// Menus carry live state (checkmarks, the bookmarks and history lists), so they are
 /// rebuilt rather than mutated in place.
-@MainActor func rebuild() { NSApp.mainMenu = buildMenu() }
+@MainActor package func rebuild() { NSApp.mainMenu = buildMenu() }
 
 @MainActor package func buildMenu() -> NSMenu {
     let root = ShortcutMenu()
@@ -725,10 +725,10 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         .separator(),
         // Arc keeps both of these in the app menu; Vane had them filed under Passwords and
         // Sites, where nobody looking for them would think to open.
-        item(.importHistoryAndBookmarks) { BrowserImport.chooseAndImport() },
+        item(.importHistoryAndBookmarks) { ImportHooks.chooseBrowser() },
         // Beside it rather than under Passwords: this is the item someone switching from Arc
         // comes looking for, and it brings across everything the one above it does and more.
-        item(.importFromArc) { ArcImport.chooseAndImport() },
+        item(.importFromArc) { ImportHooks.chooseArc() },
         makeDefaultApp,
         .separator(),
         menu("Passwords", passwordItems()),
@@ -939,7 +939,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
                 BookmarkManager.refresh(profileID: profileID)
             },
             item("Manage Bookmarks…", "") { BookmarkManager.show(profileID: BookmarkManager.currentActionProfile) },
-            item("Import Bookmarks…", "") { BookmarkImport.chooseAndImport(profileID: BookmarkManager.currentActionProfile) },
+            item("Import Bookmarks…", "") { ImportHooks.chooseBookmarks(BookmarkManager.currentActionProfile) },
             item("Export Bookmarks…", "") { Export.chooseAndExport(.bookmarks, profileID: BookmarkManager.currentActionProfile) },
             .separator(),
         ] + Store.store(for: bookmarkProfileID).bookmarks(limit: 15).map { b in

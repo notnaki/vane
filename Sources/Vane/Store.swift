@@ -58,20 +58,20 @@ struct BookmarkFolder: Identifiable, Hashable, Sendable {
     let position: Int
 }
 
-struct BookmarkImportItem: Sendable {
-    let url: URL
-    let title: String
-    let folder: String?
-    let at: Date?
+package struct BookmarkImportItem: Sendable {
+    package let url: URL
+    package let title: String
+    package let folder: String?
+    package let at: Date?
 
-    init(url: URL, title: String, folder: String?, at: Date? = nil) {
+    package init(url: URL, title: String, folder: String?, at: Date? = nil) {
         self.url = url; self.title = title; self.folder = folder; self.at = at
     }
 }
 
-struct BookmarkImportResult: Equatable, Sendable {
-    let imported: Int
-    let folders: Int
+package struct BookmarkImportResult: Equatable, Sendable {
+    package let imported: Int
+    package let folders: Int
 }
 
 /// History and bookmarks in one SQLite file.
@@ -105,7 +105,7 @@ struct BookmarkImportResult: Equatable, Sendable {
         }
     }
 
-    static func store(for profileID: UUID) -> Store {
+    package static func store(for profileID: UUID) -> Store {
         if let hit = cache[profileID] { return hit }
         let fresh = Store(path: profileID == Profile.incognito.id ? ":memory:"
                           : ProfileManager.dbURL(for: profileID, in: directory).path, profileID: profileID)
@@ -201,7 +201,7 @@ struct BookmarkImportResult: Equatable, Sendable {
     private var iCloudApplies = 0
     private var discarding = false
     private nonisolated let lifetime = StoreImportCancellation()
-    nonisolated var isRetired: Bool { lifetime.isCancelled }
+    package nonisolated var isRetired: Bool { lifetime.isCancelled }
     private var activeImports: [UUID: StoreImportCancellation] = [:]
     private var pending: [StorePendingWrite] = []
     private var replaying = false
@@ -217,7 +217,7 @@ struct BookmarkImportResult: Equatable, Sendable {
     private var nextProjectedID: Int64 = -1
     private var projectedFolders: [String: BookmarkFolder] = [:]
     private var deletedFolderIDs: Set<String> = []
-    private(set) var lastHistoryError: String?
+    package private(set) var lastHistoryError: String?
     private var navigationSaveNoticeShown = false
     private var historyFeedbackOwner: TabStore? {
         guard NSApp != nil, let profileID, let owner = Windows.current,
@@ -350,7 +350,7 @@ struct BookmarkImportResult: Equatable, Sendable {
 
     /// This connection belongs to the worker for its entire transaction. MainActor never
     /// waits for its SQLite lock; mutations arriving during the import enter the replay log.
-    func importBrowserDataAsync(visits: [(url: URL, title: String, at: Date)],
+    package func importBrowserDataAsync(visits: [(url: URL, title: String, at: Date)],
                                 bookmarks: [BookmarkImportItem],
                                 admission: ImportOperations.Admission? = nil) async throws
         -> (history: Int, bookmarks: BookmarkImportResult) {
@@ -384,7 +384,7 @@ struct BookmarkImportResult: Equatable, Sendable {
         throw BrowserImport.Failure(result.error ?? "Could not save the imported browsing data.")
     }
 
-    func importBookmarksAsync(_ items: [BookmarkImportItem], admission: ImportOperations.Admission? = nil) async throws -> BookmarkImportResult {
+    package func importBookmarksAsync(_ items: [BookmarkImportItem], admission: ImportOperations.Admission? = nil) async throws -> BookmarkImportResult {
         try await importBrowserDataAsync(visits: [], bookmarks: items, admission: admission).bookmarks
     }
 
@@ -553,11 +553,11 @@ struct BookmarkImportResult: Equatable, Sendable {
         let accepted = additions
         return mutate(0, rejected: 0, operation: { $0.addProjectedBookmarks(accepted) }, immediate: { _ in 0 })
     }
-    func importBookmarks(_ source: [BookmarkImportItem]) -> BookmarkImportResult? {
+    package func importBookmarks(_ source: [BookmarkImportItem]) -> BookmarkImportResult? {
         guard !gated else { lastHistoryError = "An import is already in progress."; return nil }
         let result = connection.importBookmarks(source); publish(); return result
     }
-    func importBrowserData(visits: [(url: URL, title: String, at: Date)], bookmarks: [BookmarkImportItem])
+    package func importBrowserData(visits: [(url: URL, title: String, at: Date)], bookmarks: [BookmarkImportItem])
         -> (history: Int, bookmarks: BookmarkImportResult)? {
         guard !gated else { lastHistoryError = "An import is already in progress."; return nil }
         let result = connection.importBrowserData(visits: visits, bookmarks: bookmarks); publish(); return result
@@ -1354,11 +1354,12 @@ private struct StorePendingWrite: Sendable {
     let operation: @Sendable (StoreConnection) -> Bool
 }
 
-final class StoreImportCancellation: @unchecked Sendable {
+package final class StoreImportCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
-    func cancel() { lock.withLock { cancelled = true } }
-    var isCancelled: Bool { lock.withLock { cancelled } }
+    package init() {}
+    package func cancel() { lock.withLock { cancelled = true } }
+    package var isCancelled: Bool { lock.withLock { cancelled } }
 }
 
 private actor StoreBulkWriter {

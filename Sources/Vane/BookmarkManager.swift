@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Search, organize and edit the active profile's bookmarks in one native window.
-@MainActor enum BookmarkManager {
+@MainActor package enum BookmarkManager {
     private static var window: NSWindow?
     private static var profileID: UUID?
     static let refreshNotification = Notification.Name("vane.feel05.bookmarkRefresh")
@@ -76,7 +76,7 @@ import SwiftUI
         NSApp.activate()
     }
 
-    static func refresh(profileID requested: UUID) {
+    package static func refresh(profileID requested: UUID) {
         guard let window, window.isVisible, profileID == requested else { return }
         NotificationCenter.default.post(name: refreshNotification, object: requested)
     }

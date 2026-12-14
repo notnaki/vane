@@ -3,6 +3,7 @@ import SQLite3
 import CommonCrypto
 import CryptoKit
 @testable import vane
+@testable import VaneImport
 
 @MainActor final class ArcImportTests: XCTestCase {
 
