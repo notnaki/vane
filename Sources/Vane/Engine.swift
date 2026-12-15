@@ -1691,6 +1691,7 @@ package struct TitleReveal: Equatable, Sendable {
         cfg.mediaTypesRequiringUserActionForPlayback = .audio
         cfg.allowsAirPlayForMediaPlayback = true
         cfg.preferences.isElementFullscreenEnabled = true
+        WebFont.applySaved(to: cfg.preferences)
         cfg.preferences.minimumFontSize = CGFloat(ExtensionHooks.minimumFontSize(profileID))
         // The public configuration PiP switch is iOS-only. This macOS preference
         // enables webkitSetPresentationMode and both manual and automatic PiP.

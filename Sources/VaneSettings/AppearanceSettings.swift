@@ -28,6 +28,9 @@ struct AppearancePane: View {
                 SettingsRow("Window Border", icon: "rectangle.inset.filled", tint: .blue) {
                     WindowBorderSettings(scheme: palette)
                 }
+                SettingsRow("Fonts", icon: "textformat", tint: .purple) {
+                    WebFontSettings()
+                }
             }
             SettingsSection("Sidebar") {
                 SettingsCard {
