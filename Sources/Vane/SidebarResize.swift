@@ -32,7 +32,8 @@ struct SidebarChromeLayout {
     /// it, and beside the address pill when it has not. Decided on the windowed width alone,
     /// so the top row and the address row always agree on where it is.
     var plusInHeader: Bool {
-        Look.mac && width >= Look.inset * 2 + Look.trafficLights + Look.headerControl * 5 + Look.inset
+        Look.mac && width >= Look.inset * 2 + Look.trafficLights + Look.headerControl * 5
+            + Look.macCapsuleInset * 4 + Look.macCapsuleGap * 3 + Look.inset * 1.5
     }
 
     /// Close gaps continuously; never shrink the glyphs or their 24pt hit areas.

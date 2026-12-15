@@ -1566,14 +1566,16 @@ private struct TopRowContent: View {
             if Look.mac, showsNavigation, layout.plusInHeader, !store.isPrivate {
                 // Room for Create: the window's own controls (toggle, +) in one capsule by
                 // the lights, the page's (back, forward, reload) in another at the end.
-                HStack(spacing: 0) {
+                HStack(spacing: Look.macCapsuleGap) {
                     toggle
                     NewSpaceButton(placement: .toolbar)
                 }
+                .padding(.horizontal, Look.macCapsuleInset)
                 .chromeGlass(.capsule)
                 .padding(.leading, Look.inset / 2)
                 Spacer(minLength: 0)
-                ActiveNavButtons(spacing: 0, showsSidebarToggle: false)
+                ActiveNavButtons(spacing: Look.macCapsuleGap, showsSidebarToggle: false)
+                    .padding(.horizontal, Look.macCapsuleInset)
                     .chromeGlass(.capsule)
                     .transition(.opacity)
             } else if Look.mac, showsNavigation {
@@ -1585,6 +1587,7 @@ private struct TopRowContent: View {
                     if !layout.usesOverflow { toggle }
                     ActiveNavButtons(spacing: 0, showsSidebarToggle: layout.usesOverflow)
                 }
+                .padding(.horizontal, Look.macCapsuleInset)
                 .chromeGlass(.capsule)
                 .transition(.opacity)
             } else {
@@ -2754,7 +2757,15 @@ struct FavoriteTileBackground: View {
         return colors.count == 1 ? colors + colors : colors
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if Look.mac {
+            MacFavoriteTile(selected: selected, hovering: hovering)
+        } else {
+            arcTile
+        }
+    }
+
+    private var arcTile: some View {
         RoundedRectangle(cornerRadius: Look.pillRadius)
             .fill(selected ? chromeTheme.favoriteSelected : hovering ? chromeTheme.selected : chromeTheme.pillFill)
             .overlay {
@@ -7263,12 +7274,17 @@ private struct BottomRowContent: View {
             if !store.isPrivate {
                 GeometryReader { geometry in
                     let count = store.swipeStrip.count + (store.creatingSpace || gesture.pull > 0 ? 1 : 0)
-                    let layout = SpaceStripLayout(count: count, availableWidth: geometry.size.width,
+                    let inset = macDock ? Look.macCapsuleInset : 0
+                    let layout = SpaceStripLayout(count: count, availableWidth: geometry.size.width - inset * 2,
                                                   showIcons: showSpaceIcons, iconScale: spaceIconScale)
+                    // Mac style's dock is as wide as its Spaces, up to the whole footer.
+                    let strip = macDock
+                        ? min(geometry.size.width - inset * 2, layout.itemWidth * CGFloat(count))
+                        : geometry.size.width
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal) {
                             SpaceDots(layout: layout, footer: gesture.footer, store: store)
-                                .frame(minWidth: geometry.size.width)
+                                .frame(minWidth: strip)
                         }
                         .scrollIndicators(.never)
                         .scrollDisabled(!layout.scrolls)
@@ -7289,8 +7305,11 @@ private struct BottomRowContent: View {
                             }
                         }
                     }
+                    .frame(width: strip)
+                    .padding(.horizontal, inset)
+                    .macSpaceDock(macDock)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .macSpaceDock(macDock)
                 if !macDock { NewSpaceButton() }
             } else {
                 Spacer(minLength: 0)

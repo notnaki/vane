@@ -2,7 +2,7 @@ import SwiftUI
 
 // Interface style › Mac (`Look.mac`): Vane's chrome dressed the way macOS's own apps are.
 // The sidebar's buttons sit on Liquid Glass in the round and capsule groups Safari uses,
-// in a roomier top row; folders take Finder's symbol in the system accent colour; and a
+// in a roomier top row; folders take Finder's symbol in the sidebar's ink; and a
 // frameless page meets the sidebar at a hairline. Read once at launch, like Streamlined,
 // whose density it shares: the top row's height places the traffic lights.
 //
@@ -55,15 +55,16 @@ struct ChromeGlassHoverShape: Shape {
     }
 }
 
-/// A folder row's icon in Mac style: Finder's folder, outlined in the system accent
-/// colour and drawn to the full favicon slot, like the symbols in a Finder sidebar.
+/// A folder row's icon in Mac style: Finder's folder, drawn to the full favicon slot like
+/// the symbols in a Finder sidebar, in the sidebar's own ink — the accent colour Finder
+/// uses fights the Space's colour.
 struct MacFolderIcon: View {
     var body: some View {
         Image(systemName: "folder")
             .resizable()
             .scaledToFit()
             .fontWeight(.medium)
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(Look.inkSecondary)
             .accessibilityHidden(true)
     }
 }
@@ -141,9 +142,7 @@ extension View {
     /// the buttons, so the capsule takes no press response of its own.
     @ViewBuilder func macSpaceDock(_ on: Bool) -> some View {
         if on {
-            padding(.horizontal, 4)
-                .frame(maxWidth: .infinity)
-                .frame(height: Look.footer)
+            frame(height: Look.footer)
                 .clipShape(.capsule)
                 .glassEffect(.regular, in: .capsule)
         } else {
@@ -176,6 +175,32 @@ struct MacSpaceSelection: View {
         Capsule()
             .fill(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.55))
             .padding(3)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Favourites
+
+/// A favourite tile in Mac style: a pane of Liquid Glass, and the open one a step lighter,
+/// like the selected Space in the dock, rather than Arc's dark fill and favicon-coloured
+/// outline.
+struct MacFavoriteTile: View {
+    let selected: Bool
+    let hovering: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var lift: Double {
+        let dark = colorScheme == .dark
+        if selected { return dark ? 0.18 : 0.55 }
+        return hovering ? (dark ? 0.08 : 0.2) : 0
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Look.pillRadius, style: .continuous)
+        shape
+            .fill(Color.white.opacity(lift))
+            .glassEffect(.regular, in: shape)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

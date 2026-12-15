@@ -127,10 +127,13 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 appearance.
 
 **Interface style.** **Settings → Appearance → Interface style** offers **Default**,
-**Streamlined**, and **Mac**. Streamlined tightens the sidebar and command bar. Mac uses
-Streamlined's spacing and gives the chrome a look closer to Safari's: the sidebar's
-buttons sit on Liquid Glass in a roomier top row, folders use Finder's folder in your
-accent colour, the command bar and the sidebar's menus use the system's material and
+**Streamlined**, and **Mac**. Streamlined tightens the sidebar and command bar. Mac gives
+the chrome a look closer to Safari's. The sidebar's buttons, address field, favourites
+and selected tab sit on Liquid Glass, with **+** beside the sidebar toggle (or beside the
+address field in a narrow sidebar). The Spaces sit in a glass dock at the bottom with the
+current one in a lighter bubble; the Library opens with ⇧⌘L or the Archive menu, and its
+button appears in the dock only while something downloads. Rows are roomier, folders use
+Finder's folder, the command bar and the sidebar's menus use the system's material and
 colours with your accent marking the selected row, and with the page frame hidden a
 hairline separates the page from the sidebar. The style takes effect the next time Vane
 opens; after a change, Appearance offers **Relaunch Vane**.

@@ -533,6 +533,10 @@ enum Look {
     /// The top row's buttons: Mac style seats them on 32pt glass, as roomy as Safari's.
     static let headerControl: CGFloat = mac ? macHeaderControl : control
     static let macHeaderControl: CGFloat = 32
+    /// Inside Mac style's glass capsules: from the capsule's end to its first target, and
+    /// between targets, so a hover circle never meets the capsule's edge.
+    static let macCapsuleInset: CGFloat = 3
+    static let macCapsuleGap: CGFloat = 2
     /// A footer dot for a space that is not the current one (101 on 66, 16px).
     static let dotFill = ink(0.20)
 
