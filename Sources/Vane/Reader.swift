@@ -34,12 +34,20 @@ import SwiftUI
     // MARK: - State
 
     static func isOn(_ tab: Tab) -> Bool { ReaderState.shared.tabs.contains(tab.id) }
+    /// Whether Save for Offline can take this page. The pill's menu reads it while it draws,
+    /// so it stays here rather than behind a hook (VaneReader's `ReadingQueueCapture.canSave`).
+    package static func canSaveForOffline(tab: Tab?, in store: TabStore?) -> Bool {
+        guard let tab, let store, !store.isPrivate, !store.isParked, !tab.isPrivate, !tab.loading,
+              tab.easelID == nil, tab.profileID == store.profileID,
+              let url = tab.existingWeb?.url else { return false }
+        return ReadingArticleCodec.webURL(url.absoluteString) != nil
+    }
 
     /// Cleared when the tab navigates anywhere, since the reader document goes with it.
     private static var watch: [UUID: NSKeyValueObservation] = [:]
     private static var entering: [UUID: UUID] = [:]
     private static var retained: [UUID: (generation: UUID, extraction: Extraction)] = [:]
-    static func savedExtraction(for tab: Tab) -> Extraction? {
+    package static func savedExtraction(for tab: Tab) -> Extraction? {
         guard isOn(tab), let entry = retained[tab.id], entry.generation == tab.readingDocumentGeneration else { return nil }
         return entry.extraction
     }
@@ -101,7 +109,7 @@ import SwiftUI
 
     /// Shared by live and saved readers. Updating trusted CSS variables keeps the
     /// article DOM, selection and scroll container in place, without rendering its text.
-    static var preferenceScript: String {
+    package static var preferenceScript: String {
         """
         (() => {
             const x = window.scrollX, y = window.scrollY;
@@ -207,12 +215,12 @@ import SwiftUI
 
     /// One node of the tree the page hands back. Exactly one of `x` (text) and `e` (element
     /// tag) is set; `e == ""` is a wrapper whose children survive but which itself does not.
-    struct Node: Decodable {
-        var x: String?
-        var e: String?
-        var a: [String: String]?
-        var c: [Node]?
-        init(x: String? = nil, e: String? = nil, a: [String: String]? = nil, c: [Node]? = nil) {
+    package struct Node: Decodable {
+        package var x: String?
+        package var e: String?
+        package var a: [String: String]?
+        package var c: [Node]?
+        package init(x: String? = nil, e: String? = nil, a: [String: String]? = nil, c: [Node]? = nil) {
             self.x = x; self.e = e; self.a = a; self.c = c
         }
     }
@@ -227,12 +235,15 @@ import SwiftUI
         var nodes: [Node]?
     }
 
-    struct Extraction {
-        var title = ""
-        var byline = ""
-        var lead = ""
-        var nodes: [Node] = []
-        var words = 0
+    package struct Extraction {
+        package var title = ""
+        package var byline = ""
+        package var lead = ""
+        package var nodes: [Node] = []
+        package var words = 0
+        package init(title: String = "", byline: String = "", lead: String = "", nodes: [Node] = [], words: Int = 0) {
+            self.title = title; self.byline = byline; self.lead = lead; self.nodes = nodes; self.words = words
+        }
     }
 
     /// The guard rail: how much text the extraction has to have yielded before reader mode
@@ -247,10 +258,10 @@ import SwiftUI
     /// word essay laid out in <table> and <font>, has none. The false positives left over
     /// are wordy marketing pages, and reader mode on one of those is merely useless.
     static let minimumWords = 140
-    static func isEnough(words: Int) -> Bool { words >= minimumWords }
+    package static func isEnough(words: Int) -> Bool { words >= minimumWords }
 
     // internal, not private: the throwaway real-page harness drives this directly.
-    static func extract(from web: WKWebView, documentToken: String? = nil) async -> Extraction? {
+    package static func extract(from web: WKWebView, documentToken: String? = nil) async -> Extraction? {
         let mark = documentToken.map { "document.documentElement.__vaneReaderToken = \(jsString($0));\n" } ?? ""
         guard let json = await evaluate(mark + extractJS(), in: web, as: String.self),
               let data = boundedJSON(json, limit: payloadLimit),
@@ -335,7 +346,7 @@ import SwiftUI
     ]
 
     /// Enough for element content and for a double-quoted attribute value.
-    static func esc(_ s: String) -> String {
+    package static func esc(_ s: String) -> String {
         var out = ""
         out.reserveCapacity(s.count + 8)
         for ch in s.unicodeScalars {
@@ -356,7 +367,7 @@ import SwiftUI
     /// costs nothing and is the difference between this document being portable and not.
     /// Nil for anything we refuse to emit: javascript:, data:, and whatever else a page
     /// invents. ponytail: dropping data: also drops legitimately inlined images.
-    static func resolve(_ raw: String, base: URL?) -> String? {
+    package static func resolve(_ raw: String, base: URL?) -> String? {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty, let u = URL(string: s, relativeTo: base)?.absoluteURL,
               let scheme = u.scheme?.lowercased(),
@@ -409,7 +420,7 @@ import SwiftUI
     /// The reader document: head + body, no doctype. It is assigned onto the existing
     /// documentElement, so the parse mode was already settled by the original page.
     /// ponytail: a page served in quirks mode renders this in quirks mode too.
-    static func html(for e: Extraction, url: URL?, localImages: [String: String] = [:]) -> String {
+    package static func html(for e: Extraction, url: URL?, localImages: [String: String] = [:]) -> String {
         let body = render(e.nodes, base: url, localImages: localImages)
         let lead = e.lead.isEmpty ? nil : resolve(e.lead, base: url)
         // og:image is usually the same picture the article already opens with; only show it
@@ -844,11 +855,12 @@ import SwiftUI
 }
 
 /// Native menus keep controls outside the untrusted page and reuse the existing setters.
-struct ReaderPreferencesMenu: View {
+package struct ReaderPreferencesMenu: View {
     var tab: Tab? = nil
     var onChange: () -> Void = {}
     @ObservedObject private var state = ReaderState.shared
-    var body: some View {
+    package init(tab: Tab? = nil, onChange: @escaping () -> Void = {}) { self.tab = tab; self.onChange = onChange }
+    package var body: some View {
         Menu("Reading Preferences") {
             Button("Larger Text (\(Reader.fontSize) pt)") { Reader.adjustFontSize(1, in: tab); onChange() }
                 .disabled(Reader.fontSize >= 32)

@@ -138,7 +138,7 @@ struct ReadingQueuePane: View {
     private func openSaved(_ item: ReadingQueueItem) {
         guard !origin.isPrivate, item.article.hasOfflineContent != false,
               let repository = collection.repository(for: item.profileID) else { return }
-        SavedReaderWindow.show(articleID: item.article.id, repository: repository, origin: origin, preparation: preparation)
+        ReaderHooks.showSavedCopy(item.article.id, repository, origin, preparation)
     }
     private func row(_ item: ReadingQueueItem) -> some View {
         let article = item.article
@@ -196,5 +196,19 @@ struct ReadingQueuePane: View {
         }
         Divider()
         Button("Remove", role: .destructive) { perform { try await ownedRepository(item.profileID).remove(article.id) } }
+    }
+}
+
+@MainActor package enum SavedReaderLivePage {
+    @discardableResult package static func open(_ url: URL, profileID: UUID) -> TabStore? {
+        guard profileID != Profile.incognito.id,
+              let profile = ProfileManager.shared.profiles.first(where: { $0.id == profileID }) else { return nil }
+        if ReadingArticleCodec.webURL(url.absoluteString) != nil {
+            let store = Windows.switchTo(profile: profile)
+            store.newTab(url); store.window?.makeKeyAndOrderFront(nil)
+            return store
+        }
+        if url.scheme?.lowercased() == "mailto" { NSWorkspace.shared.open(url) }
+        return nil
     }
 }

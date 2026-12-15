@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import vane
 
 struct ReadingQueueImageResult: Sendable {
     var resources: [ReadingArticle.Resource] = []

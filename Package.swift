@@ -19,7 +19,7 @@ let package = Package(
     products: [.executable(name: "vane", targets: ["VaneApp"])],
     targets: [
         // The binary keeps the name `vane`; its target is only main.swift.
-        .executableTarget(name: "VaneApp", dependencies: ["vane", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools"], path: "Sources/VaneApp"),
+        .executableTarget(name: "VaneApp", dependencies: ["vane", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader"], path: "Sources/VaneApp"),
         .target(
             name: "vane",
             dependencies: ["ExtensionResourceBridge", "VaneCore"],
@@ -34,6 +34,8 @@ let package = Package(
         ),
         .target(name: "VaneCore", swiftSettings: library),
         .target(name: "VaneSettings", dependencies: ["vane", "VaneCore", "VaneTools"]),
+        .target(name: "VaneReader", dependencies: ["vane", "VaneCore"]),
+        .target(name: "VaneSettings", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneLiveFolders", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneWindows", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneExtensions", dependencies: ["vane", "VaneCore", "ExtensionResourceBridge"]),
@@ -55,6 +57,6 @@ let package = Package(
             publicHeadersPath: "include",
             linkerSettings: [.linkedFramework("AppKit")]
         ),
-        .testTarget(name: "VaneTests", dependencies: ["VaneApp", "vane", "VaneCore", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "NativeTestHostBootstrap"])
+        .testTarget(name: "VaneTests", dependencies: ["VaneApp", "vane", "VaneCore", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader", "NativeTestHostBootstrap"])
     ]
 )

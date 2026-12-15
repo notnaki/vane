@@ -1,31 +1,23 @@
 import AppKit
 import Combine
 import SwiftUI
+import vane
 
-@MainActor enum SiteBoostEditor {
-    private static var sessions: [UUID: BoostEditorSession] = [:]
-
-    static func open(tab: Tab) {
-        if let session = sessions[tab.id] { session.panel.makeKeyAndOrderFront(nil); return }
+extension SiteBoostEditor {
+    /// The rest of `SiteBoostEditor.open(tab:)`, once vane found no panel already open for the tab.
+    static func openNew(tab: Tab) {
         guard let url = tab.currentURL, let origin = SiteBoosts.origin(url),
               let window = tab.existingWeb?.window else { Toasts.show("Load a website before creating a Boost."); return }
         let session = BoostEditorSession(tab: tab, origin: origin, parent: window)
         sessions[tab.id] = session
         session.show()
     }
-    static func close(tab: Tab) { sessions[tab.id]?.panel.close() }
     fileprivate static func remove(_ session: BoostEditorSession) {
         if sessions[session.tab.id] === session { sessions.removeValue(forKey: session.tab.id) }
     }
-    static func toggleZap(tab: Tab) { if let session = sessions[tab.id] { session.setZap(!session.zapping) } }
-    static func undo(tab: Tab) { sessions[tab.id]?.undoPick() }
-    static func acceptsPick(tab: Tab) -> Bool { sessions[tab.id]?.zapping == true }
-    static func pick(_ selector: String, tab: Tab) { sessions[tab.id]?.pick(selector) }
-    static func stopZap(tab: Tab) { sessions[tab.id]?.setZap(false) }
-    static func report(_ result: String, tab: Tab) { sessions[tab.id]?.status = result }
 }
 
-@MainActor fileprivate final class BoostEditorSession: NSObject, ObservableObject, NSWindowDelegate {
+@MainActor fileprivate final class BoostEditorSession: NSObject, ObservableObject, NSWindowDelegate, SiteBoostEditorSession {
     let tab: Tab
     let origin: String
     let panel: NSPanel
@@ -75,6 +67,9 @@ import SwiftUI
             }.store(in: &subscriptions)
         }
     }
+    func focus() { panel.makeKeyAndOrderFront(nil) }
+    func close() { panel.close() }
+    func report(_ result: String) { status = result }
     func show() {
         guard let parent else { return }
         place()

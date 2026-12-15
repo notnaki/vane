@@ -1,18 +1,14 @@
 import Foundation
 import Combine
 import WebKit
+import vane
 
 @MainActor final class ReadingQueueCapture: ObservableObject {
     static let shared = ReadingQueueCapture()
     @Published private(set) var capturing: Set<UUID> = []
     @Published private(set) var messages: [UUID: String] = [:]
     private var sources = Set<String>()
-    static func canSave(tab: Tab?, in store: TabStore?) -> Bool {
-        guard let tab, let store, !store.isPrivate, !store.isParked, !tab.isPrivate, !tab.loading,
-              tab.easelID == nil, tab.profileID == store.profileID,
-              let url = tab.existingWeb?.url else { return false }
-        return ReadingArticleCodec.webURL(url.absoluteString) != nil
-    }
+    static func canSave(tab: Tab?, in store: TabStore?) -> Bool { Reader.canSaveForOffline(tab: tab, in: store) }
     func save(tab: Tab, in store: TabStore) async {
         guard !store.isPrivate, !tab.isPrivate else { messages[tab.id] = ReadingQueueFailure.privateBrowsing.localizedDescription; return }
         guard Self.canSave(tab: tab, in: store) else { Toasts.show(ReadingQueueFailure.unsupported.localizedDescription, in: store); return }

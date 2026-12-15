@@ -28,7 +28,7 @@ private struct ReadingQueueScan: Sendable {
         if let store = stores.removeValue(forKey: key) {
             store.invalidated = true; store.loadTask?.cancel(); store.articles = []; store.damaged = []
         }
-        SavedReaderWindow.forget(profileID: profileID)
+        ReaderHooks.forgetSavedCopies(profileID)
         try ReadingQueueFiles.checkRoot(directory)
         let stagingRoot = ReadingQueueFiles.root(in: directory).appendingPathComponent(".staging")
         try ReadingQueueFiles.check(stagingRoot, directory: true, mayBeMissing: true)
@@ -63,16 +63,16 @@ private struct ReadingQueueScan: Sendable {
         for task in pending { _ = await task.value }
     }
 
-    let profileID: UUID
+    package let profileID: UUID
     let directory: URL
     @Published package private(set) var articles: [ReadingArticle] = []
     @Published private(set) var damaged: [ReadingQueueDamage] = []
     @Published private(set) var usage = ReadingQueueUsage()
     @Published private(set) var error: String?
-    @Published private(set) var revision = 0
+    @Published package private(set) var revision = 0
     @Published private(set) var loading = false
     @Published private(set) var busy = false
-    private(set) var invalidated = false
+    package private(set) var invalidated = false
     private let checkpoint: (String) throws -> Void
     private let scanCheckpoint: @Sendable () throws -> Void
     private var loadTask: Task<Void, Never>?
@@ -192,7 +192,7 @@ private struct ReadingQueueScan: Sendable {
     private nonisolated static func sorted(_ articles: [ReadingArticle]) -> [ReadingArticle] {
         articles.sorted { $0.capturedAt == $1.capturedAt ? $0.id.uuidString < $1.id.uuidString : $0.capturedAt > $1.capturedAt }
     }
-    @discardableResult func publish(_ candidate: ReadingQueueCandidate, validity: () throws -> Void = {}) async throws -> ReadingArticle {
+    @discardableResult package func publish(_ candidate: ReadingQueueCandidate, validity: () throws -> Void = {}) async throws -> ReadingArticle {
         try await acquire(); defer { release() }
         try validity()
         guard candidate.article.profileID == profileID else { throw ReadingQueueFailure.invalid("The article belongs to another profile.") }
@@ -236,7 +236,7 @@ private struct ReadingQueueScan: Sendable {
         }
         return candidate.article
     }
-    func setRead(_ read: Bool, id: UUID) async throws {
+    package func setRead(_ read: Bool, id: UUID) async throws {
         try await acquire(allowError: true); defer { release() }
         guard articles.contains(where: { $0.id == id }) else { throw ReadingQueueFailure.missing }
         let folder = ReadingQueueFiles.articleURL(profileID: profileID, articleID: id, in: directory), profile = profileID
@@ -275,7 +275,7 @@ private struct ReadingQueueScan: Sendable {
         let trash = staging.appendingPathComponent(UUID().uuidString.lowercased())
         try FileManager.default.moveItem(at: folder, to: trash)
         let removedBytes = sizes[id] ?? 0
-        SavedReaderWindow.close(articleID: id, profileID: profileID)
+        ReaderHooks.closeSavedCopy(id, profileID)
         Motion.list {
             articles.removeAll { $0.id == id }; damaged.removeAll { $0.id == id }; sizes[id] = nil
             usage.articleCount -= 1; usage.publishedBytes -= removedBytes

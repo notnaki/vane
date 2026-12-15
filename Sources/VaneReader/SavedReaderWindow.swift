@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import WebKit
 import Combine
+import vane
 
 @MainActor enum SavedReaderDocument {
     static func html(article: ReadingArticle) -> String {
@@ -65,20 +66,6 @@ import Combine
     }
     static func close(articleID: UUID, profileID: UUID) {
         sessions[Key(profile: profileID, article: articleID)]?.window.close()
-    }
-}
-
-@MainActor package enum SavedReaderLivePage {
-    @discardableResult package static func open(_ url: URL, profileID: UUID) -> TabStore? {
-        guard profileID != Profile.incognito.id,
-              let profile = ProfileManager.shared.profiles.first(where: { $0.id == profileID }) else { return nil }
-        if ReadingArticleCodec.webURL(url.absoluteString) != nil {
-            let store = Windows.switchTo(profile: profile)
-            store.newTab(url); store.window?.makeKeyAndOrderFront(nil)
-            return store
-        }
-        if url.scheme?.lowercased() == "mailto" { NSWorkspace.shared.open(url) }
-        return nil
     }
 }
 

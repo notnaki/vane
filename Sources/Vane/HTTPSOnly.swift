@@ -129,7 +129,7 @@ import WebKit
         isLocal(target?.host() ?? "") && !isLocal(pageHost ?? "")
     }
 
-    nonisolated static func isLocal(_ host: String) -> Bool {
+    package nonisolated static func isLocal(_ host: String) -> Bool {
         let h = canonical(host)
         if h == "localhost" || h.hasSuffix(".localhost") { return true }
         if h == "local" || h.hasSuffix(".local") { return true }         // mDNS / Bonjour
