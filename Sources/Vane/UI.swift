@@ -6944,6 +6944,8 @@ struct SidebarPageIcon: View {
     var size: CGFloat = Look.rowIcon
     var faviconScale: CGFloat = Look.sidebarFaviconScale
 
+    private var hasMark: Bool { pr?.checks != nil || pr?.state == .merged || pr?.state == .closed }
+
     var body: some View {
         Group {
             if pr != nil { GitHubMark().fill(Look.inkPrimary) }
@@ -6959,7 +6961,7 @@ struct SidebarPageIcon: View {
         // The mark is cut out of the glyph under it, so it reads on any sidebar colour
         // instead of getting lost in the octocat.
         .mask {
-            if pr?.checks != nil {
+            if hasMark {
                 Rectangle().overlay(alignment: .bottomTrailing) {
                     Circle().frame(width: size * 0.68, height: size * 0.68)
                         .offset(x: size * 0.2, y: size * 0.2).blendMode(.destinationOut)
@@ -6968,10 +6970,15 @@ struct SidebarPageIcon: View {
             } else { Rectangle() }
         }
         .overlay(alignment: .bottomTrailing) {
-            if let checks = pr?.checks {
-                // GitHub's own marks, from the API rather than a page load: a dot while
-                // running, a tick when passed, a cross when failed.
-                Group {
+            // GitHub's own marks, from the API rather than a page load. Merged and closed
+            // (a row saying goodbye) outrank checks; then a dot while running, a tick when
+            // passed, a cross when failed.
+            Group {
+                if pr?.state == .merged {
+                    MergedMark().stroke(GitHub.Checks.merged, style: StrokeStyle(lineWidth: size * 0.075, lineCap: .round))
+                } else if pr?.state == .closed {
+                    ClosedMark().stroke(GitHub.Checks.failing.colour, style: StrokeStyle(lineWidth: size * 0.075, lineCap: .round))
+                } else if let checks = pr?.checks {
                     if checks == .pending { Circle().fill(checks.colour).frame(width: size * 0.38, height: size * 0.38) }
                     else {
                         Image(systemName: checks == .passing ? "checkmark" : "xmark")
@@ -6979,15 +6986,18 @@ struct SidebarPageIcon: View {
                             .foregroundStyle(checks.colour)
                     }
                 }
-                .frame(width: size * 0.52, height: size * 0.52)
-                .offset(x: size * 0.12, y: size * 0.12)
             }
+            .frame(width: size * 0.52, height: size * 0.52)
+            .offset(x: size * 0.12, y: size * 0.12)
         }
         .accessibilityHidden(true)
     }
 }
 
 extension GitHub.Checks {
+    /// GitHub's merged purple.
+    static let merged = Color(red: 0.54, green: 0.34, blue: 0.90)
+
     var colour: Color {
         switch self {
         case .pending: Color(red: 0.86, green: 0.67, blue: 0.04)

@@ -11,6 +11,42 @@ import SwiftUI
 /// be an orange badge on a failing folder and ink everywhere else.
 ///
 /// Drawn into the largest square the rect holds, centred, so a caller only says how big.
+/// GitHub's merged pull request mark: two commits on a line, a branch curving in from the
+/// third. Drawn on a 16-point grid like the octicon, stroked by the caller.
+struct MergedMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        let k = min(rect.width, rect.height) / 16
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
+        let r = 1.9 * k
+        var path = Path()
+        for (x, y) in [(4.5, 3.5), (4.5, 12.5), (11.5, 10)] as [(CGFloat, CGFloat)] {
+            path.addEllipse(in: CGRect(x: p(x, y).x - r, y: p(x, y).y - r, width: r * 2, height: r * 2))
+        }
+        path.move(to: p(4.5, 5.4)); path.addLine(to: p(4.5, 10.6))
+        path.move(to: p(4.5, 5.4)); path.addQuadCurve(to: p(9.6, 10), control: p(4.5, 10))
+        return path
+    }
+}
+
+/// GitHub's closed pull request mark: the branch's two commits on the left, a cross over
+/// the right-hand commit where the pull request would have landed.
+struct ClosedMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        let k = min(rect.width, rect.height) / 16
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
+        let r = 1.9 * k
+        var path = Path()
+        for (x, y) in [(4, 3.5), (4, 12.5), (12, 12.5)] as [(CGFloat, CGFloat)] {
+            path.addEllipse(in: CGRect(x: p(x, y).x - r, y: p(x, y).y - r, width: r * 2, height: r * 2))
+        }
+        path.move(to: p(4, 5.4)); path.addLine(to: p(4, 10.6))
+        path.move(to: p(12, 7.5)); path.addLine(to: p(12, 10.6))
+        path.move(to: p(10.3, 1.8)); path.addLine(to: p(13.7, 5.2))
+        path.move(to: p(13.7, 1.8)); path.addLine(to: p(10.3, 5.2))
+        return path
+    }
+}
+
 struct GitHubMark: Shape {
     nonisolated func path(in rect: CGRect) -> Path {
         let side = min(rect.width, rect.height)
