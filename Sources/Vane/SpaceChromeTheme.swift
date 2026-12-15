@@ -30,7 +30,9 @@ package struct SpaceChromeTheme: Equatable {
     package var barHighlight: Color {
         guard let primary else { return Look.barHighlight }
         let hsl = primary.hsl
-        return ThemeColor.hsl(h: hsl.h, s: hsl.s, l: 0.24 + 0.3 * hsl.s)
+        // HSL calls a barely tinted near-white fully saturated; chroma does not.
+        let s = min(hsl.s, 2 * hsl.s * (1 - abs(2 * hsl.l - 1)))
+        return ThemeColor.hsl(h: hsl.h, s: s, l: 0.24 + 0.3 * s)
             .bounded(luminance: 0.03...0.12).color
     }
     var barHovered: Color { Look.barHovered }
