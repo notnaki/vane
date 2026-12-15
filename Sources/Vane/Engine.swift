@@ -3742,7 +3742,7 @@ package struct Stash {
         }
     }
     /// Transient hover reveal that follows the window across Spaces and profiles.
-    var sidebarPeeking: Bool {
+    package var sidebarPeeking: Bool {
         get { windowChrome.sidebarPeeking }
         set {
             let oldValue = windowChrome.sidebarPeeking
@@ -5327,7 +5327,7 @@ package struct Stash {
     /// made in: the strip runs across profiles, so one made in another is simply somewhere
     /// else along it and this window walks there in place. `switchTo` is what hops — see
     /// `Windows.hop` — so no second window opens for that profile any more.
-    func createSpace(named name: String, in profile: Profile, colorHex: String?) {
+    package func createSpace(named name: String, in profile: Profile, colorHex: String?) {
         guard !isPrivate, !isLittle else { return }
         creatingSpace = false
         var space = ProfileManager.shared.createSpace(name: name, in: profile.id)

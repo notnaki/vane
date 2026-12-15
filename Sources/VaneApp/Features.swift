@@ -45,4 +45,5 @@ import VaneSpaceTools
     ProfilesHooks.install()
     MenuHooks.install()
     SpaceToolsHooks.install()
+    SidebarToolsHooks.install()
 }
