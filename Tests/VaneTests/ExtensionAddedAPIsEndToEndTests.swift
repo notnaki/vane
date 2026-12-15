@@ -146,7 +146,7 @@ import XCTest
         server.pages["/page"] = "<!doctype html><title>Probe page</title><p>Probed.</p>"
         folder = Store.directory.appendingPathComponent("extension-added-apis-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let permissions = ["tabs", "storage", "bookmarks", "history", "topSites", "sessions", "browsingData", "search", "pageCapture",
+        let permissions = ["tabs", "webNavigation", "storage", "bookmarks", "history", "topSites", "sessions", "browsingData", "search", "pageCapture",
                            "management", "userScripts", "contentSettings", "privacy", "proxy", "fontSettings", "system.cpu",
                            "system.memory", "system.storage", "system.display", "power", "idle", "tts", "ttsEngine"]
         let manifest: [String: Any] = [
@@ -159,7 +159,11 @@ import XCTest
         try Data(Self.probe.utf8).write(to: folder.appendingPathComponent("probe.js"))
         try Data("""
             importScripts('probe.js');
+            const changes = [];
+            chrome.webNavigation.onHistoryStateUpdated.addListener(d => changes.push('history:' + d.url), {url: [{schemes: ['http']}]});
+            chrome.webNavigation.onReferenceFragmentUpdated.addListener(d => changes.push('hash:' + d.url));
             chrome.runtime.onMessage.addListener((message, sender, respond) => {
+                if (message === 'changes') { respond(changes); return; }
                 if (message !== 'probe') return;
                 probe().then(respond, error => respond('ERR: ' + error.message));
                 return true;
@@ -195,7 +199,7 @@ import XCTest
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String], text)
     }
 
-    func testEveryAddedAPIAnswersInTheExtensionsPageAndWorker() async throws {
+    private func openFixture() async throws -> (TabStore, OffscreenWindow, WKWebView) {
         let store = TabStore(profileID: profile, session: [])
         self.store = store
         let tab = store.newBlankTab()
@@ -216,6 +220,32 @@ import XCTest
         let page = WKWebView(frame: .zero, configuration: try XCTUnwrap(context.webViewConfiguration))
         page.load(URLRequest(url: context.baseURL.appendingPathComponent("page.html")))
         try await wait("extension page") { !page.isLoading && page.title == "Fixture page" }
+        return (store, window, page)
+    }
+
+    func testWorkerReceivesSameDocumentChangesOnExistingTab() async throws {
+        let (store, _, page) = try await openFixture()
+        defer { page.stopLoading() }
+        let tab = try XCTUnwrap(store.active)
+        var expected: [String] = []
+        for (command, kind, path) in [("history.pushState(null, '', '/route')", "history", "/route"),
+                                      ("location.hash = 'anchor'", "hash", "/route#anchor"),
+                                      ("history.replaceState(null, '', '/page')", "history", "/page")] {
+            _ = try await tab.web.evaluateJavaScript(command)
+            expected.append(kind + ":" + (try server.url(path)).absoluteString)
+            var received: [String] = []
+            try await wait("worker receives " + path, seconds: 5) {
+                let value = try await page.callAsyncJavaScript("return await chrome.runtime.sendMessage('changes');",
+                                                               arguments: [:], in: nil, contentWorld: .page)
+                received = try XCTUnwrap(value as? [String])
+                return received.count >= expected.count
+            }
+            XCTAssertEqual(received, expected)
+        }
+    }
+
+    func testEveryAddedAPIAnswersInTheExtensionsPageAndWorker() async throws {
+        let (store, window, page) = try await openFixture()
         defer { page.stopLoading() }
 
         let inPage = try await results("return await probe();", in: page)

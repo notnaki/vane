@@ -682,6 +682,13 @@ import WebKit
                     try await waitJavaScript("Stylus applies its saved style", in: tab.web,
                                              script: "getComputedStyle(document.body).getPropertyValue('--vane-audit-style').trim() === 'applied'")
                     record(label + " style", .verified, "Saved a URL-scoped style and observed its CSS on the loopback page.")
+                    _ = try await tab.web.evaluateJavaScript("history.pushState(null, '', '/style-off')")
+                    try await waitJavaScript("the style stops matching after pushState", in: tab.web,
+                                             script: "getComputedStyle(document.body).getPropertyValue('--vane-audit-style').trim() === ''")
+                    _ = try await tab.web.evaluateJavaScript("history.replaceState(null, '', '/style-check')")
+                    try await waitJavaScript("the style matches again after replaceState", in: tab.web,
+                                             script: "getComputedStyle(document.body).getPropertyValue('--vane-audit-style').trim() === 'applied'")
+                    record(label + " history", .verified, "URL-scoped CSS followed pushState and replaceState without a reload.")
                 }
                 try? await Task.sleep(for: .seconds(12))
                 let origin = context.baseURL.absoluteString
@@ -701,6 +708,14 @@ import WebKit
                 let injected = context.hasInjectedContent(for: url)
                 let requests = server?.requests.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ") ?? ""
                 record(label + " content page", .verified, "\(url.absoluteString): WebKit injected content=\(injected); page probe \(probe); loopback requests [\(requests)]")
+                if parts[1] == "/ad-check" {
+                    let allowed = try await tab.web.evaluateJavaScript("window.fixtureAllowed === true") as? Bool == true
+                    let blocked = try await tab.web.evaluateJavaScript("window.fixtureBlocked !== true") as? Bool == true
+                    let requests = server?.requests["/88/tag.min.js"] ?? 0
+                    let scope = store.extensions.installed.count == 1 ? label : "Combined profile"
+                    record(scope + " ad-path blocking", allowed && blocked && requests == 0 ? .verified : .failed,
+                           "Control ran=\(allowed); ad script absent=\(blocked); ad requests=\(requests).")
+                }
                 record(label + " errors after page", context.errors.isEmpty ? .verified : .unavailable,
                        context.errors.isEmpty ? "None." : ExtensionDiagnostics.describe(context.errors))
             } catch { record(label, .failed, error.localizedDescription) }

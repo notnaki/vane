@@ -258,6 +258,94 @@ import XCTest
         XCTAssertEqual(result, #"[[[2,{"resourceTypes":["object","script"]}],[3,{"excludedResourceTypes":["object"]}],[4,{"resourceTypes":[]}],[5,{"resourceTypes":["invalid_type"]}],[6,{"resourceTypes":["object"]}],[7,{"resourceTypes":["object"],"excludedResourceTypes":["image"]}]],[9],7,true]"#)
     }
 
+    func testRulesetUpdatesReconcileLiveStateAndRecoverFromFailure() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            const calls = [], active = new Set(['a']), results = [];
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3, declarative_net_request: {
+                rule_resources: ['a','b','c'].map(id => ({id}))}})},
+              declarativeNetRequest: {
+                getEnabledRulesets: async () => [...active],
+                updateEnabledRulesets: async ({enableRulesetIds: add = [], disableRulesetIds: remove = []}) => {
+                  calls.push([add, remove]);
+                  if (add.includes('c')) throw Error('compile failed');
+                  if (remove.some(id => !active.has(id))) throw Error('already off');
+                  remove.forEach(id => active.delete(id));
+                  add.forEach(id => active.add(id));
+                }
+              }
+            };
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        js.evaluateScript("""
+            const update = chrome.declarativeNetRequest.updateEnabledRulesets;
+            update({disableRulesetIds: ['b']}).then(() => results.push('noop'));
+            update({enableRulesetIds: ['a','b','b'], disableRulesetIds: ['a','b']});
+            update({enableRulesetIds: ['c']}, () => results.push(chrome.runtime.lastError.message));
+            update({disableRulesetIds: ['b','c']}).then(() => results.push([...active]));
+            """)
+        XCTAssertEqual(js.evaluateScript("JSON.stringify(calls)")?.toString(), #"[[["b"],[]],[["c"],[]],[[],["b"]]]"#)
+        XCTAssertEqual(js.evaluateScript("JSON.stringify(results)")?.toString(), #"["noop","compile failed",["a"]]"#)
+    }
+
+    func testSameDocumentNavigationUsesVisibleMainFrameAndUnsubscribes() async throws {
+        let web = WKWebView()
+        let result = try await web.callAsyncJavaScript("""
+            const event = () => {
+              const callbacks = new Set();
+              return {addListener: f => callbacks.add(f), removeListener: f => callbacks.delete(f),
+                fire: (...args) => callbacks.forEach(f => f(...args)), count: () => callbacks.size};
+            };
+            const nav = {onCommitted: event(), onBeforeNavigate: event(), onErrorOccurred: event()};
+            const tabs = {onUpdated: event(), onRemoved: event(),
+                          query: async () => [{id: 9, url: 'https://example.test/'}]};
+            globalThis.chrome = {runtime: {getManifest: () => ({manifest_version: 3, permissions: ['webNavigation']})},
+                                 webNavigation: nav, tabs};
+            \(ExtensionChromiumGaps.script)
+            const results = [];
+            const historyListener = d => results.push(['history', d.url, d.documentId]);
+            const hashListener = d => results.push(['hash', d.url, d.frameId]);
+            nav.onHistoryStateUpdated.addListener(historyListener, {url: [{schemes: ['https'], hostEquals: 'example.test', pathPrefix: '/ok'}]});
+            nav.onReferenceFragmentUpdated.addListener(hashListener);
+            const commit = {frameId: 0, tabId: 9, documentId: 'doc', url: 'https://example.test/'};
+            const change = path => tabs.onUpdated.fire(9, {url: commit.url + path, status: 'complete'});
+            await Promise.resolve();
+            change('okLate');
+            nav.onCommitted.fire(commit);
+            nav.onCommitted.fire({...commit, frameId: 2, documentId: 'child'});
+            change('skip'); change('ok'); change('ok'); change('ok#fragment');
+            nav.onBeforeNavigate.fire(commit); change('ok2');
+            nav.onErrorOccurred.fire(commit); change('okResume');
+            nav.onCommitted.fire(commit); tabs.onRemoved.fire(9); change('ok3');
+            nav.onHistoryStateUpdated.removeListener(historyListener);
+            nav.onReferenceFragmentUpdated.removeListener(hashListener);
+            return JSON.stringify([results, tabs.onUpdated.count()]);
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? String, #"[[["history","https://example.test/okLate",null],["history","https://example.test/ok","doc"],["hash","https://example.test/ok#fragment",0],["history","https://example.test/okResume","doc"]],0]"#)
+    }
+
+    func testContentStorageKeysUseNativeAreaAndPreserveExistingMethods() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            const results = [];
+            const items = {a: 1, b: false};
+            const storage = {local: {get: async () => ({...items}), clear: () => { delete items.a; }},
+              sync: {getKeys: () => ['native']}, session: {get: async () => { throw Error('unavailable'); }}};
+            globalThis.chrome = {runtime: {}, storage};
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.contentScript)
+        js.evaluateScript("""
+            storage.local.getKeys(keys => results.push(keys.sort()));
+            storage.local.clear();
+            storage.session.getKeys(() => results.push(chrome.runtime.lastError.message));
+            results.push(storage.sync.getKeys());
+            """)
+        XCTAssertEqual(js.evaluateScript("JSON.stringify(results)")?.toString(), #"[["native"],["a","b"],"unavailable"]"#)
+    }
+
     func testStaticRuleProbeRejectsChangesWebKitCannotApply() throws {
         let js = try XCTUnwrap(JSContext())
         js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }

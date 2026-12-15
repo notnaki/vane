@@ -75,6 +75,46 @@ import XCTest
         return web
     }
 
+    func testStaticRulesetUpdatesAreIdempotentInWebKit() async throws {
+        try write(permissions: ["declarativeNetRequest"])
+        let url = folder.appendingPathComponent("manifest.json")
+        var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        manifest["declarative_net_request"] = ["rule_resources": [
+            ["id": "base", "enabled": true, "path": "base.json"],
+            ["id": "extra", "enabled": false, "path": "extra.json"]
+        ]]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: url)
+        for id in ["base", "extra"] {
+            let rule = #"[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||\#(id).example.test^","resourceTypes":["script"]}}]"#
+            try Data(rule.utf8).write(to: folder.appendingPathComponent(id + ".json"))
+        }
+        let (_, context) = try await install()
+        let web = try await options(context)
+        let result = try await web.callAsyncJavaScript("""
+            const dnr = browser.declarativeNetRequest;
+            await dnr.updateEnabledRulesets({disableRulesetIds: ['extra']});
+            const before = await dnr.getEnabledRulesets();
+            const swap = {disableRulesetIds: ['base'], enableRulesetIds: ['extra']};
+            await Promise.all([dnr.updateEnabledRulesets(swap), dnr.updateEnabledRulesets(swap)]);
+            return [before, await dnr.getEnabledRulesets()];
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? [[String]], [["base"], ["extra"]])
+    }
+
+    func testExtensionPageEnumeratesCurrentStorageKeys() async throws {
+        try write()
+        let (_, context) = try await install()
+        let web = try await options(context)
+        let result = try await web.callAsyncJavaScript("""
+            const area = browser.storage.local;
+            await area.set({first: 1, second: false});
+            const before = await area.getKeys();
+            await area.remove('first');
+            return [before.sort(), await area.getKeys()];
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? [[String]], [["first", "second"], ["second"]])
+    }
+
     func testSourceEditsDoNotApplyOnRestore() async throws {
         let (_, original) = try await install()
         let identity = original.uniqueIdentifier

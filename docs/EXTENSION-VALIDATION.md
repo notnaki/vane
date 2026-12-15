@@ -4,6 +4,22 @@
 
 This record separates implementation, automated regressions, metadata parsing, and assembled-app observations. A successful manifest parse does not establish that background code, website injection, blocking, autofill, or every declared API works. No Chrome Web Store installation or full Chromium compatibility is claimed.
 
+## Storage, filter lists and same-document navigation — 2026-12-15
+
+Tested on macOS 27.3 (26C62), debug sandboxed app with an isolated bundle ID and disposable profiles. These are individual workflow observations, not compatibility ratings. The store runs preceded the final storage-order and navigation-lifecycle fixes.
+
+| Chrome Web Store package | Evidence |
+| --- | --- |
+| Dark Reader 4.9.135 | The popup rendered and the loopback page contained ten `style.darkreader` elements. |
+| uBlock Origin Lite 2026.1214.1444 | Its worker started. In the first multi-extension profile the ad script reached the server. With only this package installed and `VANE_EXTENSIONCHECK_SETTLE=120`, the control script ran and the server received no request for `/88/tag.min.js`. The latter run did not obtain popup focus. These runs differ in both timing and installed packages. |
+| Stylus 2.4.18 | The worker started but the popup did not render usable controls within 20 seconds. Style saving and subsequent history changes remain unverified. Its popup requests a generated script through a worker fetch handler; this is a lead, not a confirmed cause. |
+| Bitwarden 2026.11.1 | Static inspection only: the worker and popup use `getKeys` if present, otherwise the inspected code returns an empty list. No vault or account tested. |
+| Grammarly 14.1356.0 | Static inspection only: optional session storage access-level call. No permissions were widened. |
+
+**Generic coverage.** The installed MV3 fixture in `ExtensionAddedAPIsEndToEndTests` checks history, hash and replacement URL changes on a tab that predates worker startup. Events derive from visible top-level URLs; no subframe, unchanged-URL, or regex-filter coverage is claimed. A hash-only URL change is classified as a fragment change regardless of the initiating API. `ExtensionManagedCodeTests` exercises key enumeration after removal and overlapping static ruleset updates in real WebKit. Where native key enumeration is absent, the fallback reads all values in that storage area and returns only keys. It does not expose new storage areas. Ruleset updates serialize within one JavaScript world, not across extension processes.
+
+For a blocking verdict, run `extensioncheck --store ddkjiahejlhfcafbddmgiahcphecmpfh,/ad-check` in a fresh profile with the desired settle interval. The check requires a successful control, no ad script execution and no ad endpoint request. With multiple active extensions the verdict applies to the combined profile.
+
 ## Developer-tools panels and offscreen documents — 2026-12-04
 
 WebKit runs an extension's `devtools_page` in Web Inspector and answers `chrome.devtools` itself. Vane opens that inspector through the same `_WKInspector` call as ⌥⌘I and adds no other private API. Vane's shims cover where WebKit differs from Chrome: an empty panel icon, the `inspectedWindow.eval` callback shape and exception keys, `panel.onShown` firing before the panel page has loaded, and the missing `elements`/`sources` selection events and `network.onRequestFinished`.
