@@ -2165,18 +2165,13 @@ private struct SpaceCard: View {
         return Library.label(for: url)
     }
 
-    /// Render the Space's own base and overlay colours. Cards remain opaque so the
-    /// current window's wash cannot leak into a different Space's preview.
+    /// Match the effective window palette without letting the current Space bleed through.
     private var ground: some View {
-        let mine = Spaces.palette(of: space)
-        let list = mine.isEmpty
-            ? [ThemeColor(hex: profiles.profiles.first { $0.id == space.profileID }?.colorHex ?? store.profile.colorHex)!]
-            : mine
         let systemDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
             .map { $0 == .darkAqua } ?? (scheme == .dark)
-        let dark = space.appearance == "dark" || (space.appearance == nil && systemDark)
-        return ThemeWashView(wash: ThemeWash(colors: list, strength: space.tint ?? Look.defaultTint,
-                                             opacity: 1, grain: space.grain ?? 0, dark: dark))
+        var wash = ThemeWash.space(space, fallback: store.profile, profiles: profiles.profiles, systemDark: systemDark)
+        wash.opacity = 1
+        return ThemeWashView(wash: wash)
     }
 
     var body: some View {

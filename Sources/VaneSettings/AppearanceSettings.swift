@@ -29,6 +29,7 @@ struct AppearancePane: View {
                 SettingsRow("Window Border", icon: "rectangle.inset.filled", tint: .blue) {
                     WindowBorderSettings(scheme: palette)
                 }
+                BackgroundSettings(scheme: palette)
                 SettingsRow("Fonts", icon: "textformat", tint: .purple) {
                     WebFontSettings()
                 }
@@ -158,6 +159,45 @@ private struct BrowserLookSettings: View {
                     .offset(x: 8, y: 14)
             }
             .clipped()
+    }
+}
+
+private struct BackgroundSettings: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let scheme: ColorScheme
+    @Bindable private var themes = BrowserThemes.shared
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsRow("Background", icon: "square.on.square", tint: .cyan) {
+                Text("Sidebar and empty page").font(Look.footnote).foregroundStyle(.secondary)
+                Picker("Background", selection: $themes.glass) {
+                    Text("Solid").tag(false)
+                    Text("Glass").tag(true)
+                }
+                .labelsHidden().pickerStyle(.segmented).fixedSize()
+            }
+            if themes.glass {
+                if reduceTransparency {
+                    Footnote("Glass is paused while Reduce Transparency is on in macOS.")
+                } else {
+                    let live = themes.binding(for: scheme, preview: true)
+                    SettingsRow(themes.separate ? (scheme == .dark ? "Dark transparency" : "Light transparency") : "Transparency") {
+                        Slider(value: live.transparency, in: 0...1) {
+                            Text("Background transparency")
+                        } onEditingChanged: { editing in
+                            if !editing { themes.finishPreview() }
+                        }
+                        .labelsHidden().frame(width: 232)
+                        Text(live.wrappedValue.transparency, format: .percent.precision(.fractionLength(0)))
+                            .monospacedDigit().frame(width: 42, alignment: .trailing)
+                    }
+                    .padding(.leading, 32)
+                    .onDisappear { themes.finishPreview() }
+                }
+            }
+        }
+        .animation(Motion.reduced ? nil : Look.quick, value: themes.glass)
     }
 }
 

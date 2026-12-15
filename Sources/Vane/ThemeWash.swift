@@ -21,7 +21,8 @@ struct ThemeWash: VectorArithmetic {
 
     /// Resolve gesture endpoints from their captured Spaces, even before SwiftUI has
     /// rendered the first input sample or the newly selected page.
-    static func space(_ space: Space?, fallback: Profile, profiles: [Profile], systemDark: Bool) -> Self {
+    @MainActor static func space(_ space: Space?, fallback: Profile, profiles: [Profile], systemDark: Bool,
+                                 glass: Bool = false) -> Self {
         // Incognito is an opaque black surface, independent of the desktop behind
         // the window and the neutral mixing used by ordinary Space themes.
         if fallback.id == Profile.incognito.id {
@@ -29,15 +30,33 @@ struct ThemeWash: VectorArithmetic {
                         strength: 1, opacity: 1, grain: 0)
         }
         let dark = space?.appearance == "dark" ? true : space?.appearance == "light" ? false : systemDark
+        // Resolve here so tracking, landing and floating sidebars share the same wash.
+        // A browser override must not disappear in a Space whose tint is set to zero.
+        let colors = BrowserThemes.shared.surface(dark: dark)
+        // The source controls color, never transparency. Solid always covers the window.
+        let alpha = colors.backgroundOpacity(glass: glass)
+        let grain = (space?.grain ?? 0) * alpha
+        if colors.sidebar == BrowserColors.defaultSidebar {
+            let white = dark ? 0.14 : 0.96
+            return Self(colors: [ThemeColor(red: white, green: white, blue: white)],
+                        strength: 1, opacity: alpha, grain: 0)
+        }
+        if let color = colors.sidebarColor {
+            return Self(colors: [color.browserSurface(dark: dark)], strength: 1, opacity: alpha, grain: 0)
+        }
         var palette = space.map(Spaces.palette(of:)) ?? []
-        if palette.isEmpty {
+        let usesProfile = palette.isEmpty
+        if usesProfile {
             let owner = space.flatMap { item in profiles.first { $0.id == item.profileID } } ?? fallback
             palette = [ThemeColor(hex: owner.colorHex) ?? ThemeColor(red: 0.5, green: 0.5, blue: 0.5)]
         }
-        let strength = space?.tint ?? Look.defaultTint
-        return Self(colors: palette, strength: strength,
-                    opacity: Look.groundOpacity(dark: dark, strength: strength),
-                    grain: space?.grain ?? 0, dark: dark)
+        // Darken the default background, not a deliberately authored Space palette.
+        if dark, usesProfile, space?.tint == nil {
+            palette = palette.map { $0.browserSurface(dark: true) }
+            return Self(colors: palette, strength: 1, opacity: alpha, grain: grain)
+        }
+        return Self(colors: palette, strength: space?.tint ?? Look.defaultTint,
+                    opacity: alpha, grain: grain, dark: dark)
     }
 
     private init(values: [Double]) { self.values = values }
@@ -50,7 +69,10 @@ struct ThemeWash: VectorArithmetic {
     var colors: [ThemeColor] {
         stride(from: 0, to: 9, by: 3).map { ThemeColor(red: values[$0], green: values[$0 + 1], blue: values[$0 + 2]) }
     }
-    var opacity: Double { values[9] }
+    var opacity: Double {
+        get { values[9] }
+        set { values[9] = newValue }
+    }
     var grain: Double { values[10] }
     var overlay: Double { values[11] }
     var baseEnd: ThemeColor {
@@ -61,9 +83,11 @@ struct ThemeWash: VectorArithmetic {
     }
 
     func mixed(towards target: Self, fraction: Double) -> Self {
-        var delta = target - self
-        delta.scale(by: min(max(fraction, 0), 1))
-        return self + delta
+        if fraction <= 0 { return self }
+        if fraction >= 1 { return target }
+        return Self(values: zip(values, target.values).map { start, end in
+            start + (end - start) * fraction
+        })
     }
 }
 
@@ -109,34 +133,39 @@ struct NativeThemeWash: NSViewRepresentable {
     let fallback: Profile
     let profiles: [Profile]
     let systemDark: Bool
+    let glass: Bool
 
     func makeNSView(context: Context) -> ThemeWashSurface { ThemeWashSurface() }
     func updateNSView(_ view: ThemeWashSurface, context: Context) {
         gesture.groundSurface = view
         let from = origin, to = destination
         let fallback = fallback, profiles = profiles, systemDark = systemDark
+        let glass = glass
+        func resolve(_ space: Space?) -> ThemeWash {
+            ThemeWash.space(space, fallback: fallback, profiles: profiles, systemDark: systemDark, glass: glass)
+        }
         let gesture = gesture
         gesture.trackGround = { [weak view, weak gesture] fraction in
             // A cached profile can arrive before SwiftUI updates this representable.
             // Its settled endpoints belong to the previous render; the new gesture
             // already carries the captured Spaces that must be painted on exposure.
             let origin = gesture?.outgoing.map {
-                ThemeWash.space($0.space, fallback: fallback, profiles: profiles, systemDark: systemDark)
+                resolve($0.space)
             } ?? from
             let destination = gesture?.neighbour.map {
-                ThemeWash.space($0, fallback: fallback, profiles: profiles, systemDark: systemDark)
+                resolve($0)
             } ?? to
             view?.track(origin.mixed(towards: destination, fraction: fraction))
         }
         gesture.captureGround = { [weak view] in view?.capturePresentation() }
         gesture.animateGround = { [weak view] origin, destination, start, end, animation, presentedStart in
-            let from = ThemeWash.space(origin, fallback: fallback, profiles: profiles, systemDark: systemDark)
-            let to = ThemeWash.space(destination, fallback: fallback, profiles: profiles, systemDark: systemDark)
+            let from = resolve(origin)
+            let to = resolve(destination)
             let token = view?.animateNative(from: from.mixed(towards: to, fraction: start),
                                 to: from.mixed(towards: to, fraction: end), animation: animation, presentedStart: presentedStart)
             return { [weak view] current in
                 guard let view, let token else { return }
-                let final = current.map { ThemeWash.space($0, fallback: fallback, profiles: profiles, systemDark: systemDark) }
+                let final = current.map { resolve($0) }
                     ?? from.mixed(towards: to, fraction: end)
                 view.finishNative(token: token, wash: final)
             }
@@ -146,7 +175,7 @@ struct NativeThemeWash: NSViewRepresentable {
             guard let view, let token = view.joinNativeAnimation(from: source) else { return nil }
             return { [weak view] current in
                 guard let view else { return }
-                let final = current.map { ThemeWash.space($0, fallback: fallback, profiles: profiles, systemDark: systemDark) } ?? restingWash
+                let final = current.map { resolve($0) } ?? restingWash
                 view.finishNative(token: token, wash: final)
             }
         }
@@ -352,12 +381,27 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
 
     func apply(_ wash: ThemeWash, duration: TimeInterval, native: CABasicAnimation? = nil, start: ThemeWash? = nil, presentedStart: ThemeWashPresentation? = nil) {
         guard !nativeAnimating, target != wash || native != nil else { return }
+        // An opacity drag need not rebuild the gradients, touch the full-window
+        // grain backing store, or interrupt an in-flight color transition.
+        if duration == 0, native == nil, var previous = target {
+            previous.opacity = wash.opacity
+            if previous == wash {
+                target = wash
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                tint.removeAnimation(forKey: "opacity")
+                tint.opacity = Float(wash.opacity)
+                CATransaction.commit()
+                for copy in copies.allObjects { copy.apply(wash, duration: 0) }
+                return
+            }
+        }
         let animate = duration > 0 && (target != nil || native != nil)
         target = wash
         grainFadeToken = nil
-        let rate = Float(window?.screen?.maximumFramesPerSecond ?? 60)
         func set(_ layer: CALayer, _ key: String, _ name: String, _ value: Any, _ initial: Any?) {
-            let from = presentedStart?.values["\(name).\(key)"] ?? initial ?? layer.presentation()?.value(forKeyPath: key) ?? layer.value(forKeyPath: key)
+            let from = animate ? (presentedStart?.values["\(name).\(key)"] ?? initial
+                ?? layer.presentation()?.value(forKeyPath: key) ?? layer.value(forKeyPath: key)) : nil
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             layer.setValue(value, forKeyPath: key)
@@ -374,8 +418,11 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
                     // its endpoint until the owning landing explicitly releases it.
                     animation.fillMode = .forwards
                     animation.isRemovedOnCompletion = false
+                    // Match native Space travel. For ordinary color fades let
+                    // Core Animation choose the display's power-efficient rate.
+                    let rate = Float(window?.screen?.maximumFramesPerSecond ?? 60)
+                    animation.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
                 }
-                animation.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
                 if name == "grain", native == nil, wash.grain <= 0 {
                     let token = UUID()
                     grainFadeToken = token

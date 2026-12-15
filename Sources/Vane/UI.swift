@@ -486,9 +486,7 @@ struct TabPage: View {
 
 // MARK: - Window
 
-/// The window: a sidebar and the page as a floating card, on a ground of behind-window blur
-/// tinted by the current space. Nothing here is opaque — `WindowGlass` is the only ground,
-/// so the desktop shows through everything the sidebar does not cover.
+/// The sidebar and page share a solid or glass background beneath the page card.
 struct BrowserWindow: View {
     // BrowserWindowHost presents search above its native Space-swipe surfaces.
     // Standalone SwiftUI hosts retain the inline presentation.
@@ -559,7 +557,6 @@ private struct BrowserWindowContent: View {
         let chromeLayout = PageResizeLayout(librarySection: library.section, spaces: spaceCount,
                                             isPrivate: store.isPrivate)
         return ZStack(alignment: .leading) {
-            WindowGlass()
             SpaceGround()
             LibraryNavigationLayout(gesture: store.libraryGesture,
                 libraryOpen: store.libraryOpen, sidebarShown: store.sidebarShown,
@@ -757,6 +754,7 @@ private struct SidebarSlideInertness: ViewModifier {
 /// Width changes relayout the surface without rebuilding its sidebar content.
 private struct SidebarSurfaceLayout: ViewModifier {
     @WindowSidebarWidth private var width
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let store: TabStore
     let visible: Bool
     let floating: Bool
@@ -774,7 +772,9 @@ private struct SidebarSurfaceLayout: ViewModifier {
             .clipShape(.rect(cornerRadius: floating ? Look.floatingSidebarRadius : 0))
             .background {
                 ZStack {
-                    WindowGlass()
+                    if floating && !store.isPrivate && !reduceTransparency && BrowserThemes.shared.glass {
+                        WindowGlass()
+                    }
                     NativeThemeWashCopy(gesture: store.spaceGesture)
                 }
                 .clipShape(.rect(cornerRadius: Look.floatingSidebarRadius))
@@ -890,30 +890,36 @@ private struct SpaceGroundContent: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private var glass: Bool { !store.isPrivate && !reduceTransparency && BrowserThemes.shared.glass }
+
     var body: some View {
         let here = gesture.outgoing?.space ?? (store.isLittle ? store.chromeSpace : store.swipeSpace)
         let systemDark = here?.appearance == nil ? scheme == .dark
             : NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let mine = surface(of: here, systemDark: systemDark)
-        let pull = pulled(from: here, systemDark: systemDark)
+        let pull = pulled(from: mine, systemDark: systemDark)
         let wash = mine.mixed(towards: pull.surface, fraction: pull.fraction)
         ZStack {
+            if glass { WindowGlass() }
             if store.isPrivate { Color(hex: Profile.incognito.colorHex) }
             NativeThemeWash(wash: wash, reduced: reduceMotion, gesture: gesture,
                             origin: mine, destination: pull.surface, fallback: store.profile,
-                            profiles: profiles.profiles, systemDark: systemDark)
+                            profiles: profiles.profiles, systemDark: systemDark, glass: glass)
         }
         // Gesture transactions already own the travel and cancellation timing. Only a
         // direct Space change or a theme edit needs a local animation.
         .animation(reduceMotion || gesture.swiping ? nil : Look.spaceSlide, value: store.currentSpaceID)
         .animation(reduceMotion ? nil : Look.appear, value: store.spaceRevision)
         .animation(reduceMotion ? nil : Look.appear, value: store.littleDestinationSpace)
+        .animation(Motion.reduced ? nil : Look.quick, value: glass)
+        .animation(Motion.reduced ? nil : Look.quick, value: BrowserThemes.shared[scheme == .dark].sidebar)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
     private func surface(of space: Space?, systemDark: Bool) -> ThemeWash {
-        ThemeWash.space(space, fallback: store.profile, profiles: profiles.profiles, systemDark: systemDark)
+        ThemeWash.space(space, fallback: store.profile, profiles: profiles.profiles, systemDark: systemDark, glass: glass)
     }
 
     /// The Space the fingers are pulling in, its grain, and how much of it is already
@@ -924,13 +930,12 @@ private struct SpaceGroundContent: View {
     /// The strip, so the wash pulls the *neighbour's* colour whichever profile owns it: at a
     /// profile boundary the ground has to arrive with the sections, or the window would cut
     /// to the new profile's colour after having slid to it.
-    private func pulled(from here: Space?, systemDark: Bool) -> (surface: ThemeWash, fraction: Double) {
-        let idle = (surface(of: here, systemDark: systemDark), 0.0)
+    private func pulled(from here: ThemeWash, systemDark: Bool) -> (surface: ThemeWash, fraction: Double) {
         let width = sidebarWidth
         let drag = gesture.nativeDrag ?? gesture.drag
         // Zero progress still needs the destination: native tracking can advance the
         // wash without publishing another SwiftUI body update after a click starts.
-        guard width > 0, let target = gesture.neighbour else { return idle }
+        guard width > 0, let target = gesture.neighbour else { return (here, 0) }
         return (surface(of: target, systemDark: systemDark), Double(min(1, abs(drag / width))))
     }
 }
@@ -1133,15 +1138,27 @@ struct WebCard: View {
 /// just fills with a page. One of these and never two: a window with no tab has no split to
 /// divide, and the branch that draws it is the one where there is no tab at all. Little Vane
 /// gets it too — ⌥⌘N opens one empty, and its card is this same `WebCard`.
-///
-/// ponytail: a shape, not a `Color` with a `.background` and a `.hairline` — a fill and a
-/// stroke on one rounded rectangle is the whole of it.
 struct EmptyPane: View {
     var radius: CGFloat = Look.pageRadius
-    var fill: Color = Look.emptyPaneFill
+    var isPrivate = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
-        RoundedRectangle(cornerRadius: radius)
-            .fill(fill)
+        let themes = BrowserThemes.shared
+        let separate = !isPrivate && themes[scheme == .dark].separateEmpty
+        let glass = separate && !reduceTransparency && themes.glass
+        let shape = RoundedRectangle(cornerRadius: radius)
+        let fill = separate ? Color(hex: themes[scheme == .dark].empty) ?? Color(nsColor: Look.pageGround)
+                            : (isPrivate ? Color.black : Look.emptyPaneFill)
+        // Linked pages reveal the live Space wash. A separate tint needs its own
+        // backdrop, otherwise the two tints stack and halve transparency at 50%.
+        shape.fill(fill)
+            .animation(Motion.reduced ? nil : Look.quick, value: fill)
+            .opacity(glass ? themes.surface(dark: scheme == .dark).backgroundOpacity(glass: true) : 1)
+            .background {
+                if glass { WindowGlass().clipShape(shape) }
+            }
             .hairline(radius: radius)
             // Decoration. The window already says it has no tabs — the sidebar's empty list
             // and the command bar over it — and a second element saying so is noise.

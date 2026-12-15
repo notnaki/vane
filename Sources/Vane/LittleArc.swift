@@ -394,13 +394,12 @@ struct LittleArcView: View {
 
     var body: some View {
         ZStack {
-            WindowGlass()
             SpaceGround()
             CompactBarStack(shownChanged: showLights) {
                 LittleArcBar()
                     .padding(.bottom, Look.littleTopInset)
                     // Over the page it needs a ground of its own; above it, the window's shows.
-                    .background { if autoHide { ZStack { WindowGlass(); SpaceGround() } } }
+                    .background { if autoHide { SpaceGround() } }
             } page: {
                 WebCard(store: store, gap: 0)
             }
