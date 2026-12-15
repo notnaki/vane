@@ -622,77 +622,8 @@ import Darwin
         directory.appendingPathComponent("captures-\(id.uuidString)", isDirectory: true)
     }
 
-    /// Captures are saved files in the existing Media pipeline, not a second library.
-    /// Publish only after both the PNG and the shared saved-file index are durable.
-    @discardableResult package func saveCapture(_ png: Data, title: String, source: URL?) async throws -> Item {
-        guard !invalidated, profileID != Profile.incognito.id,
-              !AppLifecycle.shared.persistenceExitInProgress else { throw CaptureSaveError.unavailable }
-        let root = directory
-        let folder = Self.captureDirectory(for: profileID, in: root)
-        let id = UUID()
-        let cleaned = title.components(separatedBy: CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:")))
-            .joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefix = cleaned.isEmpty ? "Vane Capture" : String(decoding: cleaned.utf8.prefix(100), as: UTF8.self)
-        let name = "\(prefix) – \(id.uuidString.prefix(8)).png"
-        let file = folder.appendingPathComponent(name)
-        do {
-            try await Task.detached(priority: .userInitiated) {
-                guard !png.isEmpty, png.count <= 32 * 1024 * 1024,
-                      png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
-                      let image = CGImageSourceCreateWithData(png as CFData, nil),
-                      CGImageSourceGetStatus(image) == .statusComplete else { throw CaptureSaveError.invalid }
-                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-                try BackupIO.directory(folder)
-                try BackupIO.write(png, file)
-            }.value
-            guard !invalidated, !AppLifecycle.shared.persistenceExitInProgress else { throw CaptureSaveError.unavailable }
-            let list = Self.listURL(for: profileID, in: directory)
-            if FileManager.default.fileExists(atPath: list.path) {
-                // Never turn an unreadable existing index into an apparently empty list.
-                _ = try JSONDecoder().decode([Record].self, from: BackupIO.read(list))
-            }
-            let item = Item(record: Record(id: id, name: name, destination: file, source: source,
-                total: Int64(png.count), received: Int64(png.count), state: "done", completed: .now, started: .now))
-            var finished = 0
-            let candidate = ([item] + items).filter { row in
-                if row.status.isLive { return true }
-                finished += 1
-                return finished <= Self.historyLimit
-            }
-            try BackupIO.write(JSONEncoder().encode(candidate.map(\.record)), list)
-            for evicted in items where !candidate.contains(where: { $0 === evicted }) {
-                deleteResume(evicted)
-                ScopedPaths.releaseBookmark(owner: evicted.scopeOwner)
-                evicted.destinationLease = nil
-            }
-            items = candidate
-            lastSave = .now
-            return item
-        } catch {
-            try? FileManager.default.removeItem(at: file)
-            if invalidated { _ = rmdir(folder.path) }
-            throw error
-        }
-    }
-
-    /// Clears the history. Running and paused rows stay: the list is the only handle on
-    /// them, and "clear" should not silently throw away a resumable transfer.
-    package func clear() {
-        for i in items where !i.status.isLive {
-            deleteResume(i)
-            ScopedPaths.releaseBookmark(owner: i.scopeOwner)
-            i.destinationLease = nil
-        }
-        items = items.filter(\.status.isLive)
-        // The user asked for the history gone, so no copy of an unreadable list is kept
-        // either, whether this save would make one or an earlier one already did.
-        listUnreadable = false
-        save()
-        guard profileID != Profile.incognito.id else { return }
-        SnapshotPersistence.removeUnreadableCopies(of: Self.listURL(for: profileID, in: directory))
-    }
     /// Clears the history. Running and paused rows stay (VaneDownloads).
-    func clear() { DownloadsHooks.clear(self) }
+    package func clear() { DownloadsHooks.clear(self) }
 
     package struct DestinationRequest: Sendable, Equatable {
         package var id: UUID
@@ -769,84 +700,8 @@ import Darwin
     }
 
     /// Opening/hovering downloads only snapshots row values. Bookmark resolution,
-    /// external metadata/readability and paused-blob checks all run on the worker.
-    package func refreshMissing() {
-        guard !invalidated else { return }
-        // Offline `check()` deliberately runs without an event loop; keep its existing
-        // synchronous fixture behavior. Production and injected latency checks use IO workers.
-        if !asynchronousDestinationInspection { refreshMissingForOfflineCheck(); return }
-        guard destinationRefresh == nil else { destinationRefreshRequested = true; return }
-        destinationRefreshGeneration &+= 1
-        let generation = destinationRefreshGeneration
-        var requests = items.filter { $0.status == .done || $0.status == .missing || $0.status == .paused }
-            .map(destinationRequest)
-        let probe = destinationProbe
-        destinationRefreshRequested = false
-        destinationRefresh = Task {
-            while true {
-                let batch = requests
-                let results = await Task.detached(priority: .utility) { batch.map(probe) }.value
-                guard !invalidated, generation == destinationRefreshGeneration else { return }
-                var changed = false
-                for result in results {
-                    guard let item = items.first(where: { $0.id == result.request.id }),
-                          destinationRequest(item) == result.request else { continue }
-                    if item.url != result.url, let url = result.url { item.url = url; changed = true }
-                    if item.destinationBookmark != result.bookmark, let bookmark = result.bookmark {
-                        item.destinationBookmark = bookmark; changed = true
-                    }
-                    item.destinationLease = result.lease
-                    let eligibility: Item.ResumeEligibility = result.unavailable ? .pending
-                        : result.resumeIssue == nil && result.readable ? .available : .unavailable
-                    if item.resumeEligibility != eligibility { item.resumeEligibility = eligibility; changed = true }
-                    if item.status == .done || item.status == .missing {
-                        let want: Item.Status = result.readable ? .done : .missing
-                        if item.status != want {
-                            item.status = want
-                            item.state = result.readable ? .done : .failed(Self.missingText)
-                            changed = true
-                        }
-                    } else if item.status == .paused {
-                        // This check's own words cover the reason before them ("Interrupted —
-                        // …"), which comes back when the check clears. That reason is not
-                        // saved: after a relaunch it reads "Paused".
-                        var shown: String?
-                        if case .failed(let old) = item.state { shown = old }
-                        let ours = shown.map { $0.hasPrefix("Download folder unavailable") || $0.hasPrefix("Cannot resume") } ?? false
-                        var reason: String?
-                        if result.unavailable { reason = "Download folder unavailable. Reconnect it to resume." }
-                        else if let issue = result.resumeIssue { reason = issue }
-                        if reason != nil, !ours { item.reasonBeforeCheck = shown }
-                        if reason == nil, ours { reason = item.reasonBeforeCheck ?? "Paused"; item.reasonBeforeCheck = nil }
-                        if let reason, item.state != .failed(reason) { item.state = .failed(reason); changed = true }
-                    }
-                    item.inspectedDestination = destinationRequest(item)
-                }
-                if changed { save() }
-                guard destinationRefreshRequested else { break }
-                destinationRefreshRequested = false
-                requests = items.filter { $0.status == .done || $0.status == .missing || $0.status == .paused }
-                    .map(destinationRequest)
-            }
-            destinationRefresh = nil
-        }
-    }
-
-    private func refreshMissingForOfflineCheck() {
-        var changed = backfillPendingRows()
-        for item in items where item.status == .done || item.status == .missing {
-            let there = restoredDestination(item).map { Self.validFileSize($0) != nil } ?? false
-            let want: Item.Status = there ? .done : .missing
-            if item.status != want {
-                item.status = want
-                item.state = there ? .done : .failed(Self.missingText)
-                changed = true
-            }
-        }
-        if changed { save() }
-    }
     /// external metadata/readability and paused-blob checks all run on the worker (VaneDownloads).
-    func refreshMissing() { DownloadsHooks.refreshMissing(self) }
+    package func refreshMissing() { DownloadsHooks.refreshMissing(self) }
 
     /// Durability/test seam: wait for the current inspection; no filesystem work on UI.
     package func waitForDestinationRefresh() async { await destinationRefresh?.value }
@@ -1100,7 +955,7 @@ import Darwin
         let anchorFilename = saveAsDownloads.removeValue(forKey: ObjectIdentifier(download))
         let chosenByPanel = anchorFilename != nil || DownloadLocation.askEveryTime(for: profileID)
         var replaces: String?
-        var replacesFile: URL?
+        package var replacesFile: URL?
         if chosenByPanel {
             let disposition = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
             let name = asked?.path?.last ?? Self.saveAsFilename(anchor: anchorFilename, server: Self.unhidden(suggestedFilename), disposition: disposition)
