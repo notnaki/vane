@@ -23,7 +23,7 @@ package struct PasswordOrigin: Hashable, Sendable {
         guard rebuilt != nil else { return nil }
     }
 
-    init?(attributes: [String: Any]) {
+    package init?(attributes: [String: Any]) {
         guard let host = attributes[kSecAttrServer as String] as? String else { return nil }
         let proto = attributes[kSecAttrProtocol as String] as? String
         let scheme: String

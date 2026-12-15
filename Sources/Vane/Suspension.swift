@@ -41,7 +41,7 @@ package enum SnapshotPersistence {
     }
 
     /// Deleting a profile deletes the copies `keepUnreadable` kept of its files too.
-    static func removeUnreadableCopies(of url: URL) {
+    package static func removeUnreadableCopies(of url: URL) {
         let directory = url.deletingLastPathComponent(), prefix = url.lastPathComponent + ".unreadable-"
         for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] where name.hasPrefix(prefix) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))

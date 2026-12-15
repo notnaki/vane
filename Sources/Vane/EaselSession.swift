@@ -131,7 +131,7 @@ import UniformTypeIdentifiers
               let source = store.active?.existingWeb?.url, store.active?.easelID == nil else { return false }
         return EaselItem.webURL(source.absoluteString) != nil
     }
-    static func forget(_ profileID: UUID) {
+    package static func forget(_ profileID: UUID) {
         for tab in TabStore.all.filter({ $0.profileID == profileID }).flatMap(\.everyTab) {
             tab.easelSession?.liveItems.removeAll()
         }

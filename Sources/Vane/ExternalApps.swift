@@ -136,7 +136,7 @@ import WebKit
         return true
     }
 
-    static func forgetAll(profileID: UUID? = nil) {
+    package static func forgetAll(profileID: UUID? = nil) {
         let match = profileID.map { prefix + $0.uuidString.lowercased() + "." } ?? "externalApp."
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(match) {
             defaults.removeObject(forKey: key)

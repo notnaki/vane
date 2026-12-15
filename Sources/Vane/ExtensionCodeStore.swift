@@ -344,7 +344,7 @@ package struct ExtensionCodeStore: Sendable {
         try? FileManager.default.removeItem(at: code(for: record))
     }
 
-    static func removeProfile(_ profileID: UUID, directory: URL = Store.directory) throws {
+    package static func removeProfile(_ profileID: UUID, directory: URL = Store.directory) throws {
         let store = Self(profileID: profileID, directory: directory)
         if FileManager.default.fileExists(atPath: store.root.path) {
             try store.checkDirectory(store.root)

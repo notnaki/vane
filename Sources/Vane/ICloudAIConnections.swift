@@ -46,7 +46,7 @@ package enum ICloudAIConnections {
 
     /// Cloud identities always bind provider and endpoint; local originals may
     /// still use a legacy account until an imported definition changes destination.
-    static func cloudAccounts(in state: AIConnections) throws -> [String: String] {
+    package static func cloudAccounts(in state: AIConnections) throws -> [String: String] {
         let approved = Set(try portable(state).connections.map(\.id))
         return Dictionary(uniqueKeysWithValues: state.connections.filter { approved.contains($0.id) }.map {
             ($0.endpointCredentialAccount, $0.credentialAccount)
