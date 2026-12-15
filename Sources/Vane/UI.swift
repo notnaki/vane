@@ -4948,6 +4948,8 @@ struct FolderGlyph: View {
                         .modifier(FolderFaceProjection(openness: openness))
                         .id(reduced)
                         .animation(reduced ? nil : FolderMotion.animation(opening: iconOpen), value: iconOpen)
+                        // The arrival dots and the GitHub mark crossfade instead of cutting.
+                        .animation(reduced ? nil : Look.quick, value: arrivalMark)
                 } else {
                     LiveBadge(live: live, folder: folder.id)
                         .offset(x: Look.sourceBadgeOffset, y: Look.sourceBadgeOffset)
