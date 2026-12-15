@@ -11,6 +11,9 @@ import WebKit
     package static var clearDataSheet: (_ profileID: UUID, _ profileName: String) -> AnyView = { _, _ in AnyView(EmptyView()) }
     /// File ▸ Print… and the page menu's Print (VaneTools' `PagePrinting`).
     package static var printPage: (_ web: WKWebView) -> Void = { _ in }
+    /// The paused page shown after a content-process crash (VaneTools' `PageRecoveryView`).
+    /// Only while a tab needs recovery, never per frame.
+    package static var pageRecovery: (_ tab: Tab) -> AnyView = { _ in AnyView(EmptyView()) }
     /// ⌘Q's "Quit Vane?" card (VaneTools' `QuitPrompt`). `QuitDialog.ask` keeps `isUp`
     /// around it. Without VaneTools nothing asks, and the quit goes ahead.
     package static var quitDialog: (_ host: NSWindow?) -> QuitDialog.Answer = { _ in .quit }

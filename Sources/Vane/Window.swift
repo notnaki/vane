@@ -2743,7 +2743,7 @@ extension TabStore {
     }
 
     @discardableResult
-    static func forgetAsync(space id: UUID, in profileID: UUID) async -> Bool {
+    package static func forgetAsync(space id: UUID, in profileID: UUID) async -> Bool {
         let destination = file(profileID)
         return await SessionPersistence.shared.perform(file: destination, requiresPendingWrite: true) { forgetFile(space: id, file: destination) }
     }
