@@ -2736,7 +2736,7 @@ import VaneCore
     /// Badge text colours and host access requests; see ExtensionExtras.swift.
     let extras = ExtensionExtrasState()
     /// `chrome.userScripts`; see ExtensionUserScripts.swift.
-    private(set) lazy var userScripts = ExtensionUserScripts(profileID: profileID)
+    package private(set) lazy var userScripts = ExtensionUserScripts(profileID: profileID)
     /// `chrome.tabGroups` over Today's folders; see ExtensionTabGroups.swift.
     private(set) lazy var tabGroups = ExtensionTabGroups(profileID: profileID)
     /// Published: a tab's `enabled` decides whether the window's panel shows on it.

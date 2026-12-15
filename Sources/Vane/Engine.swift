@@ -3299,7 +3299,7 @@ package struct TitleReveal: Equatable, Sendable {
         fillChosen(host: choice.host, account: choice.accounts[choice.selected], port: choice.port, target: choice.target)
     }
 
-    func reload() {
+    package func reload() {
         if needsRecovery, let url = currentURL { navigate(to: url) }
         else if easelSession == nil, vanePage == nil { expectNavigation(existingWeb?.reload()) }
     }
