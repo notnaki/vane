@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneChecks
 
 @MainActor final class DRMPlaybackEvidenceTests: XCTestCase {
     func testClearPlaybackCannotBeReportedAsProtected() {

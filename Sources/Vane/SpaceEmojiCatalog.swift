@@ -31,7 +31,7 @@ enum SpaceEmojiCatalog {
         }
     }
 
-    struct Entry: Decodable, Identifiable {
+    package struct Entry: Decodable, Identifiable {
         let emoji: String
         let name: String
         let category: Category
@@ -39,7 +39,7 @@ enum SpaceEmojiCatalog {
         var id: String { emoji }
         private enum CodingKeys: String, CodingKey { case emoji, name, category }
 
-        init(emoji: String, name: String, category: Category) {
+        package init(emoji: String, name: String, category: Category) {
             self.emoji = emoji
             self.name = name
             self.category = category
@@ -47,7 +47,7 @@ enum SpaceEmojiCatalog {
             searchText = emoji + " " + normalized + " " + normalized.replacingOccurrences(of: "turkiye", with: "turkey")
         }
 
-        init(from decoder: any Decoder) throws {
+        package init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             self.init(emoji: try values.decode(String.self, forKey: .emoji),
                       name: try values.decode(String.self, forKey: .name),

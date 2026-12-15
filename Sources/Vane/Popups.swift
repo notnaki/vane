@@ -17,9 +17,9 @@ import WebKit
 /// "Sign in with Google" completed in a window that had nobody to hand the credential back
 /// to — left a popup opened as `about:blank` and written into afterwards showing a blank
 /// page, and made `window.close()` a no-op. See `Tab.init(popup:isPrivate:profileID:)`.
-enum Popup {
+package enum Popup {
     /// The two shapes a popup can take.
-    enum Placement: Equatable, Sendable {
+    package enum Placement: Equatable, Sendable {
         /// A tab beside the opener. `focus` false leaves the user where they were.
         case tab(focus: Bool)
         /// A temporary website dialog, outside the sidebar and session.
@@ -124,7 +124,7 @@ enum Popup {
 
     // MARK: - Checks
 
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         func p(_ w: Double?, _ h: Double?, _ toolbars: Bool?, _ gesture: Bool,
                background: Bool = false) -> Placement {
             placement(width: w, height: h, toolbars: toolbars,
@@ -199,7 +199,7 @@ enum Popup {
 /// has to match.
 private final class GestureStub: NSObject {
     let answer: Bool
-    init(answer: Bool) { self.answer = answer }
+    package init(answer: Bool) { self.answer = answer }
     @objc(_isUserInitiated) func gesture() -> Bool { answer }
 }
 

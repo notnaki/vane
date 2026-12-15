@@ -12,7 +12,7 @@ private struct ReadingQueueScan: Sendable {
     var cleanupError: String?
 }
 
-@MainActor final class ReadingQueueStore: ObservableObject {
+@MainActor package final class ReadingQueueStore: ObservableObject {
     private static var stores: [URL: ReadingQueueStore] = [:]
     static func shared(profileID: UUID, directory: URL) throws -> ReadingQueueStore {
         guard profileID != Profile.incognito.id else { throw ReadingQueueFailure.privateBrowsing }
@@ -80,7 +80,7 @@ private struct ReadingQueueScan: Sendable {
     private var sizes: [UUID: Int64] = [:]
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var needsReload = false
-    init(profileID: UUID, directory: URL, checkpoint: @escaping (String) throws -> Void = { _ in },
+    package init(profileID: UUID, directory: URL, checkpoint: @escaping (String) throws -> Void = { _ in },
          scanCheckpoint: @escaping @Sendable () throws -> Void = {}) throws {
         guard profileID != Profile.incognito.id else { throw ReadingQueueFailure.privateBrowsing }
         self.profileID = profileID; self.directory = directory; self.checkpoint = checkpoint; self.scanCheckpoint = scanCheckpoint

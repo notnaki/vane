@@ -22,7 +22,7 @@ import SwiftUI
 /// itself) is plain Swift, so it can be asserted in `check()` with no browser in the room.
 /// The JS therefore returns a node tree as JSON, not HTML: markup built in the page's own
 /// world is markup a hostile page can shape.
-@MainActor enum Reader {
+@MainActor package enum Reader {
     /// Page scripts can replace JavaScript builtins and DOM prototypes in their own
     /// world. Keep extraction and its document identity in a separate wrapper world.
     static let world = WKContentWorld.world(name: "vane-reader")
@@ -137,7 +137,7 @@ import SwiftUI
     /// Cheap enough to call on every didFinish: it is the same single DOM pass the real
     /// extraction does, so availability can never disagree with what entering would show —
     /// but only the word count comes back over the wire. See `extractJS(probe:)`.
-    static func isAvailable(in web: WKWebView) async -> Bool {
+    package static func isAvailable(in web: WKWebView) async -> Bool {
         guard web.url?.scheme?.hasPrefix("http") == true else { return false }
         guard let json = await evaluate(extractJS(probe: true), in: web, as: String.self),
               let data = boundedJSON(json, limit: 256),
@@ -721,7 +721,7 @@ import SwiftUI
 
     /// Offline only. Everything asserted here is the Swift half: the DOM walk itself needs a
     /// browser and is exercised by loading real pages, not by this.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let base = URL(string: "https://example.com/news/2026/story.html")!
         func n(_ tag: String, _ kids: [Node]) -> Node { Node(e: tag, c: kids) }
         func t(_ s: String) -> Node { Node(x: s) }

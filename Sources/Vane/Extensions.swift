@@ -28,7 +28,7 @@ import VaneCore
 /// way (windows are things the controller asks *you* about). Profiles are exactly the level
 /// where a separate persistent store identifier is warranted. Incognito's host uses
 /// `.nonPersistent()` and loads none of the saved profiles' extensions.
-@MainActor final class ExtensionHost: NSObject, ObservableObject, WKWebExtensionControllerDelegate {
+@MainActor package final class ExtensionHost: NSObject, ObservableObject, WKWebExtensionControllerDelegate {
     /// The active profile's host. One host — one controller, one extension set, one set of
     /// background pages — per profile, so an extension in one profile cannot see another
     /// profile's tabs or storage.
@@ -98,7 +98,7 @@ import VaneCore
     /// The host a window has already started, without starting one.
     static func running(for profileID: UUID) -> ExtensionHost? { hosts[profileID] }
 
-    static func host(for profileID: UUID) -> ExtensionHost {
+    package static func host(for profileID: UUID) -> ExtensionHost {
         if let hit = hosts[profileID] { return hit }
         let fresh = ExtensionHost(profileID: profileID)
         hosts[profileID] = fresh
@@ -106,7 +106,7 @@ import VaneCore
     }
 
     /// Unload everything and forget the host. Called when a profile is deleted.
-    static func forget(_ profileID: UUID) {
+    package static func forget(_ profileID: UUID) {
         guard let host = hosts[profileID] else { return }
         host.invalidated = true
         for bridge in host.filterBridges.values { bridge.invalidate() }
@@ -169,7 +169,7 @@ import VaneCore
     }
 
     let profileID: UUID
-    let controller: WKWebExtensionController
+    package let controller: WKWebExtensionController
     /// Shared by every extension page (WebKit copies the configuration, not this controller).
     private let pageScripts: WKUserContentController
     private var safariHosts: Set<String> = []
@@ -191,9 +191,9 @@ import VaneCore
 
     /// Folder path alongside the context, because WKWebExtension does not report the
     /// resource base URL it was built from and uninstall has to erase the stored path.
-    @Published private(set) var loaded: [(path: String, context: WKWebExtensionContext)] = []
+    @Published package private(set) var loaded: [(path: String, context: WKWebExtensionContext)] = []
 
-    var installed: [WKWebExtensionContext] { loaded.map(\.context) }
+    package var installed: [WKWebExtensionContext] { loaded.map(\.context) }
 
     /// An installed extension that is not running: turned off, or waiting on a fix.
     struct Inactive: Identifiable {
@@ -226,7 +226,7 @@ import VaneCore
     }
 
     /// Removal from outside the Extensions window, which says so when it fails.
-    func remove(path: String) {
+    package func remove(path: String) {
         do { try remove(folder: path) }
         catch { warn("Could not remove that extension.", error.localizedDescription) }
     }
@@ -238,8 +238,8 @@ import VaneCore
     /// Equatable so the Extensions page can keep the list it has when a host change left it
     /// alone. The context and the icon compare by identity; `entries` hands back the same
     /// icon until the installation changes.
-    struct Entry: Identifiable, Equatable {
-        static func == (a: Entry, b: Entry) -> Bool {
+    package struct Entry: Identifiable, Equatable {
+        package static func == (a: Entry, b: Entry) -> Bool {
             a.path == b.path && a.name == b.name && a.context === b.context && a.status == b.status
                 && a.failure == b.failure && a.busy == b.busy && a.version == b.version
                 && a.summary == b.summary && a.icon === b.icon && a.enabled == b.enabled
@@ -250,11 +250,11 @@ import VaneCore
                 && a.nativeMessagingErrorCompatibilityAvailable == b.nativeMessagingErrorCompatibilityAvailable
                 && a.nativeMessagingErrorCompatibilityEnabled == b.nativeMessagingErrorCompatibilityEnabled
         }
-        let path: String
+        package let path: String
         let name: String
         let context: WKWebExtensionContext?
         let status: String
-        let failure: String?
+        package let failure: String?
         let busy: Bool
         var version: String = "Unknown"
         var summary: String = ""
@@ -267,11 +267,11 @@ import VaneCore
         var storeID: String? = nil
         var requiredAccess: ExtensionAccess? = nil
         var optionalAccess: ExtensionAccess? = nil
-        var compatibility: [String] = []
+        package var compatibility: [String] = []
         var runtimeDiagnostics: String? = nil
         var nativeMessagingErrorCompatibilityAvailable: Bool = false
-        var nativeMessagingErrorCompatibilityEnabled: Bool = false
-        var id: String { path }
+        package var nativeMessagingErrorCompatibilityEnabled: Bool = false
+        package var id: String { path }
     }
 
     @Published private var folders: [String: String] = [:]
@@ -308,7 +308,7 @@ import VaneCore
     private var legacyMetadata: [String: LegacyMetadata] = [:]
     private var metadataObservations = Set<AnyCancellable>()
 
-    var isBusy: Bool { !operations.isEmpty || !restoring.isEmpty }
+    package var isBusy: Bool { !operations.isEmpty || !restoring.isEmpty }
 
     private struct InstallationGeneration: Equatable {
         let identity: String?
@@ -329,7 +329,7 @@ import VaneCore
         })
     }
 
-    var entries: [Entry] {
+    package var entries: [Entry] {
         let bookmarks = contextBookmarks
         return folders.keys.sorted { (folders[$0] ?? "").localizedStandardCompare(folders[$1] ?? "") == .orderedAscending }.map { path in
             let context = loaded.first { $0.path == path }?.context
@@ -607,7 +607,7 @@ import VaneCore
 
     struct Failure: LocalizedError {
         let errorDescription: String?
-        init(_ m: String) { errorDescription = m }
+        package init(_ m: String) { errorDescription = m }
     }
 
     /// Nothing is persisted or granted until the user has reviewed WebKit's parsed access.
@@ -619,7 +619,7 @@ import VaneCore
     /// Store downloads reserve the same operation key as activation. Removing or
     /// disabling during any await invalidates that reservation and cannot resurrect it.
     @discardableResult
-    func installStore(_ source: ChromeWebStore, automatic: Bool = false,
+    package func installStore(_ source: ChromeWebStore, automatic: Bool = false,
         fetch: @Sendable (ChromeWebStore, URL) async throws -> URL = { try await $0.prepare(in: $1) },
         review: @MainActor (ExtensionConsent.Review) -> Bool = ExtensionConsent.ask) async throws -> Bool {
         guard source.isValid, !invalidated, profileID != Profile.incognito.id else { throw CancellationError() }
@@ -706,7 +706,7 @@ import VaneCore
 
     private var myKey: String { Self.key(for: profileID) }
 
-    func remove(_ context: WKWebExtensionContext) {
+    package func remove(_ context: WKWebExtensionContext) {
         guard let path = path(of: context) else { return }
         do { try remove(folder: path) }
         catch { warn("Could not remove that extension.", error.localizedDescription) }
@@ -744,7 +744,7 @@ import VaneCore
             : storeSource(for: path) != nil ? "normal" : "development"
     }
 
-    func remove(folder path: String) throws {
+    package func remove(folder path: String) throws {
         let runtimeID = runtimeID(of: path)
         cancelOperation(path)
         try deactivate(path)
@@ -935,7 +935,7 @@ import VaneCore
     /// All source reads finish before WebKit parsing or consent. WebKit only sees the
     /// private staged copy, never a developer's mutable source after adoption.
     @discardableResult
-    func load(_ folder: URL, installing: Bool, replacing: Bool = false,
+    package func load(_ folder: URL, installing: Bool, replacing: Bool = false,
               review: @MainActor (ExtensionConsent.Review) -> Bool = ExtensionConsent.ask) async throws -> Bool {
         if ["app", "appex"].contains(folder.pathExtension.lowercased()) {
             let generations = installationGenerations()
@@ -1763,7 +1763,7 @@ import VaneCore
     /// The action as *this tab* sees it. With a tab, the default action (`for: nil`) is the
     /// wrong one to draw — the badge a page's content script just set lives on the tab's.
     /// With no tab, the default action is exactly right: it is what an empty pill shows.
-    func action(_ context: WKWebExtensionContext, for tab: Tab?) -> WKWebExtension.Action? {
+    package func action(_ context: WKWebExtensionContext, for tab: Tab?) -> WKWebExtension.Action? {
         context.action(for: shim(tab))
     }
 
@@ -1785,7 +1785,7 @@ import VaneCore
     /// Run an action the way a click on its button does — fire its event, or present its
     /// popup hanging off `view`. `performAction` also marks the tab as having had a user
     /// gesture, which is what `activeTab` extensions actually wait for.
-    func run(_ context: WKWebExtensionContext, for tab: Tab?, from view: NSView?) {
+    package func run(_ context: WKWebExtensionContext, for tab: Tab?, from view: NSView?) {
         guard installed.contains(where: { $0 === context }) else { return }
         noteSidePanelGesture(context)
         // Only an extension that asked for `openPanelOnActionClick` has its button toggle
@@ -1819,12 +1819,12 @@ import VaneCore
 
     /// Presentation ownership is separate from the SDK action's view ownership.
     /// Callers closing a presented popup must retire both through this host.
-    func actionPopupWindow(_ context: WKWebExtensionContext, for tab: Tab?) -> NSWindow? {
+    package func actionPopupWindow(_ context: WKWebExtensionContext, for tab: Tab?) -> NSWindow? {
         guard let presentation = actionWindows[ActionKey(context, tab)], !presentation.isClosed else { return nil }
         return presentation.window
     }
 
-    func closeActionPopup(_ context: WKWebExtensionContext, for tab: Tab?) {
+    package func closeActionPopup(_ context: WKWebExtensionContext, for tab: Tab?) {
         actionWindows[ActionKey(context, tab)]?.close()
     }
 
@@ -1842,11 +1842,11 @@ import VaneCore
     struct ActionKey: Hashable {
         let context: ObjectIdentifier
         let tab: Tab.ID?
-        init(_ context: WKWebExtensionContext, _ tab: Tab?) {
+        package init(_ context: WKWebExtensionContext, _ tab: Tab?) {
             self.context = ObjectIdentifier(context)
             self.tab = tab?.id
         }
-        init(_ context: ObjectIdentifier, _ tab: Tab.ID?) {
+        package init(_ context: ObjectIdentifier, _ tab: Tab.ID?) {
             self.context = context
             self.tab = tab
         }
@@ -2107,7 +2107,7 @@ import VaneCore
     private var tabShims: [Tab.ID: ExtTab] = [:]
     private var windowShims: [ObjectIdentifier: ExtWindow] = [:]
 
-    func adapter(for store: TabStore) -> ExtWindow {
+    package func adapter(for store: TabStore) -> ExtWindow {
         let key = ObjectIdentifier(store)
         if let existing = windowShims[key] { return existing }
         let shim = ExtWindow(store)
@@ -2115,7 +2115,7 @@ import VaneCore
         return shim
     }
 
-    func adapter(for tab: Tab, in store: TabStore) -> ExtTab {
+    package func adapter(for tab: Tab, in store: TabStore) -> ExtTab {
         if let existing = tabShims[tab.id] {
             existing.rebind(to: store)
             return existing
@@ -2302,7 +2302,7 @@ import VaneCore
 
     // MARK: WKWebExtensionControllerDelegate
 
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 openWindowsFor context: WKWebExtensionContext) -> [any WKWebExtensionWindow] {
         let browsers: [any WKWebExtensionWindow] = myStores
             .filter { context.hasAccessToPrivateData || !$0.isPrivate }
@@ -2310,7 +2310,7 @@ import VaneCore
         return browsers + requestedWindows.values.filter { $0.accessible(context) }
     }
 
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 focusedWindowFor context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
         if let popup = requestedWindows.values.first(where: { $0.accessible(context) && $0.presentation.window.isKeyWindow }) { return popup }
         guard let store = myFocusedStore,
@@ -2318,7 +2318,7 @@ import VaneCore
         return adapter(for: store)
     }
 
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 openNewTabUsing configuration: WKWebExtension.TabConfiguration,
                                 for context: WKWebExtensionContext) async throws -> (any WKWebExtensionTab)? {
         try requireActive(context)
@@ -2373,7 +2373,7 @@ import VaneCore
         return adapter(for: tab, in: store)
     }
 
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 openNewWindowUsing configuration: WKWebExtension.WindowConfiguration,
                                 for context: WKWebExtensionContext) async throws -> (any WKWebExtensionWindow)? {
         try requireActive(context)
@@ -2439,7 +2439,7 @@ import VaneCore
     /// configuration, so the page cannot go in a tab — it gets its own window instead.
     /// ponytail: separate window rather than tab-with-swapped-web-view. Upgrade path is the
     /// web-view swap Apple documents, once Tab can be told to adopt a foreign configuration.
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 openOptionsPageFor context: WKWebExtensionContext) async throws {
         try requireActive(context)
         guard let url = context.optionsPageURL, let cfg = context.webViewConfiguration else {
@@ -2456,7 +2456,7 @@ import VaneCore
         present(url, cfg, context: context, title: context.webExtension.displayName ?? "Extension Options")
     }
 
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 presentActionPopup action: WKWebExtension.Action,
                                 for context: WKWebExtensionContext) async throws {
         // Taken first, whatever happens next: an anchor left in the table would come up
@@ -3088,7 +3088,7 @@ import VaneCore
     /// tick and every bump rebuilds a `SiteControlModel` for each window's pill and any open
     /// popover: a change to a tab nobody is looking at is dropped outright, and the ones that
     /// survive are coalesced into a single bump per turn of the loop.
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 didUpdate action: WKWebExtension.Action,
                                 forExtensionContext context: WKWebExtensionContext) {
         guard installed.contains(where: { $0 === context }) else { return }
@@ -3115,7 +3115,7 @@ import VaneCore
 
     // Both methods are permanent: absence lets WebKit forward signed Safari
     // app sources through NSExtension. No native host is ever looked up here.
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 sendMessage _: Any, toApplicationWithIdentifier _: String?,
                                 for context: WKWebExtensionContext) async throws -> Any? {
         if !invalidated, context.isLoaded {
@@ -3124,7 +3124,7 @@ import VaneCore
         throw ExtensionNativeMessagingErrors.unavailable()
     }
 
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 connectUsing _: WKWebExtension.MessagePort,
                                 for context: WKWebExtensionContext,
                                 completionHandler: @escaping (Error?) -> Void) {
@@ -3140,7 +3140,7 @@ import VaneCore
     var nativeMessagingDeniedRequestCount: Int { nativeMessagingDenial.requestCount }
     #endif
 
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 promptForPermissions permissions: Set<WKWebExtension.Permission>,
                                 in tab: (any WKWebExtensionTab)?,
                                 for context: WKWebExtensionContext) async -> (Set<WKWebExtension.Permission>, Date?) {
@@ -3148,14 +3148,14 @@ import VaneCore
         return ask(context, supported.map(\.rawValue)) ? (supported, nil) : ([], nil)
     }
 
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 promptForPermissionToAccess urls: Set<URL>,
                                 in tab: (any WKWebExtensionTab)?,
                                 for context: WKWebExtensionContext) async -> (Set<URL>, Date?) {
         ask(context, urls.map(\.absoluteString)) ? (urls, nil) : ([], nil)
     }
 
-    func webExtensionController(_ controller: WKWebExtensionController,
+    package func webExtensionController(_ controller: WKWebExtensionController,
                                 promptForPermissionMatchPatterns patterns: Set<WKWebExtension.MatchPattern>,
                                 in tab: (any WKWebExtensionTab)?,
                                 for context: WKWebExtensionContext) async -> (Set<WKWebExtension.MatchPattern>, Date?) {
@@ -3326,7 +3326,7 @@ import VaneCore
 
     /// `check()` — everything here is pure: temp folders on disk and a throwaway defaults
     /// suite. No network, no real extension, no WebKit.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var results: [(String, Bool)] = []
         func expect(_ name: String, _ body: () throws -> Bool) {
             results.append((name, (try? body()) ?? false))
@@ -3549,10 +3549,10 @@ extension View {
 // own the adapters, and a dead subject just makes every accessor return its default.
 
 /// A Vane `Tab`, as an extension sees it.
-@MainActor final class ExtTab: NSObject, WKWebExtensionTab {
+@MainActor package final class ExtTab: NSObject, WKWebExtensionTab {
     private(set) weak var tab: Tab?
     private weak var originalStore: TabStore?
-    var store: TabStore? {
+    package var store: TabStore? {
         guard let tab else { return nil }
         if originalStore?.sharesTabs == false { return originalStore }
         let holders = TabStore.all.filter {
@@ -3578,17 +3578,17 @@ extension View {
         return !store.isTabLocked(tab.id)
     }
 
-    func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
+    package func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
         guard accessible else { return nil }
         return store.map { ExtensionHost.host(for: $0.profileID).adapter(for: $0) }
     }
 
-    func indexInWindow(for context: WKWebExtensionContext) -> Int {
+    package func indexInWindow(for context: WKWebExtensionContext) -> Int {
         guard accessible, let tab, let i = store?.accessibleTabs.firstIndex(where: { $0 === tab }) else { return NSNotFound }
         return i
     }
 
-    func parentTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
+    package func parentTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
         guard accessible, let tab, let parent = tab.extensionParent,
               parent.profileID == tab.profileID, parent.isPrivate == tab.isPrivate,
               let owner = TabStore.all.first(where: {
@@ -3601,11 +3601,11 @@ extension View {
     // Everything WebKit can read straight off the web view (zoom, loading, snapshots,
     // back/forward, reload) is deliberately left unimplemented — the protocol's documented
     // defaults already do it against `webView(for:)`.
-    func webView(for context: WKWebExtensionContext) -> WKWebView? { accessible ? tab?.existingWeb : nil }
+    package func webView(for context: WKWebExtensionContext) -> WKWebView? { accessible ? tab?.existingWeb : nil }
 
-    func url(for context: WKWebExtensionContext) -> URL? { accessible ? tab?.currentURL : nil }
+    package func url(for context: WKWebExtensionContext) -> URL? { accessible ? tab?.currentURL : nil }
 
-    func loadURL(_ url: URL, for context: WKWebExtensionContext,
+    package func loadURL(_ url: URL, for context: WKWebExtensionContext,
                  completionHandler: @escaping (Error?) -> Void) {
         guard !ExternalApps.isOwn(url.scheme) else {
             completionHandler(ExtensionHost.Failure("Extensions cannot navigate to Vane’s internal URLs."))
@@ -3623,11 +3623,11 @@ extension View {
         completionHandler(nil)
     }
 
-    func title(for context: WKWebExtensionContext) -> String? { accessible ? tab?.title : nil }
+    package func title(for context: WKWebExtensionContext) -> String? { accessible ? tab?.title : nil }
 
-    func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { accessible && !(tab?.loading ?? false) }
+    package func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { accessible && !(tab?.loading ?? false) }
 
-    func isSelected(for context: WKWebExtensionContext) -> Bool {
+    package func isSelected(for context: WKWebExtensionContext) -> Bool {
         guard accessible, let tab, let store else { return false }
         return store.selection.isEmpty ? store.current == tab.id : store.selection.contains(tab.id)
     }
@@ -3635,9 +3635,9 @@ extension View {
     func isPrivate(for context: WKWebExtensionContext) -> Bool { accessible && (tab?.isPrivate ?? false) }
 
     /// activeTab is the permission almost every extension actually relies on.
-    func shouldGrantPermissionsOnUserGesture(for context: WKWebExtensionContext) -> Bool { accessible }
+    package func shouldGrantPermissionsOnUserGesture(for context: WKWebExtensionContext) -> Bool { accessible }
 
-    func activate(for context: WKWebExtensionContext) async throws {
+    package func activate(for context: WKWebExtensionContext) async throws {
         guard accessible else { throw ExtensionHost.Failure("This tab is locked or closed.") }
         guard let tab, let store else { return }
         store.current = tab.id
@@ -3645,7 +3645,7 @@ extension View {
         ExtensionHost.host(for: store.profileID).sync()
     }
 
-    func setSelected(_ selected: Bool, for context: WKWebExtensionContext) async throws {
+    package func setSelected(_ selected: Bool, for context: WKWebExtensionContext) async throws {
         guard accessible, let tab, let store else { throw ExtensionHost.Failure("This tab is locked or closed.") }
         let alreadySelected = isSelected(for: context)
         guard selected != alreadySelected else { return }
@@ -3669,14 +3669,14 @@ extension View {
     /// than closing, and gets no error saying so. That is the price of the two-step being one
     /// rule for every route, and it is the right side of the trade — the alternative is an
     /// extension being the one thing in the browser that can drop a row the user arranged.
-    func close(for context: WKWebExtensionContext) async throws {
+    package func close(for context: WKWebExtensionContext) async throws {
         guard accessible else { throw ExtensionHost.Failure("This tab is locked or closed.") }
         guard let tab, let store else { return }
         store.close(tab.id)
         ExtensionHost.host(for: store.profileID).sync()
     }
 
-    func duplicate(using configuration: WKWebExtension.TabConfiguration,
+    package func duplicate(using configuration: WKWebExtension.TabConfiguration,
                    for context: WKWebExtensionContext) async throws -> (any WKWebExtensionTab)? {
         guard accessible else { throw ExtensionHost.Failure("This tab is locked or closed.") }
         guard let store, let url = tab?.currentURL else { return nil }
@@ -3689,35 +3689,35 @@ extension View {
 }
 
 /// A Vane window (`TabStore` + its `NSWindow`), as an extension sees it.
-@MainActor final class ExtWindow: NSObject, WKWebExtensionWindow {
-    private(set) weak var store: TabStore?
+@MainActor package final class ExtWindow: NSObject, WKWebExtensionWindow {
+    package private(set) weak var store: TabStore?
 
     init(_ store: TabStore) { self.store = store }
 
-    func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
+    package func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
         guard let store else { return [] }
         let host = ExtensionHost.host(for: store.profileID)
         return store.accessibleTabs.map { host.adapter(for: $0, in: store) }
     }
 
-    func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
+    package func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
         guard let store, let tab = store.active else { return nil }
         return ExtensionHost.host(for: store.profileID).adapter(for: tab, in: store)
     }
 
     // Vane never opens popup windows, so every window is a normal one.
-    func windowType(for context: WKWebExtensionContext) -> WKWebExtension.WindowType { .normal }
+    package func windowType(for context: WKWebExtensionContext) -> WKWebExtension.WindowType { .normal }
 
-    func isPrivate(for context: WKWebExtensionContext) -> Bool { store?.isPrivate ?? false }
+    package func isPrivate(for context: WKWebExtensionContext) -> Bool { store?.isPrivate ?? false }
 
-    func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState {
+    package func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState {
         guard let window = store?.window else { return .normal }
         if window.isMiniaturized { return .minimized }
         if window.styleMask.contains(.fullScreen) { return .fullscreen }
         return window.isZoomed ? .maximized : .normal
     }
 
-    func setWindowState(_ state: WKWebExtension.WindowState,
+    package func setWindowState(_ state: WKWebExtension.WindowState,
                         for context: WKWebExtensionContext) async throws {
         guard let window = store?.window else { return }
         let full = window.styleMask.contains(.fullScreen)
@@ -3732,26 +3732,26 @@ extension View {
     }
 
     // frame/screenFrame are both prerequisites for setFrame on macOS, hence all three.
-    func frame(for context: WKWebExtensionContext) -> CGRect { store?.window?.frame ?? .null }
+    package func frame(for context: WKWebExtensionContext) -> CGRect { store?.window?.frame ?? .null }
 
-    func screenFrame(for context: WKWebExtensionContext) -> CGRect {
+    package func screenFrame(for context: WKWebExtensionContext) -> CGRect {
         store?.window?.screen?.frame ?? NSScreen.screens.first?.frame ?? .null
     }
 
-    func setFrame(_ frame: CGRect, for context: WKWebExtensionContext) async throws {
+    package func setFrame(_ frame: CGRect, for context: WKWebExtensionContext) async throws {
         guard let window = store?.window else { return }
         window.setFrame(ExtensionWindowPresentation.updatedFrame(frame, current: window.frame,
                                                                  visible: (window.screen ?? NSScreen.main)?.visibleFrame),
                         display: true)
     }
 
-    func focus(for context: WKWebExtensionContext) async throws {
+    package func focus(for context: WKWebExtensionContext) async throws {
         store?.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         store.map { ExtensionHost.host(for: $0.profileID).sync() }
     }
 
-    func close(for context: WKWebExtensionContext) async throws {
+    package func close(for context: WKWebExtensionContext) async throws {
         store?.window?.performClose(nil)
         store.map { ExtensionHost.host(for: $0.profileID).sync() }
     }

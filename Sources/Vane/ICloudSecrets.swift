@@ -22,7 +22,7 @@ extension Notification.Name {
     static let vaneSecretsChanged = Notification.Name("VaneSecretsChanged")
 }
 
-@MainActor final class ICloudSecrets {
+@MainActor package final class ICloudSecrets {
     enum Kind: String, Codable, Sendable { case passwords, aiKeys
         var category: ICloudCategory { self == .passwords ? .passwords : .aiKeys }
     }

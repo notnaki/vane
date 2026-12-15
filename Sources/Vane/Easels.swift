@@ -73,7 +73,7 @@ private actor EaselArchiveWriter {
         revisions = Dictionary(uniqueKeysWithValues: boards.map { ($0.id, $0) })
         return boards
     }
-    func save(_ boards: [EaselBoard], changed: [EaselBoard], directory: URL, url: URL,
+    package func save(_ boards: [EaselBoard], changed: [EaselBoard], directory: URL, url: URL,
               inspection: @Sendable (String) throws -> Void, admission: ICloudAdmission? = nil) throws {
         try inspection("save")
         try admission?.check()
@@ -134,7 +134,7 @@ nonisolated enum EaselIntentContext {
         stores[key] = store
         return store
     }
-    static func forget(_ profileID: UUID, directory: URL) {
+    package static func forget(_ profileID: UUID, directory: URL) {
         let key = file(profileID: profileID, directory: directory).standardizedFileURL
         let store = stores.removeValue(forKey: key)
         store?.invalidated = true
@@ -195,7 +195,7 @@ nonisolated enum EaselIntentContext {
     private var past: [UUID: [EaselBoard]] = [:]
     private var future: [UUID: [EaselBoard]] = [:]
 
-    init(profileID: UUID, directory: URL, background: Bool = false,
+    package init(profileID: UUID, directory: URL, background: Bool = false,
          inspection: @escaping @Sendable (String) throws -> Void = { _ in },
          predecessor: Task<Void, Never>? = nil) {
         self.profileID = profileID
@@ -205,7 +205,7 @@ nonisolated enum EaselIntentContext {
         self.tail = predecessor
         reload()
     }
-    nonisolated static func file(profileID: UUID, directory: URL) -> URL {
+    package nonisolated static func file(profileID: UUID, directory: URL) -> URL {
         directory.appendingPathComponent("easels-\(profileID.uuidString).json")
     }
     /// The synchronous constructor/mutations support offline checks and fixture callers.
@@ -459,12 +459,12 @@ nonisolated enum EaselIntentContext {
     package func canUndo(_ id: UUID) -> Bool { !(past[id] ?? []).isEmpty }
     package func canRedo(_ id: UUID) -> Bool { !(future[id] ?? []).isEmpty }
 
-    @discardableResult func create(title: String = "Untitled Easel") throws -> EaselBoard {
+    @discardableResult package func create(title: String = "Untitled Easel") throws -> EaselBoard {
         let board = EaselBoard(title: title)
         try commit(boards + [board])
         return board
     }
-    func save(_ board: EaselBoard) throws {
+    package func save(_ board: EaselBoard) throws {
         guard let previous = self.board(board.id) else { throw Failure.missing }
         guard previous != board else { return }
         var updated = board
@@ -478,19 +478,19 @@ nonisolated enum EaselIntentContext {
         try commit(boards.filter { $0.id != id })
         past[id] = nil; future[id] = nil
     }
-    func undo(_ id: UUID) throws {
+    package func undo(_ id: UUID) throws {
         guard let previous = past[id]?.last, let current = board(id) else { return }
         try commit(boards.map { $0.id == id ? previous : $0 })
         past[id]?.removeLast()
         future[id, default: []].append(current)
     }
-    func redo(_ id: UUID) throws {
+    package func redo(_ id: UUID) throws {
         guard let next = future[id]?.last, let current = board(id) else { return }
         try commit(boards.map { $0.id == id ? next : $0 })
         future[id]?.removeLast()
         past[id, default: []].append(current)
     }
-    @discardableResult func importBoard(_ data: Data) throws -> EaselBoard {
+    @discardableResult package func importBoard(_ data: Data) throws -> EaselBoard {
         guard data.count <= Self.fileLimit else { throw Failure.tooLarge }
         var board = try JSONDecoder().decode(EaselBoard.self, from: data)
         try Self.validate(board)

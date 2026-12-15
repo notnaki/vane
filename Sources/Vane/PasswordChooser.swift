@@ -263,7 +263,7 @@ extension PasswordChooser {
 
     /// Native events also cover clicks in browser chrome and pages that suppress DOM
     /// events. Preserve clicks inside the card so its buttons still receive mouse-up.
-    @MainActor static func handlePointer(_ event: NSEvent) {
+    @MainActor package static func handlePointer(_ event: NSEvent) {
         guard [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) else { return }
         let groups = TabStore.all.filter { $0.window === event.window }.map(\.everyTab)
             + (WebsitePopupWindow.tab(in: event.window).map { [[$0]] } ?? [])

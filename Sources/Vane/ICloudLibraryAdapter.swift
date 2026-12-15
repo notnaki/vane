@@ -27,8 +27,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
     var completed: Date
 }
 
-@MainActor final class ICloudLibraryAdapter: ObservableObject, ICloudAdapter {
-    let categories: Set<ICloudCategory> = [.profiles, .spaces, .favourites, .pinnedTabs, .sidebarFolders,
+@MainActor package final class ICloudLibraryAdapter: ObservableObject, ICloudAdapter {
+    package let categories: Set<ICloudCategory> = [.profiles, .spaces, .favourites, .pinnedTabs, .sidebarFolders,
         .bookmarks, .history, .openTabs, .recentlyClosedTabs, .spaceTemplates, .downloadHistory]
     @Published private(set) var remoteTabs: [ICloudRemoteTab] = []
     @Published private(set) var remoteRecentlyClosedTabs: [ICloudRemoteTab] = []
@@ -47,7 +47,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
     private var deletedProfiles = Set<UUID>()
     private var deletedSpaces = Set<String>()
 
-    init(directory: URL = Store.directory, defaults: UserDefaults = .vane, deviceID: String,
+    package init(directory: URL = Store.directory, defaults: UserDefaults = .vane, deviceID: String,
          deviceName: String = Host.current().localizedName ?? "Mac", profiles: ProfileManager? = nil,
          storeProvider: ((UUID) -> Store)? = nil) {
         self.directory = directory; self.defaults = defaults; self.deviceID = deviceID; self.deviceName = deviceName
@@ -249,7 +249,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         return space
     }
 
-    func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
+    package func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
         spacesCache.removeAll()
         try ICloudApplyContext.check()
         try await captureBarrier()
@@ -378,7 +378,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         return out
     }
 
-    func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
+    package func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
         spacesCache.removeAll()
         try ICloudApplyContext.check()
         try await captureBarrier()
@@ -821,7 +821,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         Set(baseline.values.compactMap(\.profileID))
     }
 
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         let a = UUID(), b = UUID()
         var baseline: [String: ICloudItem] = [:]
         for n in 0..<1_000 {

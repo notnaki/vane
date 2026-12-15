@@ -243,7 +243,7 @@ import VaneCore
     /// persist as `Data`, resolve, take access, read through it, drop it. Run this from a
     /// *sandboxed* binary and it is the only thing standing between a user's extensions and
     /// silently vanishing on the second launch.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ n: String, _ ok: Bool) { out.append((n, ok)) }
 
@@ -349,7 +349,7 @@ package struct Profile: Identifiable, Codable, Equatable, Hashable {
     package var name: String
     package var colorHex: String
 
-    init(id: UUID = UUID(), name: String, colorHex: String = "#6E7DD2") {
+    package init(id: UUID = UUID(), name: String, colorHex: String = "#6E7DD2") {
         self.id = id
         self.name = name
         self.colorHex = colorHex
@@ -396,7 +396,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// Address-only row identities and layout, atomically committed with template-created Spaces.
     package var layout: SpaceLayout? = nil
 
-    init(id: UUID = UUID(), name: String, profileID: UUID,
+    package init(id: UUID = UUID(), name: String, profileID: UUID,
          tabURLs: [URL] = [], pinnedURLs: [URL] = [], pinnedTabURLs: [URL]? = nil,
          colorHex: String? = nil, icon: String? = nil,
          appearance: String? = nil, tint: Double? = nil,
@@ -508,11 +508,11 @@ package struct Space: Identifiable, Codable, Equatable {
         /// next save, which is the fallback to each profile's own order.
         var spaceOrder: [UUID]?
 
-        init(profiles: [Profile], activeID: UUID, spaceOrder: [UUID]) {
+        package init(profiles: [Profile], activeID: UUID, spaceOrder: [UUID]) {
             self.profiles = profiles; self.activeID = activeID
             self.spaceOrder = spaceOrder.isEmpty ? nil : spaceOrder
         }
-        init(from decoder: Decoder) throws {
+        package init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             profiles = try values.decode([Profile].self, forKey: .profiles)
             activeID = try values.decode(UUID.self, forKey: .activeID)
@@ -521,7 +521,7 @@ package struct Space: Identifiable, Codable, Equatable {
         }
     }
 
-    init(directory: URL = Store.directory, sandboxed: Bool = false) {
+    package init(directory: URL = Store.directory, sandboxed: Bool = false) {
         self.directory = directory
         self.sandboxed = sandboxed
         let file = directory.appendingPathComponent("profiles.json")
@@ -928,19 +928,19 @@ package struct Space: Identifiable, Codable, Equatable {
         id == defaultID ? "" : "-" + id.uuidString.lowercased()
     }
 
-    nonisolated static func dbURL(for id: UUID, in dir: URL) -> URL {
+    package nonisolated static func dbURL(for id: UUID, in dir: URL) -> URL {
         dir.appendingPathComponent("vane\(suffix(id)).db")
     }
 
-    nonisolated static func sessionURL(for id: UUID, in dir: URL) -> URL {
+    package nonisolated static func sessionURL(for id: UUID, in dir: URL) -> URL {
         dir.appendingPathComponent("session\(suffix(id)).json")
     }
 
-    nonisolated static func spacesURL(for id: UUID, in dir: URL) -> URL {
+    package nonisolated static func spacesURL(for id: UUID, in dir: URL) -> URL {
         dir.appendingPathComponent("spaces\(suffix(id)).json")
     }
 
-    nonisolated static func faviconDir(for id: UUID, in dir: URL) -> URL {
+    package nonisolated static func faviconDir(for id: UUID, in dir: URL) -> URL {
         dir.appendingPathComponent("favicons\(suffix(id))", isDirectory: true)
     }
 
@@ -969,7 +969,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// Preserve installed users' existing stores. Data-dir instances use a stable,
     /// reserved UUID namespace derived from their directory and profile. In particular,
     /// their fixed default profile must never resolve to WKWebsiteDataStore.default().
-    nonisolated static func dataStoreIdentifier(for profileID: UUID, dataDirectory: String?) -> UUID? {
+    package nonisolated static func dataStoreIdentifier(for profileID: UUID, dataDirectory: String?) -> UUID? {
         guard let dataDirectory else { return profileID == defaultID ? nil : profileID }
         let path = URL(fileURLWithPath: dataDirectory, isDirectory: true).standardizedFileURL.path
         let input = "Vane.WebsiteData.v1\u{0}" + path + "\u{0}" + profileID.uuidString.lowercased()
@@ -1003,7 +1003,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
     /// Release Vane's strong reference before unregistering a temporary named store.
     /// Callers must first tear down every web view that uses the profile.
-    static func releaseDataStore(for id: UUID) { dataStores[id] = nil }
+    package static func releaseDataStore(for id: UUID) { dataStores[id] = nil }
 
     // MARK: Spaces
 
@@ -1161,7 +1161,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// `spaces(for:)` above stays a plain read: it is called from a private window's chrome
     /// and from `check()`, and neither may create a Space as a side effect of looking.
     @discardableResult
-    func ensureSpaces(for profile: Profile, defaults: UserDefaults = .vane,
+    package func ensureSpaces(for profile: Profile, defaults: UserDefaults = .vane,
                       sessionTabs: [URL] = []) -> [Space] {
         if let data = try? Data(contentsOf: Self.spacesURL(for: profile.id, in: directory)),
            let saved = try? JSONDecoder().decode([Space].self, from: data), saved.isEmpty {
@@ -1248,7 +1248,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// window here may go on keeping its pages alive behind the Space it is showing: there is
     /// no strip left that could ever draw them again. See `Stash`.
     @discardableResult
-    func deleteSpace(_ id: UUID, in profileID: UUID) -> Bool {
+    package func deleteSpace(_ id: UUID, in profileID: UUID) -> Bool {
         let all = spaces(for: profileID)
         guard all.contains(where: { $0.id == id }),
               saveSpaces(all.filter { $0.id != id }, for: profileID) else { return false }
@@ -1368,7 +1368,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
     /// Everything here runs against a throwaway temp directory with a sandboxed manager, so
     /// no keychain, no WebKit, no UserDefaults and never the real Application Support folder.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
 

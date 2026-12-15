@@ -15,7 +15,7 @@ import WebKit
 /// to be in memory already), and a dictionary makes `sites()`, `forgetAll()` and
 /// `forget(profile:)` one line each. Ceiling: no sync, no per-tab override, no "zoom text
 /// only". The upgrade path for all three is the same dictionary with a struct value.
-@MainActor enum Zoom {
+@MainActor package enum Zoom {
 
     /// Swapped out under `check()` so assertions never touch the user's real preferences.
     /// Same trick as `CertificateTrust` and `SitePermissions`.
@@ -200,7 +200,7 @@ import WebKit
     /// Runs against a throwaway defaults suite that is deleted afterwards; the user's real
     /// preferences are never read or written, and nothing here needs a window server, a
     /// network, or a WKWebView.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let suite = "vane.zoomcheck.\(ProcessInfo.processInfo.processIdentifier)"
         guard let scratch = UserDefaults(suiteName: suite) else {
             return [("scratch defaults suite is available", false)]

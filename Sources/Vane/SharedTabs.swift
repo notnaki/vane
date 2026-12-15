@@ -4,11 +4,11 @@ import WebKit
 /// Windows keep their own selection and chrome, but a Space has one set of live tabs.
 /// Identity, rather than URL, is the sharing boundary: two separately opened copies of a
 /// page stay separate. Private and Little Vane windows keep their own pages.
-@MainActor enum SharedTabs {
+@MainActor package enum SharedTabs {
     private static var updating = false
     private final class PendingStore {
         weak var value: TabStore?
-        init(_ store: TabStore) { value = store }
+        package init(_ store: TabStore) { value = store }
     }
     private static var pending: [PendingStore] = []
     private static var flushQueued = false
@@ -27,7 +27,7 @@ import WebKit
 
     /// Finish pending row/folder mutations before saving or leaving a Space. Coalescing
     /// keeps intermediate states of a drag, split or folder move out of other windows.
-    static func flush() {
+    package static func flush() {
         guard !updating else { return }
         let changes = pending
         pending.removeAll()
@@ -346,5 +346,5 @@ import WebKit
 
 extension TabStore {
     var sharesTabs: Bool { !isPrivate && !isLittle && currentSpaceID != nil }
-    func ownsPage(_ tab: Tab) -> Bool { tab.presentationOwner == windowID || !sharesTabs }
+    package func ownsPage(_ tab: Tab) -> Bool { tab.presentationOwner == windowID || !sharesTabs }
 }

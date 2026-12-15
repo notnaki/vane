@@ -75,8 +75,8 @@ extension BackupCodec {
 
 /// Private, durable replacement writes. The temp inode starts at 0600; fsync the
 /// payload and its directory so a journal never promises bytes that only lived in RAM.
-enum BackupIO: ICloudRemovalStorage {
-    static func checkFile(_ url: URL, mayBeMissing: Bool = false) throws {
+package enum BackupIO: ICloudRemovalStorage {
+    package static func checkFile(_ url: URL, mayBeMissing: Bool = false) throws {
         var info = stat()
         if lstat(url.path, &info) != 0 {
             if mayBeMissing && errno == ENOENT { return }
@@ -84,7 +84,7 @@ enum BackupIO: ICloudRemovalStorage {
         }
         guard (info.st_mode & S_IFMT) == S_IFREG else { throw BackupError.storage("Choose a regular file; symbolic links are not supported.") }
     }
-    static func directory(_ url: URL) throws {
+    package static func directory(_ url: URL) throws {
         if FileManager.default.fileExists(atPath: url.path) {
             let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard values.isDirectory == true, values.isSymbolicLink != true else { throw BackupError.storage("The recovery folder is not a regular directory.") }
@@ -94,7 +94,7 @@ enum BackupIO: ICloudRemovalStorage {
             try syncDirectory(url.deletingLastPathComponent())
         }
     }
-    static func read(_ url: URL) throws -> Data {
+    package static func read(_ url: URL) throws -> Data {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw posixError() }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -106,7 +106,7 @@ enum BackupIO: ICloudRemovalStorage {
         guard data.count <= BackupCodec.limit else { throw BackupError.tooLarge }
         return data
     }
-    static func write(_ data: Data, _ url: URL) throws {
+    package static func write(_ data: Data, _ url: URL) throws {
         try checkFile(url, mayBeMissing: true)
         let temp = url.deletingLastPathComponent().appendingPathComponent(".backup-\(UUID().uuidString)")
         let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)

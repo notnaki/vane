@@ -32,11 +32,11 @@ extension Prefs {
 /// first" and "drop this one", and history already records every one of these pages
 /// anyway — the archive's job is to remember that the tab *was open*, not to be a second
 /// history. Ceiling: no full-text search over it, and no per-space archive.
-@MainActor final class Archive: ObservableObject {
+@MainActor package final class Archive: ObservableObject {
     /// One archived tab. Identified by url, so re-archiving the same page moves the
     /// existing entry to the top instead of listing it twice.
-    struct Entry: Codable, Equatable, Identifiable, Sendable {
-        var url: String
+    package struct Entry: Codable, Equatable, Identifiable, Sendable {
+        package var url: String
         var title: String
         var at: Date
         /// The Space the tab was in when it left, so Restore puts it back there rather than
@@ -49,7 +49,7 @@ extension Prefs {
         /// Archived out of a Little Vane window (Arc's Little Arc), which is what the
         /// Library's "Little Vane only" filter sorts on.
         var littleArc: Bool?
-        var id: String { url }
+        package var id: String { url }
         var isLittleArc: Bool { littleArc == true }
     }
 
@@ -62,7 +62,7 @@ extension Prefs {
     static let limit = 2000
 
     private static var caches: [UUID: Archive] = [:]
-    static func shared(for profileID: UUID) -> Archive {
+    package static func shared(for profileID: UUID) -> Archive {
         if let a = caches[profileID] { return a }
         let a = Archive(profileID: profileID)
         caches[profileID] = a
@@ -75,7 +75,7 @@ extension Prefs {
     }
 
     private let profileID: UUID
-    @Published private(set) var entries: [Entry] = []
+    @Published package private(set) var entries: [Entry] = []
 
     private init(profileID: UUID) {
         self.profileID = profileID
@@ -207,7 +207,7 @@ extension Prefs {
         }
     }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         let t0 = Date(timeIntervalSince1970: 0)
         let a = Entry(url: "https://a.example", title: "A", at: t0)

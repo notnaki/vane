@@ -109,7 +109,7 @@ extension TabStore {
 
     /// Open a url in a new tab beside the current one. `focus` false leaves the user where
     /// they were, which is the whole point of ⌘-click.
-    func openBeside(_ url: URL, focus: Bool) {
+    package func openBeside(_ url: URL, focus: Bool) {
         let opener = current
         newTabBeside(opener, focus: focus).go(url)
         if !focus {

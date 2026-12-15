@@ -256,7 +256,7 @@ import UniformTypeIdentifiers
 
     // MARK: - check
 
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         let work = Space(name: "Work", profileID: UUID())
         let gone = UUID()
         let spaces = [work]

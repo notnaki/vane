@@ -35,7 +35,7 @@ extension SearchEngine {
 /// ponytail: no bang *index*, no download, no update channel. A table compiled in, plus
 /// whatever the user adds. Ceiling: the table goes stale and a site changes its query
 /// parameter — which is why `Bangs.add` exists, so a user can fix one without a release.
-@MainActor enum Bangs {
+@MainActor package enum Bangs {
 
     // MARK: - The table
 
@@ -343,7 +343,7 @@ extension SearchEngine {
     /// Offline assertions. Runs against a throwaway defaults suite, so the user's engines
     /// and bangs are neither read nor written. Called by `Search.check()`, which is already
     /// registered in `SelfCheck.run`, so this needs no wiring of its own.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let suite = "vane.bangs.check.\(ProcessInfo.processInfo.processIdentifier)"
         guard let scratch = UserDefaults(suiteName: suite) else {
             return [("scratch defaults suite is available", false)]

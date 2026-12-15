@@ -49,7 +49,7 @@ package enum UpdateArchive {
     private final class Reader {
         let descriptor: Int32
         let size: Int64
-        init(_ url: URL, maximum: Int64) throws {
+        package init(_ url: URL, maximum: Int64) throws {
             descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
             guard descriptor >= 0 else { throw Failure.filesystem }
             var info = stat()

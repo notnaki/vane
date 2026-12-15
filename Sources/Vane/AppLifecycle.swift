@@ -12,7 +12,7 @@ extension Prefs {
 /// Arc's "Quit Arc?" — the question a stray ⌘Q gets, as pure decisions: which terminate is
 /// a keystroke worth asking about, and which is a Dock Quit, a logout or a script that must
 /// never be held up.
-enum QuitAsk {
+package enum QuitAsk {
     /// Exactly ⌘Q, and nothing else. ⇧⌘Q is the system's log-out chord and arrives here
     /// through the quit Apple Event it sends us; a terminate that carries any other keystroke
     /// (or none) is not the user's ⌘Q either. Pure: the two fields of the event that matter.
@@ -28,7 +28,7 @@ enum QuitAsk {
             && flags.intersection(chord) == .command
     }
 
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         [("⌘Q is a quit chord", isQuitChord(type: .keyDown, characters: "q", flags: .command)),
          ("a click never reads the keystroke it does not have",
           !isQuitChord(type: .leftMouseUp, characters: { preconditionFailure("read") }(), flags: []))]

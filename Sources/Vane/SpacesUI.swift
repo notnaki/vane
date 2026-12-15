@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// Only the sliding sections, tint and footer track these per-frame gesture values.
 /// Publishing them on TabStore would invalidate the entire browser on every scroll event.
-@MainActor final class SpaceGesture: ObservableObject {
+@MainActor package final class SpaceGesture: ObservableObject {
     let monitor = SwipeMonitor()
     struct Presentation: Equatable {
         var drag: CGFloat = 0
@@ -103,15 +103,15 @@ import UniformTypeIdentifiers
         get { read(\.swiping) }
         set { write(\.swiping, newValue) }
     }
-    var travelsFavorites: Bool {
+    package var travelsFavorites: Bool {
         get { read(\.travelsFavorites) }
         set { write(\.travelsFavorites, newValue) }
     }
     var sidebarOffset: CGFloat = 0
-    var strip: [Space]?
-    var neighbour: Space?
-    var previewDirection = 0
-    var previews: [UUID: SpacePreviewList] = [:]
+    package var strip: [Space]?
+    package var neighbour: Space?
+    package var previewDirection = 0
+    package var previews: [UUID: SpacePreviewList] = [:]
     /// Only for a store with no window yet; see `TabStore.sidebarPointer`.
     let pointer = SidebarPointer()
     /// The sidebar stays on its captured origin while the active page changes immediately.
@@ -169,7 +169,7 @@ extension Look {
 /// something the user is already looking at.
 struct SpaceName: View {
     @ObservedObject var store: TabStore
-    let space: Space?
+    package let space: Space?
     /// What a window outside any Space shows instead — the profile's name.
     let fallback: String
     @State private var draft = ""
@@ -347,9 +347,9 @@ struct NewSpaceButton: View {
 /// for "Move to Space"); a dot dropped on it reorders the strip.
 struct SpaceDrop: DropDelegate {
     let store: TabStore
-    let space: Space
+    package let space: Space
     /// The strip's order before the drag, which a dot reorder is measured against.
-    let strip: [UUID]
+    package let strip: [UUID]
     @Binding var over: Bool
 
     func validateDrop(info: DropInfo) -> Bool { validate() }
@@ -465,7 +465,7 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
     @ObservedObject private var gesture: SpaceGesture
     @State private var readinessOwnerID = UUID()
 
-    init(store: TabStore, favorites: Favorites, sections: Sections) {
+    package init(store: TabStore, favorites: Favorites, sections: Sections) {
         _store = SidebarMembershipObserved(wrappedValue: store)
         self.favorites = favorites
         self.sections = sections
@@ -677,7 +677,7 @@ private struct SpaceSlide: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var liveIdentity = LiveSidebarIdentity()
 
-    init(store: TabStore) {
+    package init(store: TabStore) {
         self.store = store
         gesture = store.spaceGesture
     }
@@ -713,14 +713,14 @@ private struct SpaceSlide: ViewModifier {
 /// Ceiling: a site never visited has no cached favicon. The label climbs the same ladder the
 /// real row does — a typed name, the tidied name, the name it was pinned under, the title
 /// the sidecar saved — and only a row nothing has ever named is its host.
-struct SpacePreviewList: View, Equatable {
+package struct SpacePreviewList: View, Equatable {
     @WindowSidebarWidth private var sidebarWidth
-    let space: Space
+    package let space: Space
     let liveTabs: [Tab]?
     private let identity = UUID()
     private let saved: [String: Parked]
     private let savedNames: [String: String]
-    let rows: (pinned: [Row], today: [Row])
+    package let rows: (pinned: [Row], today: [Row])
     private let todayCount: Int
     private let selectedID: UUID?
     private let selectedSavedRow: String?
@@ -735,8 +735,8 @@ struct SpacePreviewList: View, Equatable {
     private let live: LiveFolders?
     private let favoriteItems: [(url: URL?, tab: Tab?)]
     private let pinnedAvailable: Bool
-    let favorites: [URL]
-    let includingFavorites: Bool
+    package let favorites: [URL]
+    package let includingFavorites: Bool
     let pinnedCollapsed: Bool
     let eagerlyMountsVisibleRows: Bool
     private let tracksNativePopulation: Bool
@@ -749,7 +749,7 @@ struct SpacePreviewList: View, Equatable {
 
     /// Capture once, before the preview moves. Decoding interaction states and rebuilding
     /// folders in body would repeat disk work on every frame of a populated Space swipe.
-    init(space requested: Space, liveTabs: [Tab]?, state: Stash? = nil,
+    package init(space requested: Space, liveTabs: [Tab]?, state: Stash? = nil,
          favorites: [URL] = [], includingFavorites: Bool = false, pinnedCollapsed: Bool = false,
          live: LiveFolders? = nil, renderStore: TabStore? = nil,
          favoriteTabs: [Tab] = [], unlocked: Set<UUID> = [], newProfile: Bool = false,
@@ -844,14 +844,14 @@ struct SpacePreviewList: View, Equatable {
         coveredOffset = scrollOffset + screen
     }
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
+    package nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
 
-    enum Row {
+    package enum Row {
         case folder(Folder, depth: Int = 0, showsArrivals: Bool = false)
         case blank(Tab, depth: Int = 0)
         case site(URL, TabKind, Tab? = nil, depth: Int = 0, pr: GitHub.Row? = nil, savedIndex: Int? = nil)
 
-        var depth: Int {
+        package var depth: Int {
             switch self {
             case .folder(_, let depth, _), .blank(_, let depth), .site(_, _, _, let depth, _, _): return depth
             }
@@ -872,7 +872,7 @@ struct SpacePreviewList: View, Equatable {
         }
     }
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: Look.rowGap) {
             if includingFavorites { favoriteGrid }
             SpaceSectionsLayout(initialOffset: scrollOffset, animatesCutoffs: false) {
@@ -1115,13 +1115,13 @@ struct SpacePreviewList: View, Equatable {
         .overlay { if developer { DeveloperTabBorder() } }
     }
 
-    func title(for row: Row) -> String {
+    package func title(for row: Row) -> String {
         if case .site(let url, let kind, nil, _, _, _) = row,
            let title = savedNames["\(kind)-\(url.absoluteString)"] { return title }
         return title(for: row, saved: saved)
     }
 
-    func title(for row: Row, saved: [String: Parked]) -> String {
+    package func title(for row: Row, saved: [String: Parked]) -> String {
         switch row {
         case .folder(let folder, _, _): return folder.name
         case .blank(let tab, _): return TidyTitles.title(for: tab)
@@ -1186,7 +1186,7 @@ extension TabStore {
     }
 
     /// Cache the complete visual state once per neighbour, including a parked profile.
-    func swipePreview(in space: Space, includingFavorites: Bool = false) -> SpacePreviewList {
+    package func swipePreview(in space: Space, includingFavorites: Bool = false) -> SpacePreviewList {
         if !includingFavorites, spaceSwiping, let preview = spaceGesture.previews[space.id] { return preview }
         let state = previewState(in: space)
         let owner = previewOwner(for: space)
@@ -1310,7 +1310,8 @@ private struct SpaceSwipe: ViewModifier {
 /// on the store. Everything that can be got wrong — the threshold, the velocity, the band at
 /// the ends, the one-commit rule — lives in the pure state machine, where `check()` can hold
 /// it to account.
-@MainActor final class SwipeMonitor {
+@MainActor package final class SwipeMonitor {
+    package init() {}
     private(set) var preparedSlides: [UUID: ProfileSpaceSlide] = [:]
     private var preparation: DispatchWorkItem?
     private var preparationNotBefore: TimeInterval = 0
@@ -1842,7 +1843,7 @@ private struct SpaceSwipe: ViewModifier {
         return true
     }
 
-    func install(_ store: TabStore) {
+    package func install(_ store: TabStore) {
         guard monitor == nil else { return }
         if let previous = self.store, previous !== store { remove() }
         self.store = store
@@ -2040,7 +2041,7 @@ private struct SpaceSwipe: ViewModifier {
         watchers = []
     }
 
-    func remove() {
+    package func remove() {
         preparationObservers.removeAll()
         preparationPeers.removeAll()
         preparationProfiles.removeAll()
@@ -2098,7 +2099,7 @@ private struct SpaceSwipe: ViewModifier {
     /// The gesture is gone rather than finished: put the strip back where an idle sidebar
     /// has it. A cut, not a spring — the fingers have already left, and there is nothing
     /// left for a spring to be the tail of.
-    func abort() {
+    package func abort() {
         forget()
         (store?.window?.contentView as? BrowserWindowHost)?.clearQueuedSpaceSelection()
         // Several teardown notifications can arrive for the same window. A committed
@@ -2565,7 +2566,7 @@ struct PullPlus: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @ObservedObject private var gesture: SpaceGesture
 
-    init(store: TabStore) { gesture = store.spaceGesture }
+    package init(store: TabStore) { gesture = store.spaceGesture }
 
     var body: some View {
         let pull = gesture.pull

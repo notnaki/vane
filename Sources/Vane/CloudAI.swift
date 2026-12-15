@@ -140,7 +140,7 @@ package enum CloudAI {
         return answer
     }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let config = Configuration(provider: .groq, baseURL: AIProvider.groq.baseURL,
                                    model: AIProvider.groq.defaultModel)
         let r = request(config, key: "fixture-secret", prompt: "fixture", tokens: 256)

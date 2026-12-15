@@ -62,7 +62,7 @@ import WebKit
         NotificationCenter.default.post(name: presentationRequest, object: host.profileID)
     }
 
-    static func close(for profileID: UUID) {
+    package static func close(for profileID: UUID) {
         windows.removeValue(forKey: profileID)?.close()
     }
 

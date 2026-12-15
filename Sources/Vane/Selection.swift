@@ -26,7 +26,7 @@ struct Selection: Equatable, Sendable {
         /// folded-up folder is not on screen and so is not in a range that crosses it.
         let ids: [Tab.ID]
 
-        init(kind: TabKind, ids: [Tab.ID]) {
+        package init(kind: TabKind, ids: [Tab.ID]) {
             self.kind = kind
             self.ids = ids
         }

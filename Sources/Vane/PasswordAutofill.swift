@@ -5,7 +5,7 @@ import WebKit
     /// Its own content world, like PictureInPicture's. Nothing this script defines is on the
     /// page's `window`, so a hostile page cannot replace `__vaneFill` with a function that
     /// keeps whatever it is handed, and cannot post its own messages to `vanepw`.
-    static let world = WKContentWorld.world(name: "vane-passwords")
+    package static let world = WKContentWorld.world(name: "vane-passwords")
 
     /// Fired on `document` after the page attaches an open shadow root. Only a rescan hint.
     package static let shadowHintEvent = "vane-shadow-root"
@@ -43,7 +43,7 @@ import WebKit
     """
 
     /// Injected in every frame; the source lives in VanePasswords (`AutofillScript`).
-    static var script: String { PasswordsHooks.autofillScript() }
+    package static var script: String { PasswordsHooks.autofillScript() }
 
     static func anchorJS(target: String) -> String { call("__vaneAnchor", [target]) }
 
@@ -59,7 +59,7 @@ import WebKit
 
     /// `origin` is the document the secret was read for. The main frame can commit another
     /// document between that read and this script running, so the script checks first.
-    static func fillJS(account: String, password: String, automatic: Bool = false,
+    package static func fillJS(account: String, password: String, automatic: Bool = false,
                        target: String? = nil, continuation: Bool = false, focused: Bool = false,
                        origin: PasswordOrigin? = nil) -> String {
         let fill = call("__vaneFill", [account, password, automatic, target as Any? ?? NSNull(), continuation]

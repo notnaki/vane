@@ -24,7 +24,7 @@ import Foundation
 /// The fallback is not a stub: it is what runs whenever the model is off, times out,
 /// refuses, or hands back something absurd. So it is a pure function over a plain struct
 /// and `check()` drives all of it with no browser, no window server and no model.
-@MainActor enum TidyTabs {
+@MainActor package enum TidyTabs {
 
     // MARK: - Types
 
@@ -680,7 +680,7 @@ import Foundation
     /// Offline only. Not one assertion here needs Apple Intelligence, a window server, or a
     /// `Tab` — every rule that matters is a pure function over ids, and that is by design
     /// rather than by luck. The model half is exercised by using the browser.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
 

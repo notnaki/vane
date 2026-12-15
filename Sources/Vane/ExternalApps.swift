@@ -5,7 +5,7 @@ import WebKit
 /// External application launches are granted to an exact web origin in one profile.
 /// The requesting frame supplies the origin; a child never borrows its parent's grant.
 /// Private grants live only in memory for the lifetime of their tab.
-@MainActor enum ExternalApps {
+@MainActor package enum ExternalApps {
 
     // MARK: - What counts as leaving
 
@@ -81,7 +81,7 @@ import WebKit
 
     // MARK: - What is remembered
 
-    typealias Scope = SitePermissions.Scope
+    package typealias Scope = SitePermissions.Scope
     private static var defaults: UserDefaults = .vane
     private static let prefix = "externalApp.v2."
     private static var privateAnswers: [UUID: [String: [String]]] = [:]
@@ -312,7 +312,7 @@ import WebKit
 
     /// The decision table, the key format and the store, proved without LaunchServices, a
     /// page or a window. Runs against a throwaway defaults suite that is deleted afterwards.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = [
             // What leaves, and what does not. The four in the second group are the ones a
             // prompt on ordinary browsing would come from.

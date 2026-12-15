@@ -3,17 +3,17 @@ import SwiftUI
 
 /// One accepted download, routed to its originating window. This is transient UI state;
 /// loading history or switching profiles must never replay the arrival animation.
-@MainActor final class DownloadFeedback: ObservableObject {
-    static let started = Notification.Name("VaneDownloadStarted")
+@MainActor package final class DownloadFeedback: ObservableObject {
+    package static let started = Notification.Name("VaneDownloadStarted")
     static let flightSeconds = 1.1
 
     struct Origin { weak var window: NSWindow? }
 
-    final class Start: Identifiable {
-        let id = UUID()
-        let name: String
-        let profileID: UUID
-        weak var window: NSWindow?
+    package final class Start: Identifiable {
+        package let id = UUID()
+        package let name: String
+        package let profileID: UUID
+        package weak var window: NSWindow?
 
         init(name: String, profileID: UUID, window: NSWindow?) {
             self.name = name

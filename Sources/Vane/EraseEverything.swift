@@ -6,7 +6,7 @@ import VaneCore
 /// cookie and sign-in, history, bookmarks, extensions and settings, and then Vane starts
 /// over. Behind a word the user has to type — a button alone is one mis-click from losing
 /// everything, and "are you sure?" is answered by reflex.
-@MainActor enum EraseEverything {
+@MainActor package enum EraseEverything {
     nonisolated static let word = "ERASE"
 
     /// Exactly the word, spaces forgiven. Case is not: "erase" is a word one types by
@@ -138,7 +138,7 @@ import VaneCore
         func controlTextDidChange(_ note: Notification) { changed() }
     }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         [
             ("the word unlocks it", accepts("ERASE")),
             ("stray spaces are forgiven", accepts("  ERASE ")),

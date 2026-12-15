@@ -4,7 +4,7 @@ import Combine
 /// A profile-scoped review session. Reads live strips first, valid stashes second, and
 /// saved Spaces last. Saved rows never need a WebKit page just to be reviewed.
 @MainActor final class TabOrganization: ObservableObject {
-    struct Row: Identifiable {
+    package struct Row: Identifiable {
         let id: UUID
         let spaceID: UUID?
         let spaceName: String

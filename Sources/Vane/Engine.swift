@@ -8,7 +8,7 @@ import ExtensionResourceBridge
 /// Safari's UA string. WKWebView's own UA gets Netflix/Disney+ bounced on sight, and
 /// FairPlay is only offered to clients that look like Safari. Keep its version current
 /// so sites select rendering paths compatible with the installed WebKit.
-let safariUA = BrowserIdentity.safari
+package let safariUA = BrowserIdentity.safari
 
 /// One tab. Owns its WKWebView and republishes the bits the chrome needs via KVO.
 /// Which of Arc's three sidebar sections a tab lives in, in the order they are drawn.
@@ -28,7 +28,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
 /// isolated world only accepts trusted user events and runs in every frame, so relative
 /// links, linked images, links inside iframes, and open shadow roots resolve in the document
 /// that owns them. Closed shadow roots deliberately remain opaque to the document listener.
-@MainActor final class LinkContextWebView: WKWebView, NSMenuItemValidation {
+@MainActor package final class LinkContextWebView: WKWebView, NSMenuItemValidation {
     /// Public WebKit commands can publish `url` synchronously, before policy callbacks.
     /// Keep every caller (including history menus and site controls) behind the same guard.
     weak var navigationOwner: Tab?
@@ -39,7 +39,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     /// page. When nobody holds it, a page that focuses its own field still may take it.
     private var keyboardWatch: NSKeyValueObservation?
 
-    override func viewDidMoveToWindow() {
+    package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         keyboardWatch = window?.observe(\.firstResponder, options: [.initial]) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.keyboardHolderChanged() }
@@ -63,27 +63,27 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         return navigation
     }
 
-    override func load(_ request: URLRequest) -> WKNavigation? {
+    package override func load(_ request: URLRequest) -> WKNavigation? {
         // Vane asked for this load, so a download it brings counts as the user's.
         navigationOwner?.autoDownloads = nil
         navigationOwner?.prepareNavigation(to: request.url)
         return requested(super.load(request))
     }
 
-    override func loadFileURL(_ URL: URL, allowingReadAccessTo readAccessURL: URL) -> WKNavigation? {
+    package override func loadFileURL(_ URL: URL, allowingReadAccessTo readAccessURL: URL) -> WKNavigation? {
         // Vane asked for this load, so a download it brings counts as the user's.
         navigationOwner?.autoDownloads = nil
         navigationOwner?.prepareNavigation(to: URL)
         return requested(super.loadFileURL(URL, allowingReadAccessTo: readAccessURL))
     }
 
-    override func loadHTMLString(_ string: String, baseURL: URL?) -> WKNavigation? {
+    package override func loadHTMLString(_ string: String, baseURL: URL?) -> WKNavigation? {
         navigationOwner?.prepareNavigation(to: baseURL ?? URL(string: "about:blank"))
         // Vane's own HTML (error pages, blank pages) is never re-issued by Act as Chrome.
         return requested(super.loadHTMLString(string, baseURL: baseURL), own: false)
     }
 
-    override func loadSimulatedRequest(_ request: URLRequest, responseHTML string: String) -> WKNavigation {
+    package override func loadSimulatedRequest(_ request: URLRequest, responseHTML string: String) -> WKNavigation {
         navigationOwner?.prepareNavigation(to: request.url)
         let navigation = super.loadSimulatedRequest(request, responseHTML: string)
         // Error pages and the HTTPS-only interstitial: re-issuing one as a real load would
@@ -92,27 +92,27 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         return navigation
     }
 
-    override func reload() -> WKNavigation? {
+    package override func reload() -> WKNavigation? {
         navigationOwner?.prepareNavigation(to: url, reload: true)
         return requested(super.reload())
     }
 
-    override func reloadFromOrigin() -> WKNavigation? {
+    package override func reloadFromOrigin() -> WKNavigation? {
         navigationOwner?.prepareNavigation(to: url, reload: true)
         return requested(super.reloadFromOrigin())
     }
 
-    override func goBack() -> WKNavigation? {
+    package override func goBack() -> WKNavigation? {
         navigationOwner?.prepareNavigation(to: backForwardList.backItem?.url)
         return requested(super.goBack(), own: false)
     }
 
-    override func goForward() -> WKNavigation? {
+    package override func goForward() -> WKNavigation? {
         navigationOwner?.prepareNavigation(to: backForwardList.forwardItem?.url)
         return requested(super.goForward(), own: false)
     }
 
-    override func go(to item: WKBackForwardListItem) -> WKNavigation? {
+    package override func go(to item: WKBackForwardListItem) -> WKNavigation? {
         navigationOwner?.prepareNavigation(to: item.url)
         return requested(super.go(to: item), own: false)
     }
@@ -169,14 +169,14 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     /// AppKit sees the physical gesture before WebKit dispatches its DOM event. That gives
     /// the asynchronous script reply a native, bounded lifetime and prevents a reply from
     /// a closed menu (or another frame's old document) attaching itself to a later menu.
-    override func rightMouseDown(with event: NSEvent) {
+    package override func rightMouseDown(with event: NSEvent) {
         contextFilename = nil
         contextLink = nil
         contextArmedAt = Date().timeIntervalSince1970
         super.rightMouseDown(with: event)
     }
 
-    override func mouseDown(with event: NSEvent) {
+    package override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.control) {
             contextFilename = nil
             contextLink = nil
@@ -185,7 +185,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         super.mouseDown(with: event)
     }
 
-    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+    package override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         if activeMenu !== menu {
             originalItems = menu.items.map { ($0, $0.title) }
@@ -195,7 +195,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         update(menu)
     }
 
-    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+    package override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
         activeMenu = nil
         originalItems = []
         pageContextMenu = nil
@@ -282,7 +282,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         }
     }
 
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    package func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(saveLinkAs(_:)) { return saveLink != nil }
         if item.action == #selector(openLink(_:)), let id = item.identifier?.rawValue,
            let destination = Destination(rawValue: id) {
@@ -347,7 +347,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         sourceProfile == targetProfile && sourcePrivate == targetPrivate && !targetIsLittle
     }
 
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         let first = URL(string: "https://example.test/actual-link?q=one")!
         let timely: [String: Any] = ["url": first.absoluteString, "at": 1_000_100.0]
         let stale: [String: Any] = ["url": first.absoluteString, "at": 999_900.0]
@@ -413,7 +413,7 @@ struct TitleReveal: Equatable, Sendable {
     weak var extensionParent: Tab?
     /// One live page can be mounted in one window. Other windows draw its last snapshot.
     @Published var presentationOwner: UUID?
-    @Published var windowSnapshot: NSImage?
+    @Published package var windowSnapshot: NSImage?
     /// The page as it last looked, for the sidebar's hover preview. Taken when the tab is
     /// left while previews are on; dropped when the tab sleeps (`suspended`) and when
     /// previews are turned off (`TabPreviewCard.settingWatch`), so no card-sized image
@@ -472,7 +472,7 @@ struct TitleReveal: Equatable, Sendable {
         let web: ObjectIdentifier
         let document: UUID
 
-        @MainActor init(tab: Tab, web: WKWebView) {
+        @MainActor package init(tab: Tab, web: WKWebView) {
             profile = tab.profileID
             self.tab = tab.id
             self.web = ObjectIdentifier(web)
@@ -556,7 +556,7 @@ struct TitleReveal: Equatable, Sendable {
         set { pageActivity.progress = newValue }
     }
     let pageActivity = TabPageActivity()
-    @Published var loading = false
+    @Published package var loading = false
     /// Only an actual provisional load may offer a certificate exception. An anchor
     /// navigation receives policy approval too, but never starts a new document load.
     var certificateNavigationURL: URL? {
@@ -565,7 +565,7 @@ struct TitleReveal: Equatable, Sendable {
     private var certificateDestinationURL: URL?
     private var certificateNavigation: WKNavigation?
     private var httpsOnlyContinuation: (target: URL, sentinel: URL)?
-    @Published var canGoBack = false
+    @Published package var canGoBack = false
     @Published var canGoForward = false
     /// A password the page just submitted, waiting on the user to approve saving it.
     @Published var pendingSave: PendingSave? {
@@ -654,7 +654,7 @@ struct TitleReveal: Equatable, Sendable {
     @Published var passwordSaveProblem: String?
     /// The account list hanging under this page's login form, when the site has more than
     /// one saved login. Nil the rest of the time, which is most of the time.
-    @Published var passwordChoice: PasswordChoice?
+    @Published package var passwordChoice: PasswordChoice?
     @Published var passwordGeneration: PasswordGeneration?
     @Published var passwordGenerationProblem: String?
     /// When this tab last filled a password. Filling moves the focus out of the page and
@@ -674,7 +674,7 @@ struct TitleReveal: Equatable, Sendable {
     @Published var readerAvailable = false
     /// Playing in a detached window. Kept so suspension leaves it alone even when the tab
     /// is in the background — which is exactly when a PiP video is being watched.
-    @Published var pictureInPicture = false
+    @Published package var pictureInPicture = false
     @Published var inMeetCall = false
     @Published var callPoppedOut = false
     var meetCallRead = UUID()
@@ -686,7 +686,7 @@ struct TitleReveal: Equatable, Sendable {
     var pipFrame: WKFrameInfo?
     /// Making noise the user can hear. Muting the tab clears it.
     @Published var audible = false
-    @Published var favicon: NSImage?
+    @Published package var favicon: NSImage?
     /// The link under the pointer, for the status bar. nil when nothing is hovered. Only
     /// the status bar reads it, so crossing links redraws nothing else; see `progress`.
     var hoveredLink: StatusBar.Hover? {
@@ -718,7 +718,7 @@ struct TitleReveal: Equatable, Sendable {
     /// pin and favourite actions, `newBlankTab(as:)`, a folder dragged between the sections
     /// (Folders.swift) and a popup being adopted all set this field, and a home recorded at
     /// five of them is a home the sixth quietly forgets.
-    @Published var kind: TabKind = .today {
+    @Published package var kind: TabKind = .today {
         didSet {
             // The name a row wears is frozen against the page it stands for, so it is
             // written and dropped in the same breath as that page — see
@@ -757,7 +757,7 @@ struct TitleReveal: Equatable, Sendable {
     /// nowhere to be sent back to parks in place exactly as it always did. Set on the way
     /// into a section (above) and by `park`, which is how a row restored from disk — where
     /// the saved list *is* the home — and a live folder's row both get one.
-    @Published private(set) var homeURL: URL?
+    @Published package private(set) var homeURL: URL?
     /// "Replace Pinned URL with Current": the page this row is on becomes the page it stands for.
     func replaceHome(with url: URL) { homeURL = url }
     /// Whether this row is on the page it stands for. Always true for a row with no home.
@@ -767,18 +767,18 @@ struct TitleReveal: Equatable, Sendable {
     /// `saveCurrentSpace` both write it and must agree, or the Space fingerprint they feed
     /// would read one of the two as somebody else's edit and tear the Space down on every
     /// switch.
-    var pinnedURL: URL? { TabStore.pinned(home: homeURL, at: currentURL) }
+    package var pinnedURL: URL? { TabStore.pinned(home: homeURL, at: currentURL) }
     /// Favourites and Pinned both *stay*: neither auto-archives, ⌘W leaves both where they
     /// are, and both are written down so they come back after a relaunch. Almost everything
     /// that used to ask "is this pinned?" means this.
     var stays: Bool { kind != .today }
     /// True while this tab has no live page — see `suspend()`. Published so anything that
     /// wants to badge the strip can, but nothing does: suspension is meant to be invisible.
-    @Published private(set) var suspended = false {
+    @Published package private(set) var suspended = false {
         didSet { if suspended { previewSnapshot = nil } }
     }
     /// A crashed/restored page may only be opened by an explicit user action.
-    @Published private(set) var needsRecovery = false
+    @Published package private(set) var needsRecovery = false
     /// Whether this tab has ever been given a page — one it loaded, or one it came up from
     /// disk parked on. Deliberately *not* `web.url != nil`, which those two states share
     /// with a third: the gap between `resume` handing the view a load and `WKWebView.url`
@@ -789,7 +789,7 @@ struct TitleReveal: Equatable, Sendable {
     /// Last time the user was looking at this tab. The MRU order behind ⌃⇥ and the media
     /// tray's tie-break as well as an input to the idle clock, which is why nothing but a
     /// real visit ever writes it.
-    var lastActive = Date.now
+    package var lastActive = Date.now
     /// When this tab last stopped making noise — written by `TabAudio`, read only by the
     /// auto-archive sweep. A tab that played for eight hours has not been idle for eight
     /// hours, and `Archive.idle` starts its clock here. `.distantPast` until it plays.
@@ -811,9 +811,9 @@ struct TitleReveal: Equatable, Sendable {
     var onNewTab: ((URL?) -> Void)?
     /// A link the user asked for *beside* this tab — ⌘-click, middle-click, `target=_blank`.
     /// The Bool is whether to go there; ⌘-click deliberately does not.
-    var onOpenBeside: ((URL, Bool) -> Void)?
+    package var onOpenBeside: ((URL, Bool) -> Void)?
     /// Explicit page-context action always targets an ordinary background tab.
-    var onOpenLinkInBackground: ((URL) -> Void)?
+    package var onOpenLinkInBackground: ((URL) -> Void)?
     var onOpenContextLink: ((URL, LinkContextWebView.Destination) -> Void)?
     /// A link this tab should show *over* the window instead of going to — see Peek.swift.
     /// Left nil in a window with nowhere to float one, which is what keeps the test in
@@ -822,11 +822,11 @@ struct TitleReveal: Equatable, Sendable {
     /// A webpage link opened beside its source, preserving that page and its split.
     var onOpenInSplit: ((URL) -> Void)?
     var linkSplitIsFull: (() -> Bool)?
-    var linkOpensInFloatingWindow = false
+    package var linkOpensInFloatingWindow = false
     /// A window this page asked for with `window.open` or `target=_blank`, and where its
     /// window said it should go. The web view that comes back is WebKit's own — see
     /// `createWebViewWith`, which hands it straight on. Nil is a popup that was refused.
-    var onPopup: ((WKWebViewConfiguration, Popup.Placement, WKWindowFeatures) -> WKWebView?)?
+    package var onPopup: ((WKWebViewConfiguration, Popup.Placement, WKWindowFeatures) -> WKWebView?)?
     /// A popup nothing the user did asked for, refused. The url is what it would have
     /// loaded, if it said: `window.open()` with none is written into afterwards. The scope
     /// is the document that asked, fixed now so a later Allow cannot land on the next site.
@@ -838,7 +838,7 @@ struct TitleReveal: Equatable, Sendable {
     private var popupInput: TimeInterval?
     /// `window.close()`. Only ever called for a page a script opened, which is why every tab
     /// can carry it: WebKit refuses the call on a page the user navigated to themselves.
-    var onClose: (() -> Void)?
+    package var onClose: (() -> Void)?
     /// Opened by a page (`init(popup:)`): when it closes itself it leaves no trace. Any other
     /// tab a page closes stays reopenable, as in Chrome.
     var openedByScript = false
@@ -864,9 +864,9 @@ struct TitleReveal: Equatable, Sendable {
 
     /// The profile-scoped singletons this tab must use. Anything resolved through the *active*
     /// profile is the wrong one for a background window.
-    var history: Store { Store.store(for: profileID) }
-    var favicons: Favicons { Favicons.cache(for: profileID) }
-    var extensions: ExtensionHost { ExtensionHost.host(for: profileID) }
+    package var history: Store { Store.store(for: profileID) }
+    package var favicons: Favicons { Favicons.cache(for: profileID) }
+    package var extensions: ExtensionHost { ExtensionHost.host(for: profileID) }
 
     /// Any published change (title, url, loading, kind, …) may change what the session
     /// file holds. See `Session.dirty`.
@@ -875,7 +875,7 @@ struct TitleReveal: Equatable, Sendable {
         sessionDirtyMark = objectWillChange.sink { _ in Session.dirty = true }
     }
 
-    init(id: UUID = UUID(), url: URL? = nil, isPrivate: Bool = false,
+    package init(id: UUID = UUID(), url: URL? = nil, isPrivate: Bool = false,
          profileID: UUID = ProfileManager.shared.active.id) {
         self.id = id
         self.isPrivate = isPrivate
@@ -899,7 +899,7 @@ struct TitleReveal: Equatable, Sendable {
     ///
     /// Everything else a tab has, this tab gets: `attach()` puts the delegates, the user
     /// agent, the developer settings and the KVO on it exactly as for any other page.
-    init(popup configuration: WKWebViewConfiguration, isPrivate: Bool, profileID: UUID) {
+    package init(popup configuration: WKWebViewConfiguration, isPrivate: Bool, profileID: UUID) {
         self.id = UUID()
         self.isPrivate = isPrivate
         self.profileID = isPrivate ? Profile.incognito.id : profileID
@@ -1428,7 +1428,7 @@ struct TitleReveal: Equatable, Sendable {
     static var captureSnapshots: [ObjectIdentifier: (tab: Tab, url: URL?, snapshot: Parked)]?
 
     /// Enough to redraw the strip and to come back exactly where the user left off.
-    var snapshot: Parked {
+    package var snapshot: Parked {
         if let held = Tab.captureSnapshots?[ObjectIdentifier(self)], held.url == currentURL { return held.snapshot }
         // A host label is a placeholder, not a name: written down it comes back as the
         // name, and the row is called "github.com" for good. See `TabStore.parkedTitle`.
@@ -1441,7 +1441,7 @@ struct TitleReveal: Equatable, Sendable {
     /// Drop the WKWebView, and with it the WebContent process, keeping only the
     /// interactionState. The failure mode is one-directional: a state that does not come
     /// back just means the tab reloads from its url.
-    func suspend() {
+    package func suspend() {
         if let easelSession {
             easelSession.liveItems.removeAll()
             suspended = true
@@ -1564,7 +1564,7 @@ struct TitleReveal: Equatable, Sendable {
 
     /// Rebuild the page. `interactionState` sets url and the back/forward list
     /// synchronously, so the url check below is a genuine "that state was no good".
-    func resume() {
+    package func resume() {
         guard !tornDown, suspended, !needsRecovery else { return }
         if easelSession != nil || vanePage != nil { suspended = false; return }
         Trace.span("resume") {
@@ -1591,7 +1591,7 @@ struct TitleReveal: Equatable, Sendable {
     /// `window.close()` → `performClose` → `windowWillClose` → here.
     /// A `suspend()` that decided there was nothing to do left
     /// that popup's WebContent process running for the life of the app.
-    func tearDown() {
+    package func tearDown() {
         guard !tornDown else { return }
         tornDown = true
         SiteBoosts.forget(tab: self)
@@ -1610,7 +1610,7 @@ struct TitleReveal: Equatable, Sendable {
 
     /// Come up already suspended, so restoring thirty tabs costs one WebContent process
     /// instead of thirty. The strip still has a title and a favicon.
-    func park(url: URL, _ p: Parked) {
+    package func park(url: URL, _ p: Parked) {
         if routeEasel(url, parked: true) { return }
         if let page = VanePage(url) { routeVanePage(page, parked: true); return }
         leaveEasel()
@@ -1687,7 +1687,7 @@ struct TitleReveal: Equatable, Sendable {
     }
 
     /// An explicit navigation replaces parked state instead of loading its old page first.
-    func navigate(to url: URL) {
+    package func navigate(to url: URL) {
         needsRecovery = false
         suspended = false
         parkedState = nil
@@ -1709,7 +1709,7 @@ struct TitleReveal: Equatable, Sendable {
     /// rules to a controller nobody will ever use is not free: reading
     /// `cfg.userContentController` is what brings the default one into existence in the
     /// first place, and every tab paid for one it never ran a page in.
-    static func configuration(isPrivate: Bool = false,
+    package static func configuration(isPrivate: Bool = false,
                               profileID: UUID = ProfileManager.shared.active.id,
                               blocking: Bool = true) -> WKWebViewConfiguration {
         let profileID = isPrivate ? Profile.incognito.id : profileID
@@ -3461,14 +3461,14 @@ struct TitleReveal: Equatable, Sendable {
 /// memory pressure, and what it holds meanwhile is the pages, not the processes. Only
 /// auto-archive keeps its distance — Today tabs go past their day in here as they do
 /// anywhere, pinned rows never do.
-struct Stash {
+package struct Stash {
     /// The non-favourite tabs, in strip order: the Pinned rows, then Today's.
     var tabs: [Tab]
     /// The two sections' folders, the splits, and the tab the Space was left on — everything
     /// `switchTo` would otherwise have to rebuild from disk.
-    var pins: Pins
+    package var pins: Pins
     var todayShape: Pins
-    var splits: [Split]
+    package var splits: [Split]
     var current: Tab.ID?
     /// What `saveCurrentSpace` had just written for this Space, read back off the disk. It is
     /// checked again on the way in: anything that edited the Space from somewhere else — Move
@@ -3596,12 +3596,12 @@ struct Stash {
     /// Arc's Folders: the shape of the Pinned section — which tabs sit in which folder, and
     /// the order the rows are drawn in. `tabs` still holds the tabs themselves; this only
     /// says how they are arranged. See `Pins` in Folders.swift.
-    @Published var pins = Pins() { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
+    @Published package var pins = Pins() { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
     /// The same, for Today — which is where a tidy's folders go. A second instance of the
     /// same value rather than a section field on every row, so a tab in a folder here stays
     /// an ordinary Today tab: it keeps auto-archiving, ⌘W archives it, and Clear takes it.
     /// See `TabStore.shape(of:)`, which is what tells the shared rows which one they are on.
-    @Published var todayShape = Pins() { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
+    @Published package var todayShape = Pins() { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
     /// What every mounted row's accessibility value looks up on each sidebar update, a tab
     /// switch included: built once per change to the tabs or a shape, not once per row.
     struct RowLookup {
@@ -3659,7 +3659,7 @@ struct Stash {
         return lookup
     }
     /// The folder whose row is a name field right now, the way `renamingTab` is for a tab.
-    @Published var renamingFolder: UUID? {
+    @Published package var renamingFolder: UUID? {
         didSet { if renamingFolder != nil { renamingTab = nil } }
     }
     /// Uptime when the last fold/unfold's list spring has settled. A live-folder refresh
@@ -3677,7 +3677,7 @@ struct Stash {
     /// The window's split views: 2–4 of the tabs above shown side by side in one page card
     /// and as one sidebar row. Ids, not tabs, so a split survives its panes moving section,
     /// being renamed or being suspended. Everything done to them is in SplitView.swift.
-    @Published var splits: [Split] = [] { didSet { SharedTabs.schedule(from: self) } }
+    @Published package var splits: [Split] = [] { didSet { SharedTabs.schedule(from: self) } }
     var folderAuthentication = FolderAuthentication.shared
     let folderAccessIndex = FolderAccessIndex()
     @Published var lockedFolderBackdrop: NSImage?
@@ -3747,7 +3747,7 @@ struct Stash {
     /// In `windowChrome`, like `libraryOpen`: a toggle re-evaluates only the views that
     /// read it, where publishing it redrew every view observing the store in the update
     /// that starts the slide.
-    var sidebarShown: Bool {
+    package var sidebarShown: Bool {
         get { windowChrome.sidebarShown }
         set {
             guard newValue != windowChrome.sidebarShown else { return }
@@ -3861,7 +3861,7 @@ struct Stash {
     /// open — the place to type a url or a search.
     /// In `windowChrome`, like `libraryOpen`: opening it re-evaluates only the views that
     /// read it, not every view observing the store.
-    var palette: PaletteMode? {
+    package var palette: PaletteMode? {
         get { windowChrome.palette }
         set {
             let oldValue = windowChrome.palette
@@ -4041,7 +4041,7 @@ struct Stash {
     /// one field and a flag. See `Windows.hop`.
     weak var parkedIn: NSWindow?
     /// True while this store is behind another profile's in the same window.
-    var isParked: Bool { parkedIn != nil }
+    package var isParked: Bool { parkedIn != nil }
     /// When this window arrived in the Space it shows. See `SpaceHabits`.
     var spaceArrival: (space: UUID, at: Date)?
     /// When this window selected the tab it shows. See `Habits`.
@@ -4060,15 +4060,15 @@ struct Stash {
         isPrivate ? .incognito
             : ProfileManager.shared.profiles.first { $0.id == profileID } ?? ProfileManager.shared.active
     }
-    var history: Store { Store.store(for: profileID) }
+    package var history: Store { Store.store(for: profileID) }
     var favicons: Favicons { Favicons.cache(for: profileID) }
-    var extensions: ExtensionHost { ExtensionHost.host(for: profileID) }
+    package var extensions: ExtensionHost { ExtensionHost.host(for: profileID) }
 
-    static var home: URL { Prefs.homepage }
+    package static var home: URL { Prefs.homepage }
 
     /// `parked` is url → what the session (or a space) knew about that tab: its title and
     /// its interactionState. A tab we have state for comes up suspended instead of loading.
-    init(isPrivate: Bool = false, urls: [URL] = [],
+    package init(isPrivate: Bool = false, urls: [URL] = [],
          profileID: UUID = ProfileManager.shared.active.id, space: Space? = nil,
          parked: [String: Parked] = [:], isLittle: Bool = false,
          session: [Session.Entry]? = nil, selected: UUID? = nil,
@@ -4383,7 +4383,7 @@ struct Stash {
     /// everything below was a frame of SwiftUI the page waited on for no reason.
     /// Deliberately after `kind`: its didSet reads `currentURL` to decide a row's home, and
     /// a load in flight is exactly the thing that would change the answer.
-    func newBlankTab(focus: Bool = true, as kind: TabKind = .today,
+    package func newBlankTab(focus: Bool = true, as kind: TabKind = .today,
                      id: UUID = UUID(), loading url: URL? = nil, parent: Tab? = nil) -> Tab {
         if sharingReady { SharedTabs.flush() }
         let t = makeBlankTab(as: kind, id: id)
@@ -4703,7 +4703,7 @@ struct Stash {
     /// — see `closeSplit` and `TabRowGlyph.isPane`.
     /// `moving`: the page is not closing but leaving for somewhere else (another Space),
     /// so there is nothing for Reopen Closed Tab to bring back.
-    func close(_ id: Tab.ID, byScript: Bool = false, asPane: Bool = false, moving: Bool = false) {
+    package func close(_ id: Tab.ID, byScript: Bool = false, asPane: Bool = false, moving: Bool = false) {
         Motion.animate(Look.tabClose) {
             sidebarObservation.withCompletedChanges {
                 closeNow(id, byScript: byScript, asPane: asPane, moving: moving)
@@ -4910,7 +4910,7 @@ struct Stash {
     /// the write and the retitling itself at the end. The one caller was Tidy, which does not
     /// move tabs between sections any more — its folders are Today's — so the flag went with
     /// it rather than sitting here explaining a run that no longer happens.
-    func move(_ id: Tab.ID, to kind: TabKind) {
+    package func move(_ id: Tab.ID, to kind: TabKind) {
         guard !isTabLocked(id) else { return }
         if sharingReady { SharedTabs.flush() }
         guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].kind != kind else { return }
@@ -5086,7 +5086,7 @@ struct Stash {
     /// Favourites or Pinned — that is the url it is being pinned *at* — and none at all
     /// when it leaves for Today, where a row stands for nothing but itself. A tab pinned
     /// while it is still blank gets nil and behaves exactly as every row did before.
-    nonisolated static func home(entering kind: TabKind, at: URL?) -> URL? {
+    package nonisolated static func home(entering kind: TabKind, at: URL?) -> URL? {
         kind == .today ? nil : at
     }
 
@@ -5235,7 +5235,7 @@ struct Stash {
     /// Every space in this store's profile. A space belongs to exactly one profile, so this
     /// is the complete list *this store* can ever show — what a Space is saved into, what its
     /// stash is checked against, and what "its last Space" means are all about this profile.
-    var spaces: [Space] {
+    package var spaces: [Space] {
         isPrivate ? [] : fold(preview: ProfileManager.shared.spaces(for: profileID))
     }
 
@@ -5247,7 +5247,7 @@ struct Stash {
     /// interchangeable with `spaces` above: arriving at a Space another profile owns moves
     /// the window to that profile in place rather than showing its tabs here. See
     /// `switchTo(space:)` and `Windows.hop`.
-    var strip: [Space] {
+    package var strip: [Space] {
         guard !isPrivate else { return [] }
         return fold(preview: ProfileManager.shared.allSpaces)
     }
@@ -5265,7 +5265,7 @@ struct Stash {
     /// The space this window is showing. Answers from `previewSpace` without touching the
     /// disk at all when that is the one being asked for, which is what lets the theme
     /// editor repaint the window on every frame of a drag for free.
-    var currentSpace: Space? {
+    package var currentSpace: Space? {
         if let live = previewSpace, live.id == currentSpaceID { return live }
         return spaces.first { $0.id == currentSpaceID }
     }
@@ -5284,7 +5284,7 @@ struct Stash {
 
     /// Bumped whenever a space's name, icon or theme changes. `spaces` reads the file every
     /// time, so without a published counter nothing in the sidebar would know to redraw.
-    @Published private(set) var spaceRevision = 0
+    @Published package private(set) var spaceRevision = 0
 
     /// The space whose inline editor is open in the sidebar's footer, if any. Arc's `+`
     /// makes the Space first and lets you name it in place; this is what says so.
@@ -5294,7 +5294,7 @@ struct Stash {
 
     /// The space whose name is a text field in the header row right now. Double-clicking the
     /// name and "Rename Space…" both set it; Arc renames in place rather than in a dialog.
-    @Published var renamingSpace: UUID?
+    @Published package var renamingSpace: UUID?
 
     /// Which way the strip should slide on the next switch: +1 for a later Space (contents
     /// come in from the right), -1 for an earlier one. Arc slides in the direction of travel.
@@ -5304,13 +5304,13 @@ struct Stash {
     /// 0 when nothing is happening. A two-finger swipe writes the fingers' travel here and the
     /// sidebar reads it, which is what makes the strip follow the fingers instead of waiting
     /// for them to finish. See `Spaces.Swipe`.
-    let spaceGesture = SpaceGesture()
+    package let spaceGesture = SpaceGesture()
     /// The Space whose footer icon contains `point`, in window coordinates.
     func spaceFooterTarget(at point: CGPoint) -> Space? {
         guard let window, let id = SpaceFooterTargets.space(at: point, in: window) else { return nil }
         return swipeStrip.first { $0.id == id }
     }
-    var spaceDrag: CGFloat {
+    package var spaceDrag: CGFloat {
         get { spaceGesture.nativeDrag ?? spaceGesture.drag }
         set {
             spaceGesture.nativeDrag = nil
@@ -5331,7 +5331,7 @@ struct Stash {
     ///
     /// Remains true across the landing's Space change, so the sidebar cannot play a second
     /// transition after the preview has already slid into place.
-    var spaceSwiping: Bool {
+    package var spaceSwiping: Bool {
         get { spaceGesture.swiping }
         set {
             guard newValue != spaceGesture.swiping else { return }
@@ -5354,14 +5354,14 @@ struct Stash {
 
     /// Presentation uses one consistent strip throughout a swipe, without disk reads
     /// on each frame. Switching still revalidates the destination against disk.
-    var swipeStrip: [Space] { spaceGesture.strip ?? strip }
-    var swipeSpace: Space? {
+    package var swipeStrip: [Space] { spaceGesture.strip ?? strip }
+    package var swipeSpace: Space? {
         if let live = previewSpace, live.id == currentSpaceID { return live }
         return swipeStrip.first { $0.id == currentSpaceID }
     }
     /// Pull-to-create progress, 0…2: the ring fills first, then its centre.
     /// Releasing a full, sustained pull opens the Create a Space form.
-    var spacePull: CGFloat {
+    package var spacePull: CGFloat {
         get { spaceGesture.pull }
         set { if newValue != spaceGesture.pull { spaceGesture.pull = newValue } }
     }
@@ -5537,7 +5537,7 @@ struct Stash {
     /// Everything else stays on `tabs` and is meant to: the tab switcher, ⌘1–9, the command
     /// bar, the extension host and `saveCurrentSpace` are all about the strip in front of the
     /// user, and a Space that is not being shown has no rows in it.
-    var everyTab: [Tab] { tabs + stashes.values.flatMap(\.tabs) }
+    package var everyTab: [Tab] { tabs + stashes.values.flatMap(\.tabs) }
 
     /// A Space can keep loading and navigating after it leaves the visible strip. Before a
     /// cross-profile move releases that stash, write its live tabs and folder shapes to the
@@ -5586,12 +5586,12 @@ struct Stash {
         // after transferring the older address and document snapshot.
         struct PageCapture: Equatable {
             let id: UUID
-            let kind: TabKind
+            package let kind: TabKind
             let page: URL?
-            let home: URL?
+            package let home: URL?
             let saved: URL?
             let document: UUID
-            let snapshot: Parked
+            package let snapshot: Parked
         }
         @MainActor func capture(_ tabs: [Tab]) -> [PageCapture] {
             tabs.map { PageCapture(id: $0.id, kind: $0.kind, page: $0.currentURL,
@@ -5648,7 +5648,7 @@ struct Stash {
     }
 
     /// Which Space this window is keeping `id` alive for, if it is not on the strip.
-    func space(stashing id: Tab.ID) -> UUID? {
+    package func space(stashing id: Tab.ID) -> UUID? {
         stashes.first { $0.value.tabs.contains { $0.id == id } }?.key
     }
 
@@ -5733,7 +5733,7 @@ struct Stash {
     /// while it was away. Then each tab's interactionState comes back out of the sidecar, so
     /// even a rebuild lands on the same page, scroll offset and back/forward list, and only
     /// the tab that becomes current actually loads.
-    func switchTo(space requested: Space) {
+    package func switchTo(space requested: Space) {
         // Native row hosts can flush synchronously during restoration. Publish
         // their rendering bridge only after the destination's entire outline and
         // selection are assigned; snapshot/protection revocation stays immediate.
@@ -5957,7 +5957,7 @@ struct Stash {
     /// ⌃1…⌃9. Literally space N *of the strip*, unlike ⌘9 which means "the last tab": Arc
     /// numbers spaces and there is no ninth space to be the last one. Numbered across
     /// profiles, because the strip is what the numbers are drawn on.
-    func switchTo(spaceNumber n: Int) {
+    package func switchTo(spaceNumber n: Int) {
         let list = strip
         guard list.indices.contains(n - 1) else { return }
         selectSpace(list[n - 1])

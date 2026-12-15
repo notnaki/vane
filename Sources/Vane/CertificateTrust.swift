@@ -9,7 +9,7 @@ import WebKit
 /// at all: a self-signed host is a dead end with an error page, and a Basic-auth realm is a
 /// 401 the user can do nothing about.
 ///
-@MainActor enum CertificateTrust {
+@MainActor package enum CertificateTrust {
 
     /// Challenges have no frame information. Only the current main-frame HTTPS
     /// destination may offer an exception; an invalid background connection fails closed.
@@ -57,7 +57,7 @@ import WebKit
         return seal(key, until: expiry) == value
     }
 
-    struct Scope: Hashable, Codable, Sendable {
+    package struct Scope: Hashable, Codable, Sendable {
         let profileID: UUID
         let host: String
         let port: Int
@@ -615,7 +615,7 @@ import WebKit
 
     /// Runs against a throwaway defaults suite that is deleted afterwards; the user's real
     /// preferences are never read or written, and nothing here opens a socket or an alert.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let suite = "vane.certcheck.\(ProcessInfo.processInfo.processIdentifier)"
         guard let scratch = UserDefaults(suiteName: suite) else {
             return [("scratch defaults suite is available", false)]

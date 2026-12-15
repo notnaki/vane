@@ -706,7 +706,7 @@ import Foundation
     // MARK: - check
 
     /// Offline only: the per-profile rename storage, which is user data.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
         // --- Storage. Two profiles, restored afterwards so check() leaves no footprint. ---

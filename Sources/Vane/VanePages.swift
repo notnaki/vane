@@ -210,7 +210,7 @@ enum VanePage: Equatable, Sendable {
 
     // MARK: check
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         func url(_ s: String) -> URL { URL(string: s)! }
         let settings = url("vane://settings"), extensions = url("vane://extensions")
         return [

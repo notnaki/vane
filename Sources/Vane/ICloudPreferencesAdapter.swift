@@ -6,8 +6,8 @@ import VaneCore
 
 /// Portable preferences are a positive allowlist. Security decisions, paths, bookmarks,
 /// credentials, local sync controls and opaque WebKit databases never enter this adapter.
-@MainActor final class ICloudPreferencesAdapter: ICloudAdapter {
-    let categories: Set<ICloudCategory> = [.appearance, .readerPreferences, .search, .keyboardShortcuts,
+@MainActor package final class ICloudPreferencesAdapter: ICloudAdapter {
+    package let categories: Set<ICloudCategory> = [.appearance, .readerPreferences, .search, .keyboardShortcuts,
         .portablePreferences, .siteSettings, .extensions]
     private let directory: URL
     private let defaults: UserDefaults
@@ -68,7 +68,7 @@ import VaneCore
         return item.id
     }
 
-    func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
+    package func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
         try ICloudApplyContext.check()
         var result: [ICloudItem] = []
         for category in enabled.intersection(categories).sorted(by: { $0.rawValue < $1.rawValue }) {
@@ -123,7 +123,7 @@ import VaneCore
         return regularProfiles.contains(profile)
     }
 
-    func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
+    package func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
         try ICloudApplyContext.check()
         var pending: [PendingPreference] = []
         // Validate the selected child before creating an opaque missing parent.
@@ -476,7 +476,7 @@ import VaneCore
 
     /// Offline: a local package too large to sync reads as unsyncable, which keeps
     /// `removePackage` and `importPackage` from touching it.
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vane-adapter-check-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let profile = UUID(), store = ExtensionCodeStore(profileID: profile, directory: directory)

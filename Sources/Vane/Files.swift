@@ -25,7 +25,7 @@ import WebKit
 /// nowhere in it to drop a file. Open With, ⌘O and a drop on the window it came out of all
 /// still work. Upgrade path is `_WKUIDelegatePrivate`'s drag-destination action mask, which
 /// is how Safari asks the page first.
-@MainActor enum Files {
+@MainActor package enum Files {
 
     /// What Vane will open from disk. The same list make-app.sh declares as
     /// `CFBundleDocumentTypes`, and the reason it is short: every one of these is something
@@ -152,7 +152,7 @@ import WebKit
 
     // MARK: - check
 
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         let pdf = URL(fileURLWithPath: "/tmp/report.pdf")
         let folder = URL(fileURLWithPath: "/tmp/papers", isDirectory: true)
         let zip = URL(fileURLWithPath: "/tmp/archive.zip")
@@ -247,7 +247,7 @@ extension Tab {
         go(url)
     }
 
-    func go(_ url: URL) {
+    package func go(_ url: URL) {
         // WebKit can execute these without asking the navigation delegate. Guard before
         // recovery, page-state changes, or creating/loading the web view.
         guard !Search.isJavaScriptURL(url.absoluteString) else { return }

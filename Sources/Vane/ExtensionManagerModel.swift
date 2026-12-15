@@ -9,7 +9,7 @@ enum ExtensionManagerModel {
 
     struct Item: Equatable {
         let id: String
-        let name: String
+        package let name: String
         let version: String
         let summary: String
         let enabled: Bool

@@ -8,7 +8,7 @@ import WebKit
 /// how far back, and the one place that knows which WebKit data types each checkbox stands
 /// for. Everything here except `clear` itself is pure, so the mapping can be proved without
 /// a data store — and the mapping is the part that silently does nothing when it is wrong.
-@MainActor enum BrowsingData {
+@MainActor package enum BrowsingData {
 
     /// How far back. Arc offers Chromium's five.
     enum Range: String, CaseIterable, Identifiable, Sendable {
@@ -146,7 +146,7 @@ import WebKit
 
     // MARK: Offline check
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let cookieTypes = dataTypes(cookies: true, cache: false)
         let cacheTypes = dataTypes(cookies: false, cache: true)

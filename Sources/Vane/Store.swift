@@ -6,11 +6,11 @@ import VaneCore
 
 private let TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-struct Suggestion: Identifiable, Equatable, Sendable {
-    var id: String { url }
-    let url: String
-    let title: String
-    let bookmarked: Bool
+package struct Suggestion: Identifiable, Equatable, Sendable {
+    package var id: String { url }
+    package let url: String
+    package let title: String
+    package let bookmarked: Bool
     /// True for a phrase the search engine completed, false for the user's own history and
     /// bookmarks. Only the command bar cares: a completion draws a magnifying glass and no
     /// url, because it is a search that has not happened yet rather than a place. This is
@@ -21,11 +21,11 @@ struct Suggestion: Identifiable, Equatable, Sendable {
 /// One visit, as the History window lists it: every row, with its own time, rather than the
 /// one-row-per-url roll-up the address bar wants. Its id is the visits row, so deleting a
 /// line deletes that visit and leaves the other times you went there alone.
-struct Visit: Identifiable, Hashable, Sendable {
-    let id: Int64
-    let url: String
-    let title: String
-    let at: Date
+package struct Visit: Identifiable, Hashable, Sendable {
+    package let id: Int64
+    package let url: String
+    package let title: String
+    package let at: Date
 
     /// What the row shows when the page never reported a title.
     var display: String { title.isEmpty ? url : title }
@@ -34,7 +34,7 @@ struct Visit: Identifiable, Hashable, Sendable {
 /// One page in history, as `chrome.history` reports it.
 struct HistoryPage: Sendable {
     let id: Int64
-    let url: String
+    package let url: String
     let title: String
     let last: Date
     let count: Int
@@ -44,7 +44,7 @@ struct HistoryPage: Sendable {
 /// are portable UUIDs; bookmark ids stay SQLite row ids so edits survive title/url changes.
 struct Bookmark: Identifiable, Hashable, Sendable {
     let id: Int64
-    let url: String
+    package let url: String
     let title: String
     let at: Date
     let folderID: String?
@@ -122,7 +122,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
     }
 
     /// Drop the connection and the files.
-    static func forget(_ profileID: UUID) {
+    package static func forget(_ profileID: UUID) {
         if retirements[profileID] != nil { return }
         guard let old = cache.removeValue(forKey: profileID) else { removeFiles(profileID); return }
         let waiting = old.hasPendingWrites
@@ -225,7 +225,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         return owner
     }
 
-    init(path: String? = nil, profileID: UUID? = nil) {
+    package init(path: String? = nil, profileID: UUID? = nil) {
         self.profileID = profileID
         let retired = profileID.map { Self.retiredProfileIDs.contains($0) } ?? false
         let requested = retired ? ":memory:" : (path ?? Self.directory.appendingPathComponent("vane.db").path)
@@ -388,7 +388,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         try await importBrowserDataAsync(visits: [], bookmarks: items, admission: admission).bookmarks
     }
 
-    @discardableResult func record(_ url: URL, title: String) -> Bool {
+    @discardableResult package func record(_ url: URL, title: String) -> Bool {
         guard url.scheme == "http" || url.scheme == "https" else { return true }
         // Capture the visit time at navigation, rather than after a long import finishes.
         let at = Date.now
@@ -420,20 +420,20 @@ package struct BookmarkImportResult: Equatable, Sendable {
         }
         return false
     }
-    @discardableResult func retitle(_ url: URL, title: String) -> Bool {
+    @discardableResult package func retitle(_ url: URL, title: String) -> Bool {
         mutate(true, rejected: false, operation: { $0.retitle(url, title: title) }, immediate: { $0.retitle(url, title: title) })
     }
-    @discardableResult func record(_ visits: [(url: URL, title: String, at: Date)]) -> Int? {
+    @discardableResult package func record(_ visits: [(url: URL, title: String, at: Date)]) -> Int? {
         mutate(visits.count, rejected: nil, operation: { $0.record(visits) != nil }, immediate: { $0.record(visits) })
     }
-    @discardableResult func deleteVisit(_ id: Int64) -> Bool {
+    @discardableResult package func deleteVisit(_ id: Int64) -> Bool {
         removing(connection.urlsLeaving("v.id = ?1", [id]),
                  mutate(true, rejected: false, operation: { $0.deleteVisit(id) }, immediate: { $0.deleteVisit(id) }))
     }
-    @discardableResult func forget(url: String) -> Bool {
+    @discardableResult package func forget(url: String) -> Bool {
         removing([url], mutate(true, rejected: false, operation: { $0.forget(url: url) }, immediate: { $0.forget(url: url) }))
     }
-    @discardableResult func clearHistory(since: Date? = nil) -> Bool {
+    @discardableResult package func clearHistory(since: Date? = nil) -> Bool {
         let urls = since.map { connection.urlsLeaving("v.at >= ?1", [$0.timeIntervalSince1970]) }
         return removing(urls, mutate(true, rejected: false, operation: { $0.clearHistory(since: since) }, immediate: { $0.clearHistory(since: since) }))
     }
@@ -528,7 +528,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         return result
     }
 
-    @discardableResult func toggleBookmark(_ url: URL, title: String) -> Bool {
+    @discardableResult package func toggleBookmark(_ url: URL, title: String) -> Bool {
         guard !discarding else { return false }
         guard gated else { let result = connection.toggleBookmark(url, title: title); publish(); return result }
         if let id = projectedBookmarkID(url: url.absoluteString) {
@@ -539,9 +539,9 @@ package struct BookmarkImportResult: Equatable, Sendable {
         project(added)
         return mutate(true, rejected: false, operation: { $0.addProjectedBookmarks([added]) }, immediate: { _ in true })
     }
-    func isBookmarked(_ url: URL) -> Bool { projectedBookmarkID(url: url.absoluteString) != nil }
-    @discardableResult func addBookmarks(_ marks: [(url: URL, title: String)]) -> Int { addBookmarks(marks, to: nil) }
-    @discardableResult func addBookmarks(_ marks: [(url: URL, title: String)], to folderID: String?) -> Int {
+    package func isBookmarked(_ url: URL) -> Bool { projectedBookmarkID(url: url.absoluteString) != nil }
+    @discardableResult package func addBookmarks(_ marks: [(url: URL, title: String)]) -> Int { addBookmarks(marks, to: nil) }
+    @discardableResult package func addBookmarks(_ marks: [(url: URL, title: String)], to folderID: String?) -> Int {
         guard !discarding else { return 0 }
         guard gated else { defer { publish() }; return connection.addBookmarks(marks, to: folderID) }
         var additions: [Bookmark] = []
@@ -634,14 +634,14 @@ package struct BookmarkImportResult: Equatable, Sendable {
     }
     func title(for url: URL) -> String? { connection.title(for: url) }
     func lastVisit(to url: URL) -> Date? { connection.lastVisit(to: url) }
-    func recent(limit: Int = 100) -> [Suggestion] { connection.recent(limit: limit) }
-    func history(matching query: String = "", limit: Int = 500, interval: DateInterval? = nil) -> [Visit] {
+    package func recent(limit: Int = 100) -> [Suggestion] { connection.recent(limit: limit) }
+    package func history(matching query: String = "", limit: Int = 500, interval: DateInterval? = nil) -> [Visit] {
         connection.history(matching: query, limit: limit, interval: interval)
     }
     func historyAsync(matching query: String = "", limit: Int = 500, interval: DateInterval? = nil) async -> [Visit] {
         await historyReader.history(query, limit: limit, interval: interval)
     }
-    func bookmarks(limit: Int = 500) -> [Suggestion] { connection.bookmarks(limit: limit) }
+    package func bookmarks(limit: Int = 500) -> [Suggestion] { connection.bookmarks(limit: limit) }
     func managedBookmarks(matching query: String = "", folderID: String? = nil, unfiledOnly: Bool = false, limit: Int = .max) -> [Bookmark] {
         let extra = bookmarkOverrides.count + deletedBookmarkIDs.count
         let readLimit = limit == .max ? Int.max : limit.addingReportingOverflow(extra).overflow ? Int.max : limit + extra
@@ -693,7 +693,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         let maximum: Int = max(0, limit)
         return Array(ordered.prefix(maximum))
     }
-    func suggest(_ query: String, limit: Int = 8) -> [Suggestion] { connection.suggest(query, limit: limit) }
+    package func suggest(_ query: String, limit: Int = 8) -> [Suggestion] { connection.suggest(query, limit: limit) }
     // `chrome.history` and `chrome.topSites`; see ExtensionHistory.swift.
     func historyPages(_ words: [String], from start: Date, to end: Date, limit: Int) -> [HistoryPage] {
         connection.historyPages(words, from: start, to: end, limit: limit)
@@ -717,7 +717,7 @@ private final class StoreConnection {
     var bookmarkAliases: [Int64: Int64] = [:]
     var semanticRejection: String?
 
-    init(path: String, initialize: Bool = true) {
+    package init(path: String, initialize: Bool = true) {
         sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_URI, nil)
         exec("PRAGMA secure_delete=ON")
         // Per connection. Under WAL, NORMAL skips an fsync per commit and stays consistent;
@@ -1366,7 +1366,7 @@ private actor StoreBulkWriter {
     private let path: String
     private var folderAliases: [String: String] = [:]
     private var bookmarkAliases: [Int64: Int64] = [:]
-    init(path: String) { self.path = path }
+    package init(path: String) { self.path = path }
 
     struct ImportResult: Sendable {
         let value: (history: Int, bookmarks: BookmarkImportResult)?
@@ -1483,7 +1483,7 @@ extension UserDefaults {
     /// Unlinking it here is worth the one line, but it is not the end of the story: see
     /// `sweepScratchSuites`. Only ever call this on a scratch suite — a suite somebody's real
     /// preferences are in is not this function's business.
-    nonisolated static func dropScratchSuite(_ suite: String) {
+    package nonisolated static func dropScratchSuite(_ suite: String) {
         UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
         droppedSuites.append(suite)
         unlinkSuitePlist(suite)
@@ -1507,7 +1507,7 @@ extension UserDefaults {
     ///
     /// ponytail: a shell that deletes for half a minute, rather than anything that tries to
     /// make cfprefsd forget a domain. These files are a check's litter; nobody reads them.
-    nonisolated static func sweepScratchSuites() {
+    package nonisolated static func sweepScratchSuites() {
         let homes = Set([NSHomeDirectory(), UpdaterHooks.realHome])
         let paths = droppedSuites.flatMap { s in homes.map { suitePlist(s, home: $0) } }
         guard !paths.isEmpty else { return }
@@ -1538,7 +1538,7 @@ extension UserDefaults {
 extension Store {
     /// `identitiesOnly` reads just the sync identities rows already have, with no fields,
     /// and writes nothing (`ICloudApplyContext.identitiesOnly`).
-    func captureICloud(_ enabled: Set<ICloudCategory>, profile: UUID, namespace: String = "",
+    package func captureICloud(_ enabled: Set<ICloudCategory>, profile: UUID, namespace: String = "",
                        identitiesOnly: Bool = false) async throws -> [ICloudItem] {
         await waitForImports()
         guard await flushPendingWrites(), !discarding else { throw CocoaError(.fileWriteUnknown) }
@@ -1795,14 +1795,14 @@ private extension StoreConnection {
 
 extension Store {
     /// Two Macs' same-name bookmark folders settle on one identity. Scratch database only.
-    static func iCloudFolderCheck() -> [(String, Bool)] { StoreConnection.iCloudFolderCheck() }
+    package static func iCloudFolderCheck() -> [(String, Bool)] { StoreConnection.iCloudFolderCheck() }
     /// One visit under two sync identities settles on one row and one identity, and a
     /// read-only capture assigns none. Scratch database only.
-    static func iCloudVisitCheck() -> [(String, Bool)] { StoreConnection.iCloudVisitCheck() }
+    package static func iCloudVisitCheck() -> [(String, Bool)] { StoreConnection.iCloudVisitCheck() }
 }
 
 private extension StoreConnection {
-    static func iCloudVisitCheck() -> [(String, Bool)] {
+    package static func iCloudVisitCheck() -> [(String, Bool)] {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("vane-visit-check-\(UUID().uuidString).db").path
         defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
         let db = StoreConnection(path: path), profile = UUID(), url = "https://visited.example/", at = 1_700_000_000.25
@@ -1832,7 +1832,7 @@ private extension StoreConnection {
         ]
     }
 
-    static func iCloudFolderCheck() -> [(String, Bool)] {
+    package static func iCloudFolderCheck() -> [(String, Bool)] {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("vane-folder-check-\(UUID().uuidString).db").path
         defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
         let db = StoreConnection(path: path), profile = UUID()

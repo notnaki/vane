@@ -18,7 +18,7 @@ import SwiftUI
         actionProfile(window: Windows.current?.profileID, active: ProfileManager.activeProfileID)
     }
 
-    static func browserWindow(for profileID: UUID) -> TabStore? {
+    package static func browserWindow(for profileID: UUID) -> TabStore? {
         if profileID == Profile.incognito.id {
             return Windows.current(in: profileID, isPrivate: true) ?? Windows.open(isPrivate: true)
         }
@@ -89,7 +89,7 @@ import SwiftUI
 
     /// Store-level checks use an isolated database and exercise the same APIs the window
     /// calls. Kept here so the manager feature owns its fixture without widening Store.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("vane-bookmarks-" + UUID().uuidString)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

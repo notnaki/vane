@@ -76,7 +76,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
 /// to a third party — that is a browsing-history feed, and it is not worth a rounder icon.
 /// Ceiling: no ETag/Cache-Control handling, so an icon only changes when the LRU sweep
 /// evicts it; the upgrade path is writing the response headers next to the bytes.
-@MainActor final class Favicons: ObservableObject {
+@MainActor package final class Favicons: ObservableObject {
 
     private static var caches: [UUID: Favicons] = [:]
     private static var retirements: [UUID: Task<Void, Never>] = [:]
@@ -140,11 +140,11 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     }
 
     let profileID: UUID
-    let session: URLSession
+    package let session: URLSession
 
     private let fetchImageData: @Sendable (URL) async -> Data?
 
-    init(profileID: UUID = ProfileManager.defaultID,
+    package init(profileID: UUID = ProfileManager.defaultID,
          fetch: (@Sendable (URL) async -> Data?)? = nil) {
         self.profileID = profileID
         let configuration = URLSessionConfiguration.ephemeral
@@ -285,7 +285,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
 
     /// Cached icon if there is one, otherwise nil and a fetch starts; `generation` bumps
     /// when it lands.
-    func icon(for url: URL) -> NSImage? {
+    package func icon(for url: URL) -> NSImage? {
         guard !retired, let key = Favicons.key(for: url) else { return nil }
         if let page = Favicons.pageKey(for: url) {
             if let own = memory[page] { return own }
@@ -555,7 +555,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
 
     /// The page's own declarations, including touch icons preloaded as images (ManageBac).
     /// Rel and sizes are retained: the URL's filename is not its declaration type.
-    static let linkJS = """
+    package static let linkJS = """
     (function(){var o=[];document.querySelectorAll(\
     "link[rel~='icon' i],link[rel~='apple-touch-icon' i],link[rel~='apple-touch-icon-precomposed' i],link[rel~='preload' i][as='image' i]")\
     .forEach(function(l){if(o.length>=32||!l.href)return;\
@@ -564,7 +564,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     """
 
     struct Declaration {
-        let url: URL
+        package let url: URL
         var rel = "icon"
         var sizes = ""
         var type = ""
@@ -593,7 +593,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
         }
     }
 
-    static func declared(_ value: Any?) -> [URL] {
+    package static func declared(_ value: Any?) -> [URL] {
         guard let entries = value as? NSArray else { return [] }
         let declarations = entries.prefix(32).compactMap { raw -> Declaration? in
             guard let native = raw as? NSDictionary, native.count <= 4 else { return nil }
@@ -803,7 +803,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     private struct Icon: @unchecked Sendable {
         let image: NSImage?
         let artwork: Data?
-        nonisolated init(image: NSImage?) {
+        package nonisolated init(image: NSImage?) {
             self.image = image
             artwork = image.flatMap(Favicons.canonicalArtwork)
         }

@@ -91,7 +91,7 @@ import WebKit
         static func == (a: Keyword, b: Keyword) -> Bool { a.context === b.context && a.keyword == b.keyword }
     }
 
-    struct Suggestion: Equatable {
+    package struct Suggestion: Equatable {
         let content: String
         let description: String
         let deletable: Bool

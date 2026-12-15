@@ -23,7 +23,7 @@ import VaneCore
     @Published private(set) var enabledCategories: Set<ICloudCategory>
     @Published private(set) var busy = false
     @Published private(set) var status = "iCloud sync is off"
-    @Published private(set) var lastError: String?
+    @Published package private(set) var lastError: String?
     @Published private(set) var lastSuccess: Date?
     @Published private(set) var needsAccountConsent = false
     @Published private(set) var secretConflicts: [ICloudSecrets.Conflict] = []
@@ -60,7 +60,7 @@ import VaneCore
     private var historyCleared: AnyCancellable?
     private var completionWaiters: [CheckedContinuation<Void, Never>] = []
 
-    init(directory: URL = Store.directory, defaults: UserDefaults = .vane,
+    package init(directory: URL = Store.directory, defaults: UserDefaults = .vane,
          transport: (any ICloudTransport)? = nil, adapters: [any ICloudAdapter]? = nil,
          secrets: ICloudSecrets? = nil, recovery: (@MainActor () async throws -> Void)? = nil) {
         self.directory = directory; self.defaults = defaults
@@ -274,11 +274,11 @@ import VaneCore
     /// What the launch that committed a backup restore read of the restored library, for
     /// the journal (`ICloudJournal.noteRestore`). Saved in the marker `BackupRestore`
     /// writes, empty until then, so every later launch gets the same answer.
-    struct RestoreSnapshot: Codable, Equatable {
+    package struct RestoreSnapshot: Codable, Equatable {
         /// Every identity of each category read, as restored. A category missing was not read.
-        var restored: [ICloudCategory: Set<String>] = [:]
+        package var restored: [ICloudCategory: Set<String>] = [:]
         /// The restored profiles and Spaces; nil if not read.
-        var inventory: [ICloudDeletionFence]?
+        package var inventory: [ICloudDeletionFence]?
         /// When the read began: what iCloud received after it was changed since the restore.
         var at: Date?
     }
@@ -467,7 +467,7 @@ import VaneCore
     /// relaunch, or the half-erased library would upload its losses as deletions.
     static var halted = false
 
-    func syncNow() async {
+    package func syncNow() async {
         guard !Self.halted, activeSync == nil, masterEnabled, canEnable, !stopped, !removalInProgress else { return }
         let identity = UUID()
         let admission = ICloudAdmission()

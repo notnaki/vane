@@ -227,7 +227,7 @@ package enum Spaces {
     /// window, no web view and no strip to insert into — handing it a live tab would mean
     /// keeping every Space's tabs alive at once, which is the opposite of what a Space is
     /// for. Ceiling: the moved tab loses its scroll position and back/forward list.
-    @MainActor static func move(_ id: Tab.ID, to spaceID: UUID, as kind: TabKind,
+    @MainActor package static func move(_ id: Tab.ID, to spaceID: UUID, as kind: TabKind,
                                 from store: TabStore) {
         // A private window has no Space and writes nothing down; moving one of its tabs into
         // a Space would put a page the user asked not to be remembered into spaces.json.
@@ -736,7 +736,7 @@ package enum Spaces {
 
     // MARK: - Offline check
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
         func u(_ s: String) -> URL { URL(string: "https://example.com/\(s)")! }

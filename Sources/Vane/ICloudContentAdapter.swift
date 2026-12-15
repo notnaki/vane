@@ -4,8 +4,8 @@ import VaneCore
 
 /// Saved content crosses iCloud as individual entities and immutable digest-addressed
 /// bytes. None of the payloads contain local paths, grants, or execution permission.
-@MainActor final class ICloudContentAdapter: ICloudAdapter {
-    let categories: Set<ICloudCategory> = [.easels, .readingQueue, .offlineArticles, .boosts, .contentBlocking]
+@MainActor package final class ICloudContentAdapter: ICloudAdapter {
+    package let categories: Set<ICloudCategory> = [.easels, .readingQueue, .offlineArticles, .boosts, .contentBlocking]
     private let directory: URL
     private let defaults: UserDefaults
     private let profileIDs: () -> [UUID]
@@ -24,7 +24,7 @@ import VaneCore
     /// rebuilds once, at the end of the apply, and not at all when nothing changed.
     private var blockerDirty = false
 
-    convenience init(manager: ProfileManager = .shared, defaults: UserDefaults = .vane) {
+    package convenience init(manager: ProfileManager = .shared, defaults: UserDefaults = .vane) {
         self.init(directory: manager.directory, defaults: defaults,
             profileIDs: { manager.profiles.map(\.id) },
             easelStore: { EaselStore.shared(profileID: $0, directory: manager.directory) },
@@ -36,7 +36,7 @@ import VaneCore
             })
     }
 
-    init(directory: URL, defaults: UserDefaults, profileIDs: @escaping () -> [UUID],
+    package init(directory: URL, defaults: UserDefaults, profileIDs: @escaping () -> [UUID],
          easelStore: @escaping (UUID) -> EaselStore,
          readingStore: @escaping (UUID) throws -> ReadingQueueStore,
          boosts: SiteBoostStore, subscriptions: FilterSubscriptions,
@@ -125,7 +125,7 @@ import VaneCore
     }
     /// Whether a board's item fits one CloudKit record, as the transport judges it. The journal
     /// also refuses more than 512 fields (one per image).
-    nonisolated static func boardFits(_ item: ICloudItem) -> Bool {
+    package nonisolated static func boardFits(_ item: ICloudItem) -> Bool {
         item.fields.count <= 512 && ICloudCloudRecordPayload.fits(item)
     }
     /// Nil for a board too large to sync, rather than failing every capture with it.
@@ -183,7 +183,7 @@ import VaneCore
             id: "subscription/" + subscription.id.uuidString.lowercased(), assets: assets)
     }
 
-    func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
+    package func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
         let enabled = enabled.intersection(categories)
         guard !enabled.isEmpty else { return [] }
         var result: [ICloudItem] = [], bytes = 0, oversized = Set<String>()
@@ -509,7 +509,7 @@ import VaneCore
         }
     }
 
-    func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
+    package func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
         let admission = ICloudApplyContext.admission ?? ICloudAdmission()
         try await withTaskCancellationHandler {
             try await ICloudApplyContext.$admission.withValue(admission) {

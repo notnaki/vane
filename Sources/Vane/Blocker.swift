@@ -22,12 +22,12 @@ import VaneCore
     /// Per profile: one profile can browse with the blocker off without turning it off for
     /// the others. The default profile keeps the un-suffixed key, so an existing preference
     /// carries over.
-    static func enabled(for profileID: UUID) -> Bool {
+    package static func enabled(for profileID: UUID) -> Bool {
         if profileID == Profile.incognito.id { return incognitoEnabled }
         return UserDefaults.vane.object(forKey: ProfileManager.defaultsKey("blockerEnabled", profileID)) as? Bool ?? true
     }
 
-    static func setEnabled(_ on: Bool, for profileID: UUID) {
+    package static func setEnabled(_ on: Bool, for profileID: UUID) {
         if profileID == Profile.incognito.id { incognitoEnabled = on }
         else { UserDefaults.vane.set(on, forKey: ProfileManager.defaultsKey("blockerEnabled", profileID)) }
         refresh()
@@ -40,7 +40,7 @@ import VaneCore
         return UserDefaults.vane.stringArray(forKey: ProfileManager.defaultsKey("blockerSiteExceptions", profileID)) ?? []
     }
 
-    static func enabled(for profileID: UUID, url: URL?) -> Bool {
+    package static func enabled(for profileID: UUID, url: URL?) -> Bool {
         enabled(for: profileID) && !siteExceptions(for: profileID).contains(url?.host?.lowercased() ?? "")
     }
 
@@ -541,7 +541,7 @@ import VaneCore
 
     /// `vane selfcheck`. The converter is the branchy part and the only part worth
     /// asserting: pure string in, JSON out, no WebKit, no disk, no network.
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
 
@@ -674,7 +674,7 @@ enum BlockerCache {
         available.filter { $0.hasPrefix("vane-") && !protected.contains($0) }
     }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let available = ["foreign", "vane-old", "vane-current", "vane-last-good"]
         let protected = Set(["vane-current", "vane-last-good"])
         let swept = stale(available, keeping: protected)
@@ -726,7 +726,7 @@ final class BlockerAsyncGate: @unchecked Sendable {
 
     /// A controlled reproduction of the cleanup race: removal owns the gate and pauses;
     /// promotion starts while it is paused, then must run after removal and restore the id.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         final class Fixture: @unchecked Sendable {
             let lock = NSLock()
             let removalEntered = DispatchSemaphore(value: 0)

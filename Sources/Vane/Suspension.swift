@@ -48,7 +48,7 @@ enum SnapshotPersistence {
         }
     }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("vane-snapshot-\(UUID())")
         do { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
         catch { return [("snapshot fixture directory is available", false)] }
@@ -79,8 +79,8 @@ enum SnapshotPersistence {
 /// of that, synchronously as far as `url` and `canGoBack` are concerned. It is the only
 /// public API that captures a page without keeping its process.
 package struct Parked: Equatable, Sendable {
-    var title: String
-    var state: Data?
+    package var title: String
+    package var state: Data?
     /// The page this state actually came from, when it is filed under a key that is not it.
     /// A favourite or a pinned row is written into the Space's list — and into the grid's —
     /// by its *home*, so that is the key the rebuild looks it up by; a row that has wandered
@@ -113,7 +113,7 @@ package struct Parked: Equatable, Sendable {
 extension Prefs {
     /// On by default. Thirty idle tabs are thirty WebContent processes and ~2 GB; every
     /// other browser made this call years ago.
-    static var suspendTabs: Bool {
+    package static var suspendTabs: Bool {
         get { UserDefaults.vane.object(forKey: "suspendTabs") as? Bool ?? true }
         set { UserDefaults.vane.set(newValue, forKey: "suspendTabs") }
     }
@@ -121,7 +121,7 @@ extension Prefs {
     /// How long a background tab has to sit untouched before it is torn down. 30 minutes:
     /// long enough that tab-flipping never trips it, short enough that a tab left open
     /// over lunch is gone. Zero or negative in defaults means "use the default".
-    static var suspendAfter: TimeInterval {
+    package static var suspendAfter: TimeInterval {
         get {
             let v = UserDefaults.vane.double(forKey: "suspendAfter")
             return v > 0 ? v : 30 * 60
@@ -280,7 +280,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
 
     private static var timer: Timer?
     private static var pressure: DispatchSourceMemoryPressure?
-    static var isRunning: Bool { timer != nil }
+    package static var isRunning: Bool { timer != nil }
 
     /// Match the lifetime of the live tab stores, including floating and parked stores.
     /// The app may stay open after its last window closes; it needs no sweep then.
@@ -503,7 +503,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
         if Prefs.suspendTabs, shouldSuspend(fresh, after: currentLimit) { tab.suspend() }
     }
 
-    static func sweep(now: Date = .now) {
+    package static func sweep(now: Date = .now) {
         guard Prefs.suspendTabs else { return }
         let membership = Membership(stores: TabStore.all)
         overBudget = isOverBudget(used: pageMemory(membership.tabs), physical: ProcessInfo.processInfo.physicalMemory)
@@ -519,7 +519,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
     }
 
     /// Pressure changes the idle threshold, never the media or draft protections.
-    static func relieve(critical: Bool) {
+    package static func relieve(critical: Bool) {
         SidebarWarmOwnerBudget.purge()
         for store in TabStore.all { store.spaceGesture.monitor.relieveMemoryPressure() }
         guard Prefs.suspendTabs else { return }
@@ -720,7 +720,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
             }
         }
 
-        static func load(space: UUID, profileID: UUID, in dir: URL) -> [String: Parked] {
+        package static func load(space: UUID, profileID: UUID, in dir: URL) -> [String: Parked] {
             let file = url(for: profileID, in: dir)
             guard !retired.contains(file) else { return [:] }
             if legacyFiles.contains(file) {
@@ -906,7 +906,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
     /// Pure: a decision table, a sort, JSON round-trips in memory, and UserDefaults keys
     /// that are put back exactly as they were found. No window server, no network, no
     /// WKWebView.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out = SnapshotPersistence.check()
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
 

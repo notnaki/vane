@@ -167,7 +167,7 @@ import AppKit
     // MARK: - check
 
     /// Pure url-vetting assertions; nothing here touches LaunchServices or the network.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         [
             ("https url from another app is accepted",
              normalize("https://example.com/a?b=c#d")?.absoluteString == "https://example.com/a?b=c#d"),

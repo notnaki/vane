@@ -969,7 +969,7 @@ package enum Passwords {
     /// kind of thing that fails silently: a namespace collision hands a test instance the
     /// user's real logins, a bad scope test reads or deletes another profile's item, and a
     /// bad ordering just puts the wrong username in the box.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let other = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
         let real = namespace(profileID: ProfileManager.defaultID, dataDir: nil)
         let realOther = namespace(profileID: other, dataDir: nil)
@@ -1055,7 +1055,14 @@ struct PendingSave: Equatable, Identifiable, Sendable {
 /// The account list hanging under a login form's username field, when a site has more than
 /// one saved login. Usernames only — the passwords stay in the keychain until one is picked,
 /// so nothing secret sits in view state waiting to be screenshotted or read by VoiceOver.
-struct PasswordChoice: Equatable {
+// An extension, so the struct keeps its memberwise initializer for vane's own callers.
+extension PasswordChoice {
+    package init(host: String, accounts: [String], anchor: CGRect) {
+        self.init(target: nil, port: 443, host: host, accounts: accounts, anchor: anchor)
+    }
+}
+
+package struct PasswordChoice: Equatable {
     /// Isolated-world document and field identity captured when this list opened.
     var target: String? = nil
     var port: Int = 443

@@ -27,7 +27,7 @@ enum Standard {
         case command(Command)
     }
 
-    struct Row: Sendable {
+    package struct Row: Sendable {
         let title: String
         let key: Keybinding
         let answer: Answer

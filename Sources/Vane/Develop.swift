@@ -76,7 +76,7 @@ import WebKit
 
 /// The handful of preferences that exist so far. ponytail: UserDefaults directly, no
 /// settings window and no observable settings object until there is a screen to put it on.
-@MainActor enum Settings {
+@MainActor package enum Settings {
     static let userAgents: [(name: String, value: String)] = [
         ("Safari (default)", safariUA),
         ("Chrome", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -101,7 +101,7 @@ import WebKit
         set { UserDefaults.vane.set(newValue, forKey: "inspector"); apply() }
     }
 
-    static func apply() {
+    package static func apply() {
         ExtensionHost.applyUserAgent()
         for store in TabStore.all {
             // `everyTab`: the Spaces a window is keeping alive hold real web views too.

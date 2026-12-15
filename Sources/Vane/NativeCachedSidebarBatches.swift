@@ -191,7 +191,7 @@ private struct SidebarFolderRolloutRow<Content: View>: View {
     let requested: SidebarFolderRolloutGeometry?
     let content: Content
     let finished: (UUID) -> Void
-    init(geometry: SidebarFolderRolloutGeometry?, finished: @escaping (UUID) -> Void,
+    package init(geometry: SidebarFolderRolloutGeometry?, finished: @escaping (UUID) -> Void,
          @ViewBuilder content: () -> Content) {
         _geometry = State(initialValue: geometry)
         requested = geometry
@@ -541,7 +541,7 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
 @MainActor private final class NativeSidebarBatchHostingView<Content: View>: NSHostingView<NativeSidebarBatchRoot<Content>> {
     private final class WeakRow {
         weak var view: NativeSidebarRowLayoutView?
-        init(_ view: NativeSidebarRowLayoutView) { self.view = view }
+        package init(_ view: NativeSidebarRowLayoutView) { self.view = view }
     }
     private var rowAnchors: [String: WeakRow] = [:]
     private var rollingHeaders: [String: String] = [:]
@@ -683,10 +683,10 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
 private final class NativeBatchMouseObservation {
     private final class Token: @unchecked Sendable {
         let value: Any
-        init(_ value: Any) { self.value = value }
+        package init(_ value: Any) { self.value = value }
     }
     private var token: Token?
-    @MainActor init(changed: @escaping @MainActor (NSEvent) -> Void) {
+    @MainActor package init(changed: @escaping @MainActor (NSEvent) -> Void) {
         token = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown,
                                                            .leftMouseUp, .rightMouseUp, .otherMouseUp]) { event in
             MainActor.assumeIsolated { changed(event) }
@@ -742,14 +742,14 @@ private final class NativeBatchMouseObservation {
         /// offset by as much instead of setting the root again.
         var drift = 0
         let key: UUID
-        init(key: UUID, host: NativeSidebarBatchHostingView<Content>, generation: UInt64,
+        package init(key: UUID, host: NativeSidebarBatchHostingView<Content>, generation: UInt64,
              carrier: NativeSidebarBatchCarrier) {
             self.key = key; self.host = host; self.generation = generation; self.carrier = carrier
         }
     }
     private final class WeakAnchor {
         weak var value: NativeSidebarRowLayoutView?
-        init(_ value: NativeSidebarRowLayoutView) { self.value = value }
+        package init(_ value: NativeSidebarRowLayoutView) { self.value = value }
     }
     // Bound inactive native graphs across sections.
     private struct InactiveOwners {
@@ -769,7 +769,7 @@ private final class NativeBatchMouseObservation {
     /// What a root captures beyond its rows' places. Rows' builders read only their row
     /// and `contentKey`; see `NativeSidebarContentStability`.
     struct Kept: Equatable {
-        struct Slot: Equatable {
+        package struct Slot: Equatable {
             let entry: Pins.Entry
             let depth: Int
             let tab: ObjectIdentifier?
@@ -807,7 +807,7 @@ private final class NativeBatchMouseObservation {
     private final class InteractionLease: NativeSidebarInteractionRetaining {
         weak var owner: NativeCachedSidebarBatchesView?
         let visit: UUID
-        init(owner: NativeCachedSidebarBatchesView, visit: UUID) { self.owner = owner; self.visit = visit }
+        package init(owner: NativeCachedSidebarBatchesView, visit: UUID) { self.owner = owner; self.visit = visit }
         func setInteraction(_ active: Bool, row: String, token: UUID) {
             guard let owner, owner.visit == visit else { return }
             owner.setInteraction(active, row: row, token: token)

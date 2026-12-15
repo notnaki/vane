@@ -78,7 +78,7 @@ extension Prefs {
 /// Only connections are warmed (DNS, TCP, TLS), never pages: a preconnect sends no request,
 /// no cookie and no path, so nothing on the other end can act on it. Prerendering a page
 /// would run its scripts and fire its GETs before the user chose to go there.
-@MainActor enum Predictive {
+@MainActor package enum Predictive {
     /// How long the pointer or selection has to rest before it counts as intent.
     static let linger: Duration = .milliseconds(120)
 
@@ -140,7 +140,7 @@ extension Prefs {
         }
     }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         func o(_ s: String) -> String? { origin(URL(string: s))?.absoluteString }
         return [
             ("a public https link warms its origin only", o("https://Example.com/a/b?q=secret#x") == "https://example.com"),

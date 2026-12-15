@@ -463,7 +463,7 @@ import WebKit
     }
 
     // MARK: - check
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let suite = "vane.check.\(ProcessInfo.processInfo.processIdentifier)"
         guard let scratch = UserDefaults(suiteName: suite) else {
             return [("scratch defaults suite is available", false)]

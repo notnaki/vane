@@ -163,7 +163,7 @@ import AppKit
 
     /// Runs entirely in a temp directory against a counting stand-in for the session save;
     /// the real ~/Library/Application Support/Vane is never read or written.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let temp = FileManager.default.temporaryDirectory
             .appendingPathComponent("vane-crashcheck-\(ProcessInfo.processInfo.processIdentifier)")
         try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)

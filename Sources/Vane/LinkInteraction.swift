@@ -7,7 +7,7 @@ enum LinkInteraction {
         !destination.isFileURL || source?.isFileURL == true
     }
     enum Target: String, Equatable, Sendable { case main, newWindow, subframe }
-    enum Action: Equatable, Sendable {
+    package enum Action: Equatable, Sendable {
         case navigate, tab(focus: Bool), split, little, peek
         /// WebKit must construct this page with its opener-linked configuration.
         case popup(floating: Bool)
@@ -25,7 +25,7 @@ enum LinkInteraction {
     }
 
     struct Context {
-        var kind: TabKind
+        package var kind: TabKind
         var source: URL
         var target: Target = .main
         var canPeek = true

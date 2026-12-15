@@ -495,7 +495,7 @@ extension Library {
 
     /// Use the sidebar's profile hop so a parked profile returns in this same window.
     @discardableResult
-    static func show(_ space: Space, from store: TabStore) -> TabStore? {
+    package static func show(_ space: Space, from store: TabStore) -> TabStore? {
         let profiles = ProfileManager.shared
         guard !store.isPrivate, !store.isLittle, !store.isParked,
               profiles.profiles.contains(where: { $0.id == space.profileID }),
@@ -612,7 +612,7 @@ extension Library {
     }
 
     private struct Removal {
-        var space: Space
+        package var space: Space
         var shape: Pins?
     }
 
@@ -1712,7 +1712,7 @@ private struct DownloadsPane: View {
     @ObservedObject private var presentation: Feel05DownloadPresentation
     @State private var groups: [(title: String, items: [Downloads.Item])] = []
 
-    init(store: TabStore, downloads: DownloadLibrary) {
+    package init(store: TabStore, downloads: DownloadLibrary) {
         self.store = store
         self.downloads = downloads
         presentation = Feel05DownloadPresentation.shared(for: downloads)
@@ -1844,7 +1844,7 @@ private struct MediaPane: View {
     @State private var items: [Downloads.Item] = []
     @State private var wall: [[Cell]] = []
 
-    init(store: TabStore, downloads: DownloadLibrary) {
+    package init(store: TabStore, downloads: DownloadLibrary) {
         self.store = store
         self.downloads = downloads
         presentation = Feel05DownloadPresentation.shared(for: downloads)
@@ -2212,7 +2212,7 @@ private struct SpaceCard: View {
     @EnvironmentObject var profiles: ProfileManager
     @Bindable private var library = Library.shared
     @Environment(\.colorScheme) private var scheme
-    let space: Space
+    package let space: Space
     let snapshot: LibrarySpaceCatalog.Entry?
     let destinations: [Space]
     @ObservedObject var catalog: LibrarySpaceCatalog
@@ -2557,7 +2557,7 @@ private struct FolderCardRow: View {
 private struct PageRow: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let store: TabStore
-    let space: Space
+    package let space: Space
     let url: URL
     let pinned: Bool
     let destinations: [Space]

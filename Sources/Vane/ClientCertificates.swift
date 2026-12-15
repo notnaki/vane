@@ -5,7 +5,7 @@ import Security
 /// Client identities are discovered only for a current HTTPS challenge. The session
 /// remembers a fingerprint, never a private key or a system-wide identity preference.
 enum ClientCertificates {
-    struct Scope: Hashable {
+    package struct Scope: Hashable {
         let profileID: UUID
         let host: String
         let port: Int

@@ -30,7 +30,7 @@ struct GeneratedPasswordMemory {
 /// the page starts can be its own: a load Vane starts (address bar, reload, history) ends the
 /// following before it begins (`Tab.prepareNavigation`). Any other navigation ends it too, and
 /// the ordinary rules apply again.
-struct GeneratedSubmission {
+package struct GeneratedSubmission {
     /// `Tab.passwordSubmission`'s request, and the offer it became once the Keychain answered.
     let request: UUID
     var offer: UUID?
@@ -52,7 +52,7 @@ struct GeneratedSubmission {
     /// `started` settles which, before anything commits.
     func mayBeOwn(active: AnyObject?, finished: Bool) -> Bool { !bound || (!finished && owns(active)) }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let site = PasswordOrigin(host: "accounts.example"), now = Date(timeIntervalSince1970: 1_000_000)
         let memory = GeneratedPasswordMemory(origin: site, password: "Generated-1", now: now)
         let form = NSObject(), other = NSObject()

@@ -582,7 +582,7 @@ package enum Export {
     /// round trips that are the whole point — a Vane export has to read back through Vane's
     /// own importers. No keychain, no sqlite, no window server; the file-writing half is
     /// covered by writing real files into a temp directory below.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
 

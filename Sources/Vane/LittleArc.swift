@@ -64,7 +64,7 @@ import SwiftUI
     /// one thing that window exists not to do. Peek passes it for the same reason, and a
     /// link from another app has no window to inherit from, so it takes the default.
     @discardableResult
-    static func open(_ url: URL?, isPrivate: Bool = false, profileID: UUID? = nil) -> TabStore {
+    package static func open(_ url: URL?, isPrivate: Bool = false, profileID: UUID? = nil) -> TabStore {
         let id = profileID ?? ProfileManager.shared.active.id
         return present(floatingStore(url, profileID: id, isPrivate: isPrivate))
     }
@@ -158,7 +158,7 @@ import SwiftUI
     /// All Little Arc Windows has no business miniaturising something that is a child of the
     /// window it floats over.
     static var stores: [TabStore] { TabStore.all.filter { $0.isLittle && !Peek.owns($0) } }
-    static var windows: [NSWindow] { stores.compactMap(\.window) }
+    package static var windows: [NSWindow] { stores.compactMap(\.window) }
 
     static func store(of window: NSWindow?) -> TabStore? {
         guard let window else { return nil }
@@ -374,7 +374,7 @@ import SwiftUI
     /// coordinate space for one popover position. AppKit clamps it to the screen anyway.
     private static let menuWidth: CGFloat = 180
 
-    static func spaceMenu(_ store: TabStore) -> NSMenu {
+    package static func spaceMenu(_ store: TabStore) -> NSMenu {
         // Titled, because an untitled NSMenu is one VoiceOver announces as "menu": this is
         // the same sentence the button carries.
         let menu = NSMenu(title: "Open in")
@@ -445,7 +445,7 @@ import SwiftUI
     /// saved — a Little Arc is not in the session.
     private final class Delegate: NSObject, NSWindowDelegate {
         let store: TabStore
-        init(_ store: TabStore) { self.store = store }
+        package init(_ store: TabStore) { self.store = store }
 
         @MainActor private func recentre() { (store.window as? VaneWindow)?.centreTrafficLights() }
         func windowDidResize(_ n: Notification) { recentre() }
@@ -658,13 +658,13 @@ private struct EdgeHover: NSViewRepresentable {
 
     final class Strip: NSView {
         var changed: (Bool) -> Void
-        init(changed: @escaping (Bool) -> Void) {
+        package init(changed: @escaping (Bool) -> Void) {
             self.changed = changed
             super.init(frame: .zero)
             addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
                                            owner: self))
         }
-        required init?(coder: NSCoder) { nil }
+        package required init?(coder: NSCoder) { nil }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func mouseEntered(with event: NSEvent) { changed(true) }
         override func mouseExited(with event: NSEvent) { changed(false) }

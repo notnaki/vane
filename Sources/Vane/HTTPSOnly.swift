@@ -476,7 +476,7 @@ import WebKit
     /// Offline. Runs against a throwaway defaults suite that is deleted afterwards, so the
     /// user's real preference and exceptions are neither read nor written, and nothing here
     /// opens a socket, a window or an alert.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let suite = "vane.httpsonly.check.\(ProcessInfo.processInfo.processIdentifier)"
         guard let scratch = UserDefaults(suiteName: suite) else {
             return [("scratch defaults suite is available", false)]

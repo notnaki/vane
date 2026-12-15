@@ -91,7 +91,7 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
 /// — raising it is changing that number, because nothing else counts levels.
 package struct Pins: Codable, Equatable, Sendable {
     /// What a row is. A folder carries its own record; a tab carries only its identity.
-    enum Row: Codable, Equatable, Sendable {
+    package enum Row: Codable, Equatable, Sendable {
         case folder(Folder)
         case tab(String)
     }
@@ -134,7 +134,7 @@ package struct Pins: Codable, Equatable, Sendable {
 
     func index(of id: String) -> Int? { entries.firstIndex { $0.id == id } }
     func index(of folder: UUID) -> Int? { index(of: folder.uuidString) }
-    func folder(_ id: UUID) -> Folder? { index(of: id).flatMap { entries[$0].folder } }
+    package func folder(_ id: UUID) -> Folder? { index(of: id).flatMap { entries[$0].folder } }
 
     /// The folders a row sits inside, innermost first. Bounded by the array's length so a
     /// corrupt file cannot spin here.
@@ -234,7 +234,7 @@ package struct Pins: Codable, Equatable, Sendable {
         let order: [Int]
         private let cycles: [[Int]]
 
-        init(_ entries: [Entry]) {
+        package init(_ entries: [Entry]) {
             var byID: [UUID: Int] = [:]
             for i in entries.indices {
                 if let folder = entries[i].folder, byID[folder.id] == nil { byID[folder.id] = i }
@@ -433,7 +433,7 @@ package struct Pins: Codable, Equatable, Sendable {
     /// other row. `TabStore.unpin`'s Undo carries one of these: a snapshot of `pins` would
     /// take back the folder the user made and the row they dragged while the toast was up,
     /// and write that over the file too.
-    struct Spot: Equatable, Sendable {
+    package struct Spot: Equatable, Sendable {
         var parent: UUID?
         var index: Int
     }
@@ -576,7 +576,7 @@ package struct Pins: Codable, Equatable, Sendable {
 extension Pins {
     /// The model, proved offline: creating, moving in and out, reordering, deleting,
     /// the nesting cap, collapse and the codable round-trip.
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
         do {
@@ -1266,7 +1266,7 @@ extension TabStore {
     /// undone rather than a snapshot of two whole sections written back over everything the
     /// user has done since. `TabStore.unpin` puts one row back the same way.
     @discardableResult
-    func move(folder id: UUID, from source: ReferenceWritableKeyPath<TabStore, Pins>,
+    package func move(folder id: UUID, from source: ReferenceWritableKeyPath<TabStore, Pins>,
               to dest: ReferenceWritableKeyPath<TabStore, Pins>, at spot: Pins.Spot,
               saying: Bool = true) -> Bool {
         guard !isFolderLocked(id), spot.parent.map({ !isFolderLocked($0) }) ?? true else { return false }
@@ -1306,7 +1306,7 @@ extension TabStore {
     /// divider under Pinned, the New Tab row. It lands where a tab crossing the same divider
     /// lands — the end of Pinned, the head of Today. A folder let go on its own section has
     /// nowhere new to be and stays put.
-    func move(folder id: UUID, to shape: ReferenceWritableKeyPath<TabStore, Pins>) {
+    package func move(folder id: UUID, to shape: ReferenceWritableKeyPath<TabStore, Pins>) {
         guard let from = holder(of: id), from != shape else { return }
         move(folder: id, from: from, to: shape,
              at: Pins.Spot(parent: nil, index: kind(of: shape) == .today ? 0 : .max))
@@ -1314,7 +1314,7 @@ extension TabStore {
 
     /// A tab dragged onto a folder row — or sent there by "Move to Folder", which is the
     /// same move without a drag.
-    func move(_ id: Tab.ID, into folder: UUID,
+    package func move(_ id: Tab.ID, into folder: UUID,
               in shape: ReferenceWritableKeyPath<TabStore, Pins> = \.pins) {
         guard !isTabLocked(id), !isFolderLocked(folder) else { return }
         move(id, to: kind(of: shape))   // a Today tab pins itself into a pinned folder
@@ -1369,7 +1369,7 @@ extension TabStore {
 
     /// A folder row dragged among a section's rows — its own, or the other one, which is the
     /// move that crosses the divider.
-    func move(folder id: UUID, next to: String, after: Bool,
+    package func move(folder id: UUID, next to: String, after: Bool,
               in shape: ReferenceWritableKeyPath<TabStore, Pins> = \.pins) {
         guard !isFolderLocked(id), lockedFolders(for: to).isEmpty else { return }
         // Dragged in from the other section: this shape has never heard of the folder, so
@@ -1386,7 +1386,7 @@ extension TabStore {
         savePins()
     }
 
-    func move(folder id: UUID, into parent: UUID,
+    package func move(folder id: UUID, into parent: UUID,
               in shape: ReferenceWritableKeyPath<TabStore, Pins> = \.pins) {
         guard !isFolderLocked(id), !isFolderLocked(parent) else { return }
         // From the other section: in at the end, which is where a drop on a folder's middle
@@ -1413,7 +1413,7 @@ extension TabStore {
     /// moves into it — right-clicking a pinned tab and asking for a folder means "put this
     /// in one", not "make an empty one somewhere".
     @discardableResult
-    func newFolder(from tab: Tab.ID? = nil, beside folder: UUID? = nil,
+    package func newFolder(from tab: Tab.ID? = nil, beside folder: UUID? = nil,
                    in shape: ReferenceWritableKeyPath<TabStore, Pins> = \.pins) -> Folder? {
         // Where the new folder goes: beside the row that was right-clicked, at that row's
         // own level, or at the end of the section when nothing was.
@@ -1441,7 +1441,7 @@ extension TabStore {
 
     /// Folding is a list change like any other, so the rows under it collapse and the ones
     /// below slide up rather than blinking out.
-    func toggleFolder(_ id: UUID, in shape: ReferenceWritableKeyPath<TabStore, Pins> = \.pins) {
+    package func toggleFolder(_ id: UUID, in shape: ReferenceWritableKeyPath<TabStore, Pins> = \.pins) {
         if isFolderLocked(id) {
             unlockFolder(id) { [weak self] success in
                 guard let self else { return }
@@ -1475,7 +1475,7 @@ extension TabStore {
     /// Arc's "Delete Folder": the folder goes, the tabs stay where they were sitting and
     /// simply become ordinary pinned rows. Nothing is closed — deleting a folder full of
     /// pages the user pinned on purpose is not something a menu item gets to do silently.
-    func deleteFolder(_ id: UUID, in shape: ReferenceWritableKeyPath<TabStore, Pins> = \.pins) {
+    package func deleteFolder(_ id: UUID, in shape: ReferenceWritableKeyPath<TabStore, Pins> = \.pins) {
         guard !isFolderLocked(id) else { return }
         let name = self[keyPath: shape].folder(id)?.name ?? "folder"
         let kept = self[keyPath: shape].tabs(in: id).count

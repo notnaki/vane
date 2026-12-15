@@ -130,7 +130,7 @@ extension GitHubQuery {
 /// ponytail: raw REST over `URLSession`, no SDK and no GraphQL. One endpoint, four
 /// qualifiers, five fields — a dependency for that is a dependency for a `URL` and a
 /// `JSONDecoder` the standard library already has.
-enum GitHub {
+package enum GitHub {
     final class Redirects: NSObject, URLSessionTaskDelegate, Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask,
                         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -150,7 +150,7 @@ enum GitHub {
 
     /// One pull request, as much of it as a row needs.
     struct PR: Equatable, Sendable {
-        var url: String
+        package var url: String
         var title: String
         var draft: Bool
         var repo: String
@@ -159,7 +159,7 @@ enum GitHub {
     }
 
     /// Presentation metadata belongs to the PR, even when its parked tab has never loaded.
-    struct Row: Equatable, Sendable {
+    package struct Row: Equatable, Sendable {
         var author: String
         var state: State
 
@@ -394,7 +394,7 @@ enum GitHub {
     }
 
     struct MenuPR: Equatable, Sendable {
-        let url: URL
+        package let url: URL
         let number: Int
     }
 
@@ -1735,7 +1735,7 @@ extension TabStore {
     /// It is not opened for renaming the way `newFolder` is — the folder's name is decided
     /// before it is made, either by Arc's one kind or by the sheet.
     @discardableResult
-    func newLiveFolder(named name: String, source: LiveSource) -> Folder? {
+    package func newLiveFolder(named name: String, source: LiveSource) -> Folder? {
         syncShapes()
         let made = Motion.list { () -> Folder? in
             guard let f = pins.newFolder(named: name) else { return nil }
@@ -1899,7 +1899,7 @@ struct LiveCredentialCache {
     var needsReconnect: Bool { rejectedToken != nil && rejectedToken == hit?.token }
     private(set) var unavailableStatus: OSStatus?
 
-    init(login: String? = nil, token: String? = nil) {
+    package init(login: String? = nil, token: String? = nil) {
         if let login, let token, let saved = GitHubCredential.restore(token) {
             grant = saved
             hit = (login, saved.accessToken)
@@ -1939,7 +1939,7 @@ struct LiveCredentialCache {
         else if trouble == nil { rejectedToken = nil }
     }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var cache = LiveCredentialCache()
         let denied = cache.read { .unavailable(-25308) }
         let recorded = cache.unavailableStatus == -25308
@@ -1974,7 +1974,7 @@ struct LiveCredentialCache {
 extension GitHub {
     /// The whole of the live folder that does not need a network: the query, the decode,
     /// the reconcile, the prefix match and the refresh floor.
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
 

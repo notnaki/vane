@@ -28,7 +28,7 @@ struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
 /// This replaces `Tab.go`'s two-line heuristic ("has a space or no dot → search"), which
 /// sent `localhost:3000` and `192.168.1.1` to a search engine and turned any dotted phrase
 /// into a navigation. The decision order below is the whole feature.
-@MainActor enum Search {
+@MainActor package enum Search {
 
     // MARK: - Engines
 
@@ -259,7 +259,7 @@ struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
 
     /// Offline assertions for the decision table above. Runs against a throwaway defaults
     /// suite, so the user's engine and custom engines are neither read nor written.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let suite = "vane.search.check.\(ProcessInfo.processInfo.processIdentifier)"
         guard let scratch = UserDefaults(suiteName: suite) else {
             return [("scratch defaults suite is available", false)]

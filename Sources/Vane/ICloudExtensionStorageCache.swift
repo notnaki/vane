@@ -4,7 +4,7 @@ import VaneCore
 /// Owns only canonical storage.sync JSON and pending cloud mutations. No WebKit
 /// files, permissions, vendor vault databases, or local/session namespaces enter it.
 actor ICloudExtensionStorageCache {
-    struct Entry: Codable, Equatable, Sendable {
+    package struct Entry: Codable, Equatable, Sendable {
         var namespace: ICloudExtensionNamespace
         var installationID: String?
         var nativeBaseline: [String: Data]?
@@ -22,7 +22,7 @@ actor ICloudExtensionStorageCache {
     private let file: URL
     private let marker: URL
     private var state: State?
-    init(directory: URL) {
+    package init(directory: URL) {
         file = directory.appendingPathComponent("icloud-extension-storage.json")
         marker = directory.appendingPathComponent("icloud-extension-storage.initialized")
     }

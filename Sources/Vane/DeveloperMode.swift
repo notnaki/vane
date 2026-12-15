@@ -117,7 +117,7 @@ import ExtensionResourceBridge
         }
     }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         func u(_ s: String) -> URL { URL(string: s)! }
         var t: [String: Bool] = [:]
         var out: [(String, Bool)] = [

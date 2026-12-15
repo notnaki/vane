@@ -7,7 +7,7 @@ import WebKit
 ///
 /// A global Develop → User Agent choice wins: the user already picked an identity for every
 /// site, and quietly replacing it on one would make that menu lie.
-@MainActor enum ActAsChrome {
+@MainActor package enum ActAsChrome {
     static let chromeUA = Settings.userAgents.first { $0.name == "Chrome" }!.value
 
     /// Private windows remember nothing on disk, the same way the blocker's exceptions do.
@@ -127,7 +127,7 @@ import WebKit
     })();
     """#
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let chrome = chromeUA, firefox = Settings.userAgents.first { $0.name == "Firefox" }!.value
         let profile = UUID()
         defer { UserDefaults.vane.removeObject(forKey: key(profile)) }

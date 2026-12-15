@@ -647,7 +647,7 @@ package enum Look {
     static let grainMax: Double = 0.05
 
     /// `#RRGGBB` → hue (0…1), saturation, brightness. Nil for anything else.
-    nonisolated static func hsb(hex: String) -> (h: Double, s: Double, b: Double)? {
+    package nonisolated static func hsb(hex: String) -> (h: Double, s: Double, b: Double)? {
         var v: UInt64 = 0
         let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
         guard digits.count == 6, Scanner(string: digits).scanHexInt64(&v) else { return nil }

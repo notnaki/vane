@@ -2,13 +2,13 @@ import Foundation
 
 /// The signed browser smoke runs in an explicitly isolated directory and re-enters the
 /// exact same app for cleanup. Only disposable credentials in that namespace are touched.
-@MainActor enum PasswordPersistenceFixture {
+@MainActor package enum PasswordPersistenceFixture {
     private static let profile = UUID(uuidString: "B81D9738-1A45-401E-B364-8EC5B47A8185")!
     private static let origin = PasswordOrigin(host: "password-persistence.invalid")
     private static var marker: URL { Store.directory.appendingPathComponent("password-persistence-ready") }
     private static var enabled: Bool { Store.overrideDirectory != nil }
 
-    static func stage() throws {
+    package static func stage() throws {
         guard enabled else { return }
         do {
             try Passwords.saveChecked(origin: origin, account: "fixture-a", password: "disposable-original", profileID: profile, replacingExisting: false)
@@ -20,7 +20,7 @@ import Foundation
         } catch { Passwords.deleteAll(profileID: profile); throw error }
     }
 
-    static func verifyAndClean() throws {
+    package static func verifyAndClean() throws {
         guard enabled, FileManager.default.fileExists(atPath: marker.path) else { return }
         defer { Passwords.deleteAll(profileID: profile); try? FileManager.default.removeItem(at: marker) }
         let expected: [(PasswordOrigin, String, String)] = [(origin, "fixture-a", "disposable-updated"),

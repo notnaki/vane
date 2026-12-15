@@ -1014,7 +1014,7 @@ extension Keybindings {
     }
 
     /// Everything asserted here is offline, and none of it touches the user's preferences.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         withScratchDefaults("keys", checks) ?? [("scratch defaults suite is available", false)]
     }
 

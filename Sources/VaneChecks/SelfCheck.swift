@@ -1,8 +1,15 @@
+import vane
+import VaneAI
+import VaneCore
+import VaneDevices
+import VaneEasel
+import VaneImport
+import VanePasswords
+import VaneUpdater
 import AppKit
 import LocalAuthentication
 import Security
 import WebKit
-import VaneCore
 
 /// `vane selfcheck` — the in-app checks for history storage, password CSV import and the
 /// `check()` tables registered below. Fails loudly if any of them breaks.

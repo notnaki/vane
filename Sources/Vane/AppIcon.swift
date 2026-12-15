@@ -127,7 +127,7 @@ import AppKit
 
     // MARK: Offline checks
 
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         [("an installed bundle can retain the icon through the sandbox's helper",
           shouldPersist(bundlePath: "/Applications/Vane.app")),
          ("a translocated copy is never stamped either — its mount is read-only and temporary",

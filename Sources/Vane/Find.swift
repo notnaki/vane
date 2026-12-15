@@ -16,7 +16,8 @@ import WebKit
 /// text inside an iframe, and text inside a shadow root are not counted the way WebKit
 /// finds them. Fixing that properly means reimplementing WebKit's own text iterator; the
 /// day the count is wrong often enough to matter, the fix is `_countStringMatches` SPI.
-@MainActor final class Find: ObservableObject {
+@MainActor package final class Find: ObservableObject {
+    package init() {}
 
     /// What is typed in the bar. Survives closing it, so ⌘G can pick the search back up.
     @Published var query = ""
@@ -33,9 +34,9 @@ import WebKit
     /// Keyed to the document it was searched in: a navigation leaves it behind.
     @Published private(set) var missed: (query: String, document: UUID)?
     /// Total matches on the page, 0 when there are none (or nothing typed).
-    @Published private(set) var count = 0
+    @Published package private(set) var count = 0
     /// Which match is showing, 1-based. 0 means "none" — nothing typed, or no match.
-    @Published private(set) var index = 0
+    @Published package private(set) var index = 0
 
     /// Typing "banana" starts six searches, and each one awaits WebKit twice. They can
     /// finish in any order, so without this the count on screen is whichever search
@@ -47,7 +48,7 @@ import WebKit
 
     /// One session per window: two windows each searching for something different is the
     /// normal case, and a shared query would fight over the count.
-    static func session(for store: TabStore) -> Find { store.findSession }
+    package static func session(for store: TabStore) -> Find { store.findSession }
 
     // MARK: Pure
 
@@ -143,7 +144,7 @@ import WebKit
 
     /// A fresh search: the query changed, so recount and land on the first match after the
     /// caret. Anything else is a step through what was already counted.
-    func run(_ text: String, in tab: Tab, forward: Bool = true, fresh: Bool = false) async {
+    package func run(_ text: String, in tab: Tab, forward: Bool = true, fresh: Bool = false) async {
         guard !Task.isCancelled else { return }
         generation += 1
         let ticket = generation

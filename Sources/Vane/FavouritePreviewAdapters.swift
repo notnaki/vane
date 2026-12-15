@@ -1,7 +1,7 @@
 import Foundation
 
 struct FavouritePreviewExtraction: Codable, Sendable {
-    struct Row: Codable, Sendable {
+    package struct Row: Codable, Sendable {
         var title: String
         var subtitle: String
         var url: String

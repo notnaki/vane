@@ -162,7 +162,7 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
     }
 }
 
-@MainActor enum ExtensionConsent {
+@MainActor package enum ExtensionConsent {
     nonisolated static let baseKey = "extensionConsent.v1"
 
     struct NativeMessagingErrorReview { let name: String }
@@ -181,7 +181,7 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
         makeNativeMessagingErrorPrompt(review).runModal() == .alertFirstButtonReturn
     }
 
-    struct Review {
+    package struct Review {
         let name: String
         let requested: ExtensionAccess
         let previous: ExtensionAccess?

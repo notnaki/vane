@@ -468,7 +468,7 @@ struct UpdateReadyPill: View {
     /// Concentric with the card: its corner less the padding between them.
     private var buttonRadius: CGFloat { Look.toastHeight / 2.4 - Look.inset / 2 }
 
-    init(toast: Toasts.Toast, tint: Color, expanded: Bool = false) {
+    package init(toast: Toasts.Toast, tint: Color, expanded: Bool = false) {
         self.toast = toast
         self.tint = tint
         _expanded = State(initialValue: expanded)

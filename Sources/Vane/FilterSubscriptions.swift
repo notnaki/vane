@@ -3,8 +3,8 @@ import Combine
 import Foundation
 import VaneCore
 
-struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
-    var id = UUID()
+package struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
+    package var id = UUID()
     var url: URL
     var text = ""
     var etag: String?
@@ -24,11 +24,14 @@ struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
 /// One atomic document commits metadata and accepted sources together. Local imports
 /// deliberately never enter this store and are never fetched by the scheduler.
 @MainActor package final class FilterSubscriptions: ObservableObject {
-    struct Response: Sendable {
+    package struct Response: Sendable {
         var status: Int
         var text: String = ""
         var etag: String?
         var lastModified: String?
+        package init(status: Int, text: String = "", etag: String? = nil, lastModified: String? = nil) {
+            self.status = status; self.text = text; self.etag = etag; self.lastModified = lastModified
+        }
     }
     private struct Document: Codable { var version = 1; var items: [FilterSubscription] }
     nonisolated static var directory: URL { Store.directory.appendingPathComponent("FilterSubscriptions", isDirectory: true) }
@@ -36,7 +39,7 @@ struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
         validate: { _ in }, transaction: { try await Blocker.commitSubscriptions($0, items: $1) }, changed: { Blocker.refresh() }, deferLoad: true)
 
     @Published private(set) var items: [FilterSubscription] = []
-    @Published private(set) var updating: Set<UUID> = []
+    @Published package private(set) var updating: Set<UUID> = []
     @Published private(set) var storageError: String?
     private let fetch: (FilterSubscription) async throws -> Response
     private let validate: (String) async throws -> Void
@@ -49,7 +52,7 @@ struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
     private var timer: Timer?
     private var wakeObserver: NSObjectProtocol?
 
-    init(directory: URL, fetch: @escaping (FilterSubscription) async throws -> Response,
+    package init(directory: URL, fetch: @escaping (FilterSubscription) async throws -> Response,
          validate: @escaping (String) async throws -> Void,
          persist: (([FilterSubscription]) throws -> Void)? = nil,
          transaction: ((String, [FilterSubscription]) async throws -> Void)? = nil, changed: @escaping () -> Void = {}, deferLoad: Bool = false) {
@@ -129,7 +132,7 @@ struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
         Task { await updateDue() }
     }
 
-    func add(_ url: URL) async throws {
+    package func add(_ url: URL) async throws {
         await gate.acquire()
         defer { gate.release() }
         await finishLoading()

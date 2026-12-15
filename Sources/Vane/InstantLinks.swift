@@ -4,7 +4,7 @@ import Foundation
 /// A cookie-free HTML resolver falls back to DuckDuckGo's results page on failure.
 /// Resolution never runs while typing or privately.
 /// Comma-separated input resolves several queries, one tab each.
-@MainActor enum InstantLinks {
+@MainActor package enum InstantLinks {
 
     /// Swapped out by `check()` so the assertions never touch the user's real preferences.
     static var defaults = UserDefaults.vane
@@ -306,7 +306,7 @@ import Foundation
     /// Offline assertions. Runs against a throwaway defaults suite, so the user's engine,
     /// custom engines and toggle are neither read nor written. No network: `topResult` and
     /// `targets` are not called here, only the pure halves they are built from.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let suite = "vane.instant.check.\(ProcessInfo.processInfo.processIdentifier)"
         guard let scratch = UserDefaults(suiteName: suite) else {
             return [("scratch defaults suite is available", false)]

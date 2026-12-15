@@ -146,7 +146,7 @@ package final class BackupRestore {
     /// launch records the restored library's identities and removes it. With no journal,
     /// iCloud has never synced here and there is nothing to correct.
     private func markICloudRestore() throws { try Self.markICloudRestore(in: library.directory) }
-    static func markICloudRestore(in directory: URL) throws {
+    package static func markICloudRestore(in directory: URL) throws {
         guard FileManager.default.fileExists(atPath: ICloudJournal.file(in: directory).path) else { return }
         try BackupIO.write(Data(), ICloudJournal.restoreMarker(in: directory))
     }

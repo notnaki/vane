@@ -2,7 +2,7 @@ import Foundation
 import WebKit
 
 /// Folder validation and host limitations, independent of installation consent.
-@MainActor enum ExtensionDiagnostics {
+@MainActor package enum ExtensionDiagnostics {
     static let unsupportedAPIs: Set<String> = [
         "browser.runtime.sendNativeMessage", "browser.runtime.connectNative"
     ]
@@ -186,7 +186,7 @@ import WebKit
         }
     }
 
-    static func describe(_ errors: [any Error]) -> String {
+    package static func describe(_ errors: [any Error]) -> String {
         var seen: Set<String> = []
         return errors.flatMap { details($0, depth: 0) }.filter { seen.insert($0).inserted }.joined(separator: "\n")
     }

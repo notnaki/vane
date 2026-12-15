@@ -9,7 +9,7 @@ import IOKit.ps
         Suspension.sweep()
     })
 
-    enum Mode: String, CaseIterable {
+    package enum Mode: String, CaseIterable {
         case off, automatic, alwaysOn
         var title: String {
             switch self {
@@ -52,7 +52,7 @@ import IOKit.ps
         }
     }
 
-    @Published private(set) var mode: Mode
+    @Published package private(set) var mode: Mode
     @Published package private(set) var isActive: Bool
     struct Notice: Identifiable {
         let id = UUID()
@@ -87,7 +87,7 @@ import IOKit.ps
 
     deinit { noticeTimer?.cancel() }
 
-    func setMode(_ mode: Mode) {
+    package func setMode(_ mode: Mode) {
         guard self.mode != mode else { return }
         defaults.set(mode.rawValue, forKey: Self.key)
         self.mode = mode

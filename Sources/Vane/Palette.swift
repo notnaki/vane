@@ -9,7 +9,7 @@ import SwiftUI
 /// Everything in this enum is a pure function of its arguments — no window server, no
 /// database, no network — so `vane selfcheck --pure` can assert the ranking on a headless
 /// box. The view below is the only part that touches the app.
-enum Palette {
+package enum Palette {
     /// Literal relevance tiers followed by the best fuzzy subsequence alignment.
     static func score(_ query: String, _ target: String) -> Int? {
         SearchMatch(query).score(target)
@@ -298,7 +298,7 @@ enum Palette {
         rowIDs.first == currentID && currentID != nil && previousIsTab ? 1 : 0
     }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         // Force-unwrapped inside the assertions on purpose: a nil here is the failure the
         // line above it already checks for, so it can only fire if the checks disagree.
         let words = ["GitHub", "Gitlab", "git", "Hacker News"]
@@ -484,7 +484,7 @@ enum Palette {
     /// A stand-in for a Tab, which needs WebKit: the same shape as far as the watch can see.
     private final class Probe: ObservableObject { @Published var value = 0 }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let watch = ChangeWatch()
         let a = Probe(), b = Probe()
         watch.watch([a])
@@ -513,7 +513,7 @@ enum Palette {
 /// The mode is only a starting filter: `.tabs` lists open tabs and nothing else, which is
 /// the "search tabs" gesture Arc and Safari both have. A separate overlay for that would be
 /// the same hundred lines with one line deleted.
-enum PaletteMode {
+package enum PaletteMode {
     case all, tabs, address, newTab
 
     @MainActor func usesSidebarAddress(in store: TabStore) -> Bool {

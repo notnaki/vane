@@ -24,7 +24,7 @@ import Foundation
 /// ponytail: raw endpoint urls and JSONSerialization, no Codable models — these are two
 /// array shapes between them and the engines have never versioned them. Ceiling: an engine
 /// that changes shape degrades to "no completions", never to a crash.
-@MainActor enum SearchSuggestions {
+@MainActor package enum SearchSuggestions {
 
     /// Swapped out by `check()` so the assertions never touch the user's real preferences.
     static var defaults = UserDefaults.vane
@@ -269,7 +269,7 @@ import Foundation
         "ecosia": #"["swift conc",["swift concurrency","swift concert tickets","swift concert cincinnati dates","swift concert cincinnati venue","swift concert cincinnati photos","swift concert cincinnati parking","swift concert cincinnati reviews","swift concert cincinnati setlist"]]"#,
     ]
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let suite = "vane.suggest.check.\(ProcessInfo.processInfo.processIdentifier)"
         guard let scratch = UserDefaults(suiteName: suite) else {
             return [("scratch defaults suite is available", false)]

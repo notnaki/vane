@@ -24,7 +24,7 @@ struct FavouritePreviewContext: Hashable, Sendable {
     let route: String
     let authuser: String?
 
-    init?(profileID: UUID, url: URL) {
+    package init?(profileID: UUID, url: URL) {
         guard let service = FavouritePreviewService.resolve(url) else { return nil }
         self.profileID = profileID
         self.service = service
@@ -71,7 +71,7 @@ struct FavouritePreviewItem: Identifiable, Equatable, Sendable {
     var id: String { url.absoluteString }
     let title: String
     let subtitle: String
-    let url: URL
+    package let url: URL
     var unread = false
     var status: String?
     var timeLabel: String?

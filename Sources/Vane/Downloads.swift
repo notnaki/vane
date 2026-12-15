@@ -67,7 +67,7 @@ import Darwin
     /// still finish. Trimming happens on every save, so it is bounded, not swept.
     static let historyLimit = 200
 
-    let profileID: UUID
+    package let profileID: UUID
     let directory: URL
     /// A sandboxed instance never registers for app notifications and never builds a
     /// WKWebView. `check()` uses one.
@@ -101,17 +101,17 @@ import Darwin
     var nativeCallbackObserver: ((NativeCallbackIdentity, NativeCallbackPhase) -> Void)?
     #endif
 
-    @Published var items: [Item] = []
+    @Published package var items: [Item] = []
 
     /// Where finished files land: the profile's own folder, unless a harness has pointed
     /// this instance somewhere else.
-    var destinationDirectory: URL {
+    package var destinationDirectory: URL {
         get { override ?? DownloadLocation.directory(for: profileID) }
         set { override = newValue }
     }
     private var override: URL?
 
-    init(profileID: UUID = ProfileManager.defaultID,
+    package init(profileID: UUID = ProfileManager.defaultID,
          directory: URL = Store.directory,
          sandboxed: Bool = false,
          locationDefaults: UserDefaults? = nil,
@@ -154,9 +154,9 @@ import Darwin
         /// nil for a restored row and for anything interrupted — the WKDownload died with
         /// the process, or with the connection, that owned it.
         private(set) var download: WKDownload?
-        @Published var name: String
+        @Published package var name: String
         /// Destination on disk. Kept spelled `url` because UI.swift and `reveal` read it.
-        @Published var url: URL?
+        @Published package var url: URL?
         @Published var source: URL?
         /// The last redirect target the transfer followed; resume data replays it.
         fileprivate(set) var transfer: URL?
@@ -184,10 +184,10 @@ import Darwin
         fileprivate var partialIdentity: FileIdentity?
         @Published var fraction = 0.0
         @Published var state: State = .running
-        @Published var received: Int64 = 0
+        @Published package var received: Int64 = 0
         @Published var total: Int64 = 0
         @Published var completed: Date?
-        @Published var status: Status = .running
+        @Published package var status: Status = .running
         /// How fast bytes are arriving, smoothed. Zero until two samples are in — an ETA
         /// off the first tick of a transfer is a number made up.
         @Published var bytesPerSecond: Double = 0
@@ -218,7 +218,7 @@ import Darwin
 
         enum ResumeEligibility: Equatable { case pending, available, unavailable }
         enum State: Equatable { case running, done, failed(String) }
-        enum Status: Equatable {
+        package enum Status: Equatable {
             case running, paused, done, missing, failed
             /// Paused and interrupted rows are the ones a resume can be offered for.
             var isLive: Bool { self == .running || self == .paused }
@@ -336,7 +336,7 @@ import Darwin
     /// and a folder bookmark so this row remains accessible after the profile moves on.
     struct Record: Codable, Equatable, Sendable {
         var id = UUID()
-        var name: String
+        package var name: String
         var destination: URL?
         var source: URL?
         var total: Int64 = 0
@@ -386,7 +386,7 @@ import Darwin
 
     // MARK: Paths
 
-    nonisolated static func listURL(for id: UUID, in dir: URL) -> URL {
+    package nonisolated static func listURL(for id: UUID, in dir: URL) -> URL {
         dir.appendingPathComponent("downloads\(ProfileManager.suffix(id)).json")
     }
 
@@ -555,7 +555,7 @@ import Darwin
 
     /// Trims to the cap and writes the index. Called on every state change and, throttled,
     /// while bytes are arriving.
-    func save() {
+    package func save() {
         guard !invalidated else { return }
         changed()
         lastSave = .now
@@ -730,7 +730,7 @@ import Darwin
         SnapshotPersistence.removeUnreadableCopies(of: Self.listURL(for: profileID, in: directory))
     }
 
-    struct DestinationRequest: Sendable, Equatable {
+    package struct DestinationRequest: Sendable, Equatable {
         var id: UUID
         var operation: UUID
         var record: Record
@@ -738,9 +738,9 @@ import Darwin
         var fallbackGrants: [Data]
         var inMemoryResumeData: Data? = nil
     }
-    struct DestinationResult: Sendable {
+    package struct DestinationResult: Sendable {
         var request: DestinationRequest
-        var url: URL?
+        package var url: URL?
         var bookmark: Data?
         var lease: DownloadDestinationLease?
         var readable = false
@@ -883,7 +883,7 @@ import Darwin
     }
 
     /// Durability/test seam: wait for the current inspection; no filesystem work on UI.
-    func waitForDestinationRefresh() async { await destinationRefresh?.value }
+    package func waitForDestinationRefresh() async { await destinationRefresh?.value }
 
     // MARK: Destination policy
 
@@ -914,14 +914,14 @@ import Darwin
     /// `chrome.downloads.download`'s own: a path under the folder, and who hears of the row.
     private struct ExtensionRequest {
         let path: [String]?, overwrite: Bool, by: (id: String, name: String, url: String)
-        let done: (Result<Item, any Error>) -> Void
+        package let done: (Result<Item, any Error>) -> Void
     }
     private var extensionRequests: [ObjectIdentifier: ExtensionRequest] = [:]
     private var privateSources: [ObjectIdentifier: WKWebsiteDataStore] = [:]
     private struct Origin { weak var web: WKWebView?; weak var window: NSWindow? }
     private var origins: [ObjectIdentifier: Origin] = [:]
 
-    func attach(_ download: WKDownload, alwaysAsk: Bool = false, suggestedFilename: String? = nil,
+    package func attach(_ download: WKDownload, alwaysAsk: Bool = false, suggestedFilename: String? = nil,
                 from webView: WKWebView? = nil, in window: NSWindow? = nil) {
         guard !invalidated else { download.cancel { _ in }; return }
         pendingDownloads[ObjectIdentifier(download)] = download
@@ -1432,7 +1432,7 @@ import Darwin
     /// fresh WKDownload WebKit handed back.
     private var resuming: [ObjectIdentifier: Item] = [:]
 
-    func pause(_ item: Item) {
+    package func pause(_ item: Item) {
         guard items.contains(where: { $0 === item }), item.status == .running else { return }
         if item.resumePending {
             item.pausedByUser = true
@@ -1459,7 +1459,7 @@ import Darwin
     }
 
     /// Anything the user could still finish: paused, or interrupted with a blob on disk.
-    func canResume(_ item: Item) -> Bool {
+    package func canResume(_ item: Item) -> Bool {
         !invalidated && items.contains(where: { $0 === item }) && item.status == .paused
             && item.download == nil && !item.resumePending && resumeEligibility(for: item) == .available
     }
@@ -1517,7 +1517,7 @@ import Darwin
     /// Restarts a paused or interrupted transfer. Returns false — and says why on the row —
     /// when it cannot, rather than starting over from zero.
     @discardableResult
-    func resume(_ item: Item) -> Bool {
+    package func resume(_ item: Item) -> Bool {
         guard !invalidated, items.contains(where: { $0 === item }), item.status == .paused,
               item.download == nil, !item.resumePending else { return false }
         if asynchronousDestinationInspection {
@@ -1872,7 +1872,7 @@ import Darwin
 
     /// Everything here runs against throwaway temp directories: never the real
     /// Application Support folder, never ~/Downloads, never the network.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
 
@@ -2561,7 +2561,7 @@ import Darwin
 /// The user's choice is a security-scoped bookmark. A path alone loses the open panel's
 /// sandbox grant at relaunch; resolving the bookmark reopens that grant before WebKit
 /// decides where to write the next download.
-@MainActor enum DownloadLocation {
+@MainActor package enum DownloadLocation {
     /// The system folder, and what an unset preference means.
     nonisolated static var systemDownloads: URL {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
@@ -2670,7 +2670,7 @@ import Darwin
         defaults.bool(forKey: askKey(id))
     }
 
-    static func setAskEveryTime(_ on: Bool, for id: UUID, defaults: UserDefaults = .vane) {
+    package static func setAskEveryTime(_ on: Bool, for id: UUID, defaults: UserDefaults = .vane) {
         defaults.set(on, forKey: askKey(id))
     }
 
@@ -2780,7 +2780,7 @@ extension Downloads {
     /// gets its decision (it raises on an uncalled handler).
     private final class Once: @unchecked Sendable {
         var answer: (@MainActor (Bool) -> Void)?
-        init(_ answer: @escaping @MainActor (Bool) -> Void) { self.answer = answer }
+        package init(_ answer: @escaping @MainActor (Bool) -> Void) { self.answer = answer }
         @MainActor func callAsFunction(_ yes: Bool) { let a = answer; answer = nil; a?(yes) }
         deinit { if let answer { MainActor.assumeIsolated { answer(false) } } }
     }

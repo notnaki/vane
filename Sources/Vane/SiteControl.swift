@@ -118,7 +118,7 @@ extension SiteControlModel {
         case action
     }
 
-    struct Row: Identifiable, Equatable, Sendable {
+    package struct Row: Identifiable, Equatable, Sendable {
         let id: RowID
         let title: String
         let glyph: String

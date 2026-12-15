@@ -25,11 +25,11 @@ import WebKit
 /// added later for free, and — measured — it survives a navigation inside the same tab, so
 /// "mute this tab" outlives the ad break. The JS fallback has to work for all three of
 /// those by hand, which is why it is the fallback.
-@MainActor enum TabAudio {
+@MainActor package enum TabAudio {
     static let messageName = "vaneaudio"
     /// Isolated: in the page's world any frame could post fake playing/muted state, and
     /// `webkit.messageHandlers.vaneaudio` would fingerprint Vane.
-    static let world = WKContentWorld.vane
+    package static let world = WKContentWorld.vane
 
     /// `_WKMediaMutedState`'s audio bit. Capture and screen-capture have their own bits and
     /// are none of our business — muting a tab must not revoke its microphone.

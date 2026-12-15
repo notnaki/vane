@@ -5,8 +5,8 @@ import WebKit
 /// and cancellation when the source pointer or document leaves. The hover script
 /// filters discovery links before native work begins. Metadata and optional AI
 /// summaries arrive independently; the card receives one settled page image.
-@MainActor final class Previews: ObservableObject {
-    static let shared = Previews()
+@MainActor package final class Previews: ObservableObject {
+    package static let shared = Previews()
 
     /// Everything a preview card can draw. Published as one value so a view redraws once
     /// per change instead of once per field.
@@ -14,8 +14,8 @@ import WebKit
     /// `image` is the live mini render — the whole point. `imageURL` is `og:image`, for a
     /// card that would rather show the page's own hero art than a shrunken screenshot;
     /// nothing here fetches it, that is the drawing code's call.
-    struct Preview {
-        var url: URL
+    package struct Preview {
+        package var url: URL
         var title = ""
         /// `og:description` where the page has one. Present within milliseconds of the DOM.
         var description = ""
@@ -34,7 +34,7 @@ import WebKit
         var imageURL: URL?
     }
 
-    @Published private(set) var current: Preview?
+    @Published package private(set) var current: Preview?
     /// Native points within the source WebView, not window or screen coordinates.
     @Published private(set) var linkRect = CGRect.zero
 
@@ -178,7 +178,7 @@ import WebKit
         let sameSite: String?
         let version: Int
         let ports: [Int]?
-        init(_ cookie: HTTPCookie) {
+        package init(_ cookie: HTTPCookie) {
             domain = cookie.domain; path = cookie.path; name = cookie.name; value = cookie.value
             expires = cookie.expiresDate; secure = cookie.isSecure
             httpOnly = cookie.isHTTPOnly; sessionOnly = cookie.isSessionOnly
@@ -274,7 +274,7 @@ import WebKit
 
     /// Start (or instantly re-show) a preview of `url`. Safe to call on every hover event —
     /// the same link twice in a row costs nothing.
-    func request(_ url: URL, from tab: Tab, rect: CGRect = .zero, shift: Bool = true) {
+    package func request(_ url: URL, from tab: Tab, rect: CGRect = .zero, shift: Bool = true) {
         guard Previews.enabled, !BatterySaver.shared.isActive else { cancel(); return }
         guard Previews.eligible(url, onPage: tab.currentURL, shift: shift) else { cancel(); return }
         let revision = UserDefaults.vane.integer(forKey: "aiSettingsRevision")
@@ -381,19 +381,19 @@ import WebKit
     }
 
     /// The pointer left. Everything stops: the load, the snapshots, the inference.
-    func cancel() {
+    package func cancel() {
         stop()
         current = nil
         unload()
     }
 
     /// A page release must not dismiss a preview requested by another tab.
-    func cancel(from tab: Tab) {
+    package func cancel(from tab: Tab) {
         guard source === tab else { return }
         cancel()
     }
 
-    func cancel(from tabID: Tab.ID) {
+    package func cancel(from tabID: Tab.ID) {
         guard source?.id == tabID else { return }
         cancel()
     }

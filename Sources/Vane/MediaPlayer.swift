@@ -13,7 +13,7 @@ import WebKit
 /// page reports; `MediaTrayView` only draws. The rule is the part that is easy to get wrong
 /// — two tabs playing, a muted tab, a tab closed while it was the one on the tray — and the
 /// part a screenshot cannot prove.
-enum MediaTray {
+package enum MediaTray {
     static let messageName = "vanemedia"
 
     // MARK: - The rule
@@ -204,7 +204,7 @@ enum MediaTray {
     }
 
     /// Offline checks for the report gate and the rate limit's memory.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         let t0 = Date(timeIntervalSince1970: 1_000_000)
         var spent = Bucket(at: t0)
         _ = spent.take(t0)

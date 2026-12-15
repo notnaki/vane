@@ -13,7 +13,7 @@ import WebKit
 /// ponytail: rename-after-the-fact means a user who double-clicks the row inside those few
 /// seconds opens a file that is about to change name underneath them. Arc has the same race.
 /// The alternative is blocking every download on a language model, which is worse.
-@MainActor enum TidyDownloads {
+@MainActor package enum TidyDownloads {
 
     // MARK: - The switch
 
@@ -22,7 +22,7 @@ import WebKit
     /// browser silently rewriting filenames in ~/Downloads is a support ticket, not a
     /// feature. Arc ships this one off too. Both this feature and the master AI switch
     /// require opt-in before a model can suggest a filename.
-    static var enabled: Bool {
+    package static var enabled: Bool {
         get { UserDefaults.vane.bool(forKey: "tidyDownloads") }   // absent == false
         set { UserDefaults.vane.set(newValue, forKey: "tidyDownloads") }
     }
@@ -367,7 +367,7 @@ import WebKit
 
     /// Everything here is pure or runs against a throwaway temp directory. Nothing reaches
     /// the model, the network, or the real ~/Downloads.
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
 

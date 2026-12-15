@@ -10,7 +10,7 @@ enum CSV {
 
     /// Validate the whole document before a caller saves any credentials. Errors identify
     /// structure only, never field contents (even a malformed header may contain a secret).
-    static func parse(_ input: String, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws -> [[String]] {
+    package static func parse(_ input: String, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws -> [[String]] {
         let text = input.hasPrefix("\u{FEFF}") ? String(input.dropFirst()) : input
         var rows: [[String]] = [], row: [String] = [], field = ""
         var quoted = false, closed = false
@@ -56,10 +56,10 @@ package enum PasswordImport {
         package let origin: PasswordOrigin
         package let account: String, password: String
         package var host: String { origin.host }
-        init(host: String, account: String, password: String) {
+        package init(host: String, account: String, password: String) {
             self.init(origin: PasswordOrigin(host: host), account: account, password: password)
         }
-        init(origin: PasswordOrigin, account: String, password: String) {
+        package init(origin: PasswordOrigin, account: String, password: String) {
             self.origin = origin; self.account = account; self.password = password
         }
     }
@@ -69,7 +69,7 @@ package enum PasswordImport {
     private static let passwordNames = ["password", "login_password"]
 
     /// Returns the usable entries plus the count of rows dropped (no password, or no host).
-    static func parse(_ text: String, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws -> (entries: [Entry], skipped: Int) {
+    package static func parse(_ text: String, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws -> (entries: [Entry], skipped: Int) {
         let rows = try CSV.parse(text, checkCancellation: checkCancellation)
         guard let header = rows.first else { throw Failure("the file is empty") }
         let cols = header.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }

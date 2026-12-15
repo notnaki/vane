@@ -32,7 +32,7 @@ import Combine
 /// it currently is — SwiftUI hands that same size back and the page keeps the width it had
 /// when the sidebar was last shown. Returning the proposal says "I take whatever you give
 /// me", which is what a page inside a card actually wants.
-struct WebView: NSViewRepresentable {
+package struct WebView: NSViewRepresentable {
     @Environment(\.pageResizeLayout) private var resizeLayout
     @Environment(\.libraryNavigationPaintOwner) private var libraryPaintOwner
     let web: WKWebView
@@ -56,8 +56,8 @@ struct WebView: NSViewRepresentable {
             && (!pane || store.activeSplit?.contains(tab.id) == true)
     }
 
-    func makeNSView(context: Context) -> WebHost { WebHost(mayMount ? web : nil, offscreen: offscreen) }
-    func updateNSView(_ host: WebHost, context: Context) {
+    package func makeNSView(context: Context) -> WebHost { WebHost(mayMount ? web : nil, offscreen: offscreen) }
+    package func updateNSView(_ host: WebHost, context: Context) {
         if mayMount { host.show(web, keeping: live) } else { host.removePage() }
         host.offscreen = offscreen
         host.showsDebuggerPill = tab != nil && !offscreen
@@ -73,10 +73,10 @@ struct WebView: NSViewRepresentable {
         }
         host.didUpdateResizeLayout()
     }
-    static func dismantleNSView(_ host: WebHost, coordinator: ()) {
+    package static func dismantleNSView(_ host: WebHost, coordinator: ()) {
         host.removePage()
     }
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: WebHost, context: Context) -> CGSize? {
+    package func sizeThatFits(_ proposal: ProposedViewSize, nsView: WebHost, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? nsView.frame.width,
                height: proposal.height ?? nsView.frame.height)
     }
@@ -98,7 +98,7 @@ struct WebView: NSViewRepresentable {
 /// back to a tab a change of one flag on a layer that is already drawn. The first sight of
 /// a page is still a fresh attach, and still arrives a frame late; there is nothing to
 /// unhide that has never been shown.
-final class WebHost: NSView {
+package final class WebHost: NSView {
     var libraryNavigationPaintOwner: UUID?
     var resizeLayout = PageResizeLayout()
     var resizeFraction = NSSize(width: 1, height: 1)
@@ -117,7 +117,7 @@ final class WebHost: NSView {
         if resizeLayoutAckScheduled { needsLayout = true }
     }
 
-    override func layout() {
+    package override func layout() {
         super.layout()
         guard resizeLayoutAckScheduled else { return }
         resizeLayoutAckScheduled = false
@@ -146,7 +146,7 @@ final class WebHost: NSView {
     /// the moment it exists: `WebHost.cardHolds` is asked about a page in the same pass the
     /// host holding it was made, and an answer that depended on `updateNSView` having run
     /// yet would be a race.
-    init(_ web: WKWebView?, offscreen: Bool = false) {
+    package init(_ web: WKWebView?, offscreen: Bool = false) {
         super.init(frame: .zero)
         wantsLayer = true
         self.offscreen = offscreen
@@ -154,23 +154,23 @@ final class WebHost: NSView {
         if let web { show(web) }
     }
 
-    override func viewDidMoveToWindow() {
+    package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         pageResizeOwnershipWillChange?()
         if !offscreen, let web { PageResizeStyle.warm(web) }
     }
 
-    override func viewWillMove(toSuperview newSuperview: NSView?) {
+    package override func viewWillMove(toSuperview newSuperview: NSView?) {
         if newSuperview !== superview { pageResizeOwnershipWillChange?() }
         super.viewWillMove(toSuperview: newSuperview)
     }
 
-    override func viewDidHide() {
+    package override func viewDidHide() {
         pageResizeOwnershipWillChange?()
         super.viewDidHide()
     }
 
-    override func willRemoveSubview(_ subview: NSView) {
+    package override func willRemoveSubview(_ subview: NSView) {
         if subview === web { pageResizeOwnershipWillChange?() }
         super.willRemoveSubview(subview)
     }
@@ -193,11 +193,11 @@ final class WebHost: NSView {
         if held != frame { frame = held }
     }
 
-    override func setFrameOrigin(_ newOrigin: NSPoint) {
+    package override func setFrameOrigin(_ newOrigin: NSPoint) {
         if !holdsFrame({ $0.origin = newOrigin }) { super.setFrameOrigin(newOrigin) }
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
+    package override func setFrameSize(_ newSize: NSSize) {
         guard !holdsFrame({ $0.size = newSize }) else { return }
         let previous = frame.size
         let wasEmpty = frame.width <= 0 || frame.height <= 0
@@ -237,7 +237,7 @@ final class WebHost: NSView {
         if snapped != frame { page.frame = snapped }
     }
 
-    func removePage() {
+    package func removePage() {
         pageResizeOwnershipWillChange?()
         for page in recent {
             Inspector.hideAttached(to: page, in: self)
@@ -288,8 +288,8 @@ final class WebHost: NSView {
     /// in Develop.swift, and it must be `perform` — measured on macOS 26, KVC on
     /// "backgroundColor" does not reach it. A WebKit that drops it leaves the public half
     /// doing the work alone.
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {
+    package override var wantsUpdateLayer: Bool { true }
+    package override func updateLayer() {
         layer?.backgroundColor = Look.pageGround.cgColor
         recent.filter { $0.superview === self }.forEach(ground)
     }
@@ -333,7 +333,7 @@ final class WebHost: NSView {
     /// a window holds a handful of pages, so a pass over `subviews` per switch is cheaper
     /// than anything that would keep a register. Ceiling: a tab closed while the card is not
     /// redrawing keeps its page until the next switch, which is the next thing that happens.
-    func show(_ next: WKWebView, keeping live: [WKWebView] = []) {
+    package func show(_ next: WKWebView, keeping live: [WKWebView] = []) {
         guard !CallPopout.holds(next) else { return }
         let outgoing = web
         if outgoing !== next { pageResizeOwnershipWillChange?() }
@@ -4087,7 +4087,7 @@ private struct SpaceMenu: View {
 
 /// Arc renames a Space in the sidebar, not in a dialog: this only arms the field, and
 /// `SpaceName` is what commits it.
-@MainActor func renameSpace(_ space: Space, in store: TabStore) {
+@MainActor package func renameSpace(_ space: Space, in store: TabStore) {
     guard let window = store.window else { return }
     // The header only edits the Space this window is showing. A dot can belong to another
     // Space or profile, so go there before arming the editor on the store now in the window.
@@ -4100,7 +4100,7 @@ private struct SpaceMenu: View {
 /// Context menus are built around the clicked dot, which can belong to a different Space
 /// or profile than the store that drew the menu. Bring that Space into this very window,
 /// then return the store that now owns the visible Pinned section.
-@MainActor func spaceMenuTarget(_ space: Space, from store: TabStore) -> TabStore? {
+@MainActor package func spaceMenuTarget(_ space: Space, from store: TabStore) -> TabStore? {
     guard let window = store.window else { return nil }
     store.switchTo(space: space)
     return TabStore.all.first { $0.window === window && $0.currentSpaceID == space.id }
@@ -4124,7 +4124,7 @@ private struct SpaceMenu: View {
 /// The destructive half of Delete Space, separate from the alert so the browser smoke can
 /// prove that a parked profile's live navigation is archived before the Space disappears.
 @discardableResult
-@MainActor func deleteSpaceConfirmed(_ space: Space, in store: TabStore) -> Bool {
+@MainActor package func deleteSpaceConfirmed(_ space: Space, in store: TabStore) -> Bool {
     let owners = storesShowing(space)
     guard saveSpaces(in: owners, reportingIn: store) else { return false }
     // A hidden Space can still navigate in a stash. Archive its live snapshot when no
@@ -4199,7 +4199,7 @@ private struct SpaceMenu: View {
 /// extension host are all built from it in `TabStore.init` — but a window's is not: the strip
 /// runs across profiles, so a Space that changes profile has only moved along it, and a window
 /// showing it follows in place. See `Windows.hop`.
-@MainActor func moveSpace(_ space: Space, to profile: Profile, from store: TabStore) {
+@MainActor package func moveSpace(_ space: Space, to profile: Profile, from store: TabStore) {
     guard profile.id != space.profileID else { return }
     let showing = space.id == store.currentSpaceID
     let owners = storesShowing(space)
@@ -6681,7 +6681,7 @@ private struct ShimmerTitle: View {
 /// Pure, and deliberately: it is a small table, it is what the tooltip, the symbol, the
 /// VoiceOver label and `close` all read, and one of those drifting is exactly the bug this
 /// replaces. `selfcheck --pure` drives every row of it with no window and no tab.
-enum TabRowGlyph: Equatable, Sendable, CaseIterable {
+package enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// The tab goes: Today's ×, a favourite's — which parks the tile at its home — and any
     /// pane's, which takes the pane out of the split.
     case close
@@ -6773,7 +6773,7 @@ enum TabRowGlyph: Equatable, Sendable, CaseIterable {
         }
     }
 
-    static func check() -> [(String, Bool)] {
+    package static func check() -> [(String, Bool)] {
         var out: [(String, Bool)] = []
         func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
 
@@ -7349,7 +7349,7 @@ struct LibraryButton: View {
 
 /// Whether the pointer is over this window's sidebar. Observable, so only views that read
 /// `inside` re-render when it flips.
-@Observable final class SidebarPointer { var inside = false }
+@Observable package final class SidebarPointer { var inside = false }
 
 /// Hover for the whole sidebar, by geometry alone. SwiftUI's `onHover` re-hit-tests as the
 /// views under a still pointer change, so landing a Space switch reported a false exit and

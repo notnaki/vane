@@ -1,10 +1,10 @@
 import Foundation
 import Synchronization
 
-struct ChromeWebStore: Codable, Equatable, Sendable {
-    let id: String
+package struct ChromeWebStore: Codable, Equatable, Sendable {
+    package let id: String
     var checkedAt: Date? = nil
-    var key: String { "/chrome-web-store/" + id }
+    package var key: String { "/chrome-web-store/" + id }
     var isValid: Bool { Self.validID(id) }
     var listingURL: URL { URL(string: "https://chromewebstore.google.com/detail/" + id)! }
 
@@ -13,7 +13,7 @@ struct ChromeWebStore: Codable, Equatable, Sendable {
         var errorDescription: String? { detail }
     }
 
-    init(input: String) throws {
+    package init(input: String) throws {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if Self.validID(text) { id = text; return }
         guard let url = URL(string: text), Self.isStoreURL(url) else {

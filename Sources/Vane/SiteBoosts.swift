@@ -86,7 +86,7 @@ extension SiteBoost {
     }
 }
 
-@MainActor final class SiteBoostStore {
+@MainActor package final class SiteBoostStore {
     private struct Cached {
         var data: Data?
         var table: [String: SiteBoost]
@@ -128,7 +128,7 @@ extension SiteBoost {
 
     /// Standalone stores remain durable for import/check callers. The application store
     /// warms asynchronously and coalesces editor keystrokes before worker serialization.
-    init(defaults: UserDefaults, background: Bool = false) {
+    package init(defaults: UserDefaults, background: Bool = false) {
         self.defaults = defaults; self.writer = DefaultsWriter(defaults); self.background = background
     }
     nonisolated static func key(_ profile: UUID) -> String { ProfileManager.defaultsKey("siteBoosts.v1", profile) }

@@ -1,7 +1,14 @@
+import vane
+import VaneAI
+import VaneCore
+import VaneDevices
+import VaneEasel
+import VaneImport
+import VanePasswords
+import VaneUpdater
 import CloudKit
 import Foundation
 import Synchronization
-import VaneCore
 
 /// Offline checks for the sync journal's bookkeeping: epochs of categories that are off,
 /// forgetting History while it is off, Easels too large to sync, and batched server lookups. No CloudKit account, network or window.
