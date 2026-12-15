@@ -54,6 +54,12 @@ compiled differently, to explain a timing difference; it is not a pass/fail gate
   'from'": it fell through to `Decodable`'s `init(from:)`.
 - A SwiftUI body that "cannot be type-checked in reasonable time" after a move usually hides
   an inaccessible member; check each `vane` member the view uses.
+- SwiftUI also declares `Tab`. Each feature module that imports both has a
+  `TabAlias.swift` (`typealias Tab = vane.Tab`); being internal, it can't appear in a
+  `package` signature, so write `vane.Tab` there.
+- Making a `vane` function `package` stops the optimizer from changing its signature (dead
+  arguments, ownership). Mark only what another module calls, and keep per-frame helpers
+  internal.
 
 ## When `vane` needs a feature
 
