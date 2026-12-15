@@ -362,33 +362,6 @@ import Darwin
         var screenshot: Bool?
         package var replacesFile: URL?
 
-        package init(id: UUID = UUID(), name: String, destination: URL? = nil, source: URL? = nil,
-                     total: Int64 = 0, received: Int64 = 0, state: String, reason: String = "",
-                     completed: Date? = nil, resumeFile: String? = nil, destinationBookmark: Data? = nil,
-                     destinationBookmarkIsFile: Bool? = nil, started: Date? = nil, sourceMethod: String? = nil,
-                     partialIdentity: FileIdentity? = nil, resumeChecksum: String? = nil, transfer: URL? = nil,
-                     screenshot: Bool? = nil, replacesFile: URL? = nil) {
-            self.id = id
-            self.name = name
-            self.destination = destination
-            self.source = source
-            self.total = total
-            self.received = received
-            self.state = state
-            self.reason = reason
-            self.completed = completed
-            self.resumeFile = resumeFile
-            self.destinationBookmark = destinationBookmark
-            self.destinationBookmarkIsFile = destinationBookmarkIsFile
-            self.started = started
-            self.sourceMethod = sourceMethod
-            self.partialIdentity = partialIdentity
-            self.resumeChecksum = resumeChecksum
-            self.transfer = transfer
-            self.screenshot = screenshot
-            self.replacesFile = replacesFile
-        }
-
         /// The memberwise init, visible to VaneDownloads (`saveCapture`).
         package init(id: UUID = UUID(), name: String, destination: URL? = nil, source: URL? = nil,
                      total: Int64 = 0, received: Int64 = 0, state: String, reason: String = "",

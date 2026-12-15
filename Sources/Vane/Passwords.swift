@@ -697,7 +697,7 @@ package struct PendingSave: Equatable, Identifiable, Sendable {
     var revision: Passwords.Revision? = nil
     var port: Int = 443
     var origin: PasswordOrigin { PasswordOrigin(host: host, port: port) }
-    let id = UUID()
+    package let id = UUID()
     let host: String
     let account: String
     let password: String
