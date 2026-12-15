@@ -5,6 +5,7 @@ import SwiftUI
 import VaneSettingsKit
 
 struct AppearancePane: View {
+    @ObservedObject var selection: SettingsSelection
     @AppStorage(Look.interfaceStyleKey) private var interfaceStyle = "default"
     @AppStorage(BrowserPageFrame.hiddenKey, store: .vane) private var hidesPageFrame = false
     @AppStorage(SpaceFooterPreferences.showIconsKey, store: .vane) private var showSpaceIcons = true
@@ -47,6 +48,14 @@ struct AppearancePane: View {
                     SettingsRow("Back to Pinned URL button on favourites", icon: "arrow.uturn.backward", tint: .purple) {
                         Toggle("Show the Back to Pinned URL button on favourites", isOn: $favouriteGoHome).labelsHidden()
                             .help("Show a corner button on a favourite that has left its saved page. Back to Pinned URL stays in its right-click menu.")
+                    }
+                }
+            }
+            SettingsSection("Command Bar") { CommandBarSettings() }
+            SettingsSection("Motion") {
+                SettingsCard(divided: false) {
+                    DataRow(icon: "waveform.path", tint: .blue, title: "UI Animations") {
+                        selection.id = "animations"
                     }
                 }
             }

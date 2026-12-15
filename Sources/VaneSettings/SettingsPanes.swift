@@ -42,6 +42,13 @@ struct GeneralPane: View {
     @AppStorage(InteractionSounds.preferenceKey) private var interactionSounds = false
     @AppStorage(TrackpadHaptics.preferenceKey) private var trackpadHaptics = true
     @State private var isDefault = URLHandling.isDefaultBrowser
+    @AppStorage("homepage") private var homepage = ""
+    @AppStorage(WindowTitle.preferenceKey) private var pageTitlesInWindows = true
+    @AppStorage(PictureInPicture.prefKey) private var autoPiP = true
+    @State private var restore = Prefs.restoreSession
+    @State private var afterCrash = Prefs.afterCrash
+    @State private var toastSeconds = Prefs.toastSeconds
+    @State private var stackSplits = Prefs.stackSplits
 
     var body: some View {
         Pane {
@@ -74,6 +81,59 @@ struct GeneralPane: View {
                 }
                 DataRow(icon: "person.fill", tint: .green, title: "Search, downloads, and profiles") {
                     selection.id = "profiles"
+                }
+            }
+
+            SettingsDisclosure("Windows and Tabs", summary: "Startup, homepage, and Split View",
+                               icon: "macwindow", tint: .green) {
+                SettingsCard {
+                    SettingsRow("Show page titles in window titles", icon: "macwindow", tint: .green) {
+                        Toggle("Show page titles in window titles", isOn: $pageTitlesInWindows).labelsHidden()
+                    }
+                    Footnote("Helps password managers, window switchers, and accessibility tools identify the active page. Private windows always use a generic title.")
+                    SettingsRow("Reopen windows and tabs on launch", icon: "arrow.counterclockwise", tint: .green) {
+                        Toggle("Reopen windows and tabs on launch", isOn: $restore).labelsHidden()
+                            .onChange(of: restore) { Prefs.restoreSession = restore }
+                    }
+                    SettingsRow("If Vane didn’t quit cleanly", icon: "arrow.clockwise", tint: .green) {
+                        Picker("After an unclean exit", selection: $afterCrash) {
+                            ForEach(Prefs.afterCrashChoices, id: \.key) { Text($0.name).tag($0.key) }
+                        }
+                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                        .onChange(of: afterCrash) { Prefs.afterCrash = afterCrash }
+                    }
+                    SettingsRow("Homepage", icon: "house.fill", tint: .green) {
+                        TextField("Homepage", text: $homepage, prompt: Text(Prefs.homepage.absoluteString))
+                            .onSubmit {
+                                if let url = Search.url(for: homepage) { homepage = url.absoluteString }
+                            }
+                            .settingsField().frame(width: 280)
+                    }
+                    SettingsRow("Open new Split Views", icon: "rectangle.split.2x1", tint: .green) {
+                        Picker("Open new Split Views", selection: $stackSplits) {
+                            Text("Side by side").tag(false)
+                            Text("Stacked").tag(true)
+                        }
+                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                        .onChange(of: stackSplits) { Prefs.stackSplits = stackSplits }
+                    }
+                }
+            }
+
+            SettingsDisclosure("Media and Notifications", summary: "Picture in Picture and notification timing",
+                               icon: "pip", tint: .purple) {
+                SettingsCard {
+                    SettingsRow("Automatically enter Picture in Picture", icon: "pip", tint: .purple) {
+                        Toggle("Automatically enter Picture in Picture", isOn: $autoPiP).labelsHidden()
+                    }
+                    Footnote("Keep a playing video in view when switching tabs. Return to its tab to put it back in the page.")
+                    SettingsRow("Show notifications for", icon: "bell.fill", tint: .purple) {
+                        Picker("Show notifications for", selection: $toastSeconds) {
+                            ForEach(Prefs.toastChoices, id: \.seconds) { Text($0.name).tag($0.seconds) }
+                        }
+                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                        .onChange(of: toastSeconds) { Prefs.toastSeconds = toastSeconds }
+                    }
                 }
             }
 
@@ -959,34 +1019,13 @@ struct KeepLoadedRow: View {
 }
 
 struct AdvancedPane: View {
-    @ObservedObject var selection: SettingsSelection
     @ObservedObject private var batterySaver = BatterySaver.shared
     @AppStorage("userAgent") private var userAgent = ""
     @AppStorage("inspector") private var inspector = true
-    @AppStorage("homepage") private var homepage = ""
-    @AppStorage(WindowTitle.preferenceKey) private var pageTitlesInWindows = true
-    @AppStorage(PictureInPicture.prefKey) private var autoPiP = true
-    @State private var restore = Prefs.restoreSession
-    @State private var afterCrash = Prefs.afterCrash
-    @State private var toastSeconds = Prefs.toastSeconds
-    @State private var stackSplits = Prefs.stackSplits
     @State private var predictive = Prefs.predictiveLoading
 
     var body: some View {
         Pane(spacing: Look.inset / 2) {
-            SettingsDisclosure("Interface", summary: "Command bar and animation speeds",
-                               icon: "waveform.path", tint: .blue) {
-                SettingsCard {
-                    // Its own page: any row added to General pushes it past the minimum window.
-                    SettingsRow("Command Bar", icon: "magnifyingglass", tint: .blue) {
-                        Button("Command Bar Settings…") { selection.id = "commandBar" }
-                    }
-                    SettingsRow("UI Animations", icon: "waveform.path", tint: .blue) {
-                        Button("Animation Settings…") { selection.id = "animations" }
-                    }
-                    Footnote("Adjust animation speeds for the sidebar, tabs, panels, and more.")
-                }
-            }
             SettingsDisclosure("Performance", summary: "Battery Saver, sites kept loaded, and diagnostics",
                                icon: "battery.100percent", tint: .green) {
                 SettingsCard {
@@ -1018,59 +1057,6 @@ struct AdvancedPane: View {
                 KeepLoadedCard()
                 SettingsSection("Diagnostics") { PerformanceSettingsCard() }
             }
-            SettingsDisclosure("Windows and Tabs", summary: "Startup, homepage, and Split View",
-                               icon: "macwindow", tint: .green) {
-                SettingsCard {
-                    SettingsRow("Show page titles in window titles", icon: "macwindow", tint: .green) {
-                        Toggle("Show page titles in window titles", isOn: $pageTitlesInWindows).labelsHidden()
-                    }
-                    Footnote("Helps password managers, window switchers, and accessibility tools identify the active page. Private windows always use a generic title.")
-                    SettingsRow("Reopen windows and tabs on launch", icon: "arrow.counterclockwise", tint: .green) {
-                        Toggle("Reopen windows and tabs on launch", isOn: $restore).labelsHidden()
-                            .onChange(of: restore) { Prefs.restoreSession = restore }
-                    }
-                    SettingsRow("If Vane didn’t quit cleanly", icon: "arrow.clockwise", tint: .green) {
-                        Picker("After an unclean exit", selection: $afterCrash) {
-                            ForEach(Prefs.afterCrashChoices, id: \.key) { Text($0.name).tag($0.key) }
-                        }
-                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                        .onChange(of: afterCrash) { Prefs.afterCrash = afterCrash }
-                    }
-                    SettingsRow("Homepage", icon: "house.fill", tint: .green) {
-                        TextField("Homepage", text: $homepage, prompt: Text(Prefs.homepage.absoluteString))
-                            .onSubmit {
-                                if let url = Search.url(for: homepage) { homepage = url.absoluteString }
-                            }
-                            .settingsField().frame(width: 280)
-                    }
-                    SettingsRow("Open new Split Views", icon: "rectangle.split.2x1", tint: .green) {
-                        Picker("Open new Split Views", selection: $stackSplits) {
-                            Text("Side by side").tag(false)
-                            Text("Stacked").tag(true)
-                        }
-                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                        .onChange(of: stackSplits) { Prefs.stackSplits = stackSplits }
-                    }
-                }
-            }
-
-            SettingsDisclosure("Media and Notifications", summary: "Picture in Picture and notification timing",
-                               icon: "pip", tint: .purple) {
-                SettingsCard {
-                    SettingsRow("Automatically enter Picture in Picture", icon: "pip", tint: .purple) {
-                        Toggle("Automatically enter Picture in Picture", isOn: $autoPiP).labelsHidden()
-                    }
-                    Footnote("Keep a playing video in view when switching tabs. Return to its tab to put it back in the page.")
-                    SettingsRow("Show notifications for", icon: "bell.fill", tint: .purple) {
-                        Picker("Show notifications for", selection: $toastSeconds) {
-                            ForEach(Prefs.toastChoices, id: \.seconds) { Text($0.name).tag($0.seconds) }
-                        }
-                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                        .onChange(of: toastSeconds) { Prefs.toastSeconds = toastSeconds }
-                    }
-                }
-            }
-
             SettingsDisclosure("Developer", summary: "Browser identity, Web Inspector, and extensions",
                                icon: "chevron.left.forwardslash.chevron.right", tint: .blue) {
                 SettingsCard {
