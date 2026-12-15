@@ -182,6 +182,9 @@ extension Bangs {
             ("the assistant matcher still claims it", AIChat.match("claude how do actors work") != nil),
             ("no shipped bang keyword collides with an assistant id",
              builtIn.allSatisfy { b in !AIChat.all.contains { $0.id == b.keyword } }),
+            ("ChatGPT and Claude rows carry their bundled logo and colour",
+             ["chatgpt", "claude"].allSatisfy { id in
+                 AIChat.all.first { $0.id == id }.flatMap(AIChat.brand) != nil }),
         ]
 
         // User-defined bangs: CRUD, validation, precedence.
