@@ -18,7 +18,13 @@ import XCTest
         var body: some View {
             let _ = seen.scheme[id] = scheme
             let _ = seen.theme = theme
-            Rectangle().fill(Look.ink(1)).frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 0) {
+                Rectangle().fill(Look.ink(1))
+                // A folder's chevron: a native layer of its own, in the ink it inherits.
+                NativeSidebarDecoration(.turn(degrees: 0), reduced: true) { Rectangle() }
+                    .foregroundStyle(Look.ink(1))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -55,18 +61,19 @@ import XCTest
             hosting.layoutSubtreeIfNeeded()
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
         }
-        /// The ink the first row is drawn in: 0 black, 1 white.
-        func ink() throws -> CGFloat {
+        /// The ink the first row is drawn in at `x`: 0 black, 1 white.
+        func ink(at x: CGFloat) throws -> CGFloat {
             let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
             hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
             let scale = CGFloat(bitmap.pixelsWide) / hosting.bounds.width
-            return try XCTUnwrap(bitmap.colorAt(x: Int(120 * scale), y: Int(10 * scale))?.usingColorSpace(.deviceGray)).whiteComponent
+            return try XCTUnwrap(bitmap.colorAt(x: Int(x * scale), y: Int(10 * scale))?.usingColorSpace(.deviceGray)).whiteComponent
         }
         func check(_ scheme: ColorScheme, _ step: String) throws {
             settle()
             XCTAssertEqual(seen.scheme["A"], scheme, step)
             XCTAssertEqual(seen.scheme["B"], scheme, step)
-            XCTAssertEqual(try ink(), scheme == .dark ? 1 : 0, accuracy: 0.1, step)
+            XCTAssertEqual(try ink(at: 60), scheme == .dark ? 1 : 0, accuracy: 0.1, "title, \(step)")
+            XCTAssertEqual(try ink(at: 180), scheme == .dark ? 1 : 0, accuracy: 0.1, "chevron, \(step)")
         }
 
         try check(.light, "first drawn")
