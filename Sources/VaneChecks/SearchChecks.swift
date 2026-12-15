@@ -1,4 +1,5 @@
 import vane
+import VaneCommands
 import Foundation
 
 extension Search {
