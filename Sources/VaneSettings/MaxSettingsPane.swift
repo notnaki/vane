@@ -15,6 +15,7 @@ struct MaxPane: View {
     @AppStorage("linkPreviews", store: .vane) private var previews = true
     @AppStorage("aiSettingsRevision", store: .vane) private var revision = 0
     @AppStorage("aiAssistant", store: .vane) private var assistantID = AIChat.all[0].id
+    @AppStorage(AIChat.enabledKey, store: .vane) private var addressBarAsk = true
 
     @State private var showsConnections = false
     /// Keychain-backed, so computed on appear and settings changes rather than per body.
@@ -38,7 +39,7 @@ struct MaxPane: View {
                             .background(MaxBanner.blue, in: .rect(cornerRadius: 7))
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Enable Max").font(.system(size: 13, weight: .semibold))
-                            Text(enabled ? "Choose the AI features you want below." : "AI is off. Instant Links and link previews still work.")
+                            Text(enabled ? "Choose the AI features you want below." : "AI is off. Instant Links, link previews, and asking from the address bar still work.")
                                 .contentTransition(.opacity)
                                 .font(.system(size: 11)).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -69,17 +70,15 @@ struct MaxPane: View {
                                   image: "TidyTitles", isOn: $titles, disabled: unavailable(.tabTitles))
                     MaxFeatureRow(title: "Ask on Page", detail: "When Find has no match, ask about the page instead. Also in the command bar.",
                                   image: "", symbol: "sparkles", isOn: $ask, disabled: unavailable(.askOnPage))
-                }
-
-                // Opens the assistant's own site, so it needs no AI connection and stays on with Max off.
-                SettingsCard {
-                    SettingsRow("Ask from the address bar", icon: "sparkles", tint: .purple) {
-                        Picker("AI assistant", selection: $assistantID) {
+                    // Opens the assistant's own site, so it needs no AI connection and works with Max off.
+                    MaxFeatureRow(title: "Ask from the Address Bar", detail: "Press Tab in the address bar, or start with an assistant’s name like “claude how do actors work”, to ask instead of searching.",
+                                  image: "", symbol: "text.bubble", isOn: $addressBarAsk) {
+                        Picker("Assistant", selection: $assistantID) {
                             ForEach(AIChat.all) { Text($0.name).tag($0.id) }
                         }
-                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                        .controlSize(.small).font(.system(size: 11)).fixedSize()
+                        .disabled(!addressBarAsk)
                     }
-                    Footnote("Press Tab in the address bar to ask this assistant instead of searching, or start with its name, like “claude how do actors work”.")
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
