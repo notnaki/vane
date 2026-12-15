@@ -155,7 +155,7 @@ extension PaletteCommand {
             ]
             if EaselWindow.canCapture(in: store) {
                 out.append(PaletteCommand(.captureToEasel, icon: "camera") {
-                    EaselWindow.capture(in: store)
+                    EaselHooks.captureToEasel(store)
                 })
             }
         }

@@ -25,7 +25,7 @@ import WebKit
         }
     }
     // The compatibility delegate covers the minimum runtime; macOS 27 also has a public delegate.
-    nonisolated static let supportsLocation = true
+    package nonisolated static let supportsLocation = true
     @MainActor package final class CaptureOwner {
         weak var tab: Tab?
         weak var web: WKWebView?

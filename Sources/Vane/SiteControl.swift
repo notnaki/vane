@@ -19,121 +19,75 @@ import WebKit
 /// its own. There is nothing here to persist that those files do not already persist better.
 package struct SiteControlModel: Equatable, Sendable {
     /// One extension, as this site sees it.
-    struct Ext: Equatable, Sendable {
-        let name: String
-        let allowed: Bool
+    package struct Ext: Equatable, Sendable {
+        package let name: String
+        package let allowed: Bool
         /// What `browser.action.setBadgeText` put on the button for this tab, truncated to
         /// what a 16pt glyph holds. Nil is no badge.
-        var badge: String?
+        package var badge: String?
         /// `browser.action.disable()`. The button greys out; the access switch beside it
         /// does not, because "may this extension see this site" is still a live question.
-        var enabled = true
+        package var enabled = true
         /// Its action is also a glyph in the address pill.
-        var pinned = false
+        package var pinned = false
         /// It asked for access to this site (`permissions.addHostAccessRequest`); the switch grants it.
-        var requested = false
+        package var requested = false
     }
 
     /// One app this site may open without being asked again — a remembered "Always Allow".
-    struct App: Equatable, Sendable {
+    package struct App: Equatable, Sendable {
         /// The url scheme the answer was given for: "zoommtg", "msteams", "mailto".
-        let scheme: String
+        package let scheme: String
         /// The handler's display name, or the scheme itself when nothing on this Mac claims
         /// it any more — the answer is still standing and still has to be removable.
-        let name: String
+        package let name: String
     }
 
     /// Empty for anything with no site to control: nothing loaded, a file, about:blank.
-    var host = ""
-    var scheme: String?
-    var secureContent = true
-    var certificateTrusted = true
-    var navigationFailed = false
+    package var host = ""
+    package var scheme: String?
+    package var secureContent = true
+    package var certificateTrusted = true
+    package var navigationFailed = false
     /// nil is not "off": it means this site has never been answered, so it will be asked.
-    var camera: Bool?
-    var microphone: Bool?
-    var location: Bool?
+    package var camera: Bool?
+    package var microphone: Bool?
+    package var location: Bool?
     /// Ask here means blocked with a toast offering to open it, not a prompt.
-    var popups: Bool?
-    var notifications: Bool?
-    var notificationsOnce = false
-    var locationOnce = false
-    var cameraOnce = false
-    var microphoneOnce = false
-    var pictureInPicture = false
-    var zoom = 1.0
-    var blocking = true
-    var profileBlocking = true
-    var reader = false
-    var readerAvailable = false
-    var translated = false
+    package var popups: Bool?
+    package var notifications: Bool?
+    package var notificationsOnce = false
+    package var locationOnce = false
+    package var cameraOnce = false
+    package var microphoneOnce = false
+    package var pictureInPicture = false
+    package var zoom = 1.0
+    package var blocking = true
+    package var profileBlocking = true
+    package var reader = false
+    package var readerAvailable = false
+    package var translated = false
     /// nil in a private window, which offers nothing and so has nothing to switch.
-    var offersTranslation: Bool?
-    var extensions: [Ext] = []
+    package var offersTranslation: Bool?
+    package var extensions: [Ext] = []
     /// The apps this site is allowed to open without asking. See ExternalApps.swift.
-    var apps: [App] = []
+    package var apps: [App] = []
     /// The serial ports this site may connect to, by the name the chooser showed. See WebSerial.swift.
-    var serialPorts: [String] = []
+    package var serialPorts: [String] = []
     /// The HID devices this site may connect to, by the name the chooser showed. See WebHID.swift.
-    var hidDevices: [String] = []
+    package var hidDevices: [String] = []
     /// The USB devices this site may connect to. See WebUSB.swift.
-    var usbDevices: [String] = []
+    package var usbDevices: [String] = []
     /// The Bluetooth devices this site may connect to. See WebBluetooth.swift.
-    var bluetoothDevices: [String] = []
-    var boosted = false
-    var developer = false
-    var actAsChrome = false
+    package var bluetoothDevices: [String] = []
+    package var boosted = false
+    package var developer = false
+    package var actAsChrome = false
     /// Develop → User Agent is set to something other than the default, and wins here.
-    var userAgentOverridden = false
+    package var userAgentOverridden = false
 }
 
 extension SiteControlModel {
-
-    /// Which row, so the view can act on one without matching on its title.
-    package enum RowID: Hashable, Sendable {
-        case camera, microphone, location, popups, notifications, pictureInPicture, zoom, blocker, blockerSettings, reader, translate, translateOffers, actAsChrome, capture, boost, clearData, developer
-        /// The index into `extensions`, which is also the index into the host's contexts.
-        case ext(Int)
-        /// The index into `apps`: one remembered "Always Allow" for another app.
-        case app(Int)
-        /// The index into `serialPorts`: one device picked in the serial port chooser.
-        case serial(Int)
-        /// The index into `hidDevices`: one device picked in the HID device chooser.
-        case hid(Int)
-        /// The index into `usbDevices`.
-        case usb(Int)
-        /// The index into `bluetoothDevices`.
-        case bluetooth(Int)
-    }
-
-    /// What sits at the trailing edge of a row.
-    package enum Control: Equatable, Sendable {
-        case toggle(Bool)
-        /// Allow / Block / Ask. A permission has three answers, and collapsing the third
-        /// into "off" is the lie this case exists to avoid.
-        case permission(Bool?)
-        /// The zoom stepper's current label ("100%", "125%").
-        case zoom(String)
-        /// The row is the button: Clear Site Data.
-        case action
-    }
-
-    package struct Row: Identifiable, Equatable, Sendable {
-        package let id: RowID
-        package let title: String
-        package let glyph: String
-        package let control: Control
-        /// A second line under the title, for when a row does less than its name promises.
-        package var note: String?
-        /// Greyed and unclickable. `note` says why.
-        package var inert = false
-        /// A mark on the row's icon: an extension action's badge.
-        package var badge: String?
-        /// The icon is drawn dim and the row's tap does nothing, but the row is not inert —
-        /// its switch still works. A disabled extension action, and only that.
-        package var dim = false
-    }
-
     /// No host is no site: a `file://` page, `about:blank`, or no tab at all. The popover
     /// says so rather than offering eleven controls that would each write nothing.
     package var siteless: Bool { host.isEmpty }
@@ -187,179 +141,6 @@ extension SiteControlModel {
         case (false, true): "Microphone allowed"
         default:            nil
         }
-    }
-
-    /// The rows, in Arc's order: what the page may do, then how it is shown, then what can
-    /// be taken away from it, and the developer switch last.
-    package var rows: [Row] {
-        guard !siteless else { return [] }
-        var out: [Row] = [
-            Row(id: .camera, title: "Camera", glyph: "camera", control: .permission(camera),
-                note: cameraOnce ? "Allowed once, until this tab navigates or closes." : nil),
-            Row(id: .microphone, title: "Microphone", glyph: "mic",
-                control: .permission(microphone),
-                note: microphoneOnce ? "Allowed once, until this tab navigates or closes." : nil),
-            Row(id: .popups, title: "Pop-ups", glyph: "macwindow.on.rectangle",
-                control: .permission(popups),
-                note: "Pop-ups you click open either way. Ask blocks the rest and offers to open them."),
-            Row(id: .notifications, title: "Notifications", glyph: "bell",
-                control: .permission(notifications),
-                note: notificationsOnce ? "Allowed once, until this tab navigates or closes." : nil),
-            // ponytail: the switch is offered whatever the page holds, because whether
-            // there is a detachable video is a question only the page can answer and only
-            // asynchronously — `window.__vanePiP()` returns 'unsupported' and the switch
-            // springs back. Upgrade path: publish that answer onto `Tab` from the same
-            // script that already reports the mode, and this row gets `inert` like Reader's.
-            Row(id: .pictureInPicture, title: "Picture in Picture", glyph: "pip",
-                control: .toggle(pictureInPicture)),
-            Row(id: .zoom, title: "Zoom", glyph: "textformat.size",
-                control: .zoom(PillState.zoomLabel(zoom) ?? "100%")),
-            Row(id: .blocker, title: "Block Ads", glyph: "shield",
-                control: .toggle(blocking),
-                note: profileBlocking ? "This exact host in this profile. Changing it reloads the page." : "Blocking is off for this profile. Enable it in Privacy settings.",
-                inert: !profileBlocking),
-            Row(id: .blockerSettings, title: "Filter Lists and Diagnostics", glyph: "list.bullet.rectangle",
-                control: .action),
-            Row(id: .reader, title: "Reader Mode", glyph: "doc.plaintext",
-                control: .toggle(reader),
-                note: reader || readerAvailable ? nil : "This page has no article to read.",
-                inert: !(reader || readerAvailable)),
-            Row(id: .translate, title: "Translate Page", glyph: "translate",
-                control: .toggle(translated)),
-        ]
-        if let offersTranslation {
-            out.append(Row(id: .translateOffers, title: "Offer to Translate", glyph: "character.bubble",
-                           control: .toggle(offersTranslation),
-                           note: offersTranslation ? nil : "Never translate this site is on."))
-        }
-        for (i, ext) in extensions.enumerated() {
-            out.append(Row(id: .ext(i), title: ext.name,
-                           // The fallback only: the view draws the action's own icon when
-                           // WebKit can load one, which is nearly always.
-                           glyph: "puzzlepiece.extension",
-                           control: .toggle(ext.allowed),
-                           note: ext.requested && !ext.allowed ? "Asks for access to this site."
-                               : ext.enabled ? nil : "Not available on this page.",
-                           badge: ext.badge, dim: !ext.enabled))
-        }
-        // What this site may open outside the browser. Only ever the answers that exist: a
-        // site that has never been allowed an app has no row here, the same way a site with
-        // no extensions has none for those.
-        for (i, app) in apps.enumerated() {
-            out.append(Row(id: .app(i), title: "Can Open " + app.name,
-                           glyph: "arrow.up.forward.app",
-                           control: .toggle(true),
-                           note: "Always opens " + app.scheme + ": links from this site."))
-        }
-        for (i, port) in serialPorts.enumerated() {
-            out.append(Row(id: .serial(i), title: "Serial Port: " + port, glyph: "cable.connector",
-                           control: .toggle(true),
-                           note: "This site can connect to this serial port. Turn off to forget it."))
-        }
-        for (i, device) in hidDevices.enumerated() {
-            out.append(Row(id: .hid(i), title: "HID Device: " + device, glyph: "gamecontroller",
-                           control: .toggle(true),
-                           note: "This site can connect to this device. Turn off to forget it."))
-        }
-        for (i, device) in usbDevices.enumerated() {
-            out.append(Row(id: .usb(i), title: "USB Device: " + device, glyph: "cable.connector.horizontal",
-                           control: .toggle(true),
-                           note: "This site can connect to this device. Turn off to forget it."))
-        }
-        for (i, device) in bluetoothDevices.enumerated() {
-            out.append(Row(id: .bluetooth(i), title: "Bluetooth Device: " + device, glyph: "antenna.radiowaves.left.and.right",
-                           control: .toggle(true),
-                           note: "This site can connect to this device. Turn off to forget it."))
-        }
-        if scheme?.lowercased() == "http" || scheme?.lowercased() == "https" {
-            out.append(Row(id: .boost, title: boosted ? "Edit Boost" : "Boost This Site", glyph: "paintbrush.pointed", control: .action))
-            out.append(Row(id: .actAsChrome, title: "Act as Chrome", glyph: "theatermasks",
-                           control: .toggle(actAsChrome && !userAgentOverridden),
-                           note: userAgentOverridden ? "Develop → User Agent is set and applies to every site."
-                            : "For sites that turn away other browsers. Streaming video may stop working with it on. Changing it reloads the page.",
-                           inert: userAgentOverridden))
-        }
-        if SitePermissions.supportsLocation {
-            out.insert(Row(id: .location, title: "Location", glyph: "location", control: .permission(location),
-                           note: (locationOnce ? "Allowed once, until this tab navigates or closes. " : "")
-                            + "Revoking location reloads this page. Existing access ends when reload completes."), at: 2)
-        }
-        out.append(Row(id: .capture, title: "Capture a Portion of This Page",
-                       glyph: "camera.viewfinder", control: .action))
-        out.append(Row(id: .clearData, title: "Clear Site Data…", glyph: "trash",
-                       control: .action))
-        out.append(Row(id: .developer, title: "Developer Mode", glyph: "hammer",
-                       control: .toggle(developer),
-                       note: "The dev bar and Web Inspector for this site. On by itself for localhost."))
-        return out
-    }
-
-    /// Arc's Settings section: not every setting, only the ones this site has something to
-    /// say about. Developer Mode always; a permission once it has an answer; zoom once it is
-    /// off 100%; ad blocking once it is off here; an app once it may be opened. Everything
-    /// else waits in Site Settings, one click further in.
-    package struct Setting: Identifiable, Equatable, Sendable {
-        package let id: RowID
-        package let title: String
-        package let value: String
-        package let glyph: String
-        /// Drawn on a light disc rather than a dark one: allowed, or on.
-        package let on: Bool
-    }
-
-    package var settings: [Setting] {
-        guard !siteless else { return [] }
-        var out = [Setting(id: .developer, title: "Developer Mode", value: developer ? "On" : "Off",
-                           glyph: "hammer.fill", on: developer)]
-        let permissions: [(RowID, String, String, Bool?, Bool)] = [
-            (.camera, "Camera", "camera.fill", camera, cameraOnce),
-            (.microphone, "Microphone", "mic.fill", microphone, microphoneOnce),
-            (.location, "Location", "location.fill", location, locationOnce),
-            (.popups, "Pop-ups", "macwindow.on.rectangle", popups, false),
-            (.notifications, "Notifications", "bell.fill", notifications, notificationsOnce),
-        ]
-        for (id, title, glyph, answer, once) in permissions {
-            guard let answer else { continue }
-            out.append(Setting(id: id, title: title,
-                               value: answer ? (once ? "Allowed Once" : "Allowed") : "Blocked",
-                               glyph: glyph, on: answer))
-        }
-        if pictureInPicture {
-            out.append(Setting(id: .pictureInPicture, title: "Picture in Picture", value: "On", glyph: "pip.fill", on: true))
-        }
-        if let label = PillState.zoomLabel(zoom) {
-            out.append(Setting(id: .zoom, title: "Zoom", value: label, glyph: "textformat.size", on: true))
-        }
-        if profileBlocking && !blocking {
-            out.append(Setting(id: .blocker, title: "Block Ads", value: "Off", glyph: "shield.slash", on: false))
-        }
-        if actAsChrome && !userAgentOverridden {
-            out.append(Setting(id: .actAsChrome, title: "Act as Chrome", value: "On", glyph: "theatermasks.fill", on: true))
-        }
-        if translated {
-            out.append(Setting(id: .translate, title: "Translation", value: "On", glyph: "translate", on: true))
-        }
-        for (i, app) in apps.enumerated() {
-            out.append(Setting(id: .app(i), title: "Open " + app.name, value: "Allowed",
-                               glyph: "arrow.up.forward.app.fill", on: true))
-        }
-        for (i, port) in serialPorts.enumerated() {
-            out.append(Setting(id: .serial(i), title: "Serial Port: " + port, value: "Allowed",
-                               glyph: "cable.connector", on: true))
-        }
-        for (i, device) in hidDevices.enumerated() {
-            out.append(Setting(id: .hid(i), title: "HID Device: " + device, value: "Allowed",
-                               glyph: "gamecontroller.fill", on: true))
-        }
-        for (i, device) in usbDevices.enumerated() {
-            out.append(Setting(id: .usb(i), title: "USB Device: " + device, value: "Allowed",
-                               glyph: "cable.connector.horizontal", on: true))
-        }
-        for (i, device) in bluetoothDevices.enumerated() {
-            out.append(Setting(id: .bluetooth(i), title: "Bluetooth Device: " + device, value: "Allowed",
-                               glyph: "antenna.radiowaves.left.and.right", on: true))
-        }
-        return out
     }
 
     /// A `WKWebsiteDataRecord` is named for its registrable domain, so the record covering

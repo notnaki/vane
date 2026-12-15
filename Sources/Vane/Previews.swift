@@ -630,7 +630,7 @@ import WebKit
         // Reader's extraction, not innerText: it is the one piece of code in this app that
         // already knows how to find the article and leave the navigation behind, and a
         // summary of a nav bar is worse than no summary.
-        guard let e = await Reader.extract(from: web), latest == id else {
+        guard let e = await ReaderHooks.extract(web), latest == id else {
             edit(id) { $0.summarizing = false }
             if latest == id { summaryTask = nil }      // let didFinish have the retry
             return

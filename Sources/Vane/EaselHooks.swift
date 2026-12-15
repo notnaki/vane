@@ -11,6 +11,8 @@ import SwiftUI
     package static var screenshotsOn: () -> Bool = { false }
     package static var chooseScreenshots: () -> URL? = { nil }
     package static var turnOffScreenshots: () -> Void = {}
+    /// Capture to Easel: the page's viewport saved to a board (`EaselWindow.capture`).
+    package static var captureToEasel: (TabStore?) -> Void = { _ in }
 }
 
 /// The view `EaselHooks.page` returns: it hosts one session's editor.

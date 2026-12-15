@@ -239,20 +239,22 @@ extension SiteBoost {
 }
 
 @MainActor package enum SiteBoosts {
-    final class Document {
-        weak var tab: Tab?
-        let tabID: UUID
-        let origin: String
-        let stamp: Double // Captured only for diagnostics; identity uses tokens.
-        let token: String
-        var pageToken: String?
-        var tokenCapture: (id: UUID, task: Task<String?, Never>)?
-        var scriptRan = false
-        init(tab: Tab, origin: String, stamp: Double, token: String) { self.tab = tab; self.tabID = tab.id; self.origin = origin; self.stamp = stamp; self.token = token }
+    /// One page's Boost runtime, from its "ready" message to the next navigation. The
+    /// messages and script runs that fill it are in VaneReader (`SiteBoostRuntime.swift`).
+    package final class Document {
+        package weak var tab: Tab?
+        package let tabID: UUID
+        package let origin: String
+        package let stamp: Double // Captured only for diagnostics; identity uses tokens.
+        package let token: String
+        package var pageToken: String?
+        package var tokenCapture: (id: UUID, task: Task<String?, Never>)?
+        package var scriptRan = false
+        package init(tab: Tab, origin: String, stamp: Double, token: String) { self.tab = tab; self.tabID = tab.id; self.origin = origin; self.stamp = stamp; self.token = token }
     }
     private static let store = SiteBoostStore(defaults: .vane, background: true)
     private static var privateValues: [UUID: [String: SiteBoost]] = [:]
-    private static var documents: [UUID: Document] = [:]
+    package static var documents: [UUID: Document] = [:]
 
     package nonisolated static func origin(_ url: URL) -> String? {
         guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
@@ -300,151 +302,12 @@ extension SiteBoost {
         SiteChanges.shared.bump()
     }
 
-    static func receive(_ message: WKScriptMessage, tab: Tab) {
-        guard message.webView === tab.existingWeb, message.frameInfo.isMainFrame,
-              let body = message.body as? [String: Any], let origin = body["origin"] as? String,
-              let stamp = body["stamp"] as? Double, stamp.isFinite,
-              let token = body["token"] as? String, validToken(token),
-              let frameURL = message.frameInfo.request.url, Self.origin(frameURL) == origin,
-              let url = tab.currentURL, Self.origin(url) == origin else { return }
-        switch body["kind"] as? String {
-        case "ready", "restored":
-            let doc = Document(tab: tab, origin: origin, stamp: stamp, token: token)
-            documents[tab.id] = doc
-            apply(to: tab, document: doc)
-            if body["kind"] as? String == "restored" {
-                // BFCache restoration does not run document-end scripts again.
-                doc.scriptRan = true
-                Task { _ = await pageToken(document: doc) }
-            }
-        case "loaded":
-            guard let doc = documents[tab.id], doc.token == token, !doc.scriptRan else { return }
-            Task {
-                guard await pageToken(document: doc) != nil, documents[doc.tabID] === doc, !doc.scriptRan else { return }
-                doc.scriptRan = true
-                applyCurrent(doc)
-                let result = await runScript(document: doc)
-                if documents[doc.tabID] === doc, let tab = doc.tab { SiteBoostEditor.report(result, tab: tab) }
-            }
-        case "pick":
-            guard let doc = documents[tab.id], doc.token == token,
-                  let selector = body["selector"] as? String, !selector.isEmpty,
-                  selector.utf8.count <= 4096, SiteBoostEditor.acceptsPick(tab: tab) else { return }
-            SiteBoostEditor.pick(selector, tab: tab)
-        case "undo":
-            guard documents[tab.id]?.token == token, SiteBoostEditor.acceptsPick(tab: tab) else { return }
-            SiteBoostEditor.undo(tab: tab)
-        case "done":
-            guard documents[tab.id]?.token == token else { return }
-            SiteBoostEditor.stopZap(tab: tab)
-        default: break
-        }
-    }
-
-    private static func apply(to tab: Tab, document: Document) {
+    package static func apply(to tab: Tab, document: Document) {
         guard let web = tab.existingWeb else { return }
         let boost = value(origin: document.origin, tab: tab)
         web.callAsyncJavaScript("if (window.__vaneBoost?.documentToken === token && location.origin === origin) window.__vaneBoost.apply(css, scale);",
             arguments: ["token": document.token, "origin": document.origin, "css": boost.style, "scale": boost.enabled ? boost.textScale : 1],
             in: nil, in: SiteBoostScripts.world) { _ in }
-    }
-
-    package static func zap(_ on: Bool, tab: Tab) {
-        guard let doc = documents[tab.id], let web = tab.existingWeb else { return }
-        web.callAsyncJavaScript("if (window.__vaneBoost?.documentToken === token && location.origin === origin) window.__vaneBoost.zap(on);",
-            arguments: ["token": doc.token, "origin": doc.origin, "on": on], in: nil, in: SiteBoostScripts.world) { _ in }
-    }
-
-    private static func validToken(_ token: String) -> Bool {
-        token.utf8.count == 32 && token.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-    }
-
-    // Keep strong Tab reads inside synchronous calls. Background document work can
-    // outlive Close while WebKit answers, but must not keep the closed tab alive.
-    private static func currentWeb(_ doc: Document) -> WKWebView? {
-        guard let tab = doc.tab, documents[doc.tabID] === doc else { return nil }
-        return tab.existingWeb
-    }
-
-    private static func currentBoost(_ doc: Document) -> SiteBoost? {
-        guard let tab = doc.tab, documents[doc.tabID] === doc else { return nil }
-        return value(origin: doc.origin, tab: tab)
-    }
-
-    private static func applyCurrent(_ doc: Document) {
-        guard let tab = doc.tab, documents[doc.tabID] === doc else { return }
-        apply(to: tab, document: doc)
-    }
-
-    private static func matches(_ doc: Document, web: WKWebView) async -> Bool {
-        guard currentWeb(doc) === web else { return false }
-        let matches: Bool = await withCheckedContinuation { continuation in
-            web.callAsyncJavaScript("return window.__vaneBoost?.documentToken === token && location.origin === origin;",
-                arguments: ["token": doc.token, "origin": doc.origin], in: nil, in: SiteBoostScripts.world) { result in
-                continuation.resume(returning: (try? result.get()) as? Bool ?? false)
-            }
-        }
-        return matches && currentWeb(doc) === web
-    }
-
-    /// timeOrigin can drift in a live WebKit document. Bind the immutable page marker
-    /// to its isolated token, checking both sides of the asynchronous cross-world read.
-    /// Manual and automatic script runs share this capture instead of racing it.
-    private static func pageToken(document doc: Document) async -> String? {
-        guard let web = currentWeb(doc), await matches(doc, web: web) else { return nil }
-        if let token = doc.pageToken { return token }
-        let capture: (id: UUID, task: Task<String?, Never>)
-        if let existing = doc.tokenCapture { capture = existing }
-        else {
-            capture = (UUID(), Task { @MainActor [weak web, weak doc] in
-                guard let web, let doc, await matches(doc, web: web) else { return nil }
-                let token: String? = await withCheckedContinuation { continuation in
-                    web.callAsyncJavaScript("return document.__vaneBoostPageToken;", arguments: [:], in: nil, in: .page) { result in
-                        continuation.resume(returning: (try? result.get()) as? String)
-                    }
-                }
-                guard let token, validToken(token), await matches(doc, web: web) else { return nil }
-                return token
-            })
-            doc.tokenCapture = capture
-        }
-        let token = await capture.task.value
-        if doc.tokenCapture?.id == capture.id { doc.tokenCapture = nil }
-        guard let token, currentWeb(doc) === web else { return nil }
-        doc.pageToken = token
-        return token
-    }
-
-    package static func runScript(tab: Tab) async -> String {
-        guard let doc = documents[tab.id] else { return "Load a page first." }
-        return await runScript(document: doc)
-    }
-
-    private static func runScript(document doc: Document) async -> String {
-        guard let web = currentWeb(doc), var boost = currentBoost(doc) else { return "Load a page first." }
-        guard boost.enabled, boost.scriptEnabled else { return "Enable JavaScript to run this script." }
-        guard !boost.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "The script is empty." }
-        guard let token = await pageToken(document: doc) else { return "Page changed. Reload and try again." }
-        // The user's settings can change during token capture. Queue only current code
-        // and current opt-in, with no asynchronous gap after reading either one.
-        guard let current = currentBoost(doc) else { return "Page changed. Reload and try again." }
-        boost = current
-        guard boost.enabled, boost.scriptEnabled else { return "Enable JavaScript to run this script." }
-        guard !boost.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "The script is empty." }
-        // Compile user code directly through WebKit: page CSP can block JavaScript eval().
-        let source = SiteBoostScripts.guardedScript(boost.script)
-        let result: String = await withCheckedContinuation { continuation in
-            web.callAsyncJavaScript(source, arguments: ["__vaneOrigin": doc.origin, "__vaneToken": token], in: nil, in: .page) { result in
-                switch result {
-                case .success(let value): continuation.resume(returning: value as? String ?? "Script applied.")
-                case .failure(let error):
-                    let details = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
-                    continuation.resume(returning: String(details.prefix(500)))
-                }
-            }
-        }
-        guard documents[doc.tabID] === doc else { return "Page changed. Reload and try again." }
-        return result
     }
 
     /// A provisional load can be cancelled or turn into a download; its old document survives.

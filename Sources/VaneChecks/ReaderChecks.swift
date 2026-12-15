@@ -1,4 +1,5 @@
 import vane
+import VaneReader
 import AppKit
 
 extension Reader {

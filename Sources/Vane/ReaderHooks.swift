@@ -1,5 +1,6 @@
 // Hooks the VaneReader module fills (`ReaderHooks.install()`); see docs/agents/modules.md.
 import Foundation
+import WebKit
 
 /// Saving pages for offline reading, the saved-copy window and the Boost editor live in
 /// VaneReader, which vane cannot import. All are user actions or profile/article removal,
@@ -16,6 +17,17 @@ import Foundation
     package static var closeSavedCopy: (_ articleID: UUID, _ profileID: UUID) -> Void = { _, _ in }
     /// Opens a new Boost editor panel for a tab that has none (`SiteBoostEditor.openNew`).
     package static var openBoostEditor: (Tab) -> Void = { _ in }
+    /// Reader mode's extraction and document (`Reader.enter`, `Reader.isAvailable`,
+    /// `Reader.extract`): the user's toggle, the probe after each page load, and the
+    /// one-shot extraction for a summary or Ask on Page.
+    package static var enter: (Tab) -> Void = { _ in }
+    package static var isAvailable: (WKWebView) async -> Bool = { _ in false }
+    package static var extract: (WKWebView) async -> Reader.Extraction? = { _ in nil }
+    /// Boost's scripts on a new web view's content controller (`SiteBoostScripts.install`).
+    package static var installBoostScripts: (WKUserContentController) -> Void = { _ in }
+    /// A message from a page's Boost runtime: ready, loaded, pick, undo, done
+    /// (`SiteBoosts.receive`).
+    package static var boostMessage: (WKScriptMessage, Tab) -> Void = { _, _ in }
 }
 
 /// An open Boost editor panel (VaneReader's `BoostEditorSession`). The Boost runtime reaches
@@ -41,9 +53,9 @@ import Foundation
     }
     package static func close(tab: Tab) { sessions[tab.id]?.close() }
     package static func toggleZap(tab: Tab) { if let session = sessions[tab.id] { session.setZap(!session.zapping) } }
-    static func undo(tab: Tab) { sessions[tab.id]?.undoPick() }
-    static func acceptsPick(tab: Tab) -> Bool { sessions[tab.id]?.zapping == true }
-    static func pick(_ selector: String, tab: Tab) { sessions[tab.id]?.pick(selector) }
-    static func stopZap(tab: Tab) { sessions[tab.id]?.setZap(false) }
-    static func report(_ result: String, tab: Tab) { sessions[tab.id]?.report(result) }
+    package static func undo(tab: Tab) { sessions[tab.id]?.undoPick() }
+    package static func acceptsPick(tab: Tab) -> Bool { sessions[tab.id]?.zapping == true }
+    package static func pick(_ selector: String, tab: Tab) { sessions[tab.id]?.pick(selector) }
+    package static func stopZap(tab: Tab) { sessions[tab.id]?.setZap(false) }
+    package static func report(_ result: String, tab: Tab) { sessions[tab.id]?.report(result) }
 }
