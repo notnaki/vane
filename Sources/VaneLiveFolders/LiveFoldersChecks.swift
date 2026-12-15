@@ -1,6 +1,7 @@
 import Foundation
 import Security
 import vane
+import VaneCore
 
 // Moved out of Sources/Vane/LiveFolders.swift: `vane selfcheck`'s live folder checks.
 
@@ -677,6 +678,20 @@ extension LiveSource {
         func roundTrip(_ source: LiveSource) -> LiveSource? {
             json(source).flatMap { try? JSONDecoder().decode(Folder.self, from: $0) }?.live
         }
+        // iCloud merges a folder key by key and never removes one: what this Mac had, with
+        // every key the other Mac sent laid over it.
+        func synced(from local: LiveSource, to remote: LiveSource) -> LiveSource? {
+            let id = UUID()
+            func fields(_ s: LiveSource) -> [String: Data]? {
+                var f = Folder(id: id, name: "x"); f.live = s
+                return try? ICloudItem.encodedFields(f)
+            }
+            guard let mine = fields(local), let theirs = fields(remote) else { return nil }
+            let merged = mine.merging(theirs) { _, remote in remote }
+            let object = merged.compactMapValues { try? JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) }
+            return (try? JSONSerialization.data(withJSONObject: object))
+                .flatMap { try? JSONDecoder().decode(Folder.self, from: $0) }?.live
+        }
         let feed = LiveSource.feed(FeedSource(url: "https://ex.com/feed.xml", site: "Ex"))
         let issues = LiveSource.issues(GitHubQuery(filter: .assigned))
         var oldPR = false
@@ -698,8 +713,12 @@ extension LiveSource {
                 && roundTrip(.github(GitHubQuery())) == .github(GitHubQuery())),
             ("an unknown future kind decodes as no source, not a failure",
              futureFolder != nil && futureFolder?.live == nil),
+            ("another Mac's switch to issues wins over this Mac's stale pull-request key",
+             synced(from: .github(GitHubQuery()), to: issues) == issues),
+            ("…and a switch back to pull requests wins over a stale new-kind key",
+             synced(from: issues, to: .github(GitHubQuery())) == .github(GitHubQuery())),
             ("switching pull requests to issues leaves no old key behind",
-             switchedJSON?["live"] == nil && switchedJSON?["liveSource"] != nil
+             switchedJSON?["live"] is NSNull && switchedJSON?["liveSource"] is [String: Any]
                 && switched.live == issues),
         ]
     }

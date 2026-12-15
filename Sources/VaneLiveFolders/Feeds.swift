@@ -44,7 +44,9 @@ package enum Feeds {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https", url.host?.isEmpty == false else { return nil }
-        return trimmed
+        // As a tab will store it: `URL(string:)` percent-encodes what the feed did not, and the
+        // reconcile matches rows by the tab's url string.
+        return url.absoluteString
     }
 
     /// RSS 2.0, RSS 1.0 (RDF) or Atom, or nil when the body is none of those (an HTML page,
@@ -96,6 +98,24 @@ package enum Feeds {
 
     // MARK: The wire
 
+    /// `http:` asked for as `https:`. The app's App Transport Security allows plain http only
+    /// to web content, not to `URLSession`, and most sites serve both anyway.
+    package static func secure(_ url: URL) -> URL {
+        guard url.scheme?.lowercased() == "http",
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.scheme = "https"
+        return parts.url ?? url
+    }
+
+    /// What the feed sheet says when an address will not make a folder.
+    package static func problem(creating trouble: GitHub.Trouble) -> String {
+        switch trouble {
+        case .badQuery: "No feed found at that address."
+        case .refused(let code): "That address answered \(code)."
+        default: "Could not reach that address."
+        }
+    }
+
     /// Follows redirects only to web schemes.
     private final class Redirects: NSObject, URLSessionTaskDelegate, Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection
@@ -109,6 +129,7 @@ package enum Feeds {
     /// `maxBytes`. Returns the body and the url it finally came from.
     package static func get(_ url: URL) async -> Result<(Data, URL), GitHub.Trouble> {
         guard web(url.absoluteString) != nil else { return .failure(.badQuery) }
+        let url = secure(url)
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
@@ -170,6 +191,31 @@ package enum Feeds {
         let name = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
         return FeedSource(url: url.absoluteString,
                           site: name.isEmpty ? (url.host ?? url.absoluteString) : name)
+    }
+
+    /// A title as text. Feeds escape titles once, twice, or put HTML in a CDATA block; a
+    /// sidebar row shows none of that.
+    package static func plain(_ raw: String) -> String {
+        var text = raw.replacing(/<[^>]*>/, with: "")
+        for _ in 0..<2 { text = unescape(text) }      // `&amp;amp;` is escaped twice
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private static func unescape(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        let named = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ",
+                     "hellip": "\u{2026}", "mdash": "\u{2014}", "ndash": "\u{2013}",
+                     "lsquo": "\u{2018}", "rsquo": "\u{2019}", "ldquo": "\u{201C}", "rdquo": "\u{201D}"]
+        return text.replacing(/&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/) { m in
+            let body = String(m.1)
+            if body.hasPrefix("#") {
+                let hex = body.dropFirst().first.map { $0 == "x" || $0 == "X" } ?? false
+                let digits = body.dropFirst(hex ? 2 : 1)
+                return UInt32(digits, radix: hex ? 16 : 10).flatMap(Unicode.Scalar.init).map { String(Character($0)) }
+                    ?? String(m.0)
+            }
+            return named[body] ?? String(m.0)
+        }
     }
 
     // MARK: Dates
@@ -267,7 +313,8 @@ package enum Feeds {
                     url = enclosure
                 }
                 guard let url, let web = Feeds.web(url) else { return nil }
-                return Entry(url: web, title: raw.title.isEmpty ? web : raw.title,
+                let title = Feeds.plain(raw.title)
+                return Entry(url: web, title: title.isEmpty ? web : title,
                              date: raw.date.flatMap(Feeds.date))
             }
             return Parsed(title: title ?? "", site: site.flatMap(Feeds.web), entries: entries)

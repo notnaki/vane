@@ -95,6 +95,21 @@ extension Feeds {
         assert("a duplicated entry is one row",
                newest(Parsed(title: "D", site: nil, entries: [Entry(url: "https://ex.com/x", title: "1", date: nil),
                                                               Entry(url: "https://ex.com/x", title: "2", date: nil)])).count == 1)
+        // Review fixes.
+        let unicode = parse(xml(#"<rss version="2.0"><channel><title>U</title><item><title>u</title><link>https://ex.com/ü-post</link></item></channel></rss>"#))
+        assert("an entry url is normalised the way a tab will store it",
+               unicode?.entries.first?.url == URL(string: "https://ex.com/ü-post")?.absoluteString
+                   && unicode?.entries.first?.url == "https://ex.com/%C3%BC-post")
+        let messy = parse(xml(#"<rss version="2.0"><channel><title>M</title><item><title><![CDATA[Q&amp;A &#8217;s <em>x</em>]]></title><link>https://ex.com/m</link></item><item><title>Tom &amp;amp; Jerry</title><link>https://ex.com/t</link></item></channel></rss>"#))
+        assert("titles come out as plain text, whatever the feed escaped",
+               messy?.entries.map(\.title) == ["Q&A \u{2019}s x", "Tom & Jerry"])
+        assert("an http feed is fetched over https (App Transport Security blocks http)",
+               secure(URL(string: "http://ex.com/feed?a=1")!).absoluteString == "https://ex.com/feed?a=1"
+                   && secure(URL(string: "https://ex.com/f")!).absoluteString == "https://ex.com/f")
+        assert("a new feed folder's problem says nothing about a folder that does not exist yet",
+               [GitHub.Trouble.badQuery, .offline, .refused(404)].allSatisfy { !problem(creating: $0).contains("kept") }
+                   && problem(creating: .badQuery) == "No feed found at that address.")
+
         // The reconcile, matching feed rows by exact url: a site-wide link must never claim
         // pages under it (a page dragged in by hand, say).
         assert("with exact matching a page under an entry is not that entry",

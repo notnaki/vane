@@ -86,6 +86,26 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
         case legacyLive = "live", newLive = "liveSource"
     }
 
+    /// The synthesized encoding, except that both live keys are always written, as `null`
+    /// when not in use. iCloud merges a folder key by key and never removes one, so a key
+    /// left out would leave another Mac's stale value standing: a folder switched from pull
+    /// requests to issues would stay a pull-request folder there. Older builds read a `null`
+    /// `live` as no source.
+    package func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(icon, forKey: .icon)
+        try c.encode(collapsed, forKey: .collapsed)
+        try c.encodeIfPresent(requiresAuthentication, forKey: .requiresAuthentication)
+        try c.encodeIfPresent(owned, forKey: .owned)
+        try c.encodeIfPresent(dismissed, forKey: .dismissed)
+        try c.encodeIfPresent(extensionOwner, forKey: .extensionOwner)
+        try c.encodeIfPresent(groupColor, forKey: .groupColor)
+        try c.encode(legacyLive, forKey: .legacyLive)
+        try c.encode(newLive, forKey: .newLive)
+    }
+
     /// True when `icon` is something to draw as text rather than to look up in SF Symbols.
     package var iconIsEmoji: Bool { !icon.allSatisfy(\.isASCII) }
 

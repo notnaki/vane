@@ -85,8 +85,7 @@ struct FeedFolderSheet: View {
         Task {
             switch await Feeds.resolve(typed) {
             case .success(let (source, _)): finish(source)
-            case .failure(.badQuery): problem = "No feed found at that address."
-            case .failure(let trouble): problem = trouble.feedSays
+            case .failure(let trouble): problem = Feeds.problem(creating: trouble)
             }
             checking = false
         }
