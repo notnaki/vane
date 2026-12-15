@@ -48,20 +48,32 @@ import vane
 
     // Chrome's getURL works as a standalone function, which extension loaders rely on.
     private nonisolated static let bindResourceURL = """
+        exposeMethods(runtime, ['sendMessage', 'connect', 'getManifest']);
         if (typeof runtime.getURL === 'function')
-          Object.defineProperty(runtime, 'getURL', {configurable: true, value: runtime.getURL.bind(runtime)});
+          Object.defineProperty(runtime, 'getURL', {configurable: true, enumerable: true, value: runtime.getURL.bind(runtime)});
         """
 
     // Vane has no enterprise policies. Expose the same empty, read-only store wherever
     // WebKit exposes storage to the extension, including isolated content scripts.
     private nonisolated static let managedStorage = """
+        // Chrome callback adapters walk own enumerable methods. WebKit puts
+        // some on the prototype. Mirror only available methods, never new APIs.
+        const exposeMethods = (owner, names) => {
+          if (!owner || !Object.isExtensible(owner)) return;
+          for (const name of names) {
+            if (Object.hasOwn(owner, name) || typeof owner[name] !== 'function') continue;
+            Object.defineProperty(owner, name, {configurable: true, enumerable: true, writable: true,
+                                                value: owner[name].bind(owner)});
+          }
+        };
         const provideStorage = storage => {
           // Keep the native area wrappers alive. Only enumerate areas WebKit already exposes.
           if (!storage?.local) return;
           const areas = [storage.local, storage.sync, storage.session].filter(Boolean);
           for (const area of areas) {
+            exposeMethods(area, ['get', 'set', 'remove', 'clear', 'getBytesInUse', 'getKeys']);
             if (area.getKeys !== undefined || typeof area.get !== 'function' || !Object.isExtensible(area)) continue;
-            Object.defineProperty(area, 'getKeys', {configurable: true, value: callback => {
+            Object.defineProperty(area, 'getKeys', {configurable: true, enumerable: true, value: callback => {
               if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Expected a callback');
               const keys = Promise.resolve(area.get(null)).then(Object.keys);
               if (callback === undefined) return keys;
@@ -187,16 +199,21 @@ import vane
               const runtime = api.runtime;
               if (!safari) {
                 \#(bindResourceURL)
+                exposeMethods(api.tabs, ['get', 'getCurrent', 'getZoom', 'query', 'sendMessage', 'captureVisibleTab']);
                 // Unsupported permissions should read as ungranted, so Chrome extensions
-                // can choose their fallback. Vane's privacy bridge needs a required grant.
+                // can choose their fallback. WebKit rejects download permissions by
+                // name; Vane's download APIs require an explicit install-time grant.
+                const bridged = name => name === 'downloads' || name === 'downloads.open';
                 const unavailable = name => name === 'webRequestBlocking' || name === 'privacy' && !declared.has('privacy');
                 const nativeContains = api.permissions?.contains?.bind(api.permissions);
                 if (nativeContains) Object.defineProperty(api.permissions, 'contains', {configurable: true, value: (...args) => {
                   const [details, callback] = args;
                   if (args.length > 2 || (callback !== undefined && typeof callback !== 'function') ||
-                      !Array.isArray(details?.permissions) || !details.permissions.some(unavailable)) return nativeContains(...args);
-                  const permissions = details.permissions.filter(name => !unavailable(name));
-                  return answer(nativeContains({...details, permissions}).then(() => false), callback);
+                      !Array.isArray(details?.permissions) || !details.permissions.some(name => unavailable(name) || bridged(name))) return nativeContains(...args);
+                  const permissions = details.permissions.filter(name => !unavailable(name) && !bridged(name));
+                  const granted = !details.permissions.some(name => unavailable(name) || bridged(name) &&
+                    (!declared.has('downloads') || !declared.has(name)));
+                  return answer(nativeContains({...details, permissions}).then(valid => valid && granted), callback);
                 }});
               }
               if (declared.has('storage')) provideManagedStorage(api.storage);

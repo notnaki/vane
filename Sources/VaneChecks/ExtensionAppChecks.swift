@@ -611,6 +611,42 @@ import WebKit
                 let tab = store.newBlankTab()
                 tab.go(URL(string: base + "/page")!)
                 try await wait("store page loads") { !tab.web.isLoading && tab.web.url?.path == "/page" }
+                if parts.dropFirst().first == "/prediction-check" {
+                    let host = store.extensions
+                    guard storeItems.count == 1, host.installed.count == 1, let profileID,
+                          let path = host.path(of: context) else {
+                        throw Failure("Use one extension in an isolated profile for the prediction check.")
+                    }
+                    try await wait("extension vetoes speculative connections") {
+                        Predictive.predictionBlocked.contains(profileID)
+                    }
+                    try await host.setEnabled(false, for: path)
+                    guard !Predictive.predictionBlocked.contains(profileID) else {
+                        throw Failure("Prediction veto remained after disabling the extension.")
+                    }
+                    try await host.setEnabled(true, for: path)
+                    try await wait("prediction veto returns on reactivation") {
+                        Predictive.predictionBlocked.contains(profileID)
+                    }
+                    record(label + " prediction", .verified, "Profile veto applied, cleared on disable, and restored on reactivation.")
+                    return
+                }
+                if parts.dropFirst().first == "/picker-check" {
+                    guard let panel = await popup(context, tab: tab, label: label + " picker menu",
+                        expected: """
+                            [...document.querySelectorAll('#color-picker-menuitem')].some(item =>
+                                item.checkVisibility({visibilityProperty:true,opacityProperty:true}) &&
+                                item.offsetWidth > 0 && !item.innerText.trim().startsWith('--'))
+                            """) else { throw Failure("No initialized color picker menu.") }
+                    try await waitJavaScript("complete popup", in: panel, script: "document.readyState === 'complete'")
+                    _ = try await panel.evaluateJavaScript("document.querySelector('#color-picker-menuitem').click()")
+                    try await waitJavaScript("color picker opens", in: panel, script: """
+                        [...document.querySelectorAll('#colorpicker input')].some(input =>
+                            input.checkVisibility({visibilityProperty:true,opacityProperty:true}) && input.offsetWidth > 0)
+                        """)
+                    record(label + " picker", .verified, "Opened the popup menu and displayed the color picker inputs.")
+                    return
+                }
                 if parts.dropFirst().first == "/capture-check" {
                     tab.go(URL(string: base + "/capture-check")!)
                     try await wait("tall capture fixture is visible") {
@@ -782,6 +818,24 @@ import WebKit
                     let scope = store.extensions.installed.count == 1 ? label : "Combined profile"
                     record(scope + " ad-path blocking", allowed && blocked && requests == 0 ? .verified : .failed,
                            "Control ran=\(allowed); ad script absent=\(blocked); ad requests=\(requests).")
+                    // Never replace a cold miss with a later success. Compare a new
+                    // web view with a reload to distinguish delayed rule activation.
+                    if allowed && requests > 0, let server {
+                        for fresh in [true, false] {
+                            let before = server.requests["/88/tag.min.js"] ?? 0
+                            let target = fresh ? store.newBlankTab() : tab
+                            let path = fresh ? "fresh tab" : "original tab"
+                            var probeURL = url
+                            probeURL.append(queryItems: [URLQueryItem(name: "retry", value: fresh ? "new" : "original")])
+                            target.go(probeURL)
+                            try await waitJavaScript("ad fixture control in " + path, in: target.web,
+                                                     script: "document.readyState === 'complete' && document.title === 'Vane ad fixture' && window.fixtureAllowed === true && location.search === '?\(probeURL.query ?? "")'")
+                            let absent = try await target.web.evaluateJavaScript("window.fixtureBlocked !== true") as? Bool == true
+                            let delta = (server.requests["/88/tag.min.js"] ?? 0) - before
+                            record(scope + " ad-path " + path, absent && delta == 0 ? .verified : .failed,
+                                   "Control ran; ad script absent=\(absent); ad requests=\(delta).")
+                        }
+                    }
                 }
                 record(label + " errors after page", context.errors.isEmpty ? .verified : .unavailable,
                        context.errors.isEmpty ? "None." : ExtensionDiagnostics.describe(context.errors))

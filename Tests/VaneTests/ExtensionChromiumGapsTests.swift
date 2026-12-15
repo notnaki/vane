@@ -221,6 +221,36 @@ import XCTest
         XCTAssertEqual(paths, "nested/file.js,./../outside.js,style.css,fixture,./nested/file.js,7,script.js")
     }
 
+    func testDownloadsPermissionProbesUseRequiredGrantsAndNativeOriginChecks() throws {
+        for required in [[], ["downloads"], ["downloads", "downloads.open"], ["downloads.open"]] as [[String]] {
+            let js = try XCTUnwrap(JSContext())
+            js.exceptionHandler = { _, error in XCTFail(error?.toString() ?? "JS exception") }
+            let names = String(decoding: try JSONEncoder().encode(required), as: UTF8.self)
+            js.evaluateScript("""
+                const results = {};
+                globalThis.chrome = {
+                  runtime: {getManifest: () => ({manifest_version:3,permissions:\(names),optional_permissions:['downloads']})},
+                  permissions: {contains({permissions, origins}) {
+                    if (permissions.some(name => name !== 'tabs')) throw Error('native validation');
+                    return Promise.resolve(!origins);
+                  }}
+                };
+                """)
+            js.evaluateScript(ExtensionChromiumGaps.script)
+            js.evaluateScript("""
+                chrome.permissions.contains({permissions:['downloads','tabs']}).then(ok => results.base = ok);
+                chrome.permissions.contains({permissions:['downloads.open']}, ok => results.open = ok);
+                chrome.permissions.contains({permissions:['downloads'],origins:['https://example.test/*']}).then(ok => results.site = ok);
+                try { chrome.permissions.contains({permissions:['downloads','invalid']}); }
+                catch (e) { results.invalid = e.message; }
+                """)
+            XCTAssertEqual(js.evaluateScript("results.base")?.toBool(), required.contains("downloads"))
+            XCTAssertEqual(js.evaluateScript("results.open")?.toBool(), required.count == 2)
+            XCTAssertEqual(js.evaluateScript("results.site === false")?.toBool(), true)
+            XCTAssertEqual(js.evaluateScript("results.invalid")?.toString(), "native validation")
+        }
+    }
+
     func testBlockingPermissionProbeKeepsValidationForOtherInputs() throws {
         let js = try XCTUnwrap(JSContext())
         js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
@@ -390,6 +420,27 @@ import XCTest
             return JSON.stringify([results, tabs.onUpdated.count()]);
             """, arguments: [:], in: nil, contentWorld: .page)
         XCTAssertEqual(result as? String, #"[[["history","https://example.test/okLate",null],["history","https://example.test/ok","doc"],["hash","https://example.test/ok#fragment",0],["history","https://example.test/okResume","doc"]],0]"#)
+    }
+
+    func testCallbackAdaptersCanEnumerateInheritedMethodsWithoutAddingPermissions() throws {
+        for script in [ExtensionChromiumGaps.script, ExtensionChromiumGaps.contentScript] {
+            let js = try XCTUnwrap(JSContext())
+            js.exceptionHandler = { _, error in XCTFail(error?.toString() ?? "JS exception") }
+            js.evaluateScript("""
+                const local = Object.create({get(key, cb) { cb(this === local && key === 'test'); }});
+                const runtime = Object.create({sendMessage() { return this === runtime; }});
+                runtime.getManifest = () => ({manifest_version:3, permissions:['storage']});
+                globalThis.chrome = {runtime,storage:{local}};
+                """)
+            js.evaluateScript(script)
+            let result = js.evaluateScript("""
+                const copy = source => Object.fromEntries(Object.entries(source));
+                let read = false;
+                copy(local).get('test', value => { read = value; });
+                [copy(runtime).sendMessage(), read, typeof copy(local).set, typeof chrome.tabs].join(',')
+                """)?.toString()
+            XCTAssertEqual(result, "true,true,undefined,undefined")
+        }
     }
 
     func testContentStorageKeysUseNativeAreaAndPreserveExistingMethods() throws {

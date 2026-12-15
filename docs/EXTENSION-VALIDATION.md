@@ -21,19 +21,19 @@ To reproduce, use a fresh extensioncheck directory under Downloads per row and r
 | SponsorBlock 6.1.6 | `mnjggcdmjocbbbhaepdhchncahnbgone,/segment-check` | Injected controls and sought to 8 seconds on the 3–8 second synthetic segment. |
 | Video Speed Controller 0.11.2 | `nffaoalbilbmmfgbnbgppjihopabppdk,/speed-check` | Faster button changed playback to 1.1×. |
 | Picture-in-Picture by Google 1.14 | `hkgfoiooedgoejojocmhlaklaeopbecg,/pip-check` | Toolbar action put the local video in PiP. Automatic entry handler unsupported. |
-| GoFullPage 8.13 | `fdpohaocaechififmbbbbbknoalclacl,/capture-check` | Capture page opened but no image taller than the viewport was verified before timeout. |
+| GoFullPage 8.13 | `fdpohaocaechififmbbbbbknoalclacl,/capture-check` | Originally timed out. After fixing optional download permission probes, the results page displayed a captured image taller than the viewport. File export not tested. |
 | OneTab 2.24 | `chphlpgkkbolifaimnlloiipkdnihall` | Startup without reported errors. No action popup exposed; tab collection not exercised. |
-| uBlock Origin Lite 2026.1214.1444 | `ddkjiahejlhfcafbddmgiahcphecmpfh,/ad-check` | Immediate run failed: the ad script reached the server. With `VANE_EXTENSIONCHECK_SETTLE=120`, the control ran and the server received zero ad requests. Cold-start protection remains unverified. |
+| uBlock Origin Lite 2026.1214.1444 | `ddkjiahejlhfcafbddmgiahcphecmpfh,/ad-check` | Cold start failed in isolation. The first page and a fresh tab each sent one ad request; a subsequent reload in the original tab sent zero. The control ran on all three. An earlier run with `VANE_EXTENSIONCHECK_SETTLE=120` also blocked the request. Later successes do not clear the initial failure. |
 | Google Translate 2.0.18 | `aapbdbdomjkkjkaonfhkkikfgjllcleb` | Popup showed translate and options controls. Page translation not tested. |
 | Google Keep 4.26501.600.1 | `lpcaedmchfhocbbapmcbpinfpgnhiddi` | Startup without reported errors. No action popup exposed; saving not tested. |
 | JSON Formatter | `bcjindcccaagfpapjjmafapmmgkkhgoa` | Store download failed; excluded from activated count. |
 | React Developer Tools 8.0.1 | `fmkadmapgofadopljbjfkapdkoienihi` | Popup correctly reported no React on the plain fixture. Inspector not tested. |
 | Vue.js devtools 8.2.1 | `nhdogjmejiglipccpnnnanhbledajbpd` | Popup correctly reported no Vue on the plain fixture. Inspector not tested. |
 | Wappalyzer 6.12.11 | `gppongmhjkpfnbhagpmjfkannfbllamg` | After foreground readiness fix, popup rendered technology and privacy controls. No consent given. |
-| ColorZilla 4.1 | `bhlhnicpbhignbdhedgjhgdocnmhomnp` | Startup succeeded. Popup failed the usable DOM deadline. |
+| ColorZilla 4.1 | `bhlhnicpbhignbdhedgjhgdocnmhomnp,/picker-check` | The generic popup check missed the menu. After exposing inherited methods to callback adapters, clicking Color Picker displayed its inputs. Pixel sampling not tested. |
 | WhatFont 3.3.0 | `jabopobgcpjmedljpbcaablpmlmfcogm` | Startup without reported errors. No action popup exposed; picking not tested. |
 | AdBlock 6.58.0 | `gighmmpiobklfepjocnamgkkbiglidom` | Popup displayed page counters. Remote configuration error; no blocking verdict. |
-| Decentraleyes 3.0.3 | `ldpochfccmkkmhdbclfhpagapcfdljkj` | Popup displayed resource counter. Network prediction setting unavailable; no CDN replacement verdict. |
+| Decentraleyes 3.0.3 | `ldpochfccmkkmhdbclfhpagapcfdljkj,/prediction-check` | Previously missing network prediction setting now works. Verified the profile veto, its removal on disable, and restoration on re-enable. CDN replacement not tested. |
 | Privacy Badger 2026.9.15.2 | `pkehgijcmpdhfbdbbnkijodmdjhbjlgp` | Welcome popup displayed. No tracking verdict. |
 | Vimium 2.4.2 | `dbepggeogbaibhgnhhndojpepiihcmeb` | Popup displayed key status and exclusion controls. Keyboard navigation not exercised. |
 
