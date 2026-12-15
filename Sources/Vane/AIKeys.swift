@@ -66,7 +66,7 @@ package enum AIKeys {
     /// Delete every account, including orphaned API and ChatGPT credentials, in this
     /// instance's exact service. Neighbouring data-directory namespaces are untouched.
     /// A bare delete, not `IntegrationTokens.Keychain`: scripts/check-cloud-ai.sh compiles this file alone.
-    static func deleteEverything(namespace: String?, delete: (CFDictionary) -> OSStatus = SecItemDelete) -> Bool {
+    package static func deleteEverything(namespace: String?, delete: (CFDictionary) -> OSStatus = SecItemDelete) -> Bool {
         lane.withLock {
             var q = query(account: "", namespace: namespace)
             q.removeValue(forKey: kSecAttrAccount as String)
@@ -78,7 +78,7 @@ package enum AIKeys {
 
     /// Finishes or removes items an interrupted save left in this instance's exact service
     /// (see `KeychainReplace.settle`).
-    static func settlePending(namespace: String?, finish: Bool,
+    package static func settlePending(namespace: String?, finish: Bool,
                               operations: KeychainReplace.Operations = .init()) -> KeychainReplace.Settled {
         lane.withLock {
             var q = query(account: "", namespace: namespace)

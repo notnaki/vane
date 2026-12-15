@@ -3,6 +3,7 @@ import CryptoKit
 import Security
 import SwiftUI
 import vane
+import VanePasswords
 
 // Moved out of Sources/Vane/LiveFolders.swift: the wire, the reconcile rules, the OAuth web
 // flow, and the refresh engine. `vane` keeps `LiveFoldersState` (what the sidebar reads) and

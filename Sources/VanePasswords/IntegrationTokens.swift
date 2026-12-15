@@ -1,4 +1,5 @@
 import Foundation
+import vane
 import Security
 
 /// Native integration grants never share the Internet-password namespace used by web
@@ -21,7 +22,7 @@ package struct IntegrationTokens: Sendable {
         package var delete: @Sendable (String, UUID) -> Bool = { IntegrationTokens(profileID: $1).delete(account: $0) }
     }
 
-    package static let legacyOrigin = PasswordOrigin(host: "api.github.com")
+    package static let legacyOrigin = PasswordOrigin.gitHubIntegrationLegacy
     private static let creator: NSNumber = 0x5661_6E65
     private let profileID: UUID
     private let dataDir: String?

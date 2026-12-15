@@ -1,4 +1,5 @@
 import Foundation
+import vane
 
 /// The signed browser smoke runs in an explicitly isolated directory and re-enters the
 /// exact same app for cleanup. Only disposable credentials in that namespace are touched.

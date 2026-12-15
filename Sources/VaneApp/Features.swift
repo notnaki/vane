@@ -36,6 +36,7 @@ import VaneSpaceTools
     LiveFoldersHooks.install()
     WindowsHooks.install()
     ToolsHooks.install()
+    PermissionsHooks.install()
     StorageHooks.install()
     ReaderHooks.install()
     BlockerHooks.install()

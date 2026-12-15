@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneTools
 @testable import VaneSpaceTools
 @testable import VaneExtensions
 @testable import VaneImport
