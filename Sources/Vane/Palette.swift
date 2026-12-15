@@ -690,8 +690,7 @@ package struct CommandField: NSViewRepresentable {
     /// Return true to swallow the key; false lets the field editor have it.
     let onKey: (Key) -> Bool
 
-    /// The memberwise initializer, spelled out so the Ask on Page panel (VaneAI) can use it.
-    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can place one.
+    /// The memberwise initializer, spelled out so the Ask on Page panel (VaneAI) and the welcome preview (VaneWindows) can use it.
     package init(text: Binding<String>, prompt: String, selectAll: Bool, label: String, hint: String,
                  font: NSFont = Look.Typography.input.native, textColor: NSColor? = nil,
                  focusRequest: Int = 0, canFocus: @escaping () -> Bool = { true },
@@ -708,9 +707,6 @@ package struct CommandField: NSViewRepresentable {
         self.canFocus = canFocus
         self.completion = completion
         self.closedKeyLoop = closedKeyLoop
-        self.prompt = prompt; self.selectAll = selectAll; self.label = label; self.hint = hint
-        self.font = font; self.textColor = textColor; self.focusRequest = focusRequest
-        self.canFocus = canFocus; self.completion = completion; self.closedKeyLoop = closedKeyLoop
         self.onKey = onKey
     }
 
