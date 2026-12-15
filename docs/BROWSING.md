@@ -23,7 +23,8 @@ screen, the sidebar button moves to the top-left corner.
 
 Move the pointer over the sidebar to reveal the address pill's pinned extensions,
 **Copy Link**, and **Site Controls**, and Today's **Clear** button. Hover a tab to see its
-close button.
+close button. Rest the pointer on it to preview how its page last looked; asleep tabs show
+their last picture and aren't woken. Turn this off in **Settings → General → Previews**.
 
 Double-click a tab, favourite, or split pane to rename it. <kbd>Return</kbd> saves,
 <kbd>Esc</kbd> cancels, and an empty name restores the page title.
@@ -218,7 +219,9 @@ In Downloads, Archived Tabs, and Reading Queue, **Filter** narrows the list by p
 Its **⋯** menu has more filters and actions such as **Clear Downloads**.
 
 **Reopen Closed Tab** (<kbd>⇧⌘T</kbd>) brings back any of the last 32 closed tabs until
-you quit, with their Back/Forward history.
+you quit, with their Back/Forward history. For 10 seconds after a close, <kbd>⌘Z</kbd> does
+the same, as long as nothing else has something to undo (a text field, a rename, or a
+caret in the page).
 
 Downloads can be paused, resumed, or retried where the server allows. See
 [download reliability](DOWNLOAD-RELIABILITY.md).

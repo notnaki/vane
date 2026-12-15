@@ -393,6 +393,7 @@ checks, see [release validation](RELEASING.md#updater-and-distribution-validatio
 | [`Sources/VaneUpdater/Updater.swift`](../Sources/VaneUpdater/Updater.swift) | Release checks and authenticated XPC installation; the signed installer checks Gatekeeper and removes update quarantine before the locked, crash-recoverable swap. |
 | [`Tests/VaneTests/`](../Tests/VaneTests/) | XCTest browser and UI regressions. |
 | [`scripts/`](../scripts/) | Browser smoke, release-candidate, packaging, and integration checks. |
+| [`iOS/`](../iOS/README.md) | The iPhone app, which syncs Spaces and tabs with the Mac over iCloud. Built with XcodeGen. |
 
 Additional persistence areas include `Backup*`, `ReadingQueue*`, `SpaceTemplate*`, and
 `SiteBoost*` under `Sources/Vane`. The signed XPC entry points live under
