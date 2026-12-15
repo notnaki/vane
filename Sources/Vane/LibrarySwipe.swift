@@ -738,6 +738,7 @@ private struct LibrarySwipe: ViewModifier {
                 // rather than decoding every profile's Spaces on vertical/page scrolls.
                 claim = travel.x > 0 && store.strip.first?.id == space ? .mine : .theirs
             }
+            if claim == .mine { NativeSidebarLiveScroll.end(in: window) }
         }
         // Battery Saver keeps the swipe, as it keeps Space swipes; only Reduce Motion drops it.
         if claim == .mine, valid(action, in: store), !Motion.spaceReduced {
