@@ -1297,7 +1297,7 @@ extension TabStore {
             self[keyPath: source] = shapes.from
             self[keyPath: dest] = shapes.to
             for tab in tabs where moving.contains(tab.id.uuidString) && !isTabLocked(tab.id) {
-                TidyTitles.refresh(tab)
+                TidyHooks.refreshTitle(tab)
             }
             applyOrder(kind(of: source))
             applyOrder(want)
@@ -1543,7 +1543,7 @@ extension TabStore {
                 guard let i = tabs.firstIndex(where: { $0.id == want }) else { continue }
                 let tab = tabs.remove(at: i)
                 tab.kind = .today
-                TidyTitles.refresh(tab)
+                TidyHooks.refreshTitle(tab)
                 tabs.insert(tab, at: TabStore.clampedDestination(
                     others: tabs.map(\.kind), moving: .today, to: 0))
             }

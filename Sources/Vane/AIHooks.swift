@@ -19,4 +19,6 @@ import SwiftUI
     package static var sanitize: (String) -> String = { $0 }
     package static var check: () -> [(String, Bool)] = { [] }
     package static var providerSettings: () -> AnyView = { AnyView(EmptyView()) }
+    /// Ask on Page's panel (Sources/VaneAI/AskPanel.swift), drawn while the find bar is in Ask mode.
+    package static var askPanel: (_ session: Find, _ ask: AskOnPage, _ tab: Tab) -> AnyView = { _, _, _ in AnyView(EmptyView()) }
 }

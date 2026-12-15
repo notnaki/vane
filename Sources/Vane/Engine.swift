@@ -762,7 +762,7 @@ package struct TitleReveal: Equatable, Sendable {
     func replaceHome(with url: URL) { homeURL = url }
     /// Whether this row is on the page it stands for. Always true for a row with no home.
     /// See `TabRowGlyph.decide`, which turns a wandered parked row's × back into "go home".
-    var atHome: Bool { TabStore.goesHome(home: homeURL, at: currentURL) == nil }
+    package var atHome: Bool { TabStore.goesHome(home: homeURL, at: currentURL) == nil }
     /// What a favourite or a pinned row is written down as. `savePins` and
     /// `saveCurrentSpace` both write it and must agree, or the Space fingerprint they feed
     /// would read one of the two as somebody else's edit and tear the Space down on every
@@ -771,7 +771,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// Favourites and Pinned both *stay*: neither auto-archives, ⌘W leaves both where they
     /// are, and both are written down so they come back after a relaunch. Almost everything
     /// that used to ask "is this pinned?" means this.
-    var stays: Bool { kind != .today }
+    package var stays: Bool { kind != .today }
     /// True while this tab has no live page — see `suspend()`. Published so anything that
     /// wants to badge the strip can, but nothing does: suspension is meant to be invisible.
     @Published package private(set) var suspended = false {
@@ -1231,7 +1231,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// what the row will draw. `was` is what the row said a moment ago, so it can be faded
     /// out from under the new one. A no-op when the name did not actually change — the model
     /// agreeing with the cheap answer is not an event.
-    func noteAITitle(replacing was: String) {
+    package func noteAITitle(replacing was: String) {
         guard was != TidyTitles.title(for: self) else { return }
         titleReveal = TitleReveal(count: titleReveal.count + 1, from: was)
     }
@@ -5003,7 +5003,7 @@ package struct Stash {
     private func setKind(_ tab: Tab, _ kind: TabKind) {
         guard tab.kind != kind else { return }
         tab.kind = kind
-        TidyTitles.refresh(tab)
+        TidyHooks.refreshTitle(tab)
     }
 
     /// One drop for the whole sidebar: `id` lands before or after `target` and takes on the

@@ -649,7 +649,7 @@ struct PaletteRow: Identifiable {
 ///
 /// Internal, not private: the find bar needs the same three things (selected on open, Return
 /// and Shift-Return seen first, focus that stays put), only smaller.
-struct CommandField: NSViewRepresentable {
+package struct CommandField: NSViewRepresentable {
     package enum Key {
         case up, down, enter, shiftEnter, commandEnter, tab, escape, forget, backspace
         /// A delete removed only the highlighted inline completion; what was typed is unchanged.
@@ -678,6 +678,26 @@ struct CommandField: NSViewRepresentable {
     var closedKeyLoop = false
     /// Return true to swallow the key; false lets the field editor have it.
     let onKey: (Key) -> Bool
+
+    /// The memberwise initializer, spelled out so the Ask on Page panel (VaneAI) can use it.
+    package init(text: Binding<String>, prompt: String, selectAll: Bool, label: String, hint: String,
+                 font: NSFont = Look.Typography.input.native, textColor: NSColor? = nil,
+                 focusRequest: Int = 0, canFocus: @escaping () -> Bool = { true },
+                 completion: String? = nil, closedKeyLoop: Bool = false,
+                 onKey: @escaping (Key) -> Bool) {
+        _text = text
+        self.prompt = prompt
+        self.selectAll = selectAll
+        self.label = label
+        self.hint = hint
+        self.font = font
+        self.textColor = textColor
+        self.focusRequest = focusRequest
+        self.canFocus = canFocus
+        self.completion = completion
+        self.closedKeyLoop = closedKeyLoop
+        self.onKey = onKey
+    }
 
     /// ⌥⌘⌫ never reaches `doCommandBySelector`: the field editor has no action bound to that
     /// combination, so AppKit drops it before the delegate is asked. Anything carrying ⌘ is
@@ -729,7 +749,7 @@ struct CommandField: NSViewRepresentable {
         }
     }
 
-    func makeNSView(context: Context) -> NSTextField {
+    package func makeNSView(context: Context) -> NSTextField {
         let f = BarField(string: text)
         f.closedKeyLoop = closedKeyLoop
         context.coordinator.watchSelection(of: f)
@@ -750,7 +770,7 @@ struct CommandField: NSViewRepresentable {
         return f
     }
 
-    func updateNSView(_ f: NSTextField, context: Context) {
+    package func updateNSView(_ f: NSTextField, context: Context) {
         // The coordinator holds a copy of this struct, so refresh it or the callbacks below
         // keep calling into the state the view had when it was first made.
         context.coordinator.parent = self
@@ -781,15 +801,15 @@ struct CommandField: NSViewRepresentable {
         context.coordinator.take(f, selectAll: selectAll)
     }
 
-    static func dismantleNSView(_ nsView: NSTextField, coordinator: Coordinator) {
+    package static func dismantleNSView(_ nsView: NSTextField, coordinator: Coordinator) {
         coordinator.invalidate()
         nsView.delegate = nil
         (nsView as? BarField)?.onMount = nil
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    package func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+    @MainActor package final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: CommandField
         var focusRequest: Int?
         /// The field holds `parent.text` plus a selected completion tail.
@@ -864,7 +884,7 @@ struct CommandField: NSViewRepresentable {
             pendingField = nil
         }
 
-        func controlTextDidChange(_ note: Notification) {
+        package func controlTextDidChange(_ note: Notification) {
             guard let f = note.object as? NSTextField else { return }
             let hadCompletion = showsCompletion
             showsCompletion = false
@@ -877,7 +897,7 @@ struct CommandField: NSViewRepresentable {
             parent.text = f.stringValue
         }
 
-        func control(_ control: NSControl, textView: NSTextView,
+        package func control(_ control: NSControl, textView: NSTextView,
                      doCommandBy selector: Selector) -> Bool {
             // Shift-Return arrives as an ordinary insertNewline:, so the modifier has to be
             // read off the event that caused it.

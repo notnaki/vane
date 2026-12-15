@@ -21,5 +21,6 @@ extension AIHooks {
         sanitize = { AppleAI.sanitize($0) }
         check = { AppleAI.check() }
         providerSettings = { AnyView(AIProviderSettings()) }
+        askPanel = { AnyView(AskPanel(session: $0, ask: $1, tab: $2)) }
     }
 }

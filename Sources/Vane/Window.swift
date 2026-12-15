@@ -2405,7 +2405,7 @@ extension TabStore {
     /// "Nobody has it" is either of AppKit's two spellings — the window is its own first
     /// responder, or the first responder is a view that has already left the window — so the
     /// answer does not depend on which of the two happens first.
-    func focusPage(from previousPage: NSView? = nil, remaining: Int = 12,
+    package func focusPage(from previousPage: NSView? = nil, remaining: Int = 12,
                    waitingFor dismissedResponder: NSResponder? = nil) {
         DispatchQueue.main.async { [weak self, weak previousPage, weak dismissedResponder] in
             guard let self, let window, palette == nil,

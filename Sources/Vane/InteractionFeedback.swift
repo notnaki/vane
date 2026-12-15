@@ -188,7 +188,7 @@ package struct TactileButtonStyle: ButtonStyle {
 
 /// Small utility controls share a steady hit target, a quiet hover fill, and the
 /// same press acknowledgement as the browser chrome.
-struct CompactControlStyle: ButtonStyle {
+package struct CompactControlStyle: ButtonStyle {
     var size: CGFloat = Look.control
     var bar = false
     @Environment(\.spaceChromeTheme) private var chromeTheme
@@ -197,9 +197,14 @@ struct CompactControlStyle: ButtonStyle {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @State private var hovering = false
 
+    package init(size: CGFloat = Look.control, bar: Bool = false) {
+        self.size = size
+        self.bar = bar
+    }
+
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
 
-    func makeBody(configuration: Configuration) -> some View {
+    package func makeBody(configuration: Configuration) -> some View {
         TactileButtonStyle().makeBody(configuration: configuration)
             .frame(width: size, height: size)
             .contentShape(.rect)

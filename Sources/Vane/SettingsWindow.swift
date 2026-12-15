@@ -157,7 +157,7 @@ package enum LinkTarget {
     /// Open straight at one pane — Help ▸ Keyboard Shortcuts, and anything else that means
     /// "the setting you are after is over there".
     /// Passwords, Privacy and Search live in a vane://settings tab — see VanePages.swift.
-    static func show(tab: String) {
+    package static func show(tab: String) {
         // Select before installing or revealing the hosting view. Keep old Icon links
         // pointed at the picker in its new home.
         selection.id = tab == "icon" ? "appearance" : tab

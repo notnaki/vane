@@ -446,7 +446,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             TidyProgress.shared.ended(stamp)
             rebuild()                     // so Undo Tidy Tabs enables, and Tidy re-enables
         }
-        let groups = await TidyTabs.plan(for: s)
+        let groups = await TidyHooks.plan(s)
         // Cancelled is the one silent exit: the user asked for it, and the spinner going
         // away is the answer.
         guard !Task.isCancelled else { return }
