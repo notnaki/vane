@@ -36,7 +36,7 @@ struct ThemeWash: VectorArithmetic {
         // The source controls color, never transparency. Solid always covers the window.
         let alpha = colors.backgroundOpacity(glass: glass)
         let grain = (space?.grain ?? 0) * alpha
-        if colors.sidebar == BrowserColors.defaultSidebar {
+        if colors.sidebar == .neutral {
             let white = dark ? 0.14 : 0.96
             return Self(colors: [ThemeColor(red: white, green: white, blue: white)],
                         strength: 1, opacity: alpha, grain: 0)

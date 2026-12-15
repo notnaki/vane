@@ -3,28 +3,54 @@ import Observation
 
 /// Empty overrides follow the next level: Space → sidebar → controls.
 package struct BrowserColors: Codable, Equatable {
-    // An empty stored sidebar follows the Space. Global can instead opt out
-    // of tinting without changing the source or overwriting a Space palette.
-    static let defaultSidebar = "default"
-    var sidebar = ""
-    package var globalSwatch: String {
-        get { sidebar == Self.defaultSidebar ? "" : sidebar }
-        set { sidebar = newValue.isEmpty ? Self.defaultSidebar : newValue }
+    // Keep the original single-string format on disk.
+    enum Sidebar: Codable, Equatable {
+        case space, neutral, color(String)
+
+        init(stored: String) {
+            switch stored {
+            case "": self = .space
+            case "default": self = .neutral
+            default: self = .color(stored)
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            self.init(stored: try decoder.singleValueContainer().decode(String.self))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch self {
+            case .space: try container.encode("")
+            case .neutral: try container.encode("default")
+            case .color(let hex): try container.encode(hex)
+            }
+        }
     }
-    // Optional so palettes saved before the source picker still decode.
-    private var previousSidebar: String?
+
+    var sidebar = Sidebar.space
+    private var previousSidebar: Sidebar?
+    package var globalSwatch: String {
+        get {
+            if case .color(let hex) = sidebar { return hex }
+            return ""
+        }
+        set { sidebar = newValue.isEmpty ? .neutral : .color(newValue) }
+    }
     package var usesSpaceColors: Bool {
-        get { sidebar.isEmpty }
+        get { sidebar == .space }
         set {
             guard newValue != usesSpaceColors else { return }
             if newValue {
                 previousSidebar = sidebar
-                sidebar = ""
+                sidebar = .space
             } else {
-                sidebar = previousSidebar ?? Self.defaultSidebar
+                sidebar = previousSidebar ?? .neutral
             }
         }
     }
+
     // Older palettes stored the tint opacity before a fixed 40% glass multiplier.
     private var opacity: Double?
     private var glassTransparency: Double?
@@ -54,40 +80,15 @@ package struct BrowserColors: Codable, Equatable {
 /// Keep the inactive dark palette when relinking, just like the separate empty page.
 @MainActor @Observable package final class BrowserThemes {
     package static let shared = BrowserThemes(defaults: .vane)
-    private static let key = "browserColorPalettes"
-    private let defaults: UserDefaults
-
-    private struct Palettes: Codable {
-        var base = BrowserColors()
-        var dark: BrowserColors?
-        var separate = false
-        var glass: Bool? // Absent in older saved palettes.
-    }
-
-    private var palettes: Palettes {
-        didSet {
-            if let data = try? JSONEncoder().encode(palettes) {
-                defaults.set(data, forKey: Self.key)
-            }
-        }
+    private let store: BrowserThemeStore
+    private var palettes: BrowserPalettes {
+        didSet { store.save(palettes) }
     }
 
     init(defaults: UserDefaults) {
-        self.defaults = defaults
-        if let data = defaults.data(forKey: Self.key),
-           var saved = try? JSONDecoder().decode(Palettes.self, from: data) {
-            // Older versions allowed conflicting sources. Follow the base rule;
-            // usesSpaceColors retains the inactive Global swatch for each mode.
-            saved.dark?.usesSpaceColors = saved.base.usesSpaceColors
-            palettes = saved
-        } else {
-            var colors = BrowserColors()
-            colors.sidebar = defaults.string(forKey: "browserThemeColor") ?? ""
-            colors.empty = defaults.string(forKey: "browserEmptyPageColor") ?? ""
-            colors.separateEmpty = defaults.bool(forKey: "browserSeparateEmptyPageColor")
-            colors.border = defaults.string(forKey: "windowBorderColor") ?? ""
-            palettes = Palettes(base: colors)
-        }
+        let store = BrowserThemeStore(defaults: defaults)
+        self.store = store
+        palettes = store.load()
     }
 
     // Only the wash and the editor observe intermediate slider/wheel samples.
@@ -100,7 +101,7 @@ package struct BrowserColors: Codable, Equatable {
         return self[dark]
     }
 
-    package func previewSidebar(_ colors: BrowserColors, dark: Bool) {
+    package func previewColors(_ colors: BrowserColors, dark: Bool) {
         let slot = dark && separate
         if let preview, preview.dark != slot { finishPreview() }
         guard surface(dark: dark) != colors else { return }
@@ -176,11 +177,7 @@ package struct BrowserColors: Codable, Equatable {
 
     package func reset() {
         discardPreview()
-        palettes = Palettes()
-        for key in [BrowserPageFrame.hiddenKey, BrowserPageFrame.thicknessKey, BrowserPageFrame.opacityKey,
-                    BrowserAppearance.key, "browserThemeColor", "browserEmptyPageColor",
-                    "browserSeparateEmptyPageColor", "windowBorderColor"] {
-            defaults.removeObject(forKey: key)
-        }
+        palettes = BrowserPalettes()
+        store.clearOverrides()
     }
 }

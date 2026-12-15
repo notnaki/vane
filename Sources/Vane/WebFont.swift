@@ -25,9 +25,16 @@ import WebKit
     }
 
     // These WebKit setters are optional. Never send an unknown key to KVC.
-    private static func apply(_ value: Any, key: String, to preferences: WKPreferences) {
+    private static func supports(_ key: String, on preferences: WKPreferences) -> Bool {
         let setter = "_set" + key.prefix(1).uppercased() + key.dropFirst() + ":"
-        guard preferences.responds(to: NSSelectorFromString(setter)) else { return }
+        return preferences.responds(to: NSSelectorFromString(setter))
+    }
+
+    package var supportsFamily: Bool { Self.supports(familyKey, on: Self.defaults) }
+    package var supportsSize: Bool { Self.supports(sizeKey, on: Self.defaults) }
+
+    private static func apply(_ value: Any, key: String, to preferences: WKPreferences) {
+        guard supports(key, on: preferences) else { return }
         preferences.setValue(value, forKey: key)
     }
 

@@ -433,7 +433,7 @@ package struct PaletteRow: Identifiable {
     /// that is not a place — Report a Problem — this way: a chip where a favicon would be,
     /// so it reads as a button in a list of pages.
     var chip: Bool = false
-    /// A brand colour: the selected row fills with it and `image` is drawn as a white
+    /// A brand colour: the selected row fills with it and `image` is drawn as a contrasting
     /// template on it. Only the "Ask ChatGPT/Claude" row has one.
     var tint: Color? = nil
     /// The keystroke that does this without opening the bar at all, drawn down the right of
@@ -796,13 +796,23 @@ private enum CommandInk {
         self.activate = activate; self.forget = forget
     }
 
+    // A solid selection fill does not follow the browser's color scheme.
+    private static func selectionInk(_ tint: Color) -> Color {
+        guard let rgb = NSColor(tint).usingColorSpace(.displayP3) else { return .white }
+        let color = ThemeColor(red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent)
+        // Black and white have equal contrast at relative luminance ~0.179.
+        return color.luminance > 0.179 ? .black : .white
+    }
+
     package var body: some View {
         let on = selected
         let lit = hovering
+        let selectedInk = on ? Self.selectionInk(selectionColor) : Color.primary
+        let secondary = on ? selectedInk.opacity(0.85) : CommandInk.secondary
         HStack(spacing: Look.barRowSpacing) {
             if let image = row.image, row.tint != nil {
                 Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
-                    .foregroundStyle(on ? Look.barSelectedText : Look.barGlyph)
+                    .foregroundStyle(on ? selectedInk : secondary)
                     .frame(width: Look.rowIcon, height: Look.rowIcon)
             } else if let image = row.image {
                 SiteIcon(icon: image, size: Look.rowIcon, rounded: !row.detail.hasPrefix("file:"))
@@ -813,14 +823,14 @@ private enum CommandInk {
                     } else {
                         SpaceIcon(row.icon)
                             .font(Look.symbol)
-                            .foregroundStyle(CommandInk.secondary)
+                            .foregroundStyle(secondary)
                             .frame(width: Look.rowIcon, height: Look.rowIcon)
                     }
                 }
             } else if row.chip {
                 SpaceIcon(row.icon)
                     .font(Look.chipGlyph)
-                    .foregroundStyle(CommandInk.secondary)
+                    .foregroundStyle(secondary)
                     .frame(width: Look.chip, height: Look.chip)
                     .background(CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
                     // The chip is wider than the icon column, and centred on it, so the
@@ -829,13 +839,13 @@ private enum CommandInk {
             } else {
                 SpaceIcon(row.icon)
                     .font(Look.symbol)
-                    .foregroundStyle(CommandInk.secondary)
+                    .foregroundStyle(secondary)
                     .frame(width: Look.rowIcon, height: Look.rowIcon)
             }
             Text(row.title).font(Look.rowText).lineLimit(1)
-                .foregroundStyle(on ? Color.primary : CommandInk.text)
+                .foregroundStyle(on ? selectedInk : CommandInk.text)
             if !row.subtitle.isEmpty {
-                Text(row.subtitle).font(Look.text).foregroundStyle(CommandInk.secondary).lineLimit(1)
+                Text(row.subtitle).font(Look.text).foregroundStyle(secondary).lineLimit(1)
                     .truncationMode(.head).layoutPriority(1)
             }
             Spacer(minLength: Look.inset)
@@ -847,7 +857,7 @@ private enum CommandInk {
                 Button(action: forget) {
                     Image(systemName: "xmark")
                         .font(Look.chipGlyph)
-                        .foregroundStyle(CommandInk.secondary)
+                        .foregroundStyle(secondary)
                         .frame(width: Look.chip, height: Look.chip)
                         .background(CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
                 }
@@ -865,17 +875,17 @@ private enum CommandInk {
             // selected row's are the bright pair, because that is the one Return presses.
             if !row.shortcut.isEmpty {
                 Text(row.shortcut).font(Look.rowText)
-                    .foregroundStyle(on ? Color.primary : CommandInk.secondary)
+                    .foregroundStyle(on ? selectedInk : secondary)
                     .lineLimit(1).layoutPriority(1)
             }
             if !row.trailing.isEmpty {
                 Text(row.trailing).font(Look.rowText)
-                    .foregroundStyle(on ? Color.primary : CommandInk.secondary)
+                    .foregroundStyle(on ? selectedInk : secondary)
                     .lineLimit(1).layoutPriority(1)
                 // Arc's selected chip turns solid white, its arrow in the row's brand or Space colour.
                 Image(systemName: "arrow.right")
                     .font(Look.chipGlyph)
-                    .foregroundStyle(on ? selectionColor : CommandInk.secondary)
+                    .foregroundStyle(on ? selectionColor : secondary)
                     .frame(width: Look.chip, height: Look.chip)
                     .background(on ? Look.barSelectedText : CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
             }

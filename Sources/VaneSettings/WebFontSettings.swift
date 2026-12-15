@@ -51,6 +51,7 @@ private struct WebFontRow: View {
                 return match
             }
             .frame(width: 210)
+            .disabled(!font.supportsFamily)
             EditableFontChoice(label: font.title + " size", options: ["9", "10", "11", "12", "13", "14",
                 "15", "16", "18", "20", "22", "24", "28", "32", "36", "48"], value: String(size)) { input in
                 guard let number = Int(input), WebFont.sizes.contains(number) else { return String(size) }
@@ -59,6 +60,7 @@ private struct WebFontRow: View {
                 return String(number)
             }
             .frame(width: 68)
+            .disabled(!font.supportsSize)
             .help("Enter a size from 6 to 96")
         }
     }
@@ -84,6 +86,7 @@ private struct EditableFontChoice: NSViewRepresentable {
     }
 
     func updateNSView(_ box: NSComboBox, context: Context) {
+        box.isEnabled = context.environment.isEnabled
         context.coordinator.commit = commit
         if box.currentEditor() == nil, box.stringValue != value { box.stringValue = value }
     }
