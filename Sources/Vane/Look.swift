@@ -252,7 +252,7 @@ package enum Look {
     /// Above Little Arc's bar. Its row is the address pill's own height rather than the
     /// sidebar's `topRow`, so the padding that puts that row's centre on the traffic
     /// lights' line is a different number — the same line, arrived at from a taller row.
-    static let littleTopInset: CGFloat = lightsCentre - pillHeight / 2
+    package static let littleTopInset: CGFloat = lightsCentre - pillHeight / 2
     package static let footer: CGFloat = 28
     /// Matching end controls keep the Space strip centered in the sidebar.
     package static let footerControl: CGFloat = 32
@@ -297,9 +297,9 @@ package enum Look {
     /// The card that asks whether a link may leave for another app: “Open “Zoom”?”.
     /// Wide enough for Cancel, Always Allow and Allow on one line beside a `paneMargin`
     /// on each side, which is what stops the three buttons stacking.
-    static let appPrompt: CGFloat = 400
+    package static let appPrompt: CGFloat = 400
     /// The handler’s icon on it, at the size macOS draws an app icon in a dialog of its own.
-    static let appIcon: CGFloat = 48
+    package static let appIcon: CGFloat = 48
 
     /// The Site Control Center popover: Arc's width. It grows taller when Permissions opens,
     /// never wider — it hangs off the address pill, not off the window.

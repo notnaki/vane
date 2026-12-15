@@ -4161,7 +4161,7 @@ package struct Stash {
 
     /// Just the id, for a caller that already has the profile's Spaces in hand —
     /// `Spaces.resolve`, which would otherwise re-read spaces.json to hand one straight back.
-    nonisolated static func lastSpaceID(for profileID: UUID,
+    package nonisolated static func lastSpaceID(for profileID: UUID,
                                         defaults: UserDefaults = .vane) -> UUID? {
         defaults.string(forKey: lastSpaceKey(profileID)).flatMap(UUID.init(uuidString:))
     }

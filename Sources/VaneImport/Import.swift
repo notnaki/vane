@@ -2,6 +2,7 @@ import AppKit
 import UniformTypeIdentifiers
 import vane
 import VanePasswords
+import VaneTools
 
 extension PasswordImport {
     // MARK: UI

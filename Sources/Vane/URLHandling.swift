@@ -39,36 +39,8 @@ import AppKit
     package static func open(_ urls: [URL], onReady: (@MainActor ([URL]) -> Void)? = nil) {
         AppLifecycle.shared.afterBootstrap {
             if let onReady { onReady(urls) }
-            else { openReady(urls) }
+            else { LinksHooks.openURLs(urls) }
         }
-    }
-
-    private static func openReady(_ urls: [URL]) {
-        // A local file only if Vane can draw it. A GetURL/odoc event is attacker-reachable
-        // and Launch Services is not the only thing that can send one, so `open -a Vane
-        // archive.zip` must not reach a tab — WebKit would treat an unrenderable file as a
-        // download and copy it into ~/Downloads.
-        // Filtered in place rather than partitioned, because the order of the batch is the
-        // order the links were sent in and the loop below relies on it.
-        let openable = Set(Files.opens(urls))
-        let urls = urls.filter { !$0.isFileURL || openable.contains($0) }
-        guard !urls.isEmpty else { return }
-        // A loop, not `filter`: `hand` opens windows, and `filter`'s order of evaluation is
-        // not the batch's order to rely on for side effects. Three links from one message
-        // must arrive in the order they were sent.
-        var rest: [URL] = []
-        for url in urls where !AirTraffic.hand(url) { rest.append(url) }
-        // `hasWindow` is read after the rules have run: a rule that just opened the first
-        // window is exactly why the link under it should become a tab in it.
-        if !rest.isEmpty {
-            switch LittleArc.route(preferLittle: Prefs.openLinksInLittleArc,
-                                   hasWindow: Windows.main != nil) {
-            case .little:    rest.forEach { LittleArc.open($0) }
-            case .tab:       rest.forEach { Windows.main?.newTab($0) }
-            case .newWindow: Windows.open(urls: rest)
-            }
-        }
-        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// What we are willing to load from another app. A GetURL event is attacker-reachable
@@ -93,74 +65,5 @@ import AppKit
                 URLHandling.open([url])
             }
         }
-    }
-
-    // MARK: - Default browser
-
-    /// LaunchServices answers for a concrete url, not a scheme; https is the one that
-    /// decides whether the OS thinks you are a browser.
-    package static var isDefaultBrowser: Bool {
-        guard let me = Bundle.main.bundleIdentifier,
-              let app = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!),
-              let handlerID = Bundle(url: app)?.bundleIdentifier
-        else { return false }
-        return handlerID == me
-    }
-
-    /// macOS 12+ API, so no LSSetDefaultHandlerForURLScheme fallback is reachable at our
-    /// 26.0 deployment target. macOS puts up its own "Use Vane as your default browser?"
-    /// confirmation; a refusal there comes back as an error, not a silent no-op.
-    package static func makeDefaultBrowser() {
-        let me = Bundle.main.bundleURL
-        // https alone is what puts up macOS's one "default web browser?" question. Asking
-        // for http in the same breath made a second request race that dialog and fail at
-        // once with "The file couldn't be opened" — an alert over a question the user had
-        // not answered yet. So http follows only once https has been answered, and a
-        // refusal in the system's own dialog is not an error worth a second dialog.
-        NSWorkspace.shared.setDefaultApplication(at: me, toOpenURLsWithScheme: "https") { error in
-            // Only Sendable pieces cross to the main actor; NSError is not.
-            let reason = error?.localizedDescription
-            let refused = (error as NSError?).map {
-                $0.domain == NSCocoaErrorDomain && $0.code == NSUserCancelledError
-            } ?? false
-            Task { @MainActor in
-                if reason == nil || isDefaultBrowser {
-                    NSWorkspace.shared.setDefaultApplication(at: me, toOpenURLsWithScheme: "http") { _ in }
-                    return
-                }
-                guard !refused, let reason else { return }
-                let alert = NSAlert()
-                alert.messageText = "Couldn’t make Vane the default browser"
-                alert.informativeText = reason
-                    + "\n\nYou can set it by hand in System Settings → Desktop & Dock → Default web browser."
-                alert.addButton(withTitle: "OK")
-                alert.runModal()
-            }
-        }
-    }
-
-    private static let askedKey = "askedToBeDefaultBrowser"
-
-    /// The packager opts stable signed releases in. Missing metadata is a test build,
-    /// including bare executables and temporary browsercheck bundles.
-    static func defaultBrowserPromptAllowed(in bundle: Bundle) -> Bool {
-        bundle.bundleIdentifier == "io.github.notnaki.vane"
-            && bundle.object(forInfoDictionaryKey: "VaneDefaultBrowserPromptEnabled") as? Bool == true
-    }
-
-    /// Asked exactly once, ever. A browser that renews this question every launch is a
-    /// browser people uninstall.
-    package static func promptIfNotDefaultOnce() {
-        guard defaultBrowserPromptAllowed(in: .main) else { return }
-        let defaults = UserDefaults.vane
-        guard !defaults.bool(forKey: askedKey), !isDefaultBrowser else { return }
-        defaults.set(true, forKey: askedKey)
-
-        let alert = NSAlert()
-        alert.messageText = "Make Vane your default browser?"
-        alert.informativeText = "Links from other apps will open in Vane. You’ll only be asked once."
-        alert.addButton(withTitle: "Make Default")
-        alert.addButton(withTitle: "Not Now")
-        if alert.runModal() == .alertFirstButtonReturn { makeDefaultBrowser() }
     }
 }

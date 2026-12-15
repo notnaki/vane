@@ -3,6 +3,7 @@ import SwiftUI
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneLinks
 
 @MainActor final class ExternalAppSecurityTests: XCTestCase {
     private var store: TabStore!

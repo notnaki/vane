@@ -70,7 +70,7 @@ import SwiftUI
     /// is something you look at once, not a tab you meant to collect. Stored as a string
     /// rather than a Bool so the Picker in `LinksPane` has something to tag its rows with,
     /// and so a third target (Arc's "Most Recent Space") can be added without a migration.
-    static var openLinksInLittleArc: Bool {
+    package static var openLinksInLittleArc: Bool {
         UserDefaults.vane.string(forKey: LinkTarget.key) != LinkTarget.currentSpace
     }
 

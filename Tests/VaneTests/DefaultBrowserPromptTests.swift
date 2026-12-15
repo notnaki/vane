@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneLinks
 
 @MainActor final class DefaultBrowserPromptTests: XCTestCase {
     func testOnlyExplicitlyEnabledProductionBundlesCanPrompt() throws {

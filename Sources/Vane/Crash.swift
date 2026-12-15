@@ -117,14 +117,14 @@ import AppKit
         timer?.tolerance = interval / 10
     }
 
-    static func markDirtyAsync() async -> Bool {
+    package static func markDirtyAsync() async -> Bool {
         let marker = marker
         return await SessionPersistence.shared.perform { SnapshotPersistence.write(Data(), to: marker) }
     }
 
     /// A clean marker is published only after every accepted session/Boost write has
     /// completed. Failure keeps the marker and original recovery generations intact.
-    static func markCleanAsync() async -> Bool {
+    package static func markCleanAsync() async -> Bool {
         stopAutosave()
         guard Session.enqueueSave(), await Session.flushPersistence() else { return false }
         let marker = marker

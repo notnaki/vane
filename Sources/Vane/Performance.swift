@@ -173,7 +173,7 @@ import UniformTypeIdentifiers
     }
 
     /// Also awaited on quit, so the last half-minute is not lost.
-    func saveNow() async {
+    package func saveNow() async {
         saveScheduled = false
         guard let data = try? JSONEncoder().encode(samples) else { return }
         let file = file

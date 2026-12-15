@@ -7,6 +7,7 @@ import VaneImport
 import VanePasswords
 import VaneSync
 import VaneUpdater
+import VaneLinks
 import AppKit
 import Darwin
 import WebKit
