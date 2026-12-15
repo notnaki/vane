@@ -2532,8 +2532,8 @@ struct PillOverflowMenu: View {
                 }
                 Button(PageTranslation.title(for: tab)) { PageTranslation.toggle(tab, in: store) }
                 Button(store.isPrivate ? "Save for Offline (Unavailable in Private Browsing)" : "Save for Offline") {
-                    Task { await ReadingQueueCapture.shared.save(tab: tab, in: store) }
-                }.disabled(!ReadingQueueCapture.canSave(tab: tab, in: store))
+                    Task { await ReaderHooks.saveForOffline(tab, store) }
+                }.disabled(!Reader.canSaveForOffline(tab: tab, in: store))
                 if !store.isPrivate { Button("Reading Queue") { Library.open(.readingQueue, in: store) } }
             }
             if let zoom, let tab {

@@ -28,13 +28,13 @@ package struct SiteBoost: Codable, Equatable, Sendable {
     }
 
     /// The Boost panel's font grid; "" is the website's own font.
-    static let fonts = ["", "Helvetica Neue", "Avenir Next", "Futura", "Gill Sans", "Optima", "Verdana",
+    package static let fonts = ["", "Helvetica Neue", "Avenir Next", "Futura", "Gill Sans", "Optima", "Verdana",
                         "Trebuchet MS", "Arial Rounded MT Bold", "Menlo", "Courier New", "Georgia", "Palatino",
                         "Times New Roman", "Baskerville", "Didot", "Hoefler Text", "American Typewriter",
                         "Snell Roundhand", "Copperplate", "Chalkboard SE"]
     /// Fonts every synced release accepts; see ICloudContentAdapter's `fontName`.
     package static let legacyFonts = ["", "Georgia", "Helvetica Neue", "Avenir Next", "Menlo", "Palatino", "Times New Roman"]
-    static let cases = ["", "lowercase", "uppercase", "capitalize"]
+    package static let cases = ["", "lowercase", "uppercase", "capitalize"]
 
     package var sanitized: Self {
         var copy = self
@@ -269,7 +269,7 @@ extension SiteBoost {
 
     static func document(for tab: Tab) -> Document? { documents[tab.id] }
     package static func records(profile: UUID) -> [String: SiteBoost] { store.records(profile: profile) }
-    static func value(origin: String, tab: Tab) -> SiteBoost {
+    package static func value(origin: String, tab: Tab) -> SiteBoost {
         tab.isPrivate ? privateValues[tab.id]?[origin] ?? SiteBoost() : store.get(origin: origin, profile: tab.profileID)
     }
     package static func set(_ boost: SiteBoost, origin: String, tab: Tab) {
@@ -349,7 +349,7 @@ extension SiteBoost {
             in: nil, in: SiteBoostScripts.world) { _ in }
     }
 
-    static func zap(_ on: Bool, tab: Tab) {
+    package static func zap(_ on: Bool, tab: Tab) {
         guard let doc = documents[tab.id], let web = tab.existingWeb else { return }
         web.callAsyncJavaScript("if (window.__vaneBoost?.documentToken === token && location.origin === origin) window.__vaneBoost.zap(on);",
             arguments: ["token": doc.token, "origin": doc.origin, "on": on], in: nil, in: SiteBoostScripts.world) { _ in }
@@ -415,7 +415,7 @@ extension SiteBoost {
         return token
     }
 
-    static func runScript(tab: Tab) async -> String {
+    package static func runScript(tab: Tab) async -> String {
         guard let doc = documents[tab.id] else { return "Load a page first." }
         return await runScript(document: doc)
     }

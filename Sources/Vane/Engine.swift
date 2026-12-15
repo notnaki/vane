@@ -423,7 +423,7 @@ package struct TitleReveal: Equatable, Sendable {
     var permissionGeneration: UInt = 0
     let draftProtection = DraftProtection()
     var dialogPolicy = PageDialogPolicy()
-    var readingDocumentGeneration = UUID()
+    package var readingDocumentGeneration = UUID()
     var autoDownloads: AutoDownloads.State?
     /// Runs when a new main-frame document commits. Fragment links and pushState don't
     /// commit, so a page that rewrites its own address keeps its Ask on Page conversation.
@@ -535,7 +535,7 @@ package struct TitleReveal: Equatable, Sendable {
     @Published package var workspaceName: String?
     @Published package var title = "New Tab"
     @Published private(set) var easelSession: EaselSession?
-    var easelID: UUID? { easelSession?.selected }
+    package var easelID: UUID? { easelSession?.selected }
     private var easelObservation: AnyCancellable?
     /// vane://settings, drawn natively. See VanePages.swift.
     @Published package private(set) var vanePage: VanePageSession?

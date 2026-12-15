@@ -441,7 +441,7 @@ extension SiteControlModel {
 /// popover's own actions also bump directly so their feedback is immediate.
 @MainActor package final class SiteChanges: ObservableObject {
     package static let shared = SiteChanges()
-    @Published private(set) var revision = 0
+    @Published package private(set) var revision = 0
     private var bumping = false
 
     private init() {

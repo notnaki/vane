@@ -3,7 +3,7 @@ import Combine
 
 /// One local, validated snapshot per visible queue. No WebKit, network, HTML or
 /// disk copies are created speculatively. The owner/revision must still match at use.
-@MainActor final class Feel07ArticlePreparation: ObservableObject {
+@MainActor package final class Feel07ArticlePreparation: ObservableObject {
     private weak var owner: ReadingQueueStore?
     private var revision: Int?
     private var articleID: UUID?
@@ -55,7 +55,7 @@ import Combine
               candidate?.article.profileID == repository.profileID else { return nil }
         return candidate
     }
-    func takeOrWait(_ id: UUID, repository: ReadingQueueStore) async -> ReadingQueueCandidate? {
+    package func takeOrWait(_ id: UUID, repository: ReadingQueueStore) async -> ReadingQueueCandidate? {
         guard matches(id, repository: repository) else { clear(); return nil }
         let revision = repository.revision, ready = candidate, worker = self.worker
         // Transfer ownership before awaiting: disappearance, hover changes and the

@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneReader
 
 actor HeldReadingImages: ReadingQueueImageLoading {
     var started = false

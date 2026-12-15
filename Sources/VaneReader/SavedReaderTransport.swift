@@ -1,5 +1,6 @@
 import Foundation
 import WebKit
+import vane
 
 /// A session's validated bytes, with no request-time filesystem access.
 struct SavedReaderContent: Sendable {
