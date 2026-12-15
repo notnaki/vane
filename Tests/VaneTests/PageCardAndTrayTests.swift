@@ -71,5 +71,10 @@ import XCTest
         XCTAssertNotEqual(MediaState.shared.info(for: tab.id)?.playing, true)
         _ = try await tab.web.evaluateJavaScript("v.muted = false; true")
         try await compatibilityWait { MediaState.shared.info(for: tab.id)?.playing == true }
+        // Heard once, it stays a player: muting what you are watching keeps its card.
+        _ = try await tab.web.evaluateJavaScript("v.muted = true; true")
+        _ = try await tab.web.evaluateJavaScript("1")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(MediaState.shared.info(for: tab.id)?.playing, true)
     }
 }
