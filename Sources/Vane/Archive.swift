@@ -50,6 +50,9 @@ extension Prefs {
         /// Library's "Little Vane only" filter sorts on.
         package var littleArc: Bool?
         package var id: String { url }
+        package init(url: String, title: String, at: Date, space: UUID? = nil, littleArc: Bool? = nil) {
+            self.url = url; self.title = title; self.at = at; self.space = space; self.littleArc = littleArc
+        }
         package var isLittleArc: Bool { littleArc == true }
     }
 
