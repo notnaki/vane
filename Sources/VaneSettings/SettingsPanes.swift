@@ -41,9 +41,6 @@ struct GeneralPane: View {
     @AppStorage(UpdateChannel.preferenceKey) private var updateChannel = UpdateChannel.stable.rawValue
     @AppStorage(InteractionSounds.preferenceKey) private var interactionSounds = false
     @AppStorage(TrackpadHaptics.preferenceKey) private var trackpadHaptics = true
-    @AppStorage(SpaceFooterPreferences.showIconsKey) private var showSpaceIcons = true
-    @AppStorage(SpaceFooterPreferences.iconScaleKey) private var spaceIconScale = 1.0
-    @AppStorage(TabRowGlyph.favouriteGoHomeKey, store: .vane) private var favouriteGoHome = true
     @State private var isDefault = URLHandling.isDefaultBrowser
 
     var body: some View {
@@ -68,25 +65,6 @@ struct GeneralPane: View {
                 SettingsRow("Trackpad haptics", icon: "hand.point.up.left.fill", tint: .orange) {
                     Toggle("Trackpad haptics", isOn: $trackpadHaptics).labelsHidden()
                         .help("Tap a Force Touch trackpad when a drag snaps into place.")
-                }
-                SettingsRow("Space icons in the footer", icon: "square.grid.2x2.fill", tint: .purple) {
-                    Toggle("Show Space icons in the footer", isOn: $showSpaceIcons).labelsHidden()
-                        .help("Show every Space’s icon. Turn off to use dots for inactive Spaces.")
-                }
-                SettingsRow("Space icon size", icon: "textformat.size", tint: .purple) {
-                    Slider(value: $spaceIconScale, in: SpaceFooterPreferences.iconScales, step: 0.1) {
-                        Text("Space icon size")
-                    } minimumValueLabel: {
-                        Image(systemName: "circle.fill").font(.system(size: 6))
-                    } maximumValueLabel: {
-                        Image(systemName: "circle.fill").font(.system(size: 11))
-                    }
-                    .labelsHidden().frame(width: Look.settingsPicker)
-                    .help("How large the Space icons and dots at the foot of the sidebar are drawn.")
-                }
-                SettingsRow("Back to Pinned URL button on favourites", icon: "arrow.uturn.backward", tint: .purple) {
-                    Toggle("Show the Back to Pinned URL button on favourites", isOn: $favouriteGoHome).labelsHidden()
-                        .help("Show a corner button on a favourite that has left its saved page. Back to Pinned URL stays in its right-click menu.")
                 }
             }
 
@@ -114,22 +92,14 @@ struct GeneralPane: View {
     }
 }
 
-/// The command bar's assistant and appearance, in General: vane://settings' Search engine
-/// section is search engines only, as Arc's is.
+/// The command bar's look. Its AI assistant lives in Max with the other AI choices.
 struct CommandBarSettings: View {
-    @AppStorage("aiAssistant") private var assistantID = AIChat.all[0].id
     @AppStorage(Look.barVisibleRowsKey) private var visibleRows = Look.barVisibleRows
     @AppStorage(Look.barTopKey) private var barTop = Look.barTop
     @AppStorage(Look.barAnimationsKey) private var barAnimations = true
 
     var body: some View {
         SettingsCard {
-            SettingsRow("AI assistant", icon: "sparkles", tint: .purple) {
-                Picker("AI assistant", selection: $assistantID) {
-                    ForEach(AIChat.all) { Text($0.name).tag($0.id) }
-                }
-                .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-            }
             SettingsRow("Results shown", icon: "list.bullet", tint: .blue) {
                 Stepper("\(Look.clampedVisibleRows(visibleRows))", value: $visibleRows,
                         in: Look.barVisibleRowsRange)
@@ -150,7 +120,6 @@ struct CommandBarSettings: View {
             SettingsRow("Animate results", icon: "waveform.path", tint: .blue) {
                 Toggle("", isOn: $barAnimations).labelsHidden()
             }
-            Footnote("Press Tab in the address bar to ask the assistant instead of searching.")
         }
     }
 }
@@ -181,8 +150,6 @@ struct UpdateChannelSettings: View {
 }
 
 struct PreviewsPane: View {
-    @AppStorage("linkPreviews") private var previews = true
-    @AppStorage(Peek.prefKey) private var peekLinks = true
     @AppStorage(LibraryHoverCategory.key) private var libraryPreview = "downloads"
 
     @AppStorage(TabPreviewCard.key) private var tabPreviews = true
@@ -217,18 +184,6 @@ struct PreviewsPane: View {
                     }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
                 }
                 Footnote("Hover the sidebar bucket to see up to four items from this section, with the newest at the bottom. Downloads is the default. Off hides the preview. Private windows show only their own downloads, media, and archived tabs.")
-            }
-            SettingsCard {
-                SettingsRow("Preview links on hover", icon: "link", tint: .purple) {
-                    Toggle("Preview links on hover", isOn: $previews).labelsHidden()
-                }
-                Footnote("Hover over a link to preview the page. The website sees a visit when its preview loads. A page summary follows when Max is enabled and its selected summary connection is available.")
-            }
-            SettingsCard {
-                SettingsRow("Open links from pinned tabs in Peek", icon: "rectangle.on.rectangle", tint: .purple) {
-                    Toggle("Open links from pinned tabs in Peek", isOn: $peekLinks).labelsHidden()
-                }
-                Footnote("Links to other sites open over your window, keeping your pinned tab in place. Escape closes the preview; ⌘O keeps it as a tab. Shift-click reverses this preference for one link.")
             }
         }
         .onChange(of: favourites) { FavouritePreviews.shared.preferencesChanged() }
@@ -621,6 +576,7 @@ struct LinksPane: View {
     @AppStorage(LinkInteraction.Preferences.littleKey) private var littleLinks = true
     @AppStorage(LinkInteraction.Preferences.shiftKey) private var shiftPeek = true
     @AppStorage(CompactBar.prefKey) private var autoHideBar = false
+    @AppStorage(Peek.prefKey) private var peekLinks = true
 
     var body: some View {
         Pane {
@@ -648,6 +604,13 @@ struct LinksPane: View {
                 Footnote("Hold ⌘ over a link to open a background tab, or ⇧⌘ to open and focus it. "
                          + "⌥ opens a link in Split View. The hint at the bottom of the page "
                          + "updates as you hold or release these keys.")
+            }
+
+            SettingsCard {
+                SettingsRow("Open links from pinned tabs in Peek", icon: "rectangle.on.rectangle", tint: .green) {
+                    Toggle("Open links from pinned tabs in Peek", isOn: $peekLinks).labelsHidden()
+                }
+                Footnote("Links to other sites open over your window, keeping your pinned tab in place. Escape closes the preview; ⌘O keeps it as a tab. Shift-click reverses this preference for one link.")
             }
 
             SettingsCard {

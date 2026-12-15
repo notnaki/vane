@@ -14,6 +14,7 @@ struct MaxPane: View {
     @AppStorage("instantLinks", store: .vane) private var instant = true
     @AppStorage("linkPreviews", store: .vane) private var previews = true
     @AppStorage("aiSettingsRevision", store: .vane) private var revision = 0
+    @AppStorage("aiAssistant", store: .vane) private var assistantID = AIChat.all[0].id
 
     @State private var showsConnections = false
     /// Keychain-backed, so computed on appear and settings changes rather than per body.
@@ -68,6 +69,17 @@ struct MaxPane: View {
                                   image: "TidyTitles", isOn: $titles, disabled: unavailable(.tabTitles))
                     MaxFeatureRow(title: "Ask on Page", detail: "When Find has no match, ask about the page instead. Also in the command bar.",
                                   image: "", symbol: "sparkles", isOn: $ask, disabled: unavailable(.askOnPage))
+                }
+
+                // Opens the assistant's own site, so it needs no AI connection and stays on with Max off.
+                SettingsCard {
+                    SettingsRow("Ask from the address bar", icon: "sparkles", tint: .purple) {
+                        Picker("AI assistant", selection: $assistantID) {
+                            ForEach(AIChat.all) { Text($0.name).tag($0.id) }
+                        }
+                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                    }
+                    Footnote("Press Tab in the address bar to ask this assistant instead of searching, or start with its name, like “claude how do actors work”.")
                 }
 
                 VStack(alignment: .leading, spacing: 8) {

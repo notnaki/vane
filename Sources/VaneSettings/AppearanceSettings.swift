@@ -7,6 +7,9 @@ import VaneSettingsKit
 struct AppearancePane: View {
     @AppStorage(Look.interfaceStyleKey) private var interfaceStyle = "default"
     @AppStorage(BrowserPageFrame.hiddenKey, store: .vane) private var hidesPageFrame = false
+    @AppStorage(SpaceFooterPreferences.showIconsKey, store: .vane) private var showSpaceIcons = true
+    @AppStorage(SpaceFooterPreferences.iconScaleKey, store: .vane) private var spaceIconScale = 1.0
+    @AppStorage(TabRowGlyph.favouriteGoHomeKey, store: .vane) private var favouriteGoHome = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.inset * 1.5) {
@@ -21,6 +24,29 @@ struct AppearancePane: View {
                             Text("Streamlined").tag("streamlined")
                         }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
                             .help("Streamlined tightens the sidebar and command bar. Applies the next time Vane opens.")
+                    }
+                }
+            }
+            SettingsSection("Sidebar") {
+                SettingsCard {
+                    SettingsRow("Space icons in the footer", icon: "square.grid.2x2.fill", tint: .purple) {
+                        Toggle("Show Space icons in the footer", isOn: $showSpaceIcons).labelsHidden()
+                            .help("Show every Space’s icon. Turn off to use dots for inactive Spaces.")
+                    }
+                    SettingsRow("Space icon size", icon: "textformat.size", tint: .purple) {
+                        Slider(value: $spaceIconScale, in: SpaceFooterPreferences.iconScales, step: 0.1) {
+                            Text("Space icon size")
+                        } minimumValueLabel: {
+                            Image(systemName: "circle.fill").font(.system(size: 6))
+                        } maximumValueLabel: {
+                            Image(systemName: "circle.fill").font(.system(size: 11))
+                        }
+                        .labelsHidden().frame(width: Look.settingsPicker)
+                        .help("How large the Space icons and dots at the foot of the sidebar are drawn.")
+                    }
+                    SettingsRow("Back to Pinned URL button on favourites", icon: "arrow.uturn.backward", tint: .purple) {
+                        Toggle("Show the Back to Pinned URL button on favourites", isOn: $favouriteGoHome).labelsHidden()
+                            .help("Show a corner button on a favourite that has left its saved page. Back to Pinned URL stays in its right-click menu.")
                     }
                 }
             }
