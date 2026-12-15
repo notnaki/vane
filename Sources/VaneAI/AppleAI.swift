@@ -15,12 +15,12 @@ import FoundationModels
 }
 
 @Generable private struct ShortTitle {
-    @Guide(description: "A tab title of at most four words. No quotes, no trailing punctuation, no site name.")
+    @Guide(description: "One to four words from the page title, in the title's own capitalization. No quotes, no trailing punctuation.")
     var text: String
 }
 
 @Generable private struct FileStem {
-    @Guide(description: "A file name without its extension: lowercase words joined by hyphens, at most six words.")
+    @Guide(description: "Two to six words in Title Case separated by spaces. No extension.")
     var stem: String
 }
 
@@ -312,12 +312,34 @@ import FoundationModels
         switch kind {
         case .summary:
             return "You summarise web pages for a browser. Be factual and specific; no preamble. " + rule
+        // Measured on the system model, 19 real titles: the old one-line instruction ("drop the
+        // site name and any marketing") gave "Plan products" for Linear, "workspace" for
+        // Notion, "chatgpt" and "12 YouTube". Examples are what a 3B model actually follows.
         case .title:
-            return "You name favorite and pinned browser tabs concisely, even when the page title is already short. Keep the "
-                + "distinctive words, drop the site name and any marketing. " + rule
+            return """
+            You label pinned browser tabs, the way a person would name a bookmark. Use one to four words \
+            taken from the page title, with the title's own capitalization. For an app or site's home page, \
+            the label is the product name. For an article, document, issue or question, the label is its \
+            subject. Drop unread counts, email addresses, taglines and marketing.
+            Examples:
+            "Linear - Plan and build products" -> Linear
+            "(3) Inbox - ada@example.com - Gmail" -> Gmail Inbox
+            "ChatGPT" -> ChatGPT
+            "python - How do I sort a dictionary by value? - Stack Overflow" -> Sort Dictionary by Value
+            "Hyper-threading - Wikipedia" -> Hyper-threading
+            "Pull Request #42: Fix login crash by ada · acme/app" -> Fix Login Crash
+
+            """ + rule
         case .filename:
-            return "You name downloaded files. Short, lowercase, hyphen-separated, describing "
-                + "what the file is. Never include a file extension. " + rule
+            return """
+            You name downloaded files the way a person would name them in Finder: two to six words, \
+            Title Case, spaces between words. Say what the file is: its kind and its subject, plus who it \
+            is from and its date or number when the text shows them. Use words that appear in the file \
+            text or page details. Never include a file extension.
+            Examples: Navan Itinerary San Francisco, Chase Statement November 2026, Acme Invoice 10432, \
+            Swift Concurrency Guide.
+
+            """ + rule
         case .grouping:
             return "You cluster a user's open browser tabs into a few named groups by topic. " + rule
         case .ask:
@@ -328,11 +350,14 @@ import FoundationModels
 
     /// The SDK 27 rename is back-deployed to macOS 26. Older SDKs still require the old
     /// label; the module version detects SDK support independently of the compiler.
-    nonisolated static func generationOptions(tokens: Int) -> GenerationOptions {
+    /// `vary` is for an explicit Regenerate: greedy decoding gives the same answer for the
+    /// same title every time, so asking again would change nothing.
+    nonisolated static func generationOptions(tokens: Int, vary: Bool = false) -> GenerationOptions {
+        let mode: GenerationOptions.SamplingMode = vary ? .random(top: 8, seed: nil) : .greedy
         #if canImport(FoundationModels, _version: 2.0)
-        GenerationOptions(samplingMode: .greedy, maximumResponseTokens: tokens)
+        return GenerationOptions(samplingMode: mode, temperature: vary ? 1.0 : nil, maximumResponseTokens: tokens)
         #else
-        GenerationOptions(sampling: .greedy, maximumResponseTokens: tokens)
+        return GenerationOptions(sampling: mode, temperature: vary ? 1.0 : nil, maximumResponseTokens: tokens)
         #endif
     }
 
@@ -346,7 +371,7 @@ import FoundationModels
     /// main actor is never blocked — only this async call is.
     private static func run<T: Generable & Sendable>(
         _ kind: Kind, _ prompt: String, as type: T.Type,
-        tokens: Int, timeout: Duration
+        tokens: Int, timeout: Duration, vary: Bool = false
     ) async -> T? {
         // Both admissions happen before the first await, so they actually exclude.
         guard ready, let token = admission.admit(kind) else { return nil }
@@ -354,7 +379,7 @@ import FoundationModels
         // ~4 characters a token, the same rule the input budget uses.
         let s = session(kind, cost: prompt.count + tokens * 4)
 
-        let options = generationOptions(tokens: tokens)
+        let options = generationOptions(tokens: tokens, vary: vary)
         return await withTaskGroup(of: T?.self) { group in
             group.addTask {
                 try? await s.respond(to: prompt, generating: T.self, options: options).content
@@ -615,28 +640,44 @@ import FoundationModels
         return stream
     }
 
+    /// "Host: linear.app (the site's home page)". The hint is what turns a home page's
+    /// label into the product name rather than its strapline.
+    static func titleContext(_ url: URL) -> String {
+        "Host: \(sanitize(url.host() ?? ""))" + (isHomePage(url) ? " (the site's home page)" : "") + "\n"
+    }
+
+    nonisolated static func isHomePage(_ url: URL) -> Bool { TidyTitles.isHomePage(url) }
+
     /// A concise tab name. Short page titles are eligible too.
-    static func shortTitle(for title: String, url: URL) async -> String? {
+    static func shortTitle(for title: String, url: URL, vary: Bool = false) async -> String? {
         guard ready, worthNaming(title) else { return nil }
-        let p = "Host: \(sanitize(url.host() ?? "")).\n"
-            + prompt(title, ask: "Give the untrusted page title above a concise tab name, even if it is already short.", limit: 300)
+        let p = titleContext(url) + prompt(title, ask: "Label this tab.", limit: 300)
         guard let out = await run(.title, p, as: ShortTitle.self,
-                                  tokens: 32, timeout: .seconds(10)) else { return nil }
+                                  tokens: 32, timeout: .seconds(10), vary: vary) else { return nil }
         return tidyTitle(out.text)
     }
 
     /// A human-readable download filename, keeping the server's extension. nil when the
     /// suggested name already reads like words — `Downloads.uniqueDestination` handles those
     /// perfectly well on its own.
-    static func filename(for suggested: String, pageTitle: String?, sourceURL: URL) async -> String? {
+    ///
+    /// `content` is the start of the file's own text, when it has any. It is what makes the
+    /// name good: the page a download came from is often an inbox or a dashboard that says
+    /// nothing about the file.
+    static func filename(for suggested: String, pageTitle: String?, sourceURL: URL,
+                         content: String? = nil) async -> String? {
         let name = (suggested as NSString).lastPathComponent
         let ext = (name as NSString).pathExtension
         let stem = (name as NSString).deletingPathExtension
         let title = (pageTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // Nothing to work from means nothing better to say than what the server sent.
-        guard ready, isOpaque(stem), !(title.isEmpty && sourceURL.lastPathComponent.isEmpty) else { return nil }
-        let p = prompt("page title: \(title)\nurl: \(sourceURL.absoluteString)\nserver name: \(name)",
-                       ask: "Name this downloaded file, without an extension.", limit: 600)
+        guard ready, isOpaque(stem) || content != nil,
+              !(title.isEmpty && sourceURL.lastPathComponent.isEmpty && content == nil) else { return nil }
+        let text = content.map { "\nfile text:\n" + $0 } ?? ""
+        // Host and path only: a signed download url's query runs to a kilobyte and would
+        // push the file's text out of the prompt.
+        let p = prompt("page title: \(title)\nurl: \((sourceURL.host() ?? "") + sourceURL.path)\nserver name: \(name)" + text,
+                       ask: "Name this downloaded file, without an extension.", limit: 2400)
         guard let out = await run(.filename, p, as: FileStem.self,
                                   tokens: 24, timeout: .seconds(10)) else { return nil }
         return safeFilename(out.stem, extension: ext)

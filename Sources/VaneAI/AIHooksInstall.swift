@@ -11,8 +11,8 @@ extension AIHooks {
         unavailableReason = { BrowserAI.unavailableReason(for: $0) }
         connection = { BrowserAI.state.connection(for: $0) }
         settingsChanged = { BrowserAI.settingsChanged() }
-        shortTitle = { await BrowserAI.shortTitle(for: $0, url: $1, isCurrent: $2) }
-        filename = { await BrowserAI.filename(for: $0, pageTitle: $1, sourceURL: $2, isPrivate: $3) }
+        shortTitle = { await BrowserAI.shortTitle(for: $0, url: $1, vary: $3, isCurrent: $2) }
+        filename = { await BrowserAI.filename(for: $0, pageTitle: $1, sourceURL: $2, isPrivate: $3, content: $4) }
         group = { await BrowserAI.group($0, isPrivate: $1) }
         summarizeStream = { BrowserAI.summarizeStream($0, sentences: $1, isPrivate: $2) }
         askStream = { BrowserAI.askStream(page: $0, question: $1, history: $2, isPrivate: $3) }

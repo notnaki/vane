@@ -210,6 +210,31 @@ import Foundation
         return out
     }
 
+    /// The site's own front page: no path, query or fragment, and no tenant subdomain.
+    /// Also what the model is told, so the two never disagree.
+    package nonisolated static func isHomePage(_ url: URL) -> Bool {
+        guard url.path.isEmpty || url.path == "/", url.query == nil, url.fragment == nil,
+              var host = url.host()?.lowercased() else { return false }
+        for p in ["www.", "m.", "mobile."] where host.hasPrefix(p) { host.removeFirst(p.count) }
+        let labels = host.split(separator: ".")
+        let suffix = labels.count >= 3 && ["co", "com", "org", "net", "gov", "ac", "edu"].contains(labels[labels.count - 2])
+        return labels.count <= (suffix ? 3 : 2)
+    }
+
+    /// A site's home page is called by the site's own name: "Linear - Plan and build
+    /// products" at linear.app/ is "Linear", "(12) YouTube" is "YouTube". `clean` cannot do
+    /// this — it drops a leading site name, which on a home page leaves only the strapline —
+    /// and the model was measured doing the same. nil off the home page, or when no segment
+    /// of the title is the site's name.
+    ///
+    /// Not on a tenant subdomain: ada.substack.com's home page is Ada's, not Substack's.
+    package static func homeName(_ title: String, url: URL) -> String? {
+        guard isHomePage(url) else { return nil }
+        let tokens = hostTokens(url.host())
+        return segments(trimmed(collapse(stripCounts(title))))
+            .first { tokens.contains(squash($0.text)) }?.text
+    }
+
     // MARK: - Storage
     //
     // Three dictionaries per profile, all url → string, and they are separate because their

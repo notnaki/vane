@@ -19,12 +19,13 @@ struct NativeFixtureLaunchAdmission {
         if !finished { observedUnfinished = true }
         // A delayed timer callback must never admit work past the watchdog.
         if now >= watchdogDeadline { return .watchdogExpired }
-        // An executor-delayed heartbeat cannot time out an application launch
-        // that was already complete before run(). The independent 12s startup
-        // watchdog still bounds the entire admission, including scheduling.
-        if finishedAtEntry && !observedUnfinished && finished { return .ready }
-        if now >= deadline { return .timedOut }
-        return finished ? .ready : .waiting
+        // A ready sample is ready, even one an executor-delayed heartbeat took
+        // just past the deadline: on loaded CI runners activation finished near
+        // 5s and the first sample after the deadline was ready (finishedNow=true)
+        // yet failed the test, twice. The deadline bounds waiting; the 12s
+        // startup watchdog above still bounds the entire admission.
+        if finished { return .ready }
+        return now >= deadline ? .timedOut : .waiting
     }
 }
 
