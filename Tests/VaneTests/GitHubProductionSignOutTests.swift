@@ -51,7 +51,7 @@ private final class SignOutCredentialStore: @unchecked Sendable {
             return .success(.init(accessToken: "renewed-fixture", refreshToken: "renewed-refresh", expiresAt: .distantFuture))
         }
         let old = try XCTUnwrap(live.signIn?.token)
-        _ = await live.fetchAuthorized(GitHubQuery(), token: old)
+        _ = await live.fetchAuthorized(.github(GitHubQuery()), token: old)
         let deadline = ContinuousClock.now + .seconds(3)
         while store.value != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertNil(store.value)
@@ -72,7 +72,7 @@ private final class SignOutCredentialStore: @unchecked Sendable {
             return .success(.init(accessToken: "unrelated-renewal", refreshToken: "unrelated-refresh", expiresAt: .distantFuture))
         }
         let old = try XCTUnwrap(live.signIn?.token)
-        _ = await live.fetchAuthorized(GitHubQuery(), token: old)
+        _ = await live.fetchAuthorized(.github(GitHubQuery()), token: old)
         // Allow the async waiter to acquire the released lock and inspect the replacement.
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(store.value, replacement)

@@ -5,6 +5,11 @@ import SwiftUI
 // An extension, so the struct keeps its memberwise initializer for vane's own callers.
 extension Folder {
     package init(id: UUID, name: String) { self.init(id: id, name: name, collapsed: false) }
+    /// What the memberwise initializer took before `live` became two stored fields.
+    init(id: UUID = UUID(), name: String, live: LiveSource?, owned: [String]? = nil) {
+        self.init(id: id, name: name, owned: owned)
+        self.live = live
+    }
 }
 
 package struct Folder: Identifiable, Codable, Equatable, Sendable {

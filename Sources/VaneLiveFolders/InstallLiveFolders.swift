@@ -4,7 +4,9 @@ import vane
 extension LiveFoldersHooks {
     package static func install() {
         sheet = { store, editing in
-            AnyView(LiveFolderSheet(store: store, editing: editing, live: LiveFolders.shared(for: store.profileID)))
+            editing.map { $0.live?.isFeed == true } ?? store.liveSheetIsFeed
+                ? AnyView(FeedFolderSheet(store: store, editing: editing))
+                : AnyView(LiveFolderSheet(store: store, editing: editing, live: LiveFolders.shared(for: store.profileID)))
         }
         askForLiveFolder = { store, kind, sheet in LiveFolders.shared(for: store.profileID).ask(kind, in: store, orShow: sheet) }
         finish = { profileID, url, tab, isMainFrame in

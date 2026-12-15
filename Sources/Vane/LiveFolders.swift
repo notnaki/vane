@@ -503,7 +503,14 @@ extension TabStore {
     /// consent page to send anyone to, so the old sheet asks for a personal access token
     /// instead. See `OAuthSecret` and `LiveFolders.route`.
     func askForLiveFolder(_ kind: LiveKind = .pullRequests, orShow sheet: () -> Void) {
+        liveSheetIsFeed = false
         LiveFoldersHooks.askForLiveFolder(self, kind, sheet)
+    }
+
+    /// "New Live Folder ▸ Feed…": always the sheet, there is nothing to sign in to.
+    func askForFeedFolder(orShow sheet: () -> Void) {
+        liveSheetIsFeed = true
+        sheet()
     }
 
     /// The one live folder there is, made: Arc's name, Arc's contents, every repository the

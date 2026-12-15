@@ -297,7 +297,7 @@ connections are below; the [privacy policy](../PRIVACY.md) lists them all.
 | Instant Links (<kbd>⇧Return</kbd>) | Your query to DuckDuckGo | On; never in private windows |
 | [AI features](INTEGRATIONS.md#ai-connections-and-feature-routing) with a cloud connection | Tab titles, hostnames and download names; for summaries and Ask on Page, page text and your question. Never from private windows. | AI off; Apple on-device unless you pick a cloud connection |
 | [Filter subscriptions](INTEGRATIONS.md#content-blocking-and-filter-subscriptions) | A request for each list URL you add, without cookies | Built-in list only |
-| [GitHub Live Folders](INTEGRATIONS.md#github-live-folders) | Requests to GitHub with your token | Off until you create one |
+| [Live Folders](INTEGRATIONS.md#live-folders) | GitHub folders: requests to GitHub with your token. Feed folders: a request for the feed's address, without cookies, at most every 15 minutes while a window shows the folder | Off until you create one |
 | Chrome Web Store extensions | The extension ID to Google, without cookies, at install and in a daily update check | Only for store extensions you install |
 | Link and favourite previews | Hovering loads the linked page, or the GitHub, Gmail or Calendar page, with your cookies. Favourite previews also refresh in the background. | On |
 | iCloud sync | The categories you choose | Off |

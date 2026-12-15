@@ -118,12 +118,17 @@ struct GitHubMark: Shape {
 struct LiveBadge: View {
     @ObservedObject var live: LiveFoldersState
     let folder: UUID
+    /// A feed folder wears the feed glyph, not GitHub's mark.
+    var feed = false
     var showsArrivals = false
 
     var body: some View {
         Group {
             if showsArrivals {
                 FolderArrivalDots().transition(Self.swap)
+            } else if feed {
+                Image(systemName: "dot.radiowaves.up.forward").resizable().scaledToFit()
+                    .transition(Self.swap)
             } else {
                 GitHubMark().fill(.foreground).transition(Self.swap)
             }

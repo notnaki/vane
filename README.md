@@ -68,7 +68,7 @@ to **Stable** waits for the next stable release rather than downgrading.
 | **Media** | Picture in Picture, a sidebar mini-player, and Pause All Media. |
 | **Making it yours** | Easels, per-site Boosts, themes, app icons, the Streamlined style, custom search engines, and rebindable shortcuts. |
 | **Your data** | Profiles, Keychain passwords with Touch ID, passkeys, imports from Arc, Zen, Chrome, Firefox, Safari, Arc replacements like Search and Zigzag, and [others](docs/DATA-AND-PRIVACY.md#import-from-another-browser) (tabs and Spaces included), backups, and optional iCloud sync. |
-| **Extensions** | Chrome Web Store and Safari extensions, content blocking with filter lists, GitHub Live Folders, and AI features with your own keys or ChatGPT plan. |
+| **Extensions** | Chrome Web Store and Safari extensions, content blocking with filter lists, Live Folders for GitHub and RSS feeds, and AI features with your own keys or ChatGPT plan. |
 
 ## Getting around
 
@@ -89,7 +89,7 @@ Swipe across the sidebar to change Spaces. Every shortcut can be changed in
 | [Everyday browsing](docs/BROWSING.md) | Tabs, Spaces, windows, search, shortcuts, Library, downloads, and media. |
 | [Reading and customization](docs/FEATURES.md) | Reader, Easels, capture, Boosts, templates, appearance, and Battery Saver. |
 | [Profiles, data, and privacy](docs/DATA-AND-PRIVACY.md) | Passwords, imports, backups, website data, iCloud, and private browsing. |
-| [Extensions and integrations](docs/INTEGRATIONS.md) | Extensions, content blocking, site permissions, AI, and GitHub Live Folders. |
+| [Extensions and integrations](docs/INTEGRATIONS.md) | Extensions, content blocking, site permissions, AI, and Live Folders. |
 | [Development](docs/DEVELOPMENT.md) | Building, testing, and project structure. |
 
 The [documentation index](docs/README.md) lists everything, including the
