@@ -7,8 +7,8 @@ import WebKit
 /// the browser page. Vendor resources remain unchanged.
 @MainActor package enum ExtensionSidePanelAPI {
     /// Never a resource: the host consumes this URL before anything can load it.
-    nonisolated static let bridgePath = "/__vane_side_panel__"
-    nonisolated static let permission = "sidePanel"
+    package nonisolated static let bridgePath = "/__vane_side_panel__"
+    package nonisolated static let permission = "sidePanel"
 
     // ponytail: writes travel one way, as a `tabs.create` the host intercepts — the one
     // host callback every extension context (workers included) can reach. Reads answer
@@ -80,35 +80,15 @@ import WebKit
             forMainFrameOnly: true, in: .page))
     }
 
-    static func declared(_ manifest: [String: Any]) -> Bool {
+    package static func declared(_ manifest: [String: Any]) -> Bool {
         (manifest["permissions"] as? [String])?.contains(permission) == true
     }
 
     /// `nil` means inherit: a tab from the extension, the extension from its manifest.
-    struct Options: Equatable {
-        var path: String?
-        var enabled: Bool?
-    }
-
-    enum Operation: String { case setOptions, open, close, setPanelBehavior }
-
-    struct Request: Equatable {
-        let operation: Operation
-        var options = Options()
-        /// The calling page's own report of a user gesture; only `open` reads it.
-        var gesture = false
-
-        /// Only the owning extension's bridge URL is a request; anything else is a tab.
-        nonisolated init?(_ url: URL?, base: URL) {
-            guard let url, url.scheme == base.scheme, url.host == base.host, url.port == base.port,
-                  url.path == bridgePath,
-                  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
-            func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
-            guard let operation = value("op").flatMap(Operation.init) else { return nil }
-            self.operation = operation
-            options = Options(path: value("path"), enabled: value("enabled").flatMap(Bool.init))
-            gesture = value("gesture") == "true"
-        }
+    package struct Options: Equatable {
+        package var path: String?
+        package var enabled: Bool?
+        package init(path: String? = nil, enabled: Bool? = nil) { self.path = path; self.enabled = enabled }
     }
 
     /// The panel page: inside the owning extension, and never the bridge itself.
@@ -120,7 +100,7 @@ import WebKit
         return url
     }
 
-    nonisolated static let width: CGFloat = 360
+    package nonisolated static let width: CGFloat = 360
     nonisolated static let minWidth: CGFloat = 280
     /// What the page keeps beside a panel: the Library's guarantee.
     nonisolated static let minPage: CGFloat = 420
@@ -134,15 +114,15 @@ import WebKit
 }
 
 /// One open panel: an extension page for one tab, or for a whole window when `tabID` is nil.
-@MainActor final class ExtensionSidePanel: NSObject, WKUIDelegate {
-    let context: WKWebExtensionContext
-    let web: WKWebView
-    let tabID: Tab.ID?
-    private(set) weak var tab: Tab?
+@MainActor package final class ExtensionSidePanel: NSObject, WKUIDelegate {
+    package let context: WKWebExtensionContext
+    package let web: WKWebView
+    package let tabID: Tab.ID?
+    package private(set) weak var tab: Tab?
     /// A tab's panel follows it to another window.
-    weak var store: TabStore?
+    package weak var store: TabStore?
     /// What the options last asked for, whatever the page has since made of its URL.
-    var page: URL
+    package var page: URL
     var didClose: ((ExtensionSidePanel) -> Void)?
     var openExternal: ((URL) -> Void)?
 
@@ -156,10 +136,10 @@ import WebKit
     }
 
     /// The page's own `window.close()` is how an extension dismisses its panel.
-    func webViewDidClose(_ webView: WKWebView) { didClose?(self) }
+    package func webViewDidClose(_ webView: WKWebView) { didClose?(self) }
 
     /// A panel has no tabs of its own; its new-window links belong in the browser.
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+    package func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = action.request.url, url.scheme == "https" || url.scheme == "http" { openExternal?(url) }
         return nil

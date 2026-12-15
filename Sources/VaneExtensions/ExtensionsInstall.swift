@@ -54,6 +54,24 @@ extension ExtensionHooks {
         showDetails = { ExtensionManagement.showDetails($0, title: $1) }
         managementPage = { AnyView(ExtensionManagementView(host: $0, inTab: true, openStore: $1, pending: $2)) }
         debuggerRequest = { try await $0.answer($1, tab: $2, for: $3) }
+        begin = { $0.begin($1) }
+        scheduleStoreUpdates = { $0.scheduleStoreUpdates() }
+        restartStaleWorkers = { $0.restartStaleWorkers() }
+        enablePath = { await $0.enableReporting(path: $1) }
+        removePath = { $0.removeReporting(path: $1) }
+        chooseStoreInstall = { $0.chooseStoreInstallNow() }
+        chooseAndInstall = { $0.runInstallPanel(updating: $1) }
+        storeInstallMessage = { ChromeWebStorePage.receive($0, tab: $1) }
+        askAccess = { ExtensionHost.accessAlert($0, $1).runModal() == .alertSecondButtonReturn }
+        sidePanelRequest = { host, url, tab, store, context in
+            guard let request = ExtensionSidePanelAPI.Request(url, base: context.baseURL) else { return false }
+            try host.perform(request, tab: tab, store: store, for: context)
+            return true
+        }
+        tabGroupsRequest = { host, request, tab, window, context in
+            try await host.tabGroups.handle(request, tab: tab, window: window, contexts: host.installed,
+                                            for: context) { [debugger = host.debugger] in debugger.reply($0, for: context) }
+        }
     }
 }
 

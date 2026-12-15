@@ -4,8 +4,8 @@ import WebKit
 /// WebKit can record a background evaluation failure without ever invoking its
 /// completion handler. Own the continuation separately from that callback: neither
 /// cancellation nor the deadline may wait for a non-cooperating WebKit operation.
-@MainActor enum ExtensionBackgroundStartup {
-    static func load(_ context: WKWebExtensionContext,
+@MainActor package enum ExtensionBackgroundStartup {
+    package static func load(_ context: WKWebExtensionContext,
                      checkLifetime: @escaping @MainActor () throws -> Void) async throws {
         try await wait(start: { completion in
             context.loadBackgroundContent { error in

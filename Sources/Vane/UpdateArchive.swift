@@ -7,13 +7,14 @@ import zlib
 /// metered before a write. No archive metadata can create links, ACLs or special files.
 package enum UpdateArchive {
     package struct Limits: Sendable {
-        var compressedBytes: Int64 = 200 * 1024 * 1024
-        var totalBytes: Int64 = 1024 * 1024 * 1024
-        var fileBytes: Int64 = 512 * 1024 * 1024
-        var entries = 20_000
+        package var compressedBytes: Int64 = 200 * 1024 * 1024
+        package var totalBytes: Int64 = 1024 * 1024 * 1024
+        package var fileBytes: Int64 = 512 * 1024 * 1024
+        package var entries = 20_000
         var pathBytes = 1024
         var pathComponents = 32
         var seconds: TimeInterval = 120
+        package init() {}
     }
 
     enum Failure: LocalizedError {

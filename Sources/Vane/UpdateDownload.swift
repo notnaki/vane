@@ -74,7 +74,7 @@ package final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked
         return operation
     }
 
-    func cancel() {
+    package func cancel() {
         delegateQueue.addOperation { [self] in
             cancelled = true
             task?.cancel()

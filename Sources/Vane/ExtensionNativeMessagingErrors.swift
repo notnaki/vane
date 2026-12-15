@@ -6,22 +6,22 @@ import Foundation
 /// `currentVersion` mean on, `disabledVersion` off. Bitwarden on WebKit retries a missing API
 /// at once and never yields, so off can hang it. A Safari app extension talks to its own app
 /// over these APIs in Safari: for it the mode stays an explicit opt-in (`currentVersion` only).
-enum ExtensionNativeMessagingErrors {
-    static let currentVersion = 1
-    static let disabledVersion = 0
-    static let apiNames: Set<String> = ["browser.runtime.sendNativeMessage", "browser.runtime.connectNative"]
+package enum ExtensionNativeMessagingErrors {
+    package static let currentVersion = 1
+    package static let disabledVersion = 0
+    package static let apiNames: Set<String> = ["browser.runtime.sendNativeMessage", "browser.runtime.connectNative"]
 
     static func unavailable() -> NSError {
         NSError(domain: "VaneNativeMessagingUnavailable", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "Specified native messaging host not found."])
     }
 
-    static func isApproved(version: Int?, required: ExtensionAccess, optional: ExtensionAccess, safari: Bool = false) -> Bool {
+    package static func isApproved(version: Int?, required: ExtensionAccess, optional: ExtensionAccess, safari: Bool = false) -> Bool {
         (version == currentVersion || version == nil && !safari) &&
             (required.permissions.contains("nativeMessaging") || optional.permissions.contains("nativeMessaging"))
     }
 
-    static func retainedVersion(from old: ExtensionCodeStore.Record?,
+    package static func retainedVersion(from old: ExtensionCodeStore.Record?,
                                 for required: ExtensionAccess, optional: ExtensionAccess, safari: Bool = false) -> Int? {
         guard safari else {
             // Only an explicit choice to turn it off carries over; anything else is the default.

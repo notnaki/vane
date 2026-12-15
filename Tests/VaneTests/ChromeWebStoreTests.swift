@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 final class ChromeWebStoreTests: XCTestCase {
     private let id = "eimadpbcbfnmbkopoojfekhnkhdbieeh"

@@ -9,7 +9,7 @@ import WebKit
 @MainActor package enum ExtensionIdentityAPI {
     /// Never a resource: the host consumes this URL before anything can load it.
     nonisolated static let bridgePath = "/__vane_identity__"
-    nonisolated static let permission = "identity"
+    package nonisolated static let permission = "identity"
     /// The answer travels back as `tabs.create`'s rejection, the one reply a worker can
     /// read. The marker tells it from WebKit's own errors.
     nonisolated static let marker = "[vane-identity] "
@@ -135,7 +135,7 @@ import WebKit
             forMainFrameOnly: true, in: .page))
     }
 
-    static func declared(_ manifest: [String: Any]) -> Bool {
+    package static func declared(_ manifest: [String: Any]) -> Bool {
         (manifest["permissions"] as? [String])?.contains(permission) == true
     }
 

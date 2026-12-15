@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// `chrome.sidePanel` is Vane's own: a request the host intercepts must belong to the extension that sent it.
 @MainActor final class ExtensionSidePanelTests: XCTestCase {

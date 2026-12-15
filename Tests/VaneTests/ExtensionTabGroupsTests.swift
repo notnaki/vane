@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// `chrome.tabGroups`, `tabs.group` and `tabs.ungroup` are Vane's own, over Today's
 /// folders: a script in the extension's worker and pages, and requests the host intercepts.

@@ -2901,7 +2901,7 @@ package struct TitleReveal: Equatable, Sendable {
     package func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         // A queued message from a released document must not recreate its page or media state.
         guard !tornDown, let currentWeb = existingWeb, m.webView === currentWeb else { return }
-        if m.name == ChromeWebStorePage.messageName { ChromeWebStorePage.receive(m, tab: self); return }
+        if m.name == ChromeWebStorePage.messageName { ExtensionHooks.storeInstallMessage(m, self); return }
         if m.name == SiteBoostScripts.messageName { SiteBoosts.receive(m, tab: self); return }
         if DevicesHooks.gesture(m, self) { return }
         if m.name == LinkContextWebView.messageName {
@@ -5195,7 +5195,7 @@ package struct Stash {
         savePins()
     }
 
-    func savePins() {
+    package func savePins() {
         // A Little Arc holds no favourites and no pinned rows; writing its empty lists down
         // would erase the profile's.
         guard !isPrivate, !isLittle else { return }

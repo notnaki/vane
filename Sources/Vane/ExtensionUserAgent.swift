@@ -26,7 +26,7 @@ import WebKit
         updatePreferences()
     }
 
-    var effective: String { limitation == nil ? current : safariUA }
+    package var effective: String { limitation == nil ? current : safariUA }
 
     func apply() {
         current = Settings.userAgent
