@@ -64,9 +64,8 @@ import SwiftUI
             guard let self, Self.accepts($0, shownAt: shownAt) else { return }
             finish($0)
         }
-        let view = (self.content?(respond) ?? AnyView(PermissionPromptContent(
-            message: messageText, information: informativeText,
-            persistentAllowTitle: persistentAllowTitle, icon: symbol, respond: respond)))
+        let view = (self.content?(respond) ?? PermissionsHooks.promptContent(
+            messageText, informativeText, persistentAllowTitle, symbol, respond))
             .frame(width: min(width, max(180, content.bounds.width - 24)))
         let controller = NSHostingController(rootView: view)
         popover.contentViewController = controller
@@ -95,65 +94,6 @@ import SwiftUI
     }
 
     package func popoverDidClose(_ notification: Notification) { finish(.abort) }
-}
-
-private struct PermissionPromptContent: View {
-    let message: String
-    let information: String
-    let persistentAllowTitle: String
-    let icon: String
-    let respond: (NSApplication.ModalResponse) -> Void
-
-    var body: some View {
-        VStack(spacing: 16) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 32, height: 32)
-                    .background(.quaternary, in: .circle)
-                    .accessibilityHidden(true)
-                Text(message)
-                    .font(.system(size: 14, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack(spacing: 8) {
-                Button { respond(.abort) } label: {
-                    Text("Not Now")
-                }
-                .buttonStyle(PermissionButtonStyle())
-                .keyboardShortcut(.defaultAction)
-                .background {
-                    Button("Not Now") { respond(.abort) }
-                        .keyboardShortcut(.cancelAction)
-                        .frame(width: 0, height: 0).opacity(0)
-                        .accessibilityHidden(true)
-                }
-                Button { respond(.alertFirstButtonReturn) } label: {
-                    Text("Allow")
-                }
-                .buttonStyle(PermissionButtonStyle(emphasized: true))
-                .help("Allow Once, until this tab navigates or closes. More choices are available in the context menu.")
-                .contextMenu {
-                    Button("Allow Once") { respond(.alertFirstButtonReturn) }
-                    // Empty for a question with nothing to remember (file access).
-                    if !persistentAllowTitle.isEmpty { Button(persistentAllowTitle) { respond(.alertSecondButtonReturn) } }
-                    Divider()
-                    Button("Don’t Allow") { respond(.alertThirdButtonReturn) }
-                }
-                .accessibilityAction(named: persistentAllowTitle.isEmpty ? "Allow Once" : persistentAllowTitle) {
-                    respond(persistentAllowTitle.isEmpty ? .alertFirstButtonReturn : .alertSecondButtonReturn)
-                }
-                .accessibilityAction(named: "Don’t Allow") { respond(.alertThirdButtonReturn) }
-            }
-            .font(.system(size: 14, weight: .semibold))
-        }
-        .foregroundStyle(.primary.opacity(0.8))
-        .padding(10)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Site permission")
-        .accessibilityHint(information)
-    }
 }
 
 package struct PermissionButtonStyle: ButtonStyle {

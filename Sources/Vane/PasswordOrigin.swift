@@ -58,3 +58,9 @@ package struct PasswordOrigin: Hashable, Sendable {
         return site + "\n" + account
     }
 }
+
+extension PasswordOrigin {
+    /// Where the GitHub integration token lived before it had its own Keychain service
+    /// (`IntegrationTokens.legacyOrigin`, in VanePasswords). Never a web password origin.
+    package static let gitHubIntegrationLegacy = PasswordOrigin(host: "api.github.com")
+}

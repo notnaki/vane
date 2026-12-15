@@ -4,6 +4,7 @@ import WebKit
 import Network
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 private final class PasswordFixtureReadHold: @unchecked Sendable {
     private let lock = NSLock()

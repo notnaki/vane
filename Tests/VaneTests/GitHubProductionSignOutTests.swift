@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VanePasswords
 @testable import VaneLiveFolders
 
 private final class SignOutCredentialStore: @unchecked Sendable {

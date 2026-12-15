@@ -28,7 +28,7 @@ package enum ICloudSecretTypes {
             case .passwords:
                 guard let profileID, profileID != Profile.incognito.id,
                       let origin, let url = URL(string: origin), let parsed = PasswordOrigin(url: url),
-                      parsed.url.absoluteString == origin, parsed != IntegrationTokens.legacyOrigin else {
+                      parsed.url.absoluteString == origin, parsed != PasswordOrigin.gitHubIntegrationLegacy else {
                     throw Failure.invalidData
                 }
             case .aiKeys:

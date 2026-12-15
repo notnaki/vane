@@ -1,6 +1,7 @@
 import Foundation
 import WebKit
 import vane
+import VanePasswords
 
 /// Everything a deleted profile leaves behind: its database, website data, passwords,
 /// extensions' storage, per-profile preferences and files. `ProfileManager.delete` and
