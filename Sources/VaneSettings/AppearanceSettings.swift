@@ -14,6 +14,7 @@ struct AppearancePane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.inset * 1.5) {
+            BrowserLookSettings()
             SettingsSection("Interface") {
                 SettingsCard {
                     SettingsRow("Hide page frame", icon: "rectangle.inset.filled", tint: .blue) {
@@ -113,5 +114,85 @@ private struct AppIconSettings: View {
             }
         }
         .padding(.horizontal, Look.cardInset)
+    }
+}
+
+private struct BrowserLookSettings: View {
+    @AppStorage(BrowserAppearance.key, store: .vane) private var appearance = BrowserAppearance.system
+
+    var body: some View {
+        SettingsCard(divided: false) {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Browser defaults").font(.headline)
+                    Text("Applies to all windows. A Space can override Light or Dark.")
+                        .font(Look.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                modes
+            }
+            .padding(Look.cardInset)
+        }
+    }
+
+    private var modes: some View {
+        HStack(spacing: 10) {
+            ForEach(BrowserAppearance.allCases, id: \.self) { mode in
+                let selected = appearance == mode
+                Button {
+                    appearance = mode
+                    mode.apply()
+                } label: {
+                    VStack(spacing: 4) {
+                        preview(mode)
+                            .frame(width: 80, height: 56)
+                            .clipShape(.rect(cornerRadius: 8))
+                            .padding(3)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                                    .opacity(selected ? 1 : 0)
+                            }
+                            .accessibilityHidden(true)
+                        Text(mode.rawValue.capitalized)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .animation(Motion.reduced ? nil : Look.quick, value: appearance)
+    }
+
+    private func preview(_ mode: BrowserAppearance) -> some View {
+        HStack(spacing: 0) {
+            if mode != .dark { miniature(dark: false) }
+            if mode != .light { miniature(dark: true) }
+        }
+    }
+
+    private func miniature(dark: Bool) -> some View {
+        LinearGradient(colors: dark ? [.indigo, .blue, .black] : [.cyan, .yellow.opacity(0.35), .blue],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color(white: dark ? 0.24 : 0.99))
+                    .overlay(alignment: .topLeading) {
+                        HStack(spacing: 2) {
+                            Circle().fill(.red).frame(width: 3, height: 3)
+                            Circle().fill(.yellow).frame(width: 3, height: 3)
+                            Circle().fill(.green).frame(width: 3, height: 3)
+                            Capsule().stroke(.gray.opacity(0.5)).frame(width: 52, height: 6).padding(.leading, 6)
+                        }
+                        .frame(height: 3)
+                        .fixedSize()
+                        .padding(5)
+                    }
+                    .shadow(radius: 2)
+                    .offset(x: 8, y: 14)
+            }
+            .clipped()
     }
 }

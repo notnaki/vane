@@ -5390,8 +5390,8 @@ package struct Stash {
         applySpaceAppearance()
     }
 
-    /// A space can pin its window to light or dark; nil follows the system, which is what
-    /// every window did before spaces had a look.
+    /// A space can pin its window to light or dark; nil inherits the browser
+    /// appearance, which follows the system by default.
     package func applySpaceAppearance() {
         switch isPrivate ? "dark" : chromeSpace?.appearance {
         case "light": window?.appearance = NSAppearance(named: .aqua)
