@@ -35,7 +35,6 @@ let package = Package(
         .target(name: "VaneCore", swiftSettings: library),
         .target(name: "VaneSettings", dependencies: ["vane", "VaneCore", "VaneTools"]),
         .target(name: "VaneReader", dependencies: ["vane", "VaneCore"]),
-        .target(name: "VaneSettings", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneLiveFolders", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneWindows", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneExtensions", dependencies: ["vane", "VaneCore", "ExtensionResourceBridge"]),
