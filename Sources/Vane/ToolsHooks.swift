@@ -11,6 +11,13 @@ import WebKit
     package static var clearDataSheet: (_ profileID: UUID, _ profileName: String) -> AnyView = { _, _ in AnyView(EmptyView()) }
     /// File ▸ Print… and the page menu's Print (VaneTools' `PagePrinting`).
     package static var printPage: (_ web: WKWebView) -> Void = { _ in }
+    /// ⌥⌘U and the page menu's View Page Source (VaneTools' `Tab.showSource`).
+    package static var viewSource: (_ tab: Tab, _ store: TabStore) -> Void = { _, _ in }
+    /// The browser commands a right-click on an ordinary page adds (VaneTools'
+    /// `PageContextMenu`). Built when a menu opens, never per frame. Returns the menu's
+    /// populate step, which retains the menu's page identity; nil keeps WebKit's own items.
+    package static var pageMenu: (_ originals: [NSMenuItem], _ tab: Tab, _ web: WKWebView)
+        -> ((NSMenu, [NSMenuItem]) -> Void)? = { _, _, _ in nil }
     /// ⌘Q's "Quit Vane?" card (VaneTools' `QuitPrompt`). `QuitDialog.ask` keeps `isUp`
     /// around it. Without VaneTools nothing asks, and the quit goes ahead.
     package static var quitDialog: (_ host: NSWindow?) -> QuitDialog.Answer = { _ in .quit }

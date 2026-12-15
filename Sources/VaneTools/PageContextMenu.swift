@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import vane
 
 /// Ordinary page clicks get browser commands; WebKit keeps ownership of menus for
 /// links, images, media, selection, editable fields, PDFs and other specialized content.

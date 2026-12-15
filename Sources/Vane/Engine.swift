@@ -159,7 +159,8 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     private var contextFilename: String?
     private var contextSourceURL: URL?
     private var originalItems: [(item: NSMenuItem, title: String)] = []
-    private var pageContextMenu: PageContextMenu?
+    /// The page menu for this opening (VaneTools' `PageContextMenu`, via `ToolsHooks.pageMenu`).
+    private var pageContextMenu: ((NSMenu, [NSMenuItem]) -> Void)?
     var contextLink: URL? {
         didSet { if let activeMenu { update(activeMenu) } }
     }
@@ -231,10 +232,10 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         for original in originalItems { original.item.title = original.title }
         guard let contextLink, openBackground != nil else {
             if pageContextMenu == nil, let owner = navigationOwner {
-                pageContextMenu = PageContextMenu(originals: originalItems.map(\.item), tab: owner, web: self)
+                pageContextMenu = ToolsHooks.pageMenu(originalItems.map(\.item), owner, self)
             }
             if let pageContextMenu {
-                pageContextMenu.populate(menu, originals: originalItems.map(\.item))
+                pageContextMenu(menu, originalItems.map(\.item))
                 return
             }
             originalItems.forEach { menu.addItem($0.item) }
@@ -605,8 +606,8 @@ package struct TitleReveal: Equatable, Sendable {
     /// The main frame's answer for a frame waiting to be placed, keyed by the nonce native
     /// armed the main frame with.
     private var passwordFrameWaiters: [String: @MainActor ([String: Double]) -> Void] = [:]
-    private var viewSourceTask: Task<Void, Never>?
-    private var viewSourceRequest = UUID()
+    package var viewSourceTask: Task<Void, Never>?
+    package var viewSourceRequest = UUID()
     @Published var passwordSaveProblem: String?
     /// The account list hanging under this page's login form, when the site has more than
     /// one saved login. Nil the rest of the time, which is most of the time.
@@ -3274,42 +3275,9 @@ package struct TitleReveal: Equatable, Sendable {
         if let w = existingWeb { reconcileIdleDocument(in: w) }
     }
 
-    /// ⌥⌘U. ponytail: WebKit has no view-source: handler, so this is the page's own HTML
-    /// in a <pre>. No syntax highlighting — that is what the inspector is for.
+    /// ⌥⌘U. The work is VaneTools' (`ToolsHooks.viewSource`): a menu action, never per frame.
     package func viewSource(into store: TabStore) {
-        viewSourceTask?.cancel()
-        let request = UUID()
-        viewSourceRequest = request
-        let page = web, pageURL = page.url, document = readingDocumentGeneration
-        let host = pageURL?.host ?? "page", profile = profileID
-        page.evaluateJavaScript(ViewSourcePage.script) { [weak self, weak store, weak page] html, error in
-            guard let self, let store, let page, error == nil, !self.tornDown,
-                  self.existingWeb === page, page.url == pageURL,
-                  self.readingDocumentGeneration == document, self.viewSourceRequest == request,
-                  store.profileID == profile else { return }
-            guard let html = html as? String else {
-                Toasts.show(ViewSourcePage.TooLarge().localizedDescription, in: store)
-                return
-            }
-            self.viewSourceTask = Task { [weak self, weak store, weak page] in
-                do {
-                    let source = try await NativePageWork.run { try ViewSourcePage.build(html) }
-                    guard let self, let store, let page, !self.tornDown, !self.suspended,
-                          self.existingWeb === page, page.url == pageURL,
-                          self.readingDocumentGeneration == document, self.viewSourceRequest == request,
-                  store.profileID == profile else { return }
-                    let tab = store.newBlankTab()
-                    tab.title = "Source of " + host
-                    tab.web.loadHTMLString(source, baseURL: nil)
-                } catch {
-                    guard let self, let store, let page, !self.tornDown,
-                          self.existingWeb === page, page.url == pageURL,
-                          self.readingDocumentGeneration == document, self.viewSourceRequest == request,
-                          !Task.isCancelled else { return }
-                    Toasts.show(error.localizedDescription, in: store)
-                }
-            }
-        }
+        ToolsHooks.viewSource(self, store)
     }
 
     package func back()    { expectNavigation(existingWeb?.goBack()) }

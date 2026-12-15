@@ -1,4 +1,6 @@
 import Foundation
+import WebKit
+import vane
 
 /// Blocking services and immutable page conversion must never inherit a UI task's executor.
 enum NativePageWork {
@@ -47,5 +49,45 @@ enum ViewSourcePage {
         }
         output += "</pre>"
         return output
+    }
+}
+
+extension Tab {
+    /// ⌥⌘U. ponytail: WebKit has no view-source: handler, so this is the page's own HTML
+    /// in a <pre>. No syntax highlighting — that is what the inspector is for.
+    func showSource(into store: TabStore) {
+        viewSourceTask?.cancel()
+        let request = UUID()
+        viewSourceRequest = request
+        let page = web, pageURL = page.url, document = readingDocumentGeneration
+        let host = pageURL?.host ?? "page", profile = profileID
+        page.evaluateJavaScript(ViewSourcePage.script) { [weak self, weak store, weak page] html, error in
+            guard let self, let store, let page, error == nil, !self.tornDown,
+                  self.existingWeb === page, page.url == pageURL,
+                  self.readingDocumentGeneration == document, self.viewSourceRequest == request,
+                  store.profileID == profile else { return }
+            guard let html = html as? String else {
+                Toasts.show(ViewSourcePage.TooLarge().localizedDescription, in: store)
+                return
+            }
+            self.viewSourceTask = Task { [weak self, weak store, weak page] in
+                do {
+                    let source = try await NativePageWork.run { try ViewSourcePage.build(html) }
+                    guard let self, let store, let page, !self.tornDown, !self.suspended,
+                          self.existingWeb === page, page.url == pageURL,
+                          self.readingDocumentGeneration == document, self.viewSourceRequest == request,
+                  store.profileID == profile else { return }
+                    let tab = store.newBlankTab()
+                    tab.title = "Source of " + host
+                    tab.web.loadHTMLString(source, baseURL: nil)
+                } catch {
+                    guard let self, let store, let page, !self.tornDown,
+                          self.existingWeb === page, page.url == pageURL,
+                          self.readingDocumentGeneration == document, self.viewSourceRequest == request,
+                          !Task.isCancelled else { return }
+                    Toasts.show(error.localizedDescription, in: store)
+                }
+            }
+        }
     }
 }
