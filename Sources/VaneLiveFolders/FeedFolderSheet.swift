@@ -29,7 +29,8 @@ struct FeedFolderSheet: View {
 
             SettingsCard {
                 SettingsRow("Address") {
-                    TextField("https://example.com", text: $address)
+                    // Verbatim: a string literal title is Markdown, and would draw as a link.
+                    TextField(text: $address, prompt: Text(verbatim: "https://example.com")) { Text("Address") }
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 260)
                         .onSubmit { commit() }
