@@ -725,6 +725,30 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         return nil
     }
 
+    /// Arc's ⌘Z after a close: the tab closed a moment ago comes back, but only while ⌘Z
+    /// has nothing else to undo — no address bar or rename field, no caret in the page
+    /// (`PageFocus`), and nothing on the focused responder's undo stack. Anywhere else ⌘Z
+    /// is the field's and the page's, exactly as before. ⇧⌘T still reopens at any time.
+    ///
+    /// ponytail: a page that runs its own undo in JavaScript with no caret anywhere (a
+    /// canvas editor) loses ⌘Z for `Look.undoClose` seconds after a close. Ceiling: a JS
+    /// keydown listener reporting `defaultPrevented`, as `handle` notes below.
+    static let undoClose = Keybinding("z", .command)
+    package static func undoesClose(closedAgo: TimeInterval?, typing: Bool, canUndo: Bool) -> Bool {
+        guard let closedAgo else { return false }
+        return closedAgo >= 0 && closedAgo < Look.undoClose && !typing && !canUndo
+    }
+    private static func reopensJustClosed(in window: NSWindow?) -> Bool {
+        guard let window, TabStore.all.contains(where: { $0.window === window }),
+              let reopen = actions[.reopenClosedTab] else { return false }
+        let responder = window.firstResponder
+        guard undoesClose(closedAgo: ClosedTabs.stack.last.map { Date.now.timeIntervalSince($0.closed) },
+                          typing: responder is NSText || focusedTab(in: window)?.editableFocused == true,
+                          canUndo: responder?.undoManager?.canUndo == true) else { return false }
+        reopen()
+        return true
+    }
+
     /// Install with:
     ///   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { Keybindings.handle($0) ? nil : $0 }
     /// True means "consumed" — the caller must swallow the event.
@@ -732,6 +756,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         guard event.type == .keyDown, let b = Keybinding(event: event) else { return false }
         guard runs(modal: NSApp.modalWindow != nil, sheet: sheetIsUp) else { return false }
         if let duplicate = easelDuplicate(b, in: event.window ?? NSApp.keyWindow) { duplicate(); return true }
+        if b == undoClose, reopensJustClosed(in: event.window ?? NSApp.keyWindow) { return true }
         guard let cmd = command(for: b), let action = actions[cmd] else {
             return alias(b, in: event.window ?? NSApp.keyWindow)
         }
