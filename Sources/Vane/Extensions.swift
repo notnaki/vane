@@ -83,17 +83,19 @@ import VaneCore
         ICloudExtensionStorageAdapter.wake()
     }
 
-    private struct DataPurgeKey: Hashable {
+    package struct DataPurgeKey: Hashable {
         let profileID: UUID
         let runtimeID: String
+        package init(profileID: UUID, runtimeID: String) { self.profileID = profileID; self.runtimeID = runtimeID }
     }
-    private struct DataPurge {
-        let token: UUID
-        let task: Task<Void, Never>
+    package struct DataPurge {
+        package let token: UUID
+        package let task: Task<Void, Never>
+        package init(token: UUID, task: Task<Void, Never>) { self.token = token; self.task = task }
     }
     // A WebKit deletion already submitted cannot be cancelled. Keep it visible across
     // host replacement so no successor loads that identity before deletion finishes.
-    private static var dataPurges: [DataPurgeKey: DataPurge] = [:]
+    package static var dataPurges: [DataPurgeKey: DataPurge] = [:]
 
     /// The host a window has already started, without starting one.
     static func running(for profileID: UUID) -> ExtensionHost? { hosts[profileID] }
@@ -182,7 +184,7 @@ import VaneCore
     // DEBUG assertions inspect only an already-created background page.
     var backgroundCreationObserver: ((WKWebView, WKWebExtensionContext) -> Void)?
     // Test-only suspension after genuine signed discovery, before adoption.
-    var safariDiscoveryDidVerify: (() async -> Void)?
+    package var safariDiscoveryDidVerify: (() async -> Void)?
     #endif
 
     static func applyUserAgent() {
@@ -219,17 +221,10 @@ import VaneCore
     }
 
     /// Turning one on from outside the Extensions window, which says so when it fails.
-    func enable(path: String) async {
-        do { try await setEnabled(true, for: path) }
-        catch is CancellationError { }
-        catch { warn("Could not turn that extension on.", error.localizedDescription) }
-    }
+    func enable(path: String) async { await ExtensionHooks.enablePath(self, path) }
 
     /// Removal from outside the Extensions window, which says so when it fails.
-    package func remove(path: String) {
-        do { try remove(folder: path) }
-        catch { warn("Could not remove that extension.", error.localizedDescription) }
-    }
+    package func remove(path: String) { ExtensionHooks.removePath(self, path) }
     /// The icon of the extension whose base URL's host is `owner`: what its folders wear.
     func icon(owner: String) -> NSImage? {
         loaded.first { $0.context.baseURL.host == owner }?.context.webExtension.icon(for: CGSize(width: 16, height: 16))
@@ -274,24 +269,23 @@ import VaneCore
         package var id: String { path }
     }
 
-    @Published private var folders: [String: String] = [:]
-    @Published private var failures: [String: String] = [:]
-    @Published private var operations: [String: UUID] = [:]
-    @Published private var disabled: Set<String> = []
-    private var candidates: [String: WKWebExtensionContext] = [:]
-    private var limitations: [String: [String]] = [:]
-    private let codeStore: ExtensionCodeStore
+    @Published package var folders: [String: String] = [:]
+    @Published package var failures: [String: String] = [:]
+    @Published package var operations: [String: UUID] = [:]
+    @Published package var disabled: Set<String> = []
+    package var candidates: [String: WKWebExtensionContext] = [:]
+    package var limitations: [String: [String]] = [:]
+    package let codeStore: ExtensionCodeStore
     private let nativeMessagingDenial = ExtensionNativeMessagingDenial()
-    private var workerIdentityUpdate: Task<Void, Never>?
-    private var records: [String: ExtensionCodeStore.Record] = [:]
+    package var workerIdentityUpdate: Task<Void, Never>?
+    package var records: [String: ExtensionCodeStore.Record] = [:]
     private var acceptedManifests: [String: (revision: String, manifest: [String: Any])] = [:]
-    private var metadataFailure: String?
-    private static let integratedCapabilities = ExtensionAccess.vaneProvided.union(["contextMenus", "menus"])
-    private var metadataIcons: [String: NSImage] = [:]
+    package var metadataFailure: String?
+    package var metadataIcons: [String: NSImage] = [:]
     /// A running extension's own 40pt icon, kept per context: `icon(for:)` decodes a new
     /// image on every call, which made every `entries` differ from the last.
-    private struct ContextIcon { weak var context: WKWebExtensionContext?; let icon: NSImage? }
-    private var contextIcons: [String: ContextIcon] = [:]
+    package struct ContextIcon { weak var context: WKWebExtensionContext?; let icon: NSImage? }
+    package var contextIcons: [String: ContextIcon] = [:]
 
     private func contextIcon(_ context: WKWebExtensionContext?, path: String) -> NSImage? {
         guard let context else { contextIcons[path] = nil; return nil }
@@ -300,17 +294,17 @@ import VaneCore
         contextIcons[path] = ContextIcon(context: context, icon: icon)
         return icon
     }
-    private struct LegacyMetadata {
+    package struct LegacyMetadata {
         var version: String
         var summary: String
         var optional: ExtensionAccess
     }
-    private var legacyMetadata: [String: LegacyMetadata] = [:]
+    package var legacyMetadata: [String: LegacyMetadata] = [:]
     private var metadataObservations = Set<AnyCancellable>()
 
     package var isBusy: Bool { !operations.isEmpty || !restoring.isEmpty }
 
-    private struct InstallationGeneration: Equatable {
+    package struct InstallationGeneration: Equatable {
         let identity: String?
         let revision: String?
         let contextID: String?
@@ -320,7 +314,7 @@ import VaneCore
 
     /// Discovery initially has no trusted extension key. Once verification supplies
     /// one, compare its installation against this snapshot before adopting anything.
-    private func installationGenerations() -> [String: InstallationGeneration] {
+    package func installationGenerations() -> [String: InstallationGeneration] {
         let identities = contextIdentifiers
         return Dictionary(uniqueKeysWithValues: folders.keys.map { path in
             (path, InstallationGeneration(identity: records[path]?.identity, revision: records[path]?.revision,
@@ -461,12 +455,12 @@ import VaneCore
                         sites: Set(declarations.filter { $0.contains("://") || $0 == "<all_urls>" } + optional("optional_host_permissions"))))
                 cacheIcon(for: path, in: sourceFolder(for: path))
             }
-            if !disabled.contains(path), failures[path] == nil { begin(path) }
+            if !disabled.contains(path), failures[path] == nil { ExtensionHooks.begin(self, path) }
         }
-        scheduleStoreUpdates()
+        ExtensionHooks.scheduleStoreUpdates(self)
     }
 
-    private func sourceFolder(for path: String) -> URL {
+    package func sourceFolder(for path: String) -> URL {
         if let source = records[path]?.safari { return URL(fileURLWithPath: source.appPath, isDirectory: true) }
         if let bookmark = contextBookmarks[path],
            let resolved = ScopedPaths.bookmarkedURL(bookmark) {
@@ -479,7 +473,7 @@ import VaneCore
     /// bookmark is file I/O for each extension, most of what that read cost. Where one led
     /// is kept until the app is next activated (a folder is moved in another app), the
     /// saved bookmark changes, or nothing is there any more.
-    private var listedSources: [String: (bookmark: Data, url: URL)] = [:]
+    package var listedSources: [String: (bookmark: Data, url: URL)] = [:]
 
     private func listedSourceFolder(for path: String, bookmark: Data?) -> URL {
         guard let bookmark, records[path]?.safari == nil else {
@@ -515,202 +509,15 @@ import VaneCore
 
     // MARK: Install / remove
 
-    @discardableResult
-    package func setNativeMessagingErrorCompatibility(_ enabled: Bool, for path: String,
-        review: @MainActor (ExtensionConsent.NativeMessagingErrorReview) -> Bool = ExtensionConsent.askNativeMessagingErrors) async throws -> Bool {
-        guard !invalidated, profileID != Profile.incognito.id else { throw CancellationError() }
-        if let metadataFailure { throw Failure(metadataFailure) }
-        guard let record = records[path], folders[path] != nil else {
-            throw Failure("This accepted extension is unavailable. Install or repair it before reviewing compatibility.")
-        }
-        guard ExtensionNativeMessagingErrors.isApproved(version: ExtensionNativeMessagingErrors.currentVersion,
-            required: record.required, optional: record.optional) else {
-            throw Failure("This extension does not declare native messaging.")
-        }
-        guard operations[path] == nil, restoring[path] == nil else { return false }
-        try Task.checkCancellation()
-        let approved = ExtensionNativeMessagingErrors.isApproved(version: record.nativeMessagingErrorCompatibilityVersion,
-            required: record.required, optional: record.optional, safari: record.safari != nil)
-        if enabled == approved { return true }
-        let generation = installationGenerations()[path]
-        let wasActive = loaded.contains { $0.path == path }
-        let shouldActivate = !disabled.contains(path)
-        let token = UUID()
-        operations[path] = token
-        rebuild()
-        defer { if operations[path] == token { operations[path] = nil }; rebuild() }
-        func checkLifetime() throws {
-            try Task.checkCancellation()
-            guard !invalidated, operations[path] == token, installationGenerations()[path] == generation else {
-                throw CancellationError()
-            }
-        }
-        if enabled {
-            let accepted = review(.init(name: record.name))
-            try checkLifetime()
-            guard accepted else { return false }
-        }
-        try checkLifetime()
-        var revised = record
-        revised.nativeMessagingErrorCompatibilityVersion = enabled ? ExtensionNativeMessagingErrors.currentVersion : ExtensionNativeMessagingErrors.disabledVersion
-        var replacement: WKWebExtensionContext?
-        var replaced = false
-        do {
-            if shouldActivate {
-                try deactivate(path)
-                replaced = true
-                replacement = try await context(for: revised, path: path, checkLifetime: checkLifetime)
-            }
-            try checkLifetime()
-            var next = records
-            next[path] = revised
-            // Metadata is the commit point. Until it succeeds the old record is
-            // authoritative, and an active candidate is never exposed in loaded.
-            try codeStore.save(next)
-            records = next
-            if let replacement { publish(replacement, at: path) }
-            failures[path] = nil
-            startPolling()
-            SiteChanges.shared.bump()
-            return true
-        } catch {
-            if let replacement {
-                if replacement.isLoaded { try? unloadContext(replacement) }
-                closePages(for: replacement)
-            }
-            if !invalidated, operations[path] == token {
-                if replaced && wasActive {
-                    do {
-                        // An unstructured recovery is not cancelled merely
-                        // because the mode-changing caller was cancelled.
-                        let restored = try await Task { @MainActor in
-                            try await self.context(for: record, path: path, recoveringSafariUpdate: true) {
-                                guard !self.invalidated, self.operations[path] == token,
-                                      self.installationGenerations()[path] == generation else { throw CancellationError() }
-                            }
-                        }.value
-                        guard !invalidated, operations[path] == token else {
-                            try? unloadContext(restored); closePages(for: restored); throw CancellationError()
-                        }
-                        publish(restored, at: path)
-                    } catch {
-                        if !invalidated, operations[path] == token {
-                            failures[path] = "The compatibility change failed and the accepted extension could not restart. Choose Retry. Your settings are retained. " + error.localizedDescription
-                        }
-                    }
-                }
-                if !invalidated, operations[path] == token, failures[path] == nil { failures[path] = error.localizedDescription }
-            }
-            throw error
-        }
-    }
-
     package struct Failure: LocalizedError {
         package let errorDescription: String?
         package init(_ m: String) { errorDescription = m }
     }
 
-    /// Nothing is persisted or granted until the user has reviewed WebKit's parsed access.
-    package func install(folder: URL) async throws {
-        let path = folder.resolvingSymlinksInPath().path
-        _ = try await load(folder, installing: true, replacing: folders[path] != nil)
-    }
+    package var storeUpdateTimer: Timer?
+    package var storeCheckDates: [String: Date] = [:]
 
-    /// Store downloads reserve the same operation key as activation. Removing or
-    /// disabling during any await invalidates that reservation and cannot resurrect it.
-    @discardableResult
-    package func installStore(_ source: ChromeWebStore, automatic: Bool = false,
-        fetch: @Sendable (ChromeWebStore, URL) async throws -> URL = { try await $0.prepare(in: $1) },
-        review: @MainActor (ExtensionConsent.Review) -> Bool = ExtensionConsent.ask) async throws -> Bool {
-        guard source.isValid, !invalidated, profileID != Profile.incognito.id else { throw CancellationError() }
-        let path = source.key
-        guard operations[path] == nil, restoring[path] == nil else { return false }
-        let token = UUID()
-        operations[path] = token
-        rebuild()
-        defer { if operations[path] == token { operations[path] = nil }; rebuild() }
-        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("vane-store-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: workspace) }
-        let folder = try await fetch(source, workspace)
-        try Task.checkCancellation()
-        guard !invalidated, operations[path] == token else { throw CancellationError() }
-        var checkedSource = source
-        checkedSource.checkedAt = Date()
-        let manifest = try Self.validate(folder)
-        if let old = records[path], let version = manifest["version"] as? String,
-           !ChromeWebStore.isNewer(version, than: old.version) {
-            var repair = false
-            // Downgrades remain forbidden. An explicit equivalent-version repair is
-            // useful when startup could not load the accepted code or its files vanished.
-            if !automatic, !ChromeWebStore.isNewer(old.version, than: version) {
-                repair = !disabled.contains(path) && !loaded.contains(where: { $0.path == path })
-                do {
-                    let accepted = codeStore.code(for: old)
-                    let savedManifest = try Self.validate(accepted)
-                    try ExtensionDiagnostics.validateResources(savedManifest, in: accepted)
-                    repair = repair || savedManifest["version"] as? String != old.version
-                } catch { repair = true }
-            }
-            if !repair {
-                var next = records
-                next[path]?.store = checkedSource
-                try codeStore.save(next)
-                records = next
-                if disabled.contains(path) || loaded.contains(where: { $0.path == path }) { failures[path] = nil }
-                return false
-            }
-        }
-        return try await loadCandidate(folder, path: path, installing: folders[path] == nil,
-            replacing: folders[path] != nil, enable: !disabled.contains(path), storeSource: checkedSource,
-            operationToken: token, automatic: automatic, review: review)
-    }
-
-    private var storeUpdateTimer: Timer?
-    private var storeCheckDates: [String: Date] = [:]
-
-    private func scheduleStoreUpdates() {
-        guard !invalidated, profileID != Profile.incognito.id, records.values.contains(where: { $0.store != nil }),
-              storeUpdateTimer == nil else { return }
-        storeUpdateTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.checkStoreUpdates() }
-        }
-        storeUpdateTimer?.tolerance = 360
-        Task { @MainActor [weak self] in
-            // Startup restoration owns its keys first; the hourly timer retries any busy installations.
-            await Task.yield()
-            self?.checkStoreUpdates()
-        }
-    }
-
-    private func checkStoreUpdates() {
-        guard !invalidated else { return }
-        let now = Date()
-        for (path, record) in records {
-            guard let source = record.store, operations[path] == nil, restoring[path] == nil,
-                  now.timeIntervalSince(storeCheckDates[path] ?? source.checkedAt ?? .distantPast) >= 86_400 else { continue }
-            storeCheckDates[path] = now
-            Task { [weak self] in
-                guard let self, !invalidated else { return }
-                do { _ = try await installStore(source, automatic: true, review: { _ in false }) }
-                catch is CancellationError { }
-                catch {
-                    if !invalidated, records[path]?.identity == record.identity {
-                        failures[path] = "The store update could not be checked. The accepted version is retained. " + error.localizedDescription
-                        rebuild()
-                    }
-                }
-            }
-        }
-    }
-
-    private var myKey: String { Self.key(for: profileID) }
-
-    package func remove(_ context: WKWebExtensionContext) {
-        guard let path = path(of: context) else { return }
-        do { try remove(folder: path) }
-        catch { warn("Could not remove that extension.", error.localizedDescription) }
-    }
+    package var myKey: String { Self.key(for: profileID) }
 
     /// The ID WebKit runs an installation under, `runtime.id`, whether or not it is running now.
     package func runtimeID(of path: String) -> String? {
@@ -744,61 +551,13 @@ import VaneCore
             : storeSource(for: path) != nil ? "normal" : "development"
     }
 
-    package func remove(folder path: String) throws {
-        let runtimeID = runtimeID(of: path)
-        cancelOperation(path)
-        try deactivate(path)
-        if let record = records[path] {
-            var next = records
-            next[path] = nil
-            do { try codeStore.save(next) }
-            catch {
-                failures[path] = "The extension was stopped, but its installation could not be removed. Check profile storage permissions and retry removal. " + error.localizedDescription
-                throw error
-            }
-            records = next
-            codeStore.discard(record)
-        }
-        ScopedPaths.remove(path: sourceFolder(for: path).path, from: myKey, bookmark: contextBookmarks[path])
-        var bookmarks = contextBookmarks
-        bookmarks[path] = nil
-        contextBookmarks = bookmarks
-        ExtensionConsent.remove(for: URL(fileURLWithPath: path), profileID: profileID)
-        var identities = contextIdentifiers
-        identities.removeValue(forKey: path)
-        contextIdentifiers = identities
-        folders[path] = nil
-        failures[path] = nil
-        limitations[path] = nil
-        metadataIcons[path] = nil
-        contextIcons[path] = nil
-        listedSources[path] = nil
-        legacyMetadata[path] = nil
-        disabled.remove(path)
-        ExtensionUserScriptsAPI.forget(path: path, profileID: profileID)
-        saveManagement()
-        setPins(pins.filter { $0 != path })
-        if let runtimeID {
-            removePersistentData(runtimeID: runtimeID)
-            ExtensionHooks.removed(runtimeID, profileID)
-        }
-    }
-
-    func disable(_ path: String) throws {
-        cancelOperation(path)
-        try deactivate(path)
-        disabled.insert(path)
-        failures[path] = nil
-        saveManagement()
-    }
-
-    private func cancelOperation(_ path: String) {
+    package func cancelOperation(_ path: String) {
         operations[path] = nil
         restoring[path]?.cancel()
         restoring[path] = nil
     }
 
-    private func loadContext(_ context: WKWebExtensionContext, checkLifetime: @escaping @MainActor () throws -> Void) async throws {
+    package func loadContext(_ context: WKWebExtensionContext, checkLifetime: @escaping @MainActor () throws -> Void) async throws {
         try checkLifetime()
         // Public data-record lookup omits custom extension origins. Clear only this
         // profile's in-memory resources after retiring the old context, so canonical
@@ -819,7 +578,7 @@ import VaneCore
         ExtensionHooks.loaded(self, context)
     }
 
-    private func unloadContext(_ context: WKWebExtensionContext) throws {
+    package func unloadContext(_ context: WKWebExtensionContext) throws {
         if let path = loaded.first(where: { $0.context === context })?.path { revokeICloudStorageLeases(path) }
         nativeMessagingDenial.cancel(contextID: ObjectIdentifier(context))
         ExtensionNotifications.forget(owner: notificationOwner(context))
@@ -830,7 +589,7 @@ import VaneCore
         backgroundViews.removeObject(forKey: context)
     }
 
-    private func deactivate(_ path: String) throws {
+    package func deactivate(_ path: String) throws {
         revokeICloudStorageLeases(path)
         if let context = candidates[path] {
             if context.isLoaded { try unloadContext(context) }
@@ -846,284 +605,13 @@ import VaneCore
         SiteChanges.shared.bump()
     }
 
-    private func saveManagement() {
+    package func saveManagement() {
         UserDefaults.vane.set(folders, forKey: ProfileManager.defaultsKey(Self.namesKey, profileID))
         UserDefaults.vane.set(disabled.sorted(), forKey: ProfileManager.defaultsKey(Self.disabledKey, profileID))
     }
 
-    @discardableResult
-    func refresh(_ path: String,
-                 review: @MainActor (ExtensionConsent.Review) -> Bool = ExtensionConsent.ask) async throws -> Bool {
-        guard folders[path] != nil else { throw Failure("This extension has been removed. Install it again.") }
-        if let source = storeSource(for: path) { return try await installStore(source, review: review) }
-        if let source = records[path]?.safari {
-            guard operations[path] == nil else { return false }
-            let token = UUID()
-            operations[path] = token
-            defer { if operations[path] == token { operations[path] = nil }; rebuild() }
-            let candidate = try await source.resolve()
-            try Task.checkCancellation()
-            guard !invalidated, operations[path] == token else { throw CancellationError() }
-            return try await loadSafariCandidate(candidate, path: path, installing: false,
-                enable: !disabled.contains(path), operationToken: token, review: review)
-        }
-        return try await loadCandidate(sourceFolder(for: path), path: path, installing: false,
-                                       replacing: true, enable: !disabled.contains(path), review: review)
-    }
-
-    package func setEnabled(_ enabled: Bool, for path: String,
-                    review: @MainActor (ExtensionConsent.Review) -> Bool = ExtensionConsent.ask) async throws {
-        guard folders[path] != nil else { throw Failure("This extension has been removed.") }
-        if !enabled { try disable(path); return }
-        guard !loaded.contains(where: { $0.path == path }) else { return }
-        if records[path] != nil { try await restoreAccepted(path, enabling: true, review: review) }
-        else { _ = try await loadCandidate(sourceFolder(for: path), path: path, installing: false, replacing: true, enable: true, review: review) }
-    }
-
-    package func retry(_ path: String) async throws {
-        if records[path] != nil, !loaded.contains(where: { $0.path == path }) {
-            try await restoreAccepted(path, enabling: !disabled.contains(path))
-        } else { _ = try await refresh(path) }
-    }
-
-    package func chooseUpdate(for path: String) {
-        guard folders[path] != nil, profileID != Profile.incognito.id else { return }
-        if storeSource(for: path) != nil {
-            Task {
-                do { _ = try await refresh(path) }
-                catch is CancellationError { }
-                catch { warn("Could not update that extension.", error.localizedDescription) }
-            }
-            return
-        }
-        if records[path]?.safari != nil || path.hasPrefix("/safari-extension/") { chooseAndInstall(updating: path); return }
-        let panel = NSOpenPanel()
-        panel.title = "Update Extension from Folder"
-        panel.message = "Choose the replacement extension folder containing manifest.json. Vane checks a separate copy and reviews added access. Your extension identity and settings are kept."
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = sourceFolder(for: path).deletingLastPathComponent()
-        guard panel.runModal() == .OK, let source = panel.url else { return }
-        Task {
-            do { _ = try await loadCandidate(source, path: path, installing: false, replacing: true, enable: !disabled.contains(path)) }
-            catch is CancellationError { }
-            catch { warn("Could not update that extension.", error.localizedDescription) }
-        }
-    }
-
-    private var invalidated = false
-    private var restoring: [String: Task<Void, Never>] = [:]
-
-    private func begin(_ path: String) {
-        restoring[path] = Task {
-            defer { restoring[path] = nil; prunePins(); rebuild() }
-            do {
-                if records[path] != nil { try await restoreAccepted(path, enabling: true) }
-                else { _ = try await loadCandidate(sourceFolder(for: path), path: path, installing: false, replacing: false, enable: true) }
-            } catch is CancellationError { }
-            catch { if folders[path] != nil { failures[path] = error.localizedDescription }; rebuild() }
-        }
-    }
-
-    /// All source reads finish before WebKit parsing or consent. WebKit only sees the
-    /// private staged copy, never a developer's mutable source after adoption.
-    @discardableResult
-    package func load(_ folder: URL, installing: Bool, replacing: Bool = false,
-              review: @MainActor (ExtensionConsent.Review) -> Bool = ExtensionConsent.ask) async throws -> Bool {
-        if ["app", "appex"].contains(folder.pathExtension.lowercased()) {
-            let generations = installationGenerations()
-            let candidates = try await Task.detached(priority: .utility) { try SafariExtensionSource.candidates(in: folder) }.value
-            #if DEBUG
-            if let safariDiscoveryDidVerify { await safariDiscoveryDidVerify() }
-            #endif
-            try Task.checkCancellation()
-            guard candidates.count == 1, let candidate = candidates.first else { throw Failure("This app contains several Safari extensions. Choose its specific .appex bundle, or use Install Extension in the extension manager.") }
-            let path = candidate.source.key
-            guard !invalidated, installationGenerations()[path] == generations[path] else { throw CancellationError() }
-            return try await loadSafariCandidate(candidate, path: path, installing: folders[path] == nil, enable: !disabled.contains(path), review: review)
-        }
-        let path = folder.resolvingSymlinksInPath().path
-        return try await loadCandidate(folder, path: path, installing: installing, replacing: replacing,
-                                       enable: !disabled.contains(path), review: review)
-    }
-
-    @discardableResult
-    private func loadCandidate(_ source: URL, path: String, installing: Bool, replacing: Bool,
-                               enable: Bool, storeSource: ChromeWebStore? = nil, operationToken: UUID? = nil,
-                               automatic: Bool = false, review: @MainActor (ExtensionConsent.Review) -> Bool = ExtensionConsent.ask) async throws -> Bool {
-        guard !invalidated, profileID != Profile.incognito.id else { throw CancellationError() }
-        guard records[path]?.safari == nil, !path.hasPrefix("/safari-extension/") else { throw Failure("Use Update from App for this Safari extension.") }
-        guard storeSource.map({ $0.isValid && $0.key == path }) ?? (!path.hasPrefix("/chrome-web-store/") && records[path]?.store == nil) else {
-            throw Failure("Use Update from Store for this extension.")
-        }
-        if let metadataFailure, !replacing || installing || folders[path] == nil { throw Failure(metadataFailure) }
-        try Task.checkCancellation()
-        guard operations[path] == nil || operationToken != nil && operations[path] == operationToken else { return false }
-        guard replacing || !loaded.contains(where: { $0.path == path }) else { return false }
-        let token = operationToken ?? UUID()
-        operations[path] = token
-        let oldRecord = records[path]
-        let previous = ExtensionConsent.saved(for: URL(fileURLWithPath: path), profileID: profileID)
-        var stage: ExtensionCodeStore.Stage?
-        var accepted = false
-        var replaced = false
-        var approvalChanged = false
-        var bookmarkAdded = false
-        defer {
-            if operations[path] == token { operations[path] = nil }
-            if !accepted, let stage { codeStore.discard(stage) }
-            if !accepted, bookmarkAdded { ScopedPaths.remove(path: source.resolvingSymlinksInPath().path, from: myKey) }
-            prunePins()
-            rebuild()
-        }
-        func checkLifetime() throws {
-            try Task.checkCancellation()
-            guard !invalidated, operations[path] == token else { throw CancellationError() }
-        }
-        do {
-            let store = codeStore
-            let frozen = try await Task.detached(priority: .utility) { try store.stage(source) }.value
-            stage = frozen
-            try checkLifetime()
-            let manifestData = try Self.readManifest(frozen.url)
-            let manifest = try Self.validate(frozen.url, data: manifestData)
-            try ExtensionDiagnostics.validateResources(manifest, in: frozen.url)
-            let ext = try await runtimeExtension(in: frozen.url, manifest: manifest,
-                                                 userScripts: ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID))
-            try checkLifetime()
-            let parseErrors = ExtensionDiagnostics.blockingErrors(ext.errors, manifest: manifest)
-            guard parseErrors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(parseErrors) + "\nFix the extension folder and retry.") }
-            let issues = ExtensionDiagnostics.limitations(manifest, extension: ext)
-            let requested = ExtensionAccess(ext)
-            let request = ExtensionConsent.Review(name: ext.displayName ?? source.lastPathComponent,
-                requested: requested, previous: ExtensionAccess.grandfathered(previous, declared: oldRecord.flatMap { try? Self.validate(codeStore.resources(for: $0)) }
-                    .map(ExtensionAccess.vaneProvided(by:)) ?? []), installing: installing, limitations: issues,
-                newlySupportedCapabilities: installing ? [] : requested.permissions.intersection(Self.integratedCapabilities)
-                    .subtracting(oldRecord?.integratedCapabilities ?? []).subtracting(ExtensionAccess.answeredBeforeReview),
-                updating: !automatic && !installing && (replacing || oldRecord == nil), currentVersion: oldRecord?.version, candidateVersion: ext.version)
-            if request.needsApproval, !review(request) {
-                try checkLifetime()
-                if folders[path] != nil { failures[path] = "The update needs permission review. The accepted version and its approval are kept. Choose " + (storeSource == nil ? "Update from Folder" : "Update from Store") + " when you are ready to review it." }
-                return false
-            }
-            try checkLifetime()
-            // Preserve the existing warning for an edited manifest, even though the staged
-            // copy is safe. Other source resource edits cannot change reviewed bytes.
-            guard (try? Self.readManifest(source)) == manifestData else {
-                throw Failure("manifest.json changed while Vane was checking it. Retry to review the current extension before enabling it.")
-            }
-            let identity = oldRecord?.identity ?? contextIdentifiers[path].flatMap(UUID.init(uuidString:))?.uuidString ?? UUID().uuidString
-            var record = ExtensionCodeStore.Record(identity: identity, revision: frozen.revision,
-                sourcePath: storeSource?.listingURL.absoluteString ?? source.resolvingSymlinksInPath().path, name: ext.displayName ?? source.lastPathComponent,
-                version: ext.version ?? "Unknown", summary: ext.displayDescription ?? "",
-                required: requested,
-                optional: ExtensionAccess(permissions: Set(ext.optionalPermissions.map(\.rawValue)), sites: Set(ext.optionalPermissionMatchPatterns.map(\.string))),
-                compatibility: issues, integratedCapabilities: requested.permissions.intersection(Self.integratedCapabilities), store: storeSource)
-            record.iCloudIdentity = oldRecord?.iCloudIdentity
-            record.iCloudStoreID = oldRecord?.iCloudStoreID
-            record.nativeMessagingErrorCompatibilityVersion = ExtensionNativeMessagingErrors.retainedVersion(from: oldRecord,
-                for: record.required, optional: record.optional)
-            if enable {
-                try deactivate(path)
-                replaced = true
-                let context = try makeContext(ext, identity: identity, runtimeID: storeSource?.id,
-                    nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion)
-                candidates[path] = context
-                if let storeSource {
-                    try await waitForDataPurge(storeSource.id, checkLifetime: checkLifetime)
-                    if oldRecord == nil && folders[path] == nil {
-                        let data = await controller.dataRecord(ofTypes: Self.persistentExtensionDataTypes, for: context)
-                        try checkLifetime()
-                        if let data {
-                            await purgeData(data, runtimeID: storeSource.id)
-                            try checkLifetime()
-                            guard data.errors.isEmpty else { throw Failure("Data from a removed store extension could not be cleared. Retry before reinstalling it.\n" + ExtensionDiagnostics.describe(data.errors)) }
-                        }
-                    }
-                }
-                try checkLifetime()
-                try await loadContext(context, checkLifetime: checkLifetime)
-                if ext.hasBackgroundContent { try await ExtensionBackgroundStartup.load(context, checkLifetime: checkLifetime) }
-                try checkLifetime()
-                let errors = ExtensionDiagnostics.blockingErrors(context.errors, manifest: manifest)
-                guard errors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(errors)) }
-            }
-            try checkLifetime()
-            if storeSource == nil {
-                let alreadyBookmarked = ScopedPaths.savedChoices(myKey).contains { $0.url?.resolvingSymlinksInPath().path == record.sourcePath }
-                guard ScopedPaths.add(source, to: myKey) else { throw Failure("macOS would not let Vane keep access to the source folder. Choose it again; the accepted version is retained.") }
-                bookmarkAdded = !alreadyBookmarked
-            }
-            try ExtensionConsent.save(requested, for: URL(fileURLWithPath: path), profileID: profileID)
-            approvalChanged = true
-            var next = records
-            next[path] = record
-            if metadataFailure != nil { try codeStore.retainUnusableIndex() }
-            try codeStore.save(next)
-            records = next
-            metadataFailure = nil
-            var identities = contextIdentifiers
-            identities[path] = identity
-            contextIdentifiers = identities
-            if let bookmark = ScopedPaths.savedChoices(myKey).first(where: { $0.url?.resolvingSymlinksInPath().path == record.sourcePath })?.data {
-                var bookmarks = contextBookmarks
-                let oldBookmark = bookmarks[path]
-                bookmarks[path] = bookmark
-                contextBookmarks = bookmarks
-                if let oldBookmark, oldBookmark != bookmark { ScopedPaths.remove(path: oldRecord?.sourcePath ?? path, from: myKey, bookmark: oldBookmark) }
-            }
-            folders[path] = record.name
-            if enable { disabled.remove(path) }
-            failures[path] = nil
-            limitations[path] = issues
-            saveManagement()
-            metadataIcons[path] = ext.icon(for: CGSize(width: 40, height: 40))
-            if let context = candidates.removeValue(forKey: path) { publish(context, at: path) }
-            accepted = true
-            if let oldRecord { codeStore.discard(oldRecord) }
-            startPolling()
-            scheduleStoreUpdates()
-            SiteChanges.shared.bump()
-            return true
-        } catch {
-            if operations[path] == token, !invalidated {
-                if approvalChanged {
-                    if let previous { try? ExtensionConsent.save(previous, for: URL(fileURLWithPath: path), profileID: profileID) }
-                    else { ExtensionConsent.remove(for: URL(fileURLWithPath: path), profileID: profileID) }
-                }
-                if replaced {
-                    do {
-                        try deactivate(path)
-                        if let oldRecord, enable {
-                            // A caller may cancel only its update task. Recover independently
-                            // of that cancellation, while disable/remove/profile deletion still
-                            // invalidate the operation token and prevent resurrection.
-                            let recovery = Task { @MainActor in
-                                try await self.context(for: oldRecord, path: path) {
-                                    guard !self.invalidated, self.operations[path] == token else { throw CancellationError() }
-                                }
-                            }
-                            let restored = try await recovery.value
-                            guard !invalidated, operations[path] == token else {
-                                try? unloadContext(restored); closePages(for: restored); throw CancellationError()
-                            }
-                            publish(restored, at: path)
-                        }
-                    } catch {
-                        failures[path] = "The update failed and the accepted version could not be restarted. Choose Retry. Your identity and settings are retained.\n" + error.localizedDescription
-                        throw error
-                    }
-                }
-                if folders[path] != nil {
-                    failures[path] = ExtensionDiagnostics.describe([error]) + (oldRecord != nil
-                        ? "\nThe accepted code, approval, identity, and settings are retained. Choose Update from Folder to repair the source, or Retry to restart the accepted version."
-                        : "\nRepair or locate the source folder and choose Update from Folder. Your identity, approval, and settings are retained.")
-                }
-            }
-            throw error
-        }
-    }
+    package var invalidated = false
+    package var restoring: [String: Task<Void, Never>] = [:]
 
     /// Profile deletion: `storage.local`/`.sync` live in the controller's own store, which
     /// neither the code store nor website data removal reaches.
@@ -1138,230 +626,12 @@ import VaneCore
         await controller.removeData(ofTypes: persistentExtensionDataTypes, from: records)
     }
 
-    private func removePersistentData(runtimeID: String) {
-        let key = DataPurgeKey(profileID: profileID, runtimeID: runtimeID)
-        let token = UUID(), controller = controller
-        let previous = Self.dataPurges[key]?.task
-        let task = Task { @MainActor in
-            if let previous { await previous.value }
-            let records = await controller.dataRecords(ofTypes: Self.persistentExtensionDataTypes)
-                .filter { $0.uniqueIdentifier == runtimeID }
-            await controller.removeData(ofTypes: Self.persistentExtensionDataTypes, from: records)
-            let errors = records.flatMap(\.errors)
-            if !errors.isEmpty {
-                warn("Extension data could not be completely erased", ExtensionDiagnostics.describe(errors))
-            }
-            if Self.dataPurges[key]?.token == token { Self.dataPurges[key] = nil }
-        }
-        // Register before yielding: a same-identity reinstall must await this deletion.
-        Self.dataPurges[key] = DataPurge(token: token, task: task)
-    }
-
-    private func waitForDataPurge(_ runtimeID: String, checkLifetime: () throws -> Void) async throws {
-        if let purge = Self.dataPurges[DataPurgeKey(profileID: profileID, runtimeID: runtimeID)] {
-            await purge.task.value
-        }
-        try checkLifetime()
-    }
-
     // Session storage belongs to the old context in memory. WebKit cannot query
     // or delete it after unload; a fresh context receives a fresh session store.
     // Only local/synchronized storage survives a removed Safari installation.
-    private static let persistentExtensionDataTypes: Set<WKWebExtension.DataType> = [.local, .synchronized]
+    package static let persistentExtensionDataTypes: Set<WKWebExtension.DataType> = [.local, .synchronized]
 
-    private func purgeData(_ data: WKWebExtension.DataRecord, runtimeID: String) async {
-        let key = DataPurgeKey(profileID: profileID, runtimeID: runtimeID)
-        let token = UUID(), controller = controller
-        let task = Task { @MainActor in
-            await controller.removeData(ofTypes: Self.persistentExtensionDataTypes, from: [data])
-        }
-        Self.dataPurges[key] = DataPurge(token: token, task: task)
-        await task.value
-        if Self.dataPurges[key]?.token == token { Self.dataPurges[key] = nil }
-    }
-
-    private static func verifySnapshot(_ url: URL, source: SafariExtensionSource) async throws {
-        try await Task.detached(priority: .utility) {
-            let signature = try SafariExtensionSource.verify(url)
-            guard signature.identifier == source.extensionBundleID, signature.team == source.teamID,
-                  signature.hash == source.signatureHash else {
-                throw Failure("The accepted Safari extension’s verified signing identity or resources changed. Choose Update from App to review a fresh copy.")
-            }
-        }.value
-    }
-
-    /// Run the same consent/transaction lifecycle as unpacked code, but preserve the
-    /// signed bundle and derive runtime.id solely from its verified identity.
-    @discardableResult
-    private func loadSafariCandidate(_ candidate: SafariExtensionSource.Candidate, path: String,
-                                     installing: Bool, enable: Bool, operationToken: UUID? = nil,
-                                     review: @MainActor (ExtensionConsent.Review) -> Bool = ExtensionConsent.ask) async throws -> Bool {
-        guard !invalidated, profileID != Profile.incognito.id else { throw CancellationError() }
-        guard candidate.source.isValid, candidate.source.key == path else { throw Failure("Invalid Safari extension identity.") }
-        if let metadataFailure, installing || folders[path] == nil { throw Failure(metadataFailure) }
-        try Task.checkCancellation()
-        let token: UUID
-        if let operationToken {
-            guard operations[path] == operationToken else { throw CancellationError() }
-            token = operationToken
-        } else {
-            guard operations[path] == nil else { return false }
-            token = UUID()
-        }
-        let oldRecord = records[path]
-        if let saved = oldRecord?.safari, !saved.matches(candidate.source) {
-            throw Failure("The app’s verified Safari extension identity changed. The saved installation is retained.")
-        }
-        guard oldRecord == nil || oldRecord?.safari != nil else { throw Failure("That identity conflicts with a folder installation.") }
-        operations[path] = token
-        let consentURL = URL(fileURLWithPath: path)
-        let previous = ExtensionConsent.saved(for: consentURL, profileID: profileID)
-        var stage: ExtensionCodeStore.Stage?
-        var accepted = false, replaced = false, approvalChanged = false
-        defer {
-            if operations[path] == token { operations[path] = nil }
-            if !accepted, let stage { codeStore.discard(stage) }
-            prunePins(); rebuild()
-        }
-        func checkLifetime() throws {
-            try Task.checkCancellation()
-            guard !invalidated, operations[path] == token else { throw CancellationError() }
-        }
-        do {
-            let store = codeStore
-            let frozen = try await Task.detached(priority: .utility) { try store.stage(candidate.bundleURL, appExtension: true) }.value
-            stage = frozen
-            try checkLifetime()
-            let bundleURL = frozen.url.appendingPathComponent("extension.appex", isDirectory: true)
-            try await Self.verifySnapshot(bundleURL, source: candidate.source)
-            let resources = bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
-            let manifest = try Self.validate(resources)
-            try ExtensionDiagnostics.validateResources(manifest, in: resources)
-            guard let bundle = Bundle(url: bundleURL) else { throw Failure("The Safari extension bundle is invalid.") }
-            let ext = try await runtimeExtension(in: resources, manifest: manifest, appBundle: bundle, signatureHash: candidate.source.signatureHash)
-            try checkLifetime()
-            let errors = ExtensionDiagnostics.blockingErrors(ext.errors, manifest: manifest)
-            guard errors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(errors)) }
-            let issues = ExtensionDiagnostics.limitations(manifest, extension: ext)
-            let requested = ExtensionAccess(ext)
-            let request = ExtensionConsent.Review(name: ext.displayName ?? candidate.source.extensionBundleID,
-                requested: requested, previous: ExtensionAccess.grandfathered(previous, declared: oldRecord.flatMap { try? Self.validate(codeStore.resources(for: $0)) }
-                    .map(ExtensionAccess.vaneProvided(by:)) ?? []), installing: installing, limitations: issues,
-                newlySupportedCapabilities: installing ? [] : requested.permissions.intersection(Self.integratedCapabilities)
-                    .subtracting(oldRecord?.integratedCapabilities ?? []).subtracting(ExtensionAccess.answeredBeforeReview),
-                updating: !installing, currentVersion: oldRecord?.version, candidateVersion: ext.version,
-                verifiedSigner: "Verified Team ID: \(candidate.source.teamID)\nCertificate: \(candidate.certificateCommonName)")
-            if request.needsApproval, !review(request) {
-                try checkLifetime()
-                if folders[path] != nil { failures[path] = "The app update was not approved. Your accepted code, access, identity, and settings are retained. Choose Update from App when ready to review it." }
-                return false
-            }
-            try checkLifetime()
-            // Verify both live signed bundles again after the modal review, before any
-            // candidate can run. The immutable private snapshot supplies every web file.
-            let current = try await Task.detached(priority: .utility) {
-                try SafariExtensionSource.candidates(in: URL(fileURLWithPath: candidate.source.appPath))
-                    .first { candidate.source.matches($0.source) }
-            }.value
-            guard current?.source.signatureHash == candidate.source.signatureHash else {
-                throw Failure("The app changed while Vane was reviewing it. Retry to review its current Safari extension.")
-            }
-            try checkLifetime()
-            let identity = oldRecord?.identity ?? contextIdentifiers[path].flatMap(UUID.init(uuidString:))?.uuidString ?? UUID().uuidString
-            var record = ExtensionCodeStore.Record(identity: identity, revision: frozen.revision,
-                sourcePath: candidate.source.appPath, name: ext.displayName ?? candidate.source.extensionBundleID,
-                version: ext.version ?? "Unknown", summary: ext.displayDescription ?? "", required: requested,
-                optional: ExtensionAccess(permissions: Set(ext.optionalPermissions.map(\.rawValue)), sites: Set(ext.optionalPermissionMatchPatterns.map(\.string))),
-                compatibility: issues, integratedCapabilities: requested.permissions.intersection(Self.integratedCapabilities), safari: candidate.source)
-            record.iCloudIdentity = oldRecord?.iCloudIdentity
-            record.iCloudStoreID = oldRecord?.iCloudStoreID
-            record.nativeMessagingErrorCompatibilityVersion = ExtensionNativeMessagingErrors.retainedVersion(from: oldRecord,
-                for: record.required, optional: record.optional, safari: true)
-            if enable {
-                try deactivate(path); replaced = true
-                let context = try makeContext(ext, identity: identity, runtimeID: candidate.source.runtimeID,
-                    nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion, safari: true)
-                candidates[path] = context
-                try await waitForDataPurge(candidate.source.runtimeID, checkLifetime: checkLifetime)
-                if oldRecord == nil && folders[path] == nil {
-                    let types = Self.persistentExtensionDataTypes
-                    let data = await controller.dataRecord(ofTypes: types, for: context)
-                    try checkLifetime()
-                    if let data {
-                        await purgeData(data, runtimeID: candidate.source.runtimeID)
-                        try checkLifetime()
-                        guard data.errors.isEmpty else { throw Failure("Data from a removed Safari extension could not be cleared. Retry before reinstalling it.\n" + ExtensionDiagnostics.describe(data.errors)) }
-                    }
-                }
-                try checkLifetime()
-                try await loadContext(context, checkLifetime: checkLifetime)
-                if ext.hasBackgroundContent { try await ExtensionBackgroundStartup.load(context, checkLifetime: checkLifetime) }
-                try checkLifetime()
-                let errors = ExtensionDiagnostics.blockingErrors(context.errors, manifest: manifest)
-                guard errors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(errors)) }
-            }
-            try checkLifetime()
-            try ExtensionConsent.save(requested, for: consentURL, profileID: profileID); approvalChanged = true
-            var next = records; next[path] = record
-            if metadataFailure != nil { try codeStore.retainUnusableIndex() }
-            try codeStore.save(next)
-            records = next; metadataFailure = nil
-            var identities = contextIdentifiers; identities[path] = identity; contextIdentifiers = identities
-            folders[path] = record.name
-            if enable { disabled.remove(path) }
-            failures[path] = nil; limitations[path] = issues
-            saveManagement()
-            metadataIcons[path] = ext.icon(for: CGSize(width: 40, height: 40))
-            if let context = candidates.removeValue(forKey: path) { publish(context, at: path) }
-            accepted = true
-            if let oldRecord { codeStore.discard(oldRecord) }
-            startPolling(); SiteChanges.shared.bump()
-            return true
-        } catch {
-            if !invalidated, operations[path] == token {
-                if approvalChanged {
-                    if let previous { try? ExtensionConsent.save(previous, for: consentURL, profileID: profileID) }
-                    else { ExtensionConsent.remove(for: consentURL, profileID: profileID) }
-                }
-                if replaced {
-                    try? deactivate(path)
-                    if let oldRecord, enable {
-                        // Updates retain the prior verified snapshot. The installed app
-                        // can already have changed, so recovery checks its signed identity
-                        // without requiring the old resource digest still be installed.
-                        do {
-                            let restored = try await Task { @MainActor in
-                                try await self.context(for: oldRecord, path: path, recoveringSafariUpdate: true) {
-                                    guard !self.invalidated, self.operations[path] == token else { throw CancellationError() }
-                                }
-                            }.value
-                            guard !invalidated, operations[path] == token else { try? unloadContext(restored); throw CancellationError() }
-                            publish(restored, at: path)
-                        } catch { failures[path] = "The app update failed and the accepted extension could not restart. Choose Retry. Your settings are retained. " + error.localizedDescription }
-                    }
-                }
-                if folders[path] != nil, failures[path] == nil { failures[path] = error.localizedDescription + "\nChoose Retry or Update from App. Your installation and settings are retained." }
-            }
-            throw error
-        }
-    }
-
-    @MainActor private struct RuntimeAccess {
-        let granted: [WKWebExtension.Permission: Date]
-        let denied: [WKWebExtension.Permission: Date]
-        let grantedSites: [WKWebExtension.MatchPattern: Date]
-        let deniedSites: [WKWebExtension.MatchPattern: Date]
-        init(_ context: WKWebExtensionContext) {
-            granted = context.grantedPermissions; denied = context.deniedPermissions
-            grantedSites = context.grantedPermissionMatchPatterns; deniedSites = context.deniedPermissionMatchPatterns
-        }
-        func apply(to context: WKWebExtensionContext) {
-            context.grantedPermissions = granted; context.deniedPermissions = denied
-            context.grantedPermissionMatchPatterns = grantedSites; context.deniedPermissionMatchPatterns = deniedSites
-        }
-    }
-
-    private func publish(_ context: WKWebExtensionContext, at path: String) {
+    package func publish(_ context: WKWebExtensionContext, at path: String) {
         revokeICloudStorageLeases(path)
         loaded.append((path, context))
         markUserScriptPages(context.baseURL.host ?? "", allowed: ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID))
@@ -1375,78 +645,8 @@ import VaneCore
     }
 
     /// A worker bootstrap is immutable for one native context. Recreate only MV3
-    /// workers when the selection changes, retaining their exact access decisions.
-    /// One task coalesces changes and lets installation/removal keep their tokens.
-    /// Also when the user turned `chrome.userScripts` on or off, which a worker gets in its bootstrap.
-    func scheduleWorkerIdentityUpdate() {
-        func stale(_ path: String, _ ext: WKWebExtension) -> Bool {
-            ExtensionHooks.workerIdentity(ext).map {
-                $0 != userAgent.effective || ExtensionHooks.workerUserScripts(ext) != ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID)
-            } ?? false
-        }
-        guard !invalidated, workerIdentityUpdate == nil,
-              loaded.contains(where: { stale($0.path, $0.context.webExtension) }) else { return }
-        workerIdentityUpdate = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { workerIdentityUpdate = nil }
-            var failed: Set<String> = []
-            while !invalidated && !Task.isCancelled {
-                let restarting = loaded.filter { item in !failed.contains(item.path) && stale(item.path, item.context.webExtension) }
-                guard !restarting.isEmpty else { return }
-                var busy = false
-                for item in restarting {
-                    // Earlier restarts yield. A later path may already have a new
-                    // context and different access decisions when this turn resumes.
-                    guard loaded.first(where: { $0.path == item.path })?.context === item.context,
-                          stale(item.path, item.context.webExtension) else { continue }
-                    guard operations[item.path] == nil, restoring[item.path] == nil else { busy = true; continue }
-                    guard let record = records[item.path], !disabled.contains(item.path) else { failed.insert(item.path); continue }
-                    let token = UUID(), generation = installationGenerations()[item.path]
-                    let access = RuntimeAccess(item.context)
-                    operations[item.path] = token
-                    defer { if operations[item.path] == token { operations[item.path] = nil }; rebuild() }
-                    do {
-                        try deactivate(item.path)
-                        let replacement = try await context(for: record, path: item.path, inheritingAccess: access) {
-                            try Task.checkCancellation()
-                            guard !self.invalidated, self.operations[item.path] == token,
-                                  self.installationGenerations()[item.path] == generation else { throw CancellationError() }
-                        }
-                        guard !invalidated, operations[item.path] == token, !Task.isCancelled else {
-                            try? unloadContext(replacement); closePages(for: replacement); throw CancellationError()
-                        }
-                        publish(replacement, at: item.path)
-                        failures[item.path] = nil
-                        SiteChanges.shared.bump()
-                    } catch is CancellationError { failed.insert(item.path) }
-                    catch {
-                        failed.insert(item.path)
-                        if !invalidated, operations[item.path] == token {
-                            failures[item.path] = "The extension could not restart with the selected user agent. Choose Retry. Its accepted code and settings are retained. " + error.localizedDescription
-                        }
-                    }
-                }
-                if busy {
-                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-                }
-            }
-        }
-    }
-
-    /// `userScripts`: the user allowed `chrome.userScripts`, which its worker then has.
-    private func runtimeExtension(in folder: URL, manifest: [String: Any], appBundle: Bundle? = nil,
-                                  userScripts: Bool = false, signatureHash: String? = nil) async throws -> WKWebExtension {
-        let original: WKWebExtension
-        if let appBundle { original = try await WKWebExtension(appExtensionBundle: appBundle) }
-        else { original = try await WKWebExtension(resourceBaseURL: folder) }
-        guard (manifest["manifest_version"] as? Int) == 3 else { return original }
-        // Missing runtime introspection must not silently qualify a worker as a page.
-        guard original.responds(to: NSSelectorFromString("_hasServiceWorkerBackgroundContent")) else {
-            throw Failure("This WebKit version cannot determine the extension background environment.")
-        }
-        return try await ExtensionHooks.prepareWorker(original, folder, codeStore, appBundle?.bundleURL, signatureHash, manifest,
-                                                     userAgent.effective, appBundle != nil, userScripts)
-    }
+    /// workers when the selection changes; see VaneExtensions' `restartStaleWorkers`.
+    func scheduleWorkerIdentityUpdate() { ExtensionHooks.restartStaleWorkers(self) }
 
     private var userScriptHosts: Set<String> = []
     private var userScriptsFlag: WKUserScript?
@@ -1467,7 +667,7 @@ import VaneCore
 
     /// A Safari app extension's pages get Safari's APIs, not Vane's Chromium ones. Set before
     /// its context exists, so its first page already has the flag; a host is never reused.
-    private func markSafariPages(host: String) {
+    package func markSafariPages(host: String) {
         guard safariHosts.insert(host).inserted else { return }
         let others = pageScripts.userScripts.filter { $0 !== safariFlag }
         let flag = WKUserScript(source: ExtensionHooks.safariPageFlag(safariHosts), injectionTime: .atDocumentStart,
@@ -1478,161 +678,11 @@ import VaneCore
         safariFlag = flag
     }
 
-    private func makeContext(_ ext: WKWebExtension, identity: String, runtimeID: String? = nil,
-                             nativeMessagingErrorCompatibilityVersion: Int? = nil, safari: Bool = false) throws -> WKWebExtensionContext {
-        if safari { markSafariPages(host: identity.lowercased()) }
-        let context = WKWebExtensionContext(for: ext)
-        context.uniqueIdentifier = runtimeID ?? identity.lowercased()
-        context.baseURL = URL(string: "webkit-extension://\(identity.lowercased())/")!
-        context.isInspectable = Settings.inspectorEnabled
-        context.inspectionName = ext.displayName
-        context.unsupportedAPIs = ExtensionDiagnostics.unsupportedAPIs
-        let native = WKWebExtension.Permission(rawValue: "nativeMessaging")
-        let optional = ExtensionAccess(permissions: Set(ext.optionalPermissions.map(\.rawValue)),
-            sites: Set(ext.optionalPermissionMatchPatterns.map(\.string)))
-        let approved = ExtensionNativeMessagingErrors.isApproved(version: nativeMessagingErrorCompatibilityVersion,
-            required: ExtensionAccess(ext), optional: optional, safari: safari)
-        if approved {
-            // Signed Safari sources otherwise have an automatic NSExtension
-            // fallback. Exposing either API requires our permanent denial owner.
-            guard controller.delegate === self,
-                  responds(to: NSSelectorFromString("webExtensionController:sendMessage:toApplicationWithIdentifier:forExtensionContext:replyHandler:")),
-                  responds(to: NSSelectorFromString("webExtensionController:connectUsingMessagePort:forExtensionContext:completionHandler:")) else {
-                throw Failure("Native messaging error handling is unavailable. Desktop apps remain blocked.")
-            }
-            context.unsupportedAPIs.subtract(ExtensionNativeMessagingErrors.apiNames)
-            context.setPermissionStatus(.grantedExplicitly, for: native)
-        } else {
-            context.setPermissionStatus(.deniedExplicitly, for: native)
-        }
-        for permission in ext.requestedPermissions where !ExtensionDiagnostics.unsupportedPermissions.contains(permission.rawValue) {
-            context.setPermissionStatus(.grantedExplicitly, for: permission)
-        }
-        for pattern in ext.requestedPermissionMatchPatterns.union(ext.allRequestedMatchPatterns) { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
-        return context
-    }
-
-    private func context(for record: ExtensionCodeStore.Record, path: String, recoveringSafariUpdate: Bool = false, inheritingAccess access: RuntimeAccess? = nil, checkLifetime: @escaping @MainActor () throws -> Void) async throws -> WKWebExtensionContext {
-        let folder: URL
-        let appBundle: Bundle?
-        if let safari = record.safari {
-            let current = try await safari.resolve()
-            guard recoveringSafariUpdate || current.source.signatureHash == safari.signatureHash else { throw Failure("The app was updated. Choose Update from App to review its extension before enabling it.") }
-            guard let bundleURL = codeStore.bundle(for: record) else { throw Failure("The accepted Safari extension bundle is unavailable.") }
-            try await Self.verifySnapshot(bundleURL, source: safari)
-            folder = codeStore.resources(for: record)
-            guard let bundle = Bundle(url: bundleURL) else { throw Failure("The accepted Safari extension bundle is unavailable.") }
-            appBundle = bundle
-        } else {
-            folder = codeStore.code(for: record)
-            appBundle = nil
-        }
-        let manifest = try Self.validate(folder)
-        try ExtensionDiagnostics.validateResources(manifest, in: folder)
-        let ext = try await runtimeExtension(in: folder, manifest: manifest, appBundle: appBundle,
-                                             userScripts: appBundle == nil && ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID),
-                                             signatureHash: record.safari?.signatureHash)
-        let errors = ExtensionDiagnostics.blockingErrors(ext.errors, manifest: manifest)
-        guard errors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(errors)) }
-        // Record access is checked against the actual code before anything can execute.
-        guard ExtensionAccess(ext) == record.required else { throw Failure("The accepted extension files changed. Choose " + (record.safari == nil ? "Update from Folder" : "Update from App") + " to validate and review a fresh copy.") }
-        try checkLifetime()
-        let context = try makeContext(ext, identity: record.identity, runtimeID: record.safari?.runtimeID ?? record.store?.id,
-            nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion, safari: record.safari != nil)
-        access?.apply(to: context)
-        candidates[path] = context
-        do {
-            if let runtimeID = record.safari?.runtimeID ?? record.store?.id { try await waitForDataPurge(runtimeID, checkLifetime: checkLifetime) }
-            try await loadContext(context, checkLifetime: checkLifetime)
-            if ext.hasBackgroundContent { try await ExtensionBackgroundStartup.load(context, checkLifetime: checkLifetime) }
-            try checkLifetime()
-            let errors = ExtensionDiagnostics.blockingErrors(context.errors, manifest: manifest)
-            guard errors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(errors)) }
-            if candidates[path] === context { candidates[path] = nil }
-            return context
-        } catch {
-            if candidates[path] === context { candidates[path] = nil }
-            try? unloadContext(context); closePages(for: context); throw error
-        }
-    }
-
-    private func restoreAccepted(_ path: String, enabling: Bool,
-                                 review ask: @MainActor (ExtensionConsent.Review) -> Bool = ExtensionConsent.ask) async throws {
-        guard !invalidated, profileID != Profile.incognito.id, let record = records[path] else { throw CancellationError() }
-        if let metadataFailure { throw Failure(metadataFailure) }
-        guard operations[path] == nil, !loaded.contains(where: { $0.path == path }) else { return }
-        let token = UUID()
-        operations[path] = token
-        defer { if operations[path] == token { operations[path] = nil }; prunePins(); rebuild() }
-        do {
-            try Task.checkCancellation()
-            if let safari = record.safari {
-                let current = try await safari.resolve()
-                try Task.checkCancellation()
-                guard !invalidated, operations[path] == token else { throw CancellationError() }
-                if current.source.signatureHash != safari.signatureHash {
-                    _ = try await loadSafariCandidate(current, path: path, installing: false,
-                        enable: enabling, operationToken: token, review: ask)
-                    return
-                }
-            }
-            // A record from before Vane provided a permission (`ExtensionAccess.vaneProvided`) does
-            // not list it: WebKit never reported it. The accepted manifest does, so it is reviewed
-            // here as new support rather than refused later as code that changed.
-            var record = record
-            if let manifest = try? Self.validate(codeStore.resources(for: record)) {
-                record.required = ExtensionAccess(permissions: record.required.permissions.union(ExtensionAccess.vaneProvided(by: manifest)),
-                                                  sites: record.required.sites)
-            }
-            let previous = ExtensionConsent.saved(for: URL(fileURLWithPath: path), profileID: profileID)
-            let review = ExtensionConsent.Review(name: record.name, requested: record.required, previous: ExtensionAccess.grandfathered(previous, declared: record.required.permissions),
-                installing: false, limitations: record.compatibility,
-                newlySupportedCapabilities: record.required.permissions.intersection(Self.integratedCapabilities)
-                    .subtracting(record.integratedCapabilities ?? []).subtracting(ExtensionAccess.answeredBeforeReview))
-            if review.needsApproval, !ask(review) {
-                guard !invalidated, operations[path] == token, !Task.isCancelled else { throw CancellationError() }
-                failures[path] = "Access was not approved. Enable the extension when you are ready to review its access."
-                return
-            }
-            guard !invalidated, operations[path] == token else { throw CancellationError() }
-            try Task.checkCancellation()
-            try ExtensionConsent.save(record.required, for: URL(fileURLWithPath: path), profileID: profileID)
-            if enabling {
-                let restored = try await context(for: record, path: path) {
-                    try Task.checkCancellation()
-                    guard !self.invalidated, self.operations[path] == token else { throw CancellationError() }
-                }
-                guard !invalidated, operations[path] == token, !Task.isCancelled else {
-                    try? unloadContext(restored); closePages(for: restored); throw CancellationError()
-                }
-                // Refresh cached platform limitations on adoption of new Vane support.
-                // Persist before exposing the active context; failed writes unload it.
-                var revised = record
-                revised.integratedCapabilities = record.required.permissions.intersection(Self.integratedCapabilities)
-                revised.compatibility = ExtensionDiagnostics.limitations(restored.webExtension.manifest, extension: restored.webExtension)
-                var next = records
-                next[path] = revised
-                do { try codeStore.save(next) }
-                catch { try? unloadContext(restored); closePages(for: restored); throw error }
-                records = next
-                publish(restored, at: path)
-                disabled.remove(path)
-            }
-            failures[path] = nil
-            saveManagement()
-            startPolling()
-            SiteChanges.shared.bump()
-        } catch {
-            if operations[path] == token, !invalidated { failures[path] = error.localizedDescription + "\nChoose Retry or " + (record.safari == nil ? "Update from Folder" : "Update from App") + ". Your saved identity and settings are retained." }
-            throw error
-        }
-    }
-
     // MARK: Manifest validation (pure — this is what `check()` exercises)
 
     /// The cheap half of what WebKit will do, done synchronously so a wrong folder is
     /// rejected before anything is written down. Returns the parsed manifest.
-    static func readManifest(_ folder: URL) throws -> Data {
+    package static func readManifest(_ folder: URL) throws -> Data {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else {
             throw Failure("\(folder.lastPathComponent) is not a folder.")
@@ -1690,12 +740,12 @@ import VaneCore
         ProfileManager.defaultsKey(baseKey, profileID)
     }
 
-    private var contextIdentifiers: [String: String] {
+    package var contextIdentifiers: [String: String] {
         get { UserDefaults.vane.dictionary(forKey: ProfileManager.defaultsKey(Self.identifiersKey, profileID)) as? [String: String] ?? [:] }
         set { UserDefaults.vane.set(newValue, forKey: ProfileManager.defaultsKey(Self.identifiersKey, profileID)) }
     }
 
-    private var contextBookmarks: [String: Data] {
+    package var contextBookmarks: [String: Data] {
         get { UserDefaults.vane.dictionary(forKey: ProfileManager.defaultsKey(Self.bookmarksKey, profileID)) as? [String: Data] ?? [:] }
         set { UserDefaults.vane.set(newValue, forKey: ProfileManager.defaultsKey(Self.bookmarksKey, profileID)) }
     }
@@ -1824,7 +874,7 @@ import VaneCore
 
     /// One extension's action on one tab: what an anchor and a cached icon are both about.
     /// A `nil` tab is the default action, which is what an empty pill draws.
-    struct ActionKey: Hashable {
+    package struct ActionKey: Hashable {
         let context: ObjectIdentifier
         let tab: Tab.ID?
         package init(_ context: WKWebExtensionContext, _ tab: Tab?) {
@@ -1841,7 +891,7 @@ import VaneCore
 
     private var icons: [ActionKey: NSImage] = [:]
 
-    private func shim(_ tab: Tab?) -> (any WKWebExtensionTab)? {
+    package func shim(_ tab: Tab?) -> (any WKWebExtensionTab)? {
         guard let tab, let store = store(holding: tab) else { return nil }
         return adapter(for: tab, in: store)
     }
@@ -1887,7 +937,7 @@ import VaneCore
     /// that will never load again must not hold one of the three slots for ever.
     var livePins: [String] { ExtensionPins.visible(stored: pins, installed: loaded.map(\.path)) }
 
-    private func setPins(_ paths: [String]) {
+    package func setPins(_ paths: [String]) {
         // No explicit bump: writing defaults posts `didChangeNotification`, which is exactly
         // what `SiteChanges` listens to. Bumping as well would redraw every pill twice.
         objectWillChange.send()
@@ -1896,7 +946,7 @@ import VaneCore
 
     /// Once nothing is still loading, the stored list is rewritten to the pins that survived
     /// it, so a dead pin is dropped for good rather than re-examined every launch.
-    private func prunePins() {
+    package func prunePins() {
         guard restoring.isEmpty, operations.isEmpty else { return }
         let recoverable = ExtensionPins.visible(stored: pins, installed: Array(folders.keys))
         if recoverable != pins { setPins(recoverable) }
@@ -1943,145 +993,16 @@ import VaneCore
 
     package func chooseStoreInstall() {
         // After the calling button's action returns: see `StyledAlert.runModal`.
-        Task { chooseStoreInstallNow() }
+        Task { ExtensionHooks.chooseStoreInstall(self) }
     }
 
-    private func chooseStoreInstallNow() {
-        guard profileID != Profile.incognito.id, !invalidated else { return }
-        let alert = StyledAlert()
-        alert.symbol = "puzzlepiece.extension"
-        alert.messageText = "Add a Chrome extension"
-        alert.informativeText = "Paste its Chrome Web Store link or extension ID. Vane verifies the download, then asks you to review its access. Compatibility depends on the APIs available in WebKit and Vane."
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 440, height: 28))
-        input.placeholderString = "Chrome Web Store link or extension ID"
-        input.setAccessibilityLabel("Chrome Web Store link or extension ID")
-        if let clipboard = NSPasteboard.general.string(forType: .string), (try? ChromeWebStore(input: clipboard)) != nil {
-            input.stringValue = clipboard.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        alert.accessoryView = input
-        alert.addButton(withTitle: "Review Extension")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = input
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do {
-            let source = try ChromeWebStore(input: input.stringValue)
-            Task {
-                do { _ = try await installStore(source) }
-                catch is CancellationError { }
-                catch { warn("Could not install that extension.", error.localizedDescription) }
-            }
-        } catch { warn("Check the extension link", error.localizedDescription) }
-    }
-
-    package func chooseAndInstall(updating path: String? = nil) {
-        guard profileID != Profile.incognito.id else { ExtensionHooks.showManagement(self); return }
-        let generations = installationGenerations()
-        let expectedSource = path.flatMap { records[$0]?.safari }
-        let operationToken: UUID?
-        if let path {
-            guard folders[path] != nil, operations[path] == nil else { return }
-            operationToken = UUID()
-            operations[path] = operationToken
-        } else { operationToken = nil }
-        var transferred = false
-        defer {
-            if !transferred, let path, let operationToken, operations[path] == operationToken {
-                operations[path] = nil; rebuild()
-            }
-        }
-        let panel = NSOpenPanel()
-        panel.title = path == nil ? "Install Extension" : "Update Extension from App"
-        panel.message = path == nil ? "Choose an unpacked extension folder containing manifest.json, or an installed app containing Safari web extensions." : "Choose the installed app containing this Safari extension. Its verified identity must match the saved installation."
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.treatsFilePackagesAsDirectories = false
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
-        transferred = true
-        Task {
-            defer {
-                if let path, let operationToken, operations[path] == operationToken { operations[path] = nil; rebuild() }
-            }
-            @MainActor func checkLifetime(_ key: String) throws {
-                try Task.checkCancellation()
-                guard !invalidated, installationGenerations()[key] == generations[key] else { throw CancellationError() }
-                if let operationToken, operations[key] != operationToken { throw CancellationError() }
-            }
-            do {
-                if ["app", "appex"].contains(folder.pathExtension.lowercased()) {
-                    var candidates = try await Task.detached(priority: .utility) { try SafariExtensionSource.candidates(in: folder) }.value
-                    if let path {
-                        try checkLifetime(path)
-                        candidates = candidates.filter { candidate in
-                            candidate.source.key == path && (expectedSource.map { $0.matches(candidate.source) } ?? true)
-                        }
-                        guard !candidates.isEmpty else { throw Failure("That app does not contain the saved Safari extension with the same verified signing identity.") }
-                    }
-                    let candidate: SafariExtensionSource.Candidate
-                    if candidates.count == 1 { candidate = candidates[0] }
-                    else {
-                        let alert = StyledAlert(); alert.messageText = "Choose a Safari extension"
-                        alert.symbol = "puzzlepiece.extension"
-                        alert.width = 420
-                        let choice = StyledAlertPicker.Selection()
-                        alert.accessory = AnyView(StyledAlertPicker(
-                            rows: candidates.map { .init(title: $0.source.extensionBundleID) }, selection: choice))
-                        alert.addButton(withTitle: "Review Extension"); alert.addButton(withTitle: "Cancel")
-                        guard alert.runModal() == .alertFirstButtonReturn else { return }
-                        candidate = candidates[choice.index]
-                    }
-                    let key = candidate.source.key
-                    try checkLifetime(key)
-                    _ = try await loadSafariCandidate(candidate, path: key, installing: folders[key] == nil,
-                        enable: !disabled.contains(key), operationToken: operationToken)
-                } else {
-                    guard path == nil else { throw Failure("Choose the original signed app to update this Safari extension.") }
-                    try await install(folder: folder)
-                }
-            }
-            catch is CancellationError { }
-            catch { warn("Could not install that extension.", error.localizedDescription) }
-        }
-    }
-
-    private func warn(_ title: String, _ detail: String) {
-        let a = StyledAlert()
-        a.symbol = "puzzlepiece.extension"
-        a.messageText = title
-        a.informativeText = detail
-        a.runModal()
-    }
+    package func chooseAndInstall(updating path: String? = nil) { ExtensionHooks.chooseAndInstall(self, path) }
 
     /// One modal for all three permission prompts. Returns what the user allowed.
     private func ask(_ context: WKWebExtensionContext, _ what: [String]) -> Bool {
         guard !what.isEmpty, !invalidated, installed.contains(where: { $0 === context }) else { return false }
-        let allowed = Self.accessAlert(context.webExtension.displayName, what).runModal() == .alertSecondButtonReturn
+        let allowed = ExtensionHooks.askAccess(context.webExtension.displayName, what)
         return allowed && !invalidated && installed.contains(where: { $0 === context })
-    }
-
-    /// Deny first, so it is the default button: Return never grants access.
-    static func accessAlert(_ name: String?, _ what: [String]) -> StyledAlert {
-        let a = StyledAlert()
-        a.symbol = "puzzlepiece.extension"
-        a.messageText = "“\(name ?? "An extension")” wants more access."
-        a.informativeText = "Allowed access lasts until the extension is reloaded, disabled, or Vane quits. Manage Extensions can revoke additional access."
-        a.accessory = AnyView(ExtensionReviewList(warning: nil, sections: [
-            ExtensionReviewSection(title: "Requested access", rows: accessRows(what))]))
-        a.accessoryText = what.sorted().joined(separator: "\n")
-        a.addButton(withTitle: "Deny")
-        a.addButton(withTitle: "Allow")
-        return a
-    }
-
-    /// The runtime request's permissions, URLs and match patterns as review rows.
-    static func accessRows(_ what: [String]) -> [ExtensionReviewRow] {
-        what.sorted().map { item in
-            if item == "<all_urls>" || item == "*://*/*" {
-                ExtensionReviewRow(symbol: "globe", title: "All websites", detail: item)
-            } else if item.contains("://") {
-                ExtensionReviewRow(symbol: "link", title: item)
-            } else { ExtensionAccess.row(item) }
-        }
     }
 
     // MARK: Adapters
@@ -2114,7 +1035,7 @@ import VaneCore
     /// else — `browser.tabs.query` answers off it, and a Space kept alive behind the one on
     /// screen has no rows to report. Finding nothing for a stashed page is what keeps the
     /// query, the events and this in agreement.
-    private func store(holding tab: Tab) -> TabStore? {
+    package func store(holding tab: Tab) -> TabStore? {
         myStores.first { $0.windowID == tab.presentationOwner && $0.tabs.contains { $0 === tab } }
             ?? myStores.first { $0.tabs.contains { $0 === tab } }
     }
@@ -2151,7 +1072,7 @@ import VaneCore
     /// Engine.swift pushes sync() on tab open/close/activate and on url/title changes, so
     /// there is nothing left for a timer to notice. Kept as a single call site in case a
     /// future mutator forgets to push.
-    private func startPolling() { sync() }
+    package func startPolling() { sync() }
 
     /// Tell the controller about anything that changed since last time. Safe to call as
     /// often as you like; it does nothing when nothing moved.
@@ -2183,7 +1104,7 @@ import VaneCore
         }
     }
 
-    func sync() {
+    package func sync() {
         syncScheduled = false
         for presentation in Array(actionWindows.values) {
             if let tab = presentation.parentTab {
@@ -2316,9 +1237,8 @@ import VaneCore
         if let request = try ExtensionIdentityAPI.Request(configuration.url, base: context.baseURL) {
             throw Failure(ExtensionIdentityAPI.marker + (await authenticate(request, for: context)))
         }
-        if let request = ExtensionSidePanelAPI.Request(configuration.url, base: context.baseURL) {
-            try perform(request, tab: (configuration.parentTab as? ExtTab)?.tab,
-                        store: (configuration.window as? ExtWindow)?.store, for: context)
+        if try ExtensionHooks.sidePanelRequest(self, configuration.url, (configuration.parentTab as? ExtTab)?.tab,
+                                               (configuration.window as? ExtWindow)?.store, context) {
             return nil
         }
         if let reply = await ExtensionHooks.answer(self, configuration.url, configuration.parentTab as? ExtTab, context) {
@@ -2326,9 +1246,8 @@ import VaneCore
         }
         if let request = ExtensionDebuggerAPI.Request(configuration.url, base: context.baseURL,
                                                       path: ExtensionTabGroupsAPI.bridgePath) {
-            return try await tabGroups.handle(request, tab: configuration.parentTab as? ExtTab,
-                                              window: configuration.window as? ExtWindow, contexts: installed,
-                                              for: context) { [debugger] in debugger.reply($0, for: context) }
+            return try await ExtensionHooks.tabGroupsRequest(self, request, configuration.parentTab as? ExtTab,
+                                                             configuration.window as? ExtWindow, context)
         }
         if let request = ExtensionDebuggerAPI.Request(configuration.url, base: context.baseURL) {
             defer { sweepIdleGroups() }
@@ -2503,142 +1422,13 @@ import VaneCore
         "\(profileID)/\(context.uniqueIdentifier)"
     }
 
-    private let fetchSession: URLSession = {
+    package let fetchSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         return URLSession(configuration: configuration)
     }()
-
-    /// A credentialed request from the extension to a site it may access, sent with the
-    /// profile's cookies as Chrome sends them; cookies the reply sets land in the profile.
-    /// Null when the extension may not access the site: the page then fetches as WebKit does.
-    /// Redirects are followed here, one hop at a time, so each hop carries only its own
-    /// site's cookies and a hop to a site the extension may not access fails.
-    // ponytail: the whole body arrives at once; stream over the bridge if an extension
-    // reads a credentialed event stream.
-    package func credentialedFetch(_ arguments: [String: Any], for context: WKWebExtensionContext) async throws -> Any {
-        func allowed(_ url: URL) -> Bool {
-            ["http", "https"].contains(url.scheme?.lowercased()) && url.host != nil
-                && [.grantedExplicitly, .grantedImplicitly].contains(context.permissionStatus(for: url))
-        }
-        guard var url = (arguments["url"] as? String).flatMap(URL.init(string:)), allowed(url),
-              let store = controller.configuration.defaultWebsiteDataStore else { return NSNull() }
-        var method = arguments["method"] as? String ?? "GET"
-        var body = (arguments["body"] as? String).flatMap { Data(base64Encoded: $0) }
-        let origin = "chrome-extension://" + chromeID(of: context, path: loaded.first { $0.context === context }?.path).id
-        let first = ExtensionDebuggerAPI.origin(of: url)
-        // As the Fetch spec drops them: body headers once the body is, credentials off-origin.
-        var dropped: Set<String> = ["cookie", "host", "content-length", "origin"]
-        for _ in 0..<20 {
-            var request = URLRequest(url: url)
-            request.httpMethod = method
-            for case let pair as [String] in arguments["headers"] as? [Any] ?? [] where pair.count == 2
-                && !dropped.contains(pair[0].lowercased()) {
-                request.setValue(pair[1], forHTTPHeaderField: pair[0])
-            }
-            if let ua = arguments["ua"] as? String { request.setValue(ua, forHTTPHeaderField: "User-Agent") }
-            request.setValue(origin, forHTTPHeaderField: "Origin")
-            request.httpBody = body
-            let cookies = Self.cookies(await store.httpCookieStore.allCookies(), for: url)
-            if !cookies.isEmpty { request.setValue(HTTPCookie.requestHeaderFields(with: cookies)["Cookie"], forHTTPHeaderField: "Cookie") }
-            let (data, response) = try await fetchSession.data(for: request, delegate: NoRedirects.shared)
-            guard let http = response as? HTTPURLResponse else { throw Failure("The site sent no HTTP response.") }
-            let fields = http.allHeaderFields.reduce(into: [String: String]()) { $0["\($1.key)"] = "\($1.value)" }
-            for cookie in Self.storable(fields, from: url) {
-                await store.httpCookieStore.setCookie(cookie)
-            }
-            if [301, 302, 303, 307, 308].contains(http.statusCode),
-               let next = http.value(forHTTPHeaderField: "Location").flatMap({ URL(string: $0, relativeTo: url)?.absoluteURL }) {
-                guard allowed(next) else { throw Failure("Redirected to a site the extension may not access.") }
-                if (http.statusCode == 303 && method.uppercased() != "HEAD")
-                    || ([301, 302].contains(http.statusCode) && method.uppercased() == "POST") {
-                    method = "GET"
-                    body = nil
-                    dropped.formUnion(["content-type", "content-encoding", "content-language", "content-location"])
-                }
-                if ExtensionDebuggerAPI.origin(of: next) != first { dropped.insert("authorization") }
-                url = next
-                continue
-            }
-            return ["status": http.statusCode, "statusText": HTTPURLResponse.localizedString(forStatusCode: http.statusCode).capitalized,
-                    "headers": fields.filter { $0.key.lowercased() != "set-cookie" }.map { [$0.key, $0.value] },
-                    "body": data.base64EncodedString(), "url": url.absoluteString]
-        }
-        throw Failure("Too many redirects.")
-    }
-
-    /// The profile's cookies a request to `url` carries: domain, path (on a `/` boundary),
-    /// secure and expiry, as RFC 6265 matches them.
-    nonisolated static func cookies(_ all: [HTTPCookie], for url: URL) -> [HTTPCookie] {
-        guard let host = url.host?.lowercased() else { return [] }
-        let raw = url.path(percentEncoded: true)
-        let secure = securelyReached(url), path = raw.isEmpty ? "/" : raw
-        return all.filter { cookie in
-            let domain = cookie.domain.lowercased()
-            let hostMatches = domain.hasPrefix(".") ? host == domain.dropFirst() || host.hasSuffix(domain) : host == domain
-            let pathMatches = path == cookie.path || (path.hasPrefix(cookie.path)
-                && (cookie.path.hasSuffix("/") || path.dropFirst(cookie.path.count).first == "/"))
-            return hostMatches && pathMatches && (!cookie.isSecure || secure) && (cookie.expiresDate ?? .distantFuture) > Date()
-        }
-    }
-
-    /// https, or the local machine, which Chrome also counts as secure for cookies.
-    nonisolated static func securelyReached(_ url: URL) -> Bool {
-        let host = url.host?.lowercased() ?? ""
-        return url.scheme?.lowercased() == "https" || ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
-            || host.hasSuffix(".localhost")
-    }
-
-    /// The cookies a response's headers set that the site may set (see below). Foundation
-    /// gives a cookie with no Path attribute the request's directory, so the headers are
-    /// read a second time against a deeper path: a cookie that is still at `/` there
-    /// named `Path=/` itself.
-    nonisolated static func storable(_ fields: [String: String], from url: URL) -> [HTTPCookie] {
-        // Read as https where the local machine counts as secure: some Foundation versions
-        // drop a Secure cookie that arrives over plain http even from localhost.
-        var read = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        if securelyReached(url) { read?.scheme = "https" }
-        let parsed = read?.url ?? url
-        var deeper = read
-        deeper?.path = "/path/probe"
-        let rooted = deeper?.url.map { HTTPCookie.cookies(withResponseHeaderFields: fields, for: $0) } ?? []
-        return storable(HTTPCookie.cookies(withResponseHeaderFields: fields, for: parsed), from: url,
-                        explicitRootPath: Set(rooted.filter { $0.path == "/" }.map(\.name)))
-    }
-
-    /// The response cookies a site may set, as a browser keeps them (RFC 6265 and the
-    /// cookie prefixes draft): the cookie's domain must domain-match the responding host and
-    /// be no wider than its registrable domain; a Secure cookie needs https (or the local
-    /// machine); `__Secure-` needs Secure; `__Host-` needs Secure, no Domain attribute and
-    /// an explicit `Path=/` (its name in `explicitRootPath`).
-    nonisolated static func storable(_ cookies: [HTTPCookie], from url: URL, explicitRootPath: Set<String>) -> [HTTPCookie] {
-        guard let host = url.host?.lowercased(), !host.isEmpty else { return [] }
-        let secure = securelyReached(url)
-        let address = host.contains(":") || host.split(separator: ".").allSatisfy { $0.allSatisfy(\.isNumber) }
-        let site = TidyTabs.registrableDomain(host)
-        return cookies.filter { cookie in
-            let raw = cookie.domain.lowercased(), hostOnly = !raw.hasPrefix(".")
-            let domain = hostOnly ? raw : String(raw.dropFirst())
-            let matches = domain == host
-                || (!address && host.hasSuffix("." + domain) && domain.contains(".")
-                    && (domain == site || domain.hasSuffix("." + site)))
-            guard matches, !cookie.isSecure || secure else { return false }
-            if cookie.name.lowercased().hasPrefix("__secure-") { return cookie.isSecure }
-            if cookie.name.lowercased().hasPrefix("__host-") {
-                return cookie.isSecure && hostOnly && cookie.path == "/" && explicitRootPath.contains(cookie.name)
-            }
-            return true
-        }
-    }
-
-    /// Hands each redirect back to `credentialedFetch` instead of following it.
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
-        static let shared = NoRedirects()
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest) async -> URLRequest? { nil }
-    }
 
     /// `runtime.getContexts`: what this host shows of the extension. Tab and window IDs are
     /// WebKit's to give and unknown here: -1, as Chrome reports for windowless contexts.
@@ -2715,9 +1505,9 @@ import VaneCore
     // restarts. Persist them per installation if an extension sets them once in
     // `onInstalled` and never again.
 
-    @Published private(set) var sidePanels: [ExtensionSidePanel] = []
+    @Published package private(set) var sidePanels: [ExtensionSidePanel] = []
     /// `chrome.debugger` sessions; see ExtensionDebugger.swift.
-    private(set) lazy var debugger = ExtensionDebugger(profileID: profileID)
+    package private(set) lazy var debugger = ExtensionDebugger(profileID: profileID)
     /// How long an extension's group of driven tabs sits untouched before it is dissolved.
     var groupIdle: TimeInterval = 10 * 60
     private var idleSweep: Task<Void, Never>?
@@ -2734,15 +1524,15 @@ import VaneCore
     /// `chrome.omnibox` keywords in the command bar; see ExtensionOmnibox.swift.
     package private(set) lazy var omnibox = ExtensionOmnibox(profileID: profileID)
     /// Badge text colours and host access requests; see ExtensionExtras.swift.
-    let extras = ExtensionExtrasState()
+    package let extras = ExtensionExtrasState()
     /// `chrome.userScripts`; see ExtensionUserScripts.swift.
     package private(set) lazy var userScripts = ExtensionUserScripts(profileID: profileID)
     /// `chrome.tabGroups` over Today's folders; see ExtensionTabGroups.swift.
-    private(set) lazy var tabGroups = ExtensionTabGroups(profileID: profileID)
+    package private(set) lazy var tabGroups = ExtensionTabGroups(profileID: profileID)
     /// Published: a tab's `enabled` decides whether the window's panel shows on it.
-    @Published private var sidePanelOptions: [ActionKey: ExtensionSidePanelAPI.Options] = [:]
-    private var sidePanelsOnAction: Set<ObjectIdentifier> = []
-    private var sidePanelGestures: [ObjectIdentifier: ContinuousClock.Instant] = [:]
+    @Published package var sidePanelOptions: [ActionKey: ExtensionSidePanelAPI.Options] = [:]
+    package var sidePanelsOnAction: Set<ObjectIdentifier> = []
+    package var sidePanelGestures: [ObjectIdentifier: ContinuousClock.Instant] = [:]
 
     /// The panel a window shows: its current tab's own, else the window's unless that tab
     /// has it disabled.
@@ -2757,7 +1547,7 @@ import VaneCore
 
     /// How long ago the user last pressed the mouse anywhere. A variable so a test can
     /// answer for a machine somebody is using.
-    var secondsSinceClick: () -> CFTimeInterval = {
+    package var secondsSinceClick: () -> CFTimeInterval = {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
     }
 
@@ -2796,26 +1586,6 @@ import VaneCore
         return Self.isOwnPageGesture(Self.lastPageGesture, base: context.baseURL)
     }
 
-    /// `sidePanel.open()` answers a user gesture, as in Chrome: the extension's button or
-    /// shortcut a moment ago, a click in the calling extension page, WebKit's own record
-    /// for the tab, or a real click in the target's key window a moment ago. The last is
-    /// Chrome's documented pattern: a button in the page messages the worker, which opens
-    /// the panel for `sender.tab.id`.
-    // ponytail: advisory, not a security boundary. Any context of the extension can forge
-    // the reported click (it is the caller's own `navigator.userActivation`, sent over the
-    // bridge), any click in the window counts for every extension, and WebKit's
-    // `hasActiveUserGesture(in:)` stays true until the tab navigates. The gate only keeps
-    // a panel from opening out of nowhere; the worst a forgery does is show the
-    // extension's own page in a panel the header closes. A host-observed gesture token
-    // per call is the upgrade if that ever matters.
-    private func hasSidePanelGesture(_ context: WKWebExtensionContext, tab: Tab?, in store: TabStore,
-                                     reported: Bool) -> Bool {
-        if reported { return true }
-        if let last = sidePanelGestures[ObjectIdentifier(context)], .now - last < .seconds(5) { return true }
-        if store.window?.isKeyWindow == true, secondsSinceClick() < 5 { return true }
-        return shim(tab).map { context.hasActiveUserGesture(in: $0) } ?? false
-    }
-
     /// A tab's panel and options last as long as the tab, and a Space kept alive behind the
     /// one on screen still holds its tabs: `sidePanel(in:)` hides them, nothing closes.
     private func syncSidePanels() {
@@ -2845,7 +1615,7 @@ import VaneCore
         objectWillChange.send()
     }
 
-    private func sidePanelPage(_ context: WKWebExtensionContext, tab: Tab?) -> (url: URL?, enabled: Bool, ownPath: Bool) {
+    package func sidePanelPage(_ context: WKWebExtensionContext, tab: Tab?) -> (url: URL?, enabled: Bool, ownPath: Bool) {
         let own = tab.flatMap { sidePanelOptions[ActionKey(context, $0)] }
         let shared = sidePanelOptions[ActionKey(context, nil)]
         let path = own?.path ?? shared?.path
@@ -2854,45 +1624,7 @@ import VaneCore
                 own?.enabled ?? shared?.enabled ?? true, own?.path != nil)
     }
 
-    private func perform(_ request: ExtensionSidePanelAPI.Request, tab: Tab?, store: TabStore?,
-                         for context: WKWebExtensionContext) throws {
-        guard ExtensionSidePanelAPI.declared(context.webExtension.manifest) else {
-            throw Failure("This extension has not requested the sidePanel permission.")
-        }
-        let target = tab.flatMap { self.store(holding: $0) } ?? store
-        switch request.operation {
-        case .setPanelBehavior:
-            if request.options.enabled == true { sidePanelsOnAction.insert(ObjectIdentifier(context)) }
-            else { sidePanelsOnAction.remove(ObjectIdentifier(context)) }
-        case .setOptions:
-            let key = ActionKey(context, tab)
-            var options = sidePanelOptions[key] ?? .init()
-            if let path = request.options.path { options.path = path }
-            if let enabled = request.options.enabled { options.enabled = enabled }
-            sidePanelOptions[key] = options
-            // An open panel follows its options: a disabled one closes, a new path loads.
-            for panel in sidePanels where panel.context === context && (tab == nil || panel.tabID == tab?.id) {
-                let current = sidePanelPage(context, tab: panel.tab)
-                if !current.enabled { closeSidePanel(panel) }
-                else if let url = current.url, url != panel.page {
-                    panel.page = url
-                    panel.web.load(URLRequest(url: url))
-                }
-            }
-        case .open:
-            guard let target else { throw Failure("sidePanel.open() needs the tabId or windowId of an open window.") }
-            guard hasSidePanelGesture(context, tab: tab ?? target.tabs.first { $0.id == target.current },
-                                      in: target, reported: request.gesture) else {
-                throw Failure("sidePanel.open() may only be called in response to a user gesture.")
-            }
-            try openSidePanel(context, tab: tab, in: target)
-        case .close:
-            for panel in sidePanels where panel.context === context && (target == nil || panel.store === target)
-                && (panel.tabID == nil || tab == nil || panel.tabID == tab?.id) { closeSidePanel(panel) }
-        }
-    }
-
-    private func openSidePanel(_ context: WKWebExtensionContext, tab: Tab?, in store: TabStore) throws {
+    package func openSidePanel(_ context: WKWebExtensionContext, tab: Tab?, in store: TabStore) throws {
         let page = sidePanelPage(context, tab: tab)
         guard page.enabled, let url = page.url, let cfg = context.webViewConfiguration else {
             throw Failure("“\(context.webExtension.displayName ?? "This extension")” has no enabled side panel to open here.")
@@ -2917,7 +1649,7 @@ import VaneCore
         web.load(URLRequest(url: url))
     }
 
-    func closeSidePanel(_ panel: ExtensionSidePanel) {
+    package func closeSidePanel(_ panel: ExtensionSidePanel) {
         guard let index = sidePanels.firstIndex(where: { $0 === panel }) else { return }
         sidePanels.remove(at: index)
         pageUI.removeValue(forKey: ObjectIdentifier(panel.web))?.invalidate()
@@ -3050,7 +1782,7 @@ import VaneCore
         delegate.observe(window)
     }
 
-    private func closePages(for context: WKWebExtensionContext) {
+    package func closePages(for context: WKWebExtensionContext) {
         for key in Array(pageUI.keys) where pageUI[key]?.context === context {
             pageUI.removeValue(forKey: key)?.invalidate()
         }
@@ -3099,51 +1831,6 @@ import VaneCore
         context.deniedPermissionMatchPatterns = [:]
         for tab in tabShims.values { context.clearUserGesture(in: tab) }
         objectWillChange.send()
-    }
-
-    /// Export only structured, allowlisted metadata. In-app errors/access can contain
-    /// URLs, paths and third-party strings; none of those are copied into this report.
-    package func diagnostic(for entry: Entry) -> String {
-        let os = ProcessInfo.processInfo.operatingSystemVersion
-        func version(_ value: String?) -> String {
-            guard let value, value.count <= 64,
-                  value.range(of: #"^[0-9]+([._+\-][A-Za-z0-9]+)*$"#, options: .regularExpression) != nil else { return "Unavailable" }
-            return value
-        }
-        var sections = ["Vane extension diagnostics",
-            "Vane: " + version(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String),
-            "macOS: \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
-            "Extension version: " + version(entry.version),
-            "Code: " + (entry.managed ? "Managed accepted copy" : "Legacy source folder"),
-            "State: " + (entry.busy ? "Checking" : entry.enabled ? "Enabled" : disabled.contains(entry.path) ? "Disabled" : "Inactive"),
-            "Needs attention: " + (entry.failure == nil ? "No" : "Yes")]
-        if let identity = records[entry.path]?.identity ?? contextIdentifiers[entry.path], let uuid = UUID(uuidString: identity) {
-            sections.append("Installation identity: " + uuid.uuidString.lowercased())
-        }
-        let known: Set<String> = ["activeTab", "alarms", "clipboardWrite", "contextMenus", "menus", "cookies",
-            "declarativeNetRequest", "declarativeNetRequestWithHostAccess", "declarativeNetRequestFeedback", "nativeMessaging",
-            "scripting", "storage", "tabs", "unlimitedStorage", "webNavigation", "webRequest"]
-        if let required = entry.requiredAccess {
-            let names = required.permissions.intersection(known).sorted()
-            sections.append("Required capabilities: " + (names.isEmpty ? "None recognized" : names.joined(separator: ", ")))
-        }
-        if let context = entry.context {
-            sections.append("Manifest version: " + String(Int(context.webExtension.manifestVersion)))
-            let errorCodes = context.errors.map { error in
-                let value = error as NSError
-                let domain = value.domain == WKWebExtension.errorDomain ? "WebKit extension"
-                    : value.domain == WKWebExtensionContext.errorDomain ? "WebKit context"
-                    : value.domain == NSCocoaErrorDomain ? "Cocoa" : "Other"
-                return domain + ":" + String(value.code)
-            }
-            if !errorCodes.isEmpty { sections.append("Error codes: " + errorCodes.joined(separator: ", ")) }
-        }
-        sections.append("Compatibility limitations: " + (entry.compatibility.isEmpty ? "None identified from the manifest" : "Present; inspect in manager"))
-        sections.append(entry.nativeMessagingErrorCompatibilityEnabled
-            ? "Native messaging: Error-only mode enabled. Desktop apps remain blocked."
-            : "Native messaging: desktop apps are blocked. Error-only mode is disabled.")
-        sections.append("Source paths, website targets, error messages, credentials, browsing content and extension storage are excluded.")
-        return sections.joined(separator: "\n")
     }
 
     private func present(_ url: URL, _ cfg: WKWebViewConfiguration, context: WKWebExtensionContext, title: String) {
@@ -3411,7 +2098,7 @@ extension View {
         return holders.first { $0.windowID == tab.presentationOwner } ?? holders.first
     }
 
-    init(_ tab: Tab, in store: TabStore) {
+    package init(_ tab: Tab, in store: TabStore) {
         self.tab = tab
         self.originalStore = store
     }

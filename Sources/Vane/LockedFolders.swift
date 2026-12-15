@@ -209,7 +209,7 @@ extension TabStore {
         }
     }
 
-    var accessibleTabs: [Tab] {
+    package var accessibleTabs: [Tab] {
         let blocked = folderAccess.blockedIDs
         guard !blocked.isEmpty else { return tabs }
         return tabs.filter { !blocked.contains($0.id) }

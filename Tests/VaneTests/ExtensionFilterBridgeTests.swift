@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 @MainActor final class ExtensionFilterBridgeTests: XCTestCase {
     private var profiles = Set<UUID>()

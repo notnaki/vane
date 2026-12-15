@@ -2,6 +2,7 @@ import Foundation
 import Security
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 final class SafariAppExtensionMetadataTests: XCTestCase {
     /// A saved app source must never be treated as a loose-folder record or accepted

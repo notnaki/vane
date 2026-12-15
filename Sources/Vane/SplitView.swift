@@ -68,7 +68,7 @@ package struct Split: Equatable, Sendable {
 
     package var activeTab: UUID { tabs[min(max(active, 0), tabs.count - 1)] }
     var isFull: Bool { tabs.count >= Split.maxPanes }
-    func contains(_ id: UUID) -> Bool { tabs.contains(id) }
+    package func contains(_ id: UUID) -> Bool { tabs.contains(id) }
 
     /// Whose place in the strip a split's one row stands in: the first of its panes to
     /// appear there, skipping favourites (a tile, not a row — see `TabStore.leadPane`), and
@@ -139,7 +139,7 @@ package struct Split: Equatable, Sendable {
         return out
     }
 
-    func focusing(_ id: UUID) -> Split {
+    package func focusing(_ id: UUID) -> Split {
         guard let i = tabs.firstIndex(of: id) else { return self }
         var out = self
         out.active = i
@@ -429,7 +429,7 @@ package struct Split: Equatable, Sendable {
 
     /// "Separate All Tabs": the split dissolves and its panes go back to being ordinary rows.
     /// Nothing closes — this is the opposite of Remove Split, not a tidier spelling of it.
-    func separateSplit(_ split: Split) {
+    package func separateSplit(_ split: Split) {
         if let current, split.contains(current) { PageDropPreview.shared.reveal(current, from: split, in: self) }
         // The sidebar's split row comes apart into its rows rather than swapping at once.
         Motion.list { splits.removeAll { $0.tabs == split.tabs } }

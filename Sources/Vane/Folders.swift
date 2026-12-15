@@ -14,7 +14,7 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
     /// it is, is decided by looking at the string (`isEmoji`) rather than by a second field:
     /// a symbol name is always ASCII and an emoji never is.
     var icon = Folder.defaultIcon
-    var collapsed = false
+    package var collapsed = false
     /// Optional so sessions saved before folder locks continue to decode.
     package var requiresAuthentication: Bool? = nil
     /// What fills the folder, when something other than the user does. Absent on every
@@ -49,10 +49,10 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
     /// The extension that made this folder through `chrome.tabs.group`, by its base URL's
     /// host. Only such a folder is an extension's to change or empty away; a folder the
     /// user made stays theirs. See ExtensionTabGroups.swift. Optional for the reason above.
-    var extensionOwner: String? = nil
+    package var extensionOwner: String? = nil
     /// The `chrome.tabGroups.Color` an extension gave the folder. Vane folders have no
     /// colour of their own, so it is kept only to be read back.
-    var groupColor: String? = nil
+    package var groupColor: String? = nil
 
     static let defaultIcon = "folder"
 
@@ -368,7 +368,7 @@ package struct Pins: Codable, Equatable, Sendable {
     }
 
     /// A drop on the top or bottom half of another row: land beside it, in its folder.
-    mutating func move(_ id: String, next to: String, after: Bool) {
+    package mutating func move(_ id: String, next to: String, after: Bool) {
         guard id != to, let s = index(of: id), let t = index(of: to),
               !subtree(at: s).contains(t) else { return }
         let target = subtree(at: t)
@@ -476,7 +476,7 @@ package struct Pins: Codable, Equatable, Sendable {
     /// Put one row back where a `Spot` says it was, and leave every other row exactly as it
     /// is. A folder that has gone in the meantime is not brought back with it: the row lands
     /// at the end of the section, which is where a freshly pinned tab lands anyway.
-    mutating func put(_ id: String, at spot: Spot) {
+    package mutating func put(_ id: String, at spot: Spot) {
         guard let i = index(of: id) else { return }
         // An index inside a folder means nothing outside it, so a folder that has gone since
         // sends the row to the end of the top level rather than to that many rows down it.
@@ -559,7 +559,7 @@ package struct Pins: Codable, Equatable, Sendable {
     /// end of the group, and there is nothing left for the row to be about. Pinned keeps its
     /// empty folders, because an empty folder there is a thing the user made on purpose.
     /// Ceiling: you cannot make an empty folder in Today and fill it later.
-    mutating func removeEmptyFolders() {
+    package mutating func removeEmptyFolders() {
         for f in entries.compactMap(\.folder) where tabs(in: f.id).isEmpty { remove(folder: f.id) }
     }
 
@@ -1161,7 +1161,7 @@ extension TabStore {
     /// Put a section's run of the strip in the order the sidebar draws it. The section is
     /// drawn from its shape, but ⌃⇥, ⌘1…9 and "tab 3 of 9" all read `tabs`, and a list that
     /// tabs through in a different order from the one on screen is a bug you cannot see.
-    func applyOrder(_ kind: TabKind) {
+    package func applyOrder(_ kind: TabKind) {
         guard let shape = TabStore.shape(of: kind) else { return }
         // Every Today mutation ends here — a drop, a drag out of a folder, a tidy — so this
         // is where Today's own rule is settled: a folder with nothing left in it goes.

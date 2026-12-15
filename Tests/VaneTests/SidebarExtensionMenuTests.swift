@@ -3,6 +3,7 @@ import SwiftUI
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// Synthetic extensions and unshown windows only. No key focus, event injection,
 /// screenshots, personal profiles, or credentials are used by these fixtures.

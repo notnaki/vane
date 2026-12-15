@@ -1112,7 +1112,7 @@ struct ExtensionMenu: View {
             Button("Remove from Vane…") {
                 leave()
                 let host = host, context = context, name = name
-                ExtensionMenu.afterMenu { ExtensionMenu.confirmRemoval(name: name) { host.remove(context) } }
+                ExtensionMenu.afterMenu { ExtensionMenu.confirmRemoval(name: name) { if let path = host.path(of: context) { host.remove(path: path) } } }
             }
         }
         Divider()

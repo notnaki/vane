@@ -11,20 +11,20 @@ package struct ExtensionCodeStore: Sendable {
         }
         package var identity: String
         package var revision: String
-        var sourcePath: String
-        var name: String
-        var version: String
-        var summary: String
-        var required: ExtensionAccess
-        var optional: ExtensionAccess
-        var compatibility: [String]
-        var integratedCapabilities: Set<String>? = nil
+        package var sourcePath: String
+        package var name: String
+        package var version: String
+        package var summary: String
+        package var required: ExtensionAccess
+        package var optional: ExtensionAccess
+        package var compatibility: [String]
+        package var integratedCapabilities: Set<String>? = nil
         package var safari: SafariExtensionSource? = nil
         package var store: ChromeWebStore? = nil
         // Approval of error callbacks only; never native-host authorization.
-        var nativeMessagingErrorCompatibilityVersion: Int? = nil
+        package var nativeMessagingErrorCompatibilityVersion: Int? = nil
         // Cloud entity identity is distinct from an existing local runtime/storage identity.
-        var iCloudIdentity: String? = nil
+        package var iCloudIdentity: String? = nil
         // Portable installation source, without asserting a verified store runtime ID.
         package var iCloudStoreID: String? = nil
     }
@@ -64,15 +64,15 @@ package struct ExtensionCodeStore: Sendable {
         deinit { close(descriptor) }
     }
 
-    struct Problem: LocalizedError {
-        let errorDescription: String?
-        init(_ detail: String) { errorDescription = detail }
+    package struct Problem: LocalizedError {
+        package let errorDescription: String?
+        package init(_ detail: String) { errorDescription = detail }
     }
 
-    static let fileLimit = 64 * 1024 * 1024
+    package static let fileLimit = 64 * 1024 * 1024
     // Filter-list extensions ship hundreds of megabytes of rulesets (AdBlock 6.54: 330 MB).
-    static let totalLimit = 512 * 1024 * 1024
-    static let entryLimit = 20_000
+    package static let totalLimit = 512 * 1024 * 1024
+    package static let entryLimit = 20_000
     let root: URL
 
     package init(profileID: UUID, directory: URL = Store.directory) {
@@ -112,7 +112,7 @@ package struct ExtensionCodeStore: Sendable {
     }
 
     /// A Safari extension's frozen bundle, where `stage(_:appExtension:)` put it.
-    func bundle(for record: Record) -> URL? {
+    package func bundle(for record: Record) -> URL? {
         record.safari == nil ? nil : code(for: record).appendingPathComponent("extension.appex", isDirectory: true)
     }
 
@@ -149,7 +149,7 @@ package struct ExtensionCodeStore: Sendable {
 
     /// Preserve unreadable metadata before an explicitly reviewed repair replaces it.
     /// Move the entry itself, without following a symlink or reading unbounded data.
-    func retainUnusableIndex() throws {
+    package func retainUnusableIndex() throws {
         try Self.activeStages.withLock { _ in
             try withStorageLock { _ in try retainIndex() }
         }

@@ -37,4 +37,23 @@ import WebKit
     // `chrome.debugger`'s commands (ExtensionDebuggerCommands); the sessions stay in `vane`.
     package static var debuggerRequest: @MainActor (ExtensionDebugger, ExtensionDebuggerAPI.Request, ExtTab?, WKWebExtensionContext) async throws
         -> ExtensionBridgeReply = { _, _, _, _ in throw ExtensionHost.Failure("Unknown bridge request.") }
+    // Installing, updating, restoring and removing (ExtensionInstallFlow); `ExtensionHost` keeps the state.
+    /// Restore one saved installation at launch.
+    package static var begin: (ExtensionHost, _ path: String) -> Void = { _, _ in }
+    package static var scheduleStoreUpdates: (ExtensionHost) -> Void = { _ in }
+    /// Restart MV3 workers whose user agent or `chrome.userScripts` choice changed.
+    package static var restartStaleWorkers: (ExtensionHost) -> Void = { _ in }
+    package static var enablePath: @MainActor (ExtensionHost, _ path: String) async -> Void = { _, _ in }
+    package static var removePath: (ExtensionHost, _ path: String) -> Void = { _, _ in }
+    package static var chooseStoreInstall: (ExtensionHost) -> Void = { _ in }
+    package static var chooseAndInstall: (ExtensionHost, _ updating: String?) -> Void = { _, _ in }
+    /// The store page's "Add to Vane" message (ChromeWebStoreInstall).
+    package static var storeInstallMessage: (WKScriptMessage, Tab) -> Void = { _, _ in }
+    /// A runtime permission request's review; true when the user allowed it.
+    package static var askAccess: (_ name: String?, _ what: [String]) -> Bool = { _, _ in false }
+    /// `chrome.sidePanel`'s bridge request, if `url` is one; true when it was.
+    package static var sidePanelRequest: (ExtensionHost, URL?, Tab?, TabStore?, WKWebExtensionContext) throws -> Bool = { _, _, _, _, _ in false }
+    /// `chrome.tabGroups`' bridge request (ExtensionTabGroupsRequests).
+    package static var tabGroupsRequest: @MainActor (ExtensionHost, ExtensionDebuggerAPI.Request, ExtTab?, ExtWindow?, WKWebExtensionContext) async throws
+        -> ExtensionBridgeReply = { _, _, _, _, _ in throw ExtensionHost.Failure("Unknown tab group request.") }
 }

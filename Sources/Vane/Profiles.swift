@@ -100,7 +100,7 @@ import VaneCore
     /// remembered — the honest answer to "can this be reopened next launch", and a caller
     /// must not write down a path it cannot reopen.
     @discardableResult
-    static func add(_ url: URL, to key: String, in defaults: UserDefaults = .vane) -> Bool {
+    package static func add(_ url: URL, to key: String, in defaults: UserDefaults = .vane) -> Bool {
         guard let data = bookmark(url) else { return false }
         var all = raw(key, in: defaults)
         guard !all.contains(where: { same($0, url) }) else { return true }
@@ -130,7 +130,7 @@ import VaneCore
         return true
     }
 
-    static func remove(path: String, from key: String, in defaults: UserDefaults = .vane, bookmark: Data? = nil) {
+    package static func remove(path: String, from key: String, in defaults: UserDefaults = .vane, bookmark: Data? = nil) {
         let url = URL(fileURLWithPath: path)
         defaults.set(raw(key, in: defaults).filter { $0 != bookmark && !same($0, url) }, forKey: key)
         release(owner(key, defaults), at: url.resolvingSymlinksInPath().path)

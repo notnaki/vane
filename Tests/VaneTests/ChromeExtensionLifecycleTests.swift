@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 @MainActor final class ChromeExtensionLifecycleTests: XCTestCase {
     private var profile: UUID!

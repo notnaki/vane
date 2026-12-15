@@ -13,7 +13,7 @@ import WebKit
 // and a world's `csp` is kept but not applied: WebKit has no per-world policy. `execute`
 // runs in the top frame only and does not wait for a returned promise.
 @MainActor package enum ExtensionUserScriptsAPI {
-    nonisolated static let permission = "userScripts"
+    package nonisolated static let permission = "userScripts"
     package nonisolated static let flag = "globalThis[Symbol.for('vane.userScripts')] = true;"
     private nonisolated static let allowedKey = "extensionUserScriptsAllowed"
     package nonisolated static let storeKey = "extensionUserScripts"
@@ -42,7 +42,7 @@ import WebKit
     }
 
     /// A removed extension's switch and scripts go with it.
-    nonisolated static func forget(path: String, profileID: UUID) {
+    package nonisolated static func forget(path: String, profileID: UUID) {
         let key = ProfileManager.defaultsKey(allowedKey, profileID)
         UserDefaults.vane.set((UserDefaults.vane.stringArray(forKey: key) ?? []).filter { $0 != path }, forKey: key)
         let store = ProfileManager.defaultsKey(storeKey, profileID)

@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Security
+import vane
 
 /// CRX3 wire format and signed context defined by Chromium's components/crx_file.
 /// Authenticate both the ID-bound developer and Google's production publisher before

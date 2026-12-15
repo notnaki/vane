@@ -11,7 +11,7 @@ import WebKit
 // (`<match>`, `<dim>`, `<url>`) is dropped to plain text.
 @MainActor package enum ExtensionOmniboxAPI {
     /// The keyword a manifest asks for, if any.
-    nonisolated static func keyword(_ manifest: [String: Any]) -> String? {
+    package nonisolated static func keyword(_ manifest: [String: Any]) -> String? {
         guard manifest["manifest_version"] as? Int == 3,
               let keyword = (manifest["omnibox"] as? [String: Any])?["keyword"] as? String,
               !keyword.isEmpty, !keyword.contains(where: \.isWhitespace) else { return nil }
@@ -19,7 +19,7 @@ import WebKit
     }
 
     /// A suggestion's description, its XML styling dropped.
-    nonisolated static func plain(_ description: String) -> String {
+    package nonisolated static func plain(_ description: String) -> String {
         description.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
             .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&apos;", with: "'")
@@ -31,90 +31,48 @@ import WebKit
         guard query.count > keyword.count, query.lowercased().hasPrefix(keyword.lowercased() + " ") else { return nil }
         return String(query.dropFirst(keyword.count + 1))
     }
-
-    /// Run inside `ExtensionChromiumGaps.script`, with its `api`, `ask`, `answer`, `define` and `manifest`.
-    package nonisolated static let script = #"""
-        if (typeof manifest.omnibox?.keyword === 'string') {
-          const call = (op, args = {}) => ask('omnibox.' + op, args);
-          const listeners = {inputStarted: new Set(), inputChanged: new Set(), inputEntered: new Set(), inputCancelled: new Set(), deleteSuggestion: new Set()};
-          const worker = typeof ServiceWorkerGlobalScope === 'function' && globalThis instanceof ServiceWorkerGlobalScope;
-          const me = String(Math.random()).slice(2);
-          const plain = value => JSON.parse(JSON.stringify(value ?? []));
-          const dispatch = ({type, text = '', id, disposition}) => {
-            for (const listener of [...(listeners[type] ?? [])]) try {
-              if (type === 'inputChanged') listener(text, suggestions => { call('suggest', {id, suggestions: plain(suggestions)}).catch(error => console.error(error)); });
-              else if (type === 'inputEntered') listener(text, disposition);
-              else if (type === 'deleteSuggestion') listener(text);
-              else listener();
-            } catch (error) { console.error(error); }
-          };
-          let polling = false;
-          const poll = async () => {
-            if (polling || !worker) return;
-            polling = true;
-            while (Object.values(listeners).some(set => set.size > 0)) {
-              try {
-                const {events = []} = await call('next', {worker: me});
-                events.forEach(dispatch);
-              } catch (error) {
-                console.error(error);
-                await new Promise(resolve => setTimeout(resolve, 2000));
-              }
-            }
-            polling = false;
-          };
-          const channel = set => Object.freeze({
-            addListener(listener) { if (typeof listener !== 'function') throw new TypeError('Listener must be a function'); set.add(listener); poll(); },
-            removeListener(listener) { set.delete(listener); },
-            hasListener: listener => set.has(listener),
-            hasListeners: () => set.size > 0
-          });
-          define(api, 'omnibox', {
-            setDefaultSuggestion(suggestion, callback) {
-              return answer(call('setDefault', {description: String(suggestion?.description ?? '')}).then(() => {}), callback);
-            },
-            ...Object.fromEntries(Object.entries(listeners).map(([type, set]) => ['on' + type[0].toUpperCase() + type.slice(1), channel(set)]))
-          });
-        }
-        """#
 }
 
 /// One profile's omnibox keywords, the bar's one session with an extension, and the events
 /// each extension's worker is owed.
 @MainActor package final class ExtensionOmnibox: ObservableObject {
-    struct Keyword: Identifiable, Equatable {
+    package struct Keyword: Identifiable, Equatable {
         let context: WKWebExtensionContext
         let keyword: String
         let name: String
-        var id: ObjectIdentifier { ObjectIdentifier(context) }
+        package var id: ObjectIdentifier { ObjectIdentifier(context) }
         @MainActor var icon: NSImage? { context.webExtension.icon(for: CGSize(width: 16, height: 16)) }
-        static func == (a: Keyword, b: Keyword) -> Bool { a.context === b.context && a.keyword == b.keyword }
+        package static func == (a: Keyword, b: Keyword) -> Bool { a.context === b.context && a.keyword == b.keyword }
     }
 
     package struct Suggestion: Equatable {
         let content: String
         let description: String
         let deletable: Bool
+        package init(content: String, description: String, deletable: Bool) {
+            self.content = content; self.description = description; self.deletable = deletable
+        }
     }
 
-    private struct Queue {
-        var events: [[String: Any]] = []
+    package struct Queue {
+        package var events: [[String: Any]] = []
         /// Handed to `poller`'s last call; handed out again if another worker asks first.
-        var pending: [[String: Any]] = []
-        var poller = ""
+        package var pending: [[String: Any]] = []
+        package var poller = ""
         /// Resumed with `true` when a newer call takes over.
-        var waiter: CheckedContinuation<Bool, Never>?
+        package var waiter: CheckedContinuation<Bool, Never>?
+        package init() {}
     }
 
     private let profileID: UUID
-    private var queues: [ObjectIdentifier: Queue] = [:]
-    private var defaults: [ObjectIdentifier: String] = [:]
-    private var session: Keyword?
-    private var request = 0
+    package var queues: [ObjectIdentifier: Queue] = [:]
+    package var defaults: [ObjectIdentifier: String] = [:]
+    package var session: Keyword?
+    package var request = 0
     /// The extension's answer to the bar's latest text.
-    @Published private(set) var suggestions: [Suggestion] = []
+    @Published package var suggestions: [Suggestion] = []
     /// Bumped when the default suggestion changes, so the bar redraws its first row.
-    @Published private(set) var revision = 0
+    @Published package var revision = 0
 
     init(profileID: UUID) { self.profileID = profileID }
 
@@ -175,52 +133,6 @@ import WebKit
         // The waiting call may be a worker WebKit has since unloaded: this loads a fresh one,
         // whose first call gets the event again, and does nothing to a running one.
         context.loadBackgroundContent { _ in }
-    }
-
-    package func answer(_ operation: String, _ arguments: [String: Any], for context: WKWebExtensionContext) async throws -> Any {
-        guard ExtensionOmniboxAPI.keyword(context.webExtension.manifest) != nil else {
-            throw ExtensionHost.Failure("This extension has no omnibox keyword.")
-        }
-        let id = ObjectIdentifier(context)
-        switch operation {
-        case "setDefault":
-            defaults[id] = arguments["description"] as? String ?? ""
-            revision += 1
-        case "suggest":
-            guard session?.id == id, (arguments["id"] as? NSNumber)?.intValue == request else { return NSNull() }
-            suggestions = (arguments["suggestions"] as? [[String: Any]] ?? []).compactMap { item in
-                guard let content = item["content"] as? String, let description = item["description"] as? String else { return nil }
-                return Suggestion(content: content, description: ExtensionOmniboxAPI.plain(description), deletable: item["deletable"] as? Bool == true)
-            }
-        case "next":
-            let worker = arguments["worker"] as? String ?? ""
-            // One caller: a newer one (a restarted worker) releases the older, which stops.
-            var queue = queues[id] ?? Queue()
-            queue.waiter?.resume(returning: true)
-            queue.waiter = nil
-            if queue.poller != worker { queue.events = queue.pending + queue.events }
-            queue.pending = []
-            queues[id] = queue
-            if queue.events.isEmpty {
-                let superseded = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-                    queues[id]?.waiter = continuation
-                    Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .seconds(25))
-                        self?.queues[id]?.waiter?.resume(returning: false)
-                        self?.queues[id]?.waiter = nil
-                    }
-                }
-                if superseded { return ["events": []] }
-            }
-            let events = queues[id]?.events ?? []
-            queues[id]?.events = []
-            queues[id]?.pending = events
-            queues[id]?.poller = worker
-            return ["events": events]
-        default:
-            throw ExtensionHost.Failure("Vane does not answer omnibox.\(operation).")
-        }
-        return NSNull()
     }
 
     /// An unloaded extension's session and queue go with it.

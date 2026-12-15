@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// XCTest's command-line host cannot acquire WindowServer key focus. Only that native
 /// focus bit is controlled here; NSEvent matching, profile routing, text responders,

@@ -1,6 +1,7 @@
 import vane
 import VaneAI
 import VaneCore
+import VaneExtensions
 import VanePasswords
 import Foundation
 import CryptoKit

@@ -14,8 +14,8 @@ import WebKit
 @MainActor package enum ExtensionTabGroupsAPI {
     /// Never a resource: the host consumes this URL before anything can load it.
     nonisolated static let bridgePath = "/__vane_tab_groups__"
-    nonisolated static let permission = "tabGroups"
-    nonisolated static let colors = ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"]
+    package nonisolated static let permission = "tabGroups"
+    package nonisolated static let colors = ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"]
 
     // Requests travel as `ExtensionDebuggerAPI`'s do: a `tabs.create` for a reserved URL,
     // answered by a "tab" whose title is JSON. WebKit resolves `openerTabId` and
@@ -204,40 +204,39 @@ import WebKit
 /// One profile's tab groups as extensions see them: a stable number per folder for the
 /// session, and the events each extension is owed.
 @MainActor package final class ExtensionTabGroups {
-    private typealias Failure = ExtensionHost.Failure
-    private let profileID: UUID
-    private var numbers: [UUID: Int] = [:]
-    private var folders: [Int: UUID] = [:]
+    package let profileID: UUID
+    package var numbers: [UUID: Int] = [:]
+    package var folders: [Int: UUID] = [:]
     private var windowNumbers: [ObjectIdentifier: Int] = [:]
     private var nextNumber = 1
     /// What the last look found, by group number; nil until the first look announces nothing.
     private var seen: [Int: (state: String, json: [String: Any], isPrivate: Bool)]?
-    private var logs: [ObjectIdentifier: (next: Int, items: [(sequence: Int, item: [String: Any])])] = [:]
-    private var waiters: [ObjectIdentifier: [UUID: CheckedContinuation<Void, Never>]] = [:]
-    var crowdedPollDelay: TimeInterval = 1
+    package var logs: [ObjectIdentifier: (next: Int, items: [(sequence: Int, item: [String: Any])])] = [:]
+    package var waiters: [ObjectIdentifier: [UUID: CheckedContinuation<Void, Never>]] = [:]
+    package var crowdedPollDelay: TimeInterval = 1
 
     init(profileID: UUID) { self.profileID = profileID }
 
-    private var stores: [TabStore] {
+    package var stores: [TabStore] {
         TabStore.all.filter { $0.profileID == profileID && !$0.isParked && $0.window != nil && !$0.isLittle }
     }
 
-    private func visible(_ store: TabStore, to context: WKWebExtensionContext) -> Bool {
+    package func visible(_ store: TabStore, to context: WKWebExtensionContext) -> Bool {
         !store.isPrivate || context.hasAccessToPrivateData
     }
 
     /// The folders that are groups: Today's, not Touch ID ones, and not filled by a live source.
-    private func groups(in store: TabStore) -> [Folder] {
+    package func groups(in store: TabStore) -> [Folder] {
         store.todayShape.entries.compactMap(\.folder).filter { $0.live == nil && !Self.protected($0.id, in: store.todayShape) && !Self.isHome($0) }
     }
 
     /// A Touch ID folder, or inside one, even while unlocked: dissolving, moving or
     /// ungrouping would carry its rows out of the lock, which only "Remove Lock…" may do.
-    static func protected(_ row: UUID, in shape: Pins) -> Bool {
+    package static func protected(_ row: UUID, in shape: Pins) -> Bool {
         !shape.lockedFolders(for: row.uuidString, unlocked: []).isEmpty
     }
 
-    func number(for folder: UUID) -> Int {
+    package func number(for folder: UUID) -> Int {
         if let known = numbers[folder] { return known }
         defer { nextNumber += 1 }
         numbers[folder] = nextNumber
@@ -245,121 +244,23 @@ import WebKit
         return nextNumber
     }
 
-    private func windowNumber(_ store: TabStore) -> Int {
+    package func windowNumber(_ store: TabStore) -> Int {
         if let known = windowNumbers[ObjectIdentifier(store)] { return known }
         defer { nextNumber += 1 }
         windowNumbers[ObjectIdentifier(store)] = nextNumber
         return nextNumber
     }
 
-    private func json(_ folder: Folder, in store: TabStore) -> [String: Any] {
+    package func json(_ folder: Folder, in store: TabStore) -> [String: Any] {
         ["id": number(for: folder.id), "title": folder.name, "color": folder.groupColor ?? "grey",
          "collapsed": folder.collapsed, "window": windowNumber(store)]
-    }
-
-    private func locate(_ value: String?, for context: WKWebExtensionContext) throws -> (store: TabStore, folder: Folder) {
-        guard let id = value.flatMap(Int.init).flatMap({ folders[$0] }),
-              let store = stores.first(where: { visible($0, to: context) && groups(in: $0).contains { $0.id == id } }),
-              let folder = store.todayShape.folder(id) else { throw Failure("No group with id: \(value ?? "").") }
-        return (store, folder)
-    }
-
-    private func editable(_ folder: Folder) throws {
-        guard folder.extensionOwner != nil else {
-            throw Failure("“\(folder.name)” is a folder the user made. Extensions may change only the folders extensions made.")
-        }
-    }
-
-    /// A tab of this profile's browser windows that the extension may see.
-    func resolve(_ shim: ExtTab?, for context: WKWebExtensionContext) throws -> (tab: Tab, store: TabStore) {
-        guard let tab = shim?.tab, let store = shim?.store, store.profileID == profileID,
-              TabStore.all.contains(where: { $0 === store }), !store.isParked, store.window != nil,
-              store.tabs.contains(where: { $0 === tab }) else {
-            throw Failure("No tab with that id.")
-        }
-        guard !tab.isPrivate || context.hasAccessToPrivateData else {
-            throw Failure("This extension is not allowed in private windows.")
-        }
-        return (tab, store)
-    }
-
-    func groupable(_ tab: Tab, in store: TabStore) throws {
-        guard !store.isTabLocked(tab.id) else { throw Failure("No tab with that id.") }
-        guard !Self.protected(tab.id, in: store.todayShape) else { throw Failure("This tab is in a locked folder.") }
-        guard !store.isLittle else { throw Failure("A Little Vane window has no sidebar to hold a group.") }
-        guard tab.kind == .today else {
-            throw Failure("Vane groups only Today tabs. Pinned tabs and Favourites stay where the user put them.")
-        }
-    }
-
-    /// The tabs a request names by the tokens `token` gave for them. A tab that has
-    /// closed or left this profile's windows since is refused, so is the whole request.
-    private func named(_ value: String?, for context: WKWebExtensionContext) throws -> [(tab: Tab, store: TabStore)] {
-        let tokens = (value ?? "").split(separator: ",").map { UUID(uuidString: String($0)) }
-        guard !tokens.isEmpty else { throw Failure("No tab with that id.") }
-        return try tokens.map { token in
-            guard let token, let store = TabStore.all.first(where: { $0.tabs.contains { $0.id == token } }),
-                  let tab = store.tabs.first(where: { $0.id == token }) else { throw Failure("No tab with that id.") }
-            return try resolve(ExtTab(tab, in: store), for: context)
-        }
-    }
-
-    /// Make `shape` Today's, unless that would take away a folder the user made: Today drops
-    /// empty folders, so an extension folder leaving the user's folder could empty it.
-    /// With `check`, only says whether it may.
-    private func commit(_ shape: Pins, to store: TabStore, check: Bool) throws {
-        var pruned = shape
-        pruned.removeEmptyFolders()
-        if let lost = store.todayShape.entries.compactMap(\.folder)
-            .first(where: { $0.extensionOwner == nil && pruned.folder($0.id) == nil }) {
-            throw Failure("That would empty “\(lost.name)”, a folder the user made.")
-        }
-        guard !check else { return }
-        Motion.list {
-            store.todayShape = shape
-            store.applyOrder(.today)
-        }
-        store.savePins()
-    }
-
-    /// `tabs.group`: the tabs into the group `into`, or into a new folder made where the
-    /// first is, all at once or not at all. Returns the group's number.
-    func group(_ tabs: [Tab], in store: TabStore, into value: String?, for context: WKWebExtensionContext) throws -> Int {
-        for tab in tabs { try groupable(tab, in: store) }
-        store.syncShapes()
-        var shape = store.todayShape
-        let keys = tabs.map(\.id.uuidString)
-        let target: UUID
-        if let value {
-            let folder = try locate(value, for: context).folder
-            guard shape.folder(folder.id) != nil else { throw Failure("Vane cannot group tabs across windows.") }
-            try editable(folder)
-            target = folder.id
-        } else {
-            // Beside the first tab, or beside the extension's folder it is leaving, at that level.
-            let beside = shape.folder(holding: keys[0])?.id.uuidString ?? keys[0]
-            guard let made = shape.newFolder(named: context.webExtension.displayName ?? "Group", next: beside)
-            else { throw Failure("Folders nest \(Pins.maxDepth + 1) deep at most.") }
-            let owner = context.baseURL.host ?? ""
-            shape.edit(folder: made.id) { $0.extensionOwner = owner; $0.groupColor = "grey" }
-            if Self.gathers(owner) { Self.gather(made.id, owner: owner, name: made.name, in: &shape) }
-            target = made.id
-        }
-        for key in keys {
-            guard let current = shape.folder(holding: key) else { shape.move(key, into: target); continue }
-            guard current.id != target else { continue }
-            try editable(current)
-            shape.move(key, into: target)
-        }
-        try commit(shape, to: store, check: false)
-        return number(for: target)
     }
 
     /// An extension that groups each of its sessions apart, as Claude does, would fill
     /// Today with folders of one name. Its top-level groups share one folder instead, named
     /// for it, from the second on. That folder is no group (`isHome`): the extension never
     /// sees it, and it goes once its groups have.
-    private static func gather(_ group: UUID, owner: String, name: String, in shape: inout Pins) {
+    package static func gather(_ group: UUID, owner: String, name: String, in shape: inout Pins) {
         let tops = Set(shape.entries.filter { $0.parent == nil }.compactMap(\.folder?.id))
         let top = { (id: UUID) in tops.contains(id) }
         guard top(group) else { return }
@@ -449,145 +350,20 @@ import WebKit
     }
 
     /// The folder `gather` keeps an extension's groups in: the extension's, with no colour.
-    static func isHome(_ folder: Folder, owner: String? = nil) -> Bool {
+    package static func isHome(_ folder: Folder, owner: String? = nil) -> Bool {
         folder.extensionOwner != nil && folder.groupColor == nil && (owner == nil || folder.extensionOwner == owner)
-    }
-
-    /// `tabs.ungroup`: each tab out of its folder, to just after it. A tab in no group, or
-    /// one that cannot be in a group, is left alone, as in Chrome. With `check`, changes nothing.
-    func ungroup(_ tabs: [Tab], in store: TabStore, check: Bool = false) throws {
-        guard !store.isLittle else { return }
-        store.syncShapes()
-        var shape = store.todayShape
-        let groups = Set(groups(in: store).map(\.id))
-        // Last first, so tabs leaving one folder keep their order after it.
-        for tab in tabs.reversed() where tab.kind == .today && !store.isTabLocked(tab.id) {
-            let key = tab.id.uuidString
-            guard let folder = shape.folder(holding: key), groups.contains(folder.id) else { continue }
-            try editable(folder)
-            shape.move(key, next: folder.id.uuidString, after: true)
-        }
-        try commit(shape, to: store, check: check)
-    }
-
-    func handle(_ request: ExtensionDebuggerAPI.Request, tab shim: ExtTab?, window: ExtWindow?,
-                contexts: [WKWebExtensionContext], for context: WKWebExtensionContext,
-                reply: (Any) -> ExtensionBridgeReply) async throws -> ExtensionBridgeReply {
-        guard ExtensionTabGroupsAPI.declared(context.webExtension.manifest) else {
-            throw Failure("This extension has not requested the tabGroups permission.")
-        }
-        let values = request.values
-        switch request.operation {
-        case "window":
-            guard let store = window?.store, store.profileID == profileID, TabStore.all.contains(where: { $0 === store }),
-                  visible(store, to: context) else { throw Failure("No window with that id.") }
-            let groups = store.isLittle ? [] : groups(in: store)
-            let numbered = Dictionary(groups.map { ($0.id, number(for: $0.id)) }, uniquingKeysWith: { a, _ in a })
-            var holder: [String: UUID] = [:]
-            for entry in store.todayShape.entries { if let tab = entry.tab, let parent = entry.parent { holder[tab] = parent } }
-            return reply(["window": windowNumber(store), "groups": groups.map { json($0, in: store) },
-                          "members": store.accessibleTabs.map { holder[$0.id.uuidString].flatMap { numbered[$0] } ?? -1 }])
-        case "get":
-            let found = try locate(values["groupId"], for: context)
-            return reply(json(found.folder, in: found.store))
-        case "token":
-            return reply(try resolve(shim, for: context).tab.id.uuidString)
-        case "fail":
-            throw Failure(values["message"] ?? "")
-        case "group":
-            let named = try named(values["tabs"], for: context)
-            let store = named[0].store
-            guard named.allSatisfy({ $0.store === store }) else { throw Failure("Vane cannot group tabs across windows.") }
-            let number = try group(named.map(\.tab), in: store, into: values["groupId"], for: context)
-            sync(contexts: contexts)
-            return reply(["groupId": number])
-        case "ungroup":
-            // Every window is checked before any changes, so all of them change or none.
-            var byStore: [(store: TabStore, tabs: [Tab])] = []
-            for (tab, store) in try named(values["tabs"], for: context) {
-                if let i = byStore.firstIndex(where: { $0.store === store }) { byStore[i].tabs.append(tab) }
-                else { byStore.append((store, [tab])) }
-            }
-            for (store, tabs) in byStore { try ungroup(tabs, in: store, check: true) }
-            for (store, tabs) in byStore {
-                // Windows on one Space share Today; settle the last window's change into this
-                // one first, or this write would put it back.
-                if store.sharingReady { SharedTabs.flush() }
-                try ungroup(tabs, in: store)
-            }
-            sync(contexts: contexts)
-            return reply([String: Any]())
-        case "update":
-            let (store, folder) = try locate(values["groupId"], for: context)
-            try editable(folder)
-            if let color = values["color"], !ExtensionTabGroupsAPI.colors.contains(color) {
-                throw Failure("Invalid color: \(color).")
-            }
-            Motion.list {
-                store.todayShape.edit(folder: folder.id) { folder in
-                    if let title = values["title"] { folder.name = title }
-                    if let color = values["color"] { folder.groupColor = color }
-                    if let collapsed = values["collapsed"].flatMap(Bool.init) { folder.collapsed = collapsed }
-                }
-            }
-            store.savePins()
-            sync(contexts: contexts)
-            return reply(json(store.todayShape.folder(folder.id) ?? folder, in: store))
-        case "move":
-            let (store, folder) = try locate(values["groupId"], for: context)
-            try editable(folder)
-            guard let index = values["index"].flatMap(Int.init) else { throw Failure("A group moves to an integer index.") }
-            try move(folder.id, to: index, in: store)
-            sync(contexts: contexts)
-            let moved = json(store.todayShape.folder(folder.id) ?? folder, in: store)
-            for listener in listeners(contexts) where visible(store, to: listener) {
-                emit(["type": "moved", "group": moved], to: listener)
-            }
-            return reply(moved)
-        case "events":
-            let key = ObjectIdentifier(context)
-            if let after = values["after"].flatMap(Int.init), after >= logs[key]?.next ?? 0 {
-                // Eight calls are held open per extension; one more is answered empty, later.
-                if (waiters[key]?.count ?? 0) < 8 { await wait(key) } else { try? await Task.sleep(for: .seconds(crowdedPollDelay)) }
-            }
-            let after = values["after"].flatMap(Int.init) ?? .max
-            let log = logs[key]
-            return reply(["cursor": log?.next ?? 0, "events": (log?.items ?? []).filter { $0.sequence >= after }.map(\.item)])
-        default:
-            throw Failure("Unknown tab group request.")
-        }
-    }
-
-    /// `tabGroups.move`: as in Chrome, the group's first tab ends up at `index` — the folder
-    /// lands before the tab that is at `index` once the group's own tabs are left out, or at
-    /// the end of Today for -1 or an index past the last tab. An index among the pinned rows
-    /// and Favourites, which come first, means the head of Today.
-    private func move(_ folder: UUID, to index: Int, in store: TabStore) throws {
-        let key = folder.uuidString
-        var shape = store.todayShape
-        let inside = Set(shape.tabs(in: folder))
-        let others = store.accessibleTabs.filter { !inside.contains($0.id.uuidString) }
-        if index >= 0, index < others.count {
-            let target = others[index].id.uuidString
-            if others[index].kind == .today, let i = shape.index(of: target) {
-                shape.move(key, next: shape.ancestors(of: i).last?.uuidString ?? target, after: false)
-            } else { shape.put(key, at: Pins.Spot(parent: nil, index: 0)) }
-        } else {
-            shape.put(key, at: Pins.Spot(parent: nil, index: .max))
-        }
-        try commit(shape, to: store, check: false)
     }
 
     // MARK: Events
 
-    private func listeners(_ contexts: [WKWebExtensionContext]) -> [WKWebExtensionContext] {
+    package func listeners(_ contexts: [WKWebExtensionContext]) -> [WKWebExtensionContext] {
         contexts.filter { ExtensionTabGroupsAPI.declared($0.webExtension.manifest) }
     }
 
     /// Announce groups made, changed and gone since the last look, whoever changed them.
     // ponytail: looked at when the host syncs (tab changes) and after each extension call.
     // A user's rename or fold with no tab change is announced at the next of those.
-    func sync(contexts: [WKWebExtensionContext]) {
+    package func sync(contexts: [WKWebExtensionContext]) {
         let live = Set(stores.map(ObjectIdentifier.init))
         windowNumbers = windowNumbers.filter { live.contains($0.key) }
         let listening = listeners(contexts)
@@ -612,7 +388,7 @@ import WebKit
         }
     }
 
-    private func wait(_ key: ObjectIdentifier) async {
+    package func wait(_ key: ObjectIdentifier) async {
         let id = UUID()
         await withCheckedContinuation { continuation in
             waiters[key, default: [:]][id] = continuation
@@ -623,7 +399,7 @@ import WebKit
         }
     }
 
-    private func emit(_ item: [String: Any], to context: WKWebExtensionContext) {
+    package func emit(_ item: [String: Any], to context: WKWebExtensionContext) {
         let key = ObjectIdentifier(context)
         var log = logs[key] ?? (0, [])
         log.items.append((log.next, item))

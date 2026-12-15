@@ -15,10 +15,10 @@ package struct Keybinding: Codable, Hashable, Sendable {
     package struct Mods: OptionSet, Codable, Hashable, Sendable {
         package let rawValue: Int
         package init(rawValue: Int) { self.rawValue = rawValue }
-        static let control = Mods(rawValue: 1 << 0)
-        static let option  = Mods(rawValue: 1 << 1)
-        static let shift   = Mods(rawValue: 1 << 2)
-        static let command = Mods(rawValue: 1 << 3)
+        package static let control = Mods(rawValue: 1 << 0)
+        package static let option  = Mods(rawValue: 1 << 1)
+        package static let shift   = Mods(rawValue: 1 << 2)
+        package static let command = Mods(rawValue: 1 << 3)
     }
 
     /// Always canonical: lowercased, one character (or one function-key scalar). Empty
@@ -30,7 +30,7 @@ package struct Keybinding: Codable, Hashable, Sendable {
 
     /// The only initialiser, so every binding — a default, a decoded one, a recorded one —
     /// goes through the same canonicalisation and can therefore be compared with `==`.
-    init(_ key: String, _ mods: Mods = []) {
+    package init(_ key: String, _ mods: Mods = []) {
         var key = key, mods = mods
         // Backtab is just shift-tab spelled as a control character (AppKit's
         // NSBackTabCharacter). Store one spelling so a recorded ⌃⇧⇥ equals the default.
