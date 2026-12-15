@@ -52,10 +52,11 @@ extension UserDefaults {
 @MainActor enum AppleAI {
     static var ready: Bool { true }
     static var unavailableReason: String? { nil }
-    static func shortTitle(for: String, url: URL) async -> String? { await Boundary.gate?.wait(); return "Local title" }
-    static func filename(for: String, pageTitle: String?, sourceURL: URL) async -> String? { await Boundary.gate?.wait(); return "local-file.txt" }
+    static func shortTitle(for: String, url: URL, vary: Bool = false) async -> String? { await Boundary.gate?.wait(); return "Local title" }
+    static func filename(for: String, pageTitle: String?, sourceURL: URL, content: String? = nil) async -> String? { await Boundary.gate?.wait(); return "local-file.txt" }
     static func group(_ tabs: [(id: String, title: String, host: String)]) async -> [(name: String, ids: [String])]? { await Boundary.gate?.wait(); return [("Local group", tabs.map(\.id))] }
     static func prompt(_ text: String, ask: String, limit: Int = 1000) -> String { text + ask }
+    static func titleContext(_ url: URL) -> String { "Host: \(url.host() ?? "")\n" }
     static func safeFilename(_ stem: String, extension: String) -> String? { stem }
     static func worthGrouping(_ count: Int) -> Bool { count >= 2 }
     static func listing(_ tabs: [(id: String, title: String, host: String)]) -> String { "fixture" }

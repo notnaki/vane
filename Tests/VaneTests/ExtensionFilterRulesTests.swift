@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 import WebKit
 @testable import vane
+@testable import VaneExtensions
 
 final class ExtensionFilterRulesTests: XCTestCase {
     func testExceptionsAndImportantRulesKeepTheirPrecedenceInEveryChunk() throws {

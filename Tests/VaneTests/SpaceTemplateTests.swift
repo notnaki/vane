@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 
 @MainActor final class SpaceTemplateTests: XCTestCase {
     private func fixture() throws -> (ProfileManager, WorkspaceTemplates) {

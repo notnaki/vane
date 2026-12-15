@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneMedia
 
 private final class FaviconRequestCapture: @unchecked Sendable {
     private let lock = NSLock()

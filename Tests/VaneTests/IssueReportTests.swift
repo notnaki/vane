@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneWindows
 
 @MainActor final class IssueReportTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)

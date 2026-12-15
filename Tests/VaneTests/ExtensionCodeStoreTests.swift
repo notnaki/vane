@@ -2,6 +2,7 @@ import Foundation
 import Darwin
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 final class ExtensionCodeStoreTests: XCTestCase {
     private var directory: URL!

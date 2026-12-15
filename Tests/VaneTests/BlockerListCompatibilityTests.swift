@@ -2,6 +2,9 @@ import Foundation
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
+@testable import VaneBlocker
+import VaneCore
 
 @MainActor final class BlockerListCompatibilityTests: XCTestCase {
     func testSmallPoliciesKeepTheirCacheIdentityAndOversizedExceptionTailsFail() throws {

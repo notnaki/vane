@@ -4,11 +4,11 @@ import Foundation
 /// The deterministic cleaner supplies an immediate label and a fallback if the selected
 /// AI provider is unavailable or its answer fails validation. Generated names stay grounded
 /// in the original title; ordinary Today tabs keep the page's own title.
-@MainActor enum TidyTitles {
+@MainActor package enum TidyTitles {
 
     /// Off means the raw `Tab.title` everywhere. Manual renames still apply — those are the
     /// user's own words, not ours, and a feature switch has no business deleting them.
-    static var enabled: Bool {
+    package static var enabled: Bool {
         get { UserDefaults.vane.object(forKey: "tidyTitles") as? Bool ?? true }
         set { UserDefaults.vane.set(newValue, forKey: "tidyTitles") }
     }
@@ -17,7 +17,7 @@ import Foundation
     static let pinnedLimit = 24
 
     /// The model is told "at most four words"; anything past this is it ignoring us.
-    static let modelLimit = 32
+    package static let modelLimit = 32
 
     // MARK: - The deterministic cleaner
     //
@@ -39,7 +39,7 @@ import Foundation
     /// Words that start a tagline rather than a title. "The system for product development".
     private static let articles: Set<String> = ["the", "a", "an", "your", "our", "my"]
 
-    static func squash(_ s: String) -> String {
+    package static func squash(_ s: String) -> String {
         String(s.lowercased().filter { $0.isLetter || $0.isNumber })
     }
 
@@ -47,7 +47,7 @@ import Foundation
         s.split(whereSeparator: \.isWhitespace).count
     }
 
-    private static func collapse(_ s: String) -> String {
+    package static func collapse(_ s: String) -> String {
         s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
@@ -55,7 +55,7 @@ import Foundation
     /// part of "How do I sort a dictionary by value?", not decoration.
     private static let junk = CharacterSet(charactersIn: " \t\"'“”‘’.,:;·•|–—-–")
 
-    private static func trimmed(_ s: String) -> String {
+    package static func trimmed(_ s: String) -> String {
         var t = s.trimmingCharacters(in: junk)
         // A site that already truncated its own title leaves the ellipsis behind.
         while t.hasSuffix("…") || t.hasSuffix("...") {
@@ -160,7 +160,7 @@ import Foundation
     ///
     /// Only ever *removes*, which is what makes "never longer than the original" a property
     /// of the code rather than a check bolted on afterwards.
-    static func clean(_ title: String, host: String?) -> String? {
+    package static func clean(_ title: String, host: String?) -> String? {
         let normalized = trimmed(collapse(stripCounts(title)))
         guard !normalized.isEmpty else { return nil }
         var parts = segments(normalized)
@@ -210,66 +210,29 @@ import Foundation
         return out
     }
 
-    // MARK: - The model, and the net under it
+    /// The site's own front page: no path, query or fragment, and no tenant subdomain.
+    /// Also what the model is told, so the two never disagree.
+    package nonisolated static func isHomePage(_ url: URL) -> Bool {
+        guard url.path.isEmpty || url.path == "/", url.query == nil, url.fragment == nil,
+              var host = url.host()?.lowercased() else { return false }
+        for p in ["www.", "m.", "mobile."] where host.hasPrefix(p) { host.removeFirst(p.count) }
+        let labels = host.split(separator: ".")
+        let suffix = labels.count >= 3 && ["co", "com", "org", "net", "gov", "ac", "edu"].contains(labels[labels.count - 2])
+        return labels.count <= (suffix ? 3 : 2)
+    }
 
-    /// The model has a token budget, so it stops mid-phrase: measured, "Installing Tailwind
-    /// CSS with Vite - Tailwind CSS" came back as "Installing Tailwind CSS with". A trailing
-    /// preposition is always the cut showing, never the title.
-    private static let dangling: Set<String> = [
-        "with", "and", "or", "the", "a", "an", "of", "for", "to", "in", "on", "by", "from", "at", "as",
-    ]
-
-    /// Whatever the model said, treated as text a hostile page influenced — see the long
-    /// note in AppleAI about why. A shortened title is a *selection* from the original, so
-    /// every real word in the answer has to be a word of the original.
+    /// A site's home page is called by the site's own name: "Linear - Plan and build
+    /// products" at linear.app/ is "Linear", "(12) YouTube" is "YouTube". `clean` cannot do
+    /// this — it drops a leading site name, which on a home page leaves only the strapline —
+    /// and the model was measured doing the same. nil off the home page, or when no segment
+    /// of the title is the site's name.
     ///
-    /// Whole words, not substrings, and that is measured too: with substring matching the
-    /// model turned "Ars Technica - Serving the Technologist since 1998…" into "Tech News",
-    /// which passed because "tech" hides inside "Technica" and "Technologist". It is a new
-    /// name for the site, not a shortening of the title, and a shortener that renames things
-    /// is the one failure mode worth being strict about. The cost of being strict is a
-    /// rejected inflection ("Programs" for "program"), and a rejection just falls back to
-    /// the deterministic answer.
-    static func validate(_ answer: String, original: String) -> String? {
-        var a = trimmed(collapse(answer))
-        while let last = a.split(whereSeparator: \.isWhitespace).last,
-              a.split(whereSeparator: \.isWhitespace).count > 1,
-              dangling.contains(squash(String(last))) {
-            a = trimmed(String(a.dropLast(last.count)))
-        }
-        guard !a.isEmpty, a.count <= original.count, a.count <= modelLimit else { return nil }
-        let vocabulary = Set(original.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
-        let all = a.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        // Short words carry no evidence, so they are dropped — unless that leaves nothing,
-        // which is what happens on CJK where a whole title is two characters.
-        var terms = all.filter { $0.count >= 3 }
-        if terms.isEmpty { terms = all }
-        guard !terms.isEmpty, terms.allSatisfy(vocabulary.contains) else { return nil }
-        return a
-    }
-
-    /// What `tidy` came back with, and which half of it answered. `fromModel` is the whole
-    /// reason the pair exists: the row shimmers for a name the model wrote and for nothing
-    /// else, and "the model was asked" is not the same question as "the model answered" —
-    /// an unavailable, refused or timed-out ask falls back to the cheap name, which arrives
-    /// silently the way every other title does.
-    struct Tidied: Equatable, Sendable {
-        var text: String
-        var fromModel: Bool
-    }
-
-    /// Ask for a concise name even when the page title or deterministic label is short.
-    static func tidy(title: String, url: URL,
-                     generate: (String, URL) async -> String? = { await BrowserAI.shortTitle(for: $0, url: $1) }) async -> Tidied? {
-        let host = url.host()
-        let cleaned = clean(title, host: host)
-        // AppleAI returns nil for every kind of "no answer" — unavailable, off, refused,
-        // timed out — and every one of them means the same thing here: keep the cheap one.
-        guard let raw = await generate(title, url),
-              let checked = validate(raw, original: title) else {
-            return cleaned.map { Tidied(text: $0, fromModel: false) }
-        }
-        return Tidied(text: checked, fromModel: true)
+    /// Not on a tenant subdomain: ada.substack.com's home page is Ada's, not Substack's.
+    package static func homeName(_ title: String, url: URL) -> String? {
+        guard isHomePage(url) else { return nil }
+        let tokens = hostTokens(url.host())
+        return segments(trimmed(collapse(stripCounts(title))))
+            .first { tokens.contains(squash($0.text)) }?.text
     }
 
     // MARK: - Storage
@@ -288,15 +251,15 @@ import Foundation
 
     // Earlier caches include short titles that never reached the model. Start fresh so
     // those entries cannot suppress naming under the new policy.
-    private static let cacheKey = "tidyTitleCacheV2"
-    private static let overrideKey = "tidyTitleOverrides"
-    private static let pinnedKey = "pinnedNames"
+    package static let cacheKey = "tidyTitleCacheV2"
+    package static let overrideKey = "tidyTitleOverrides"
+    package static let pinnedKey = "pinnedNames"
     /// Urls whose name in `overrideKey` was typed on a row inside a locked folder. That
     /// name never shows on a public row, whether or not the locked row's window is open.
     private static let lockedRenameKey = "tidyTitleLockedRenames"
 
     /// A provider change discards generated names, preserving manual and pin-time names.
-    static func invalidateGeneratedNames() {
+    package static func invalidateGeneratedNames() {
         for key in UserDefaults.vane.dictionaryRepresentation().keys where key.hasPrefix(cacheKey) {
             UserDefaults.vane.removeObject(forKey: key)
         }
@@ -310,9 +273,9 @@ import Foundation
     ///
     /// Held until something writes. Everything that writes one of these three keys goes
     /// through `put` or `drop`, which is what makes that true.
-    private static var decoded: [String: [String: String]] = [:]
+    package static var decoded: [String: [String: String]] = [:]
 
-    private static func dict(_ base: String, _ profileID: UUID) -> [String: String] {
+    package static func dict(_ base: String, _ profileID: UUID) -> [String: String] {
         let key = ProfileManager.defaultsKey(base, profileID)
         if profileID == Profile.incognito.id { return decoded[key] ?? [:] }
         if let hit = decoded[key] { return hit }
@@ -321,7 +284,7 @@ import Foundation
         return d
     }
 
-    private static func put(_ base: String, _ profileID: UUID, _ url: String, _ value: String?) {
+    package static func put(_ base: String, _ profileID: UUID, _ url: String, _ value: String?) {
         var d = dict(base, profileID)
         d[url] = value
         let key = ProfileManager.defaultsKey(base, profileID)
@@ -333,14 +296,14 @@ import Foundation
     }
 
     /// Throw one of the three keys away, cache and all. The only other way they are written.
-    private static func drop(_ base: String, _ profileID: UUID) {
+    package static func drop(_ base: String, _ profileID: UUID) {
         let key = ProfileManager.defaultsKey(base, profileID)
         UserDefaults.vane.removeObject(forKey: key)
         decoded[key] = [:]
     }
 
     /// The user's own name for this tab, from a double-click on the chip.
-    static func override(for url: URL, in profileID: UUID) -> String? {
+    package static func override(for url: URL, in profileID: UUID) -> String? {
         let name = dict(overrideKey, profileID)[url.absoluteString]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return (name?.isEmpty ?? true) ? nil : name
@@ -349,7 +312,7 @@ import Foundation
     /// The url's name as a row carries it into a saved layout, a Space's records or iCloud:
     /// none while a locked row stands for that url, the same check `title(for:)` makes, so
     /// a row saved now does not keep that name as its own.
-    static func portableOverride(for url: URL, in profileID: UUID, besides tab: Tab?) -> String? {
+    package static func portableOverride(for url: URL, in profileID: UUID, besides tab: Tab?) -> String? {
         shadowsLockedRow(url, in: profileID, besides: tab) ? nil : override(for: url, in: profileID)
     }
 
@@ -357,20 +320,20 @@ import Foundation
     /// goes back to being read from the url through `title(for:)` and its locked-row check,
     /// rather than becoming the row's own. Any other saved name stays the row's own, so
     /// renaming the row still renames only that row.
-    static func restoredName(_ saved: String, at url: URL, in profileID: UUID, besides tab: Tab? = nil) -> String? {
+    package static func restoredName(_ saved: String, at url: URL, in profileID: UUID, besides tab: Tab? = nil) -> String? {
         !saved.isEmpty && saved == override(for: url, in: profileID)
             && shadowsLockedRow(url, in: profileID, besides: tab) ? nil : saved
     }
 
     /// nil clears it and hands the tab back to the tidier.
-    static func rename(_ url: URL, in profileID: UUID, to name: String?) {
+    package static func rename(_ url: URL, in profileID: UUID, to name: String?) {
         let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         put(overrideKey, profileID, url.absoluteString,
             (trimmedName?.isEmpty ?? true) ? nil : trimmedName)
         if trimmedName?.isEmpty ?? true { put(lockedRenameKey, profileID, url.absoluteString, nil) }
     }
 
-    static func rename(_ tab: Tab, to name: String?) {
+    package static func rename(_ tab: Tab, to name: String?) {
         if tab.workspaceName != nil {
             tab.workspaceName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             TabStore.savePins(owning: tab)
@@ -400,7 +363,7 @@ import Foundation
     /// What the page was called at the moment its row was pinned. Not a rename and not the
     /// cache: it is the raw title, written down once so a row that has since wandered still
     /// has something honest to be called when nothing else is remembered about its home.
-    static func pinnedName(for url: URL, in profileID: UUID) -> String? {
+    package static func pinnedName(for url: URL, in profileID: UUID) -> String? {
         let name = dict(pinnedKey, profileID)[url.absoluteString]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return (name?.isEmpty ?? true) ? nil : name
@@ -411,7 +374,7 @@ import Foundation
     /// place a row's name is frozen and dropped — and a nil name clears it, which is what an
     /// unpin is. An importer bringing pinned tabs in from another browser calls this with
     /// the name that browser had for the row.
-    static func recordPinnedName(_ title: String?, for url: URL, in profileID: UUID) {
+    package static func recordPinnedName(_ title: String?, for url: URL, in profileID: UUID) {
         let name = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         // ponytail: the tidy cache's blow-away, same one line and same number. An unpin
         // clears its own name, so what piles up here is the pins that went while nobody was
@@ -432,7 +395,7 @@ import Foundation
     /// Pure, so `selfcheck --pure` can drive it: it is the rule both the pin (`Tab.kind`'s
     /// didSet) and the backfill (`note`) are gated on, and they are the write and the repair
     /// of the same field.
-    nonisolated static func realTitle(_ title: String, at url: URL?) -> Bool {
+    package nonisolated static func realTitle(_ title: String, at url: URL?) -> Bool {
         guard !title.isEmpty, title != "New Tab" else { return false }
         guard let url else { return true }
         return title != TabStore.homeTitle(known: nil, url: url)
@@ -453,7 +416,7 @@ import Foundation
             recordPinnedName(tab.title, for: home, in: tab.profileID)
         }
         // Existing pins need a chance to refill an invalidated generated-name cache too.
-        refresh(tab)
+        TidyHooks.refreshTitle(tab)
     }
 
     // MARK: - What the UI shows
@@ -467,7 +430,7 @@ import Foundation
     /// Pure, so `selfcheck --pure` can drive it with no tab in the room: it is the one place
     /// this key is decided, and a chrome that read it one way while the store wrote it
     /// another is a pinned row named after whatever link it last followed.
-    nonisolated static func named(stays: Bool, home: URL?, at: URL?) -> URL? {
+    package nonisolated static func named(stays: Bool, home: URL?, at: URL?) -> URL? {
         stays ? (home ?? at) : at
     }
 
@@ -475,7 +438,7 @@ import Foundation
     /// caller that writes one goes through this and nothing else — `title(for:)`,
     /// `rename(_ tab:to:)` and `TabActions.rename` — because a chrome that showed the name
     /// under one url while a rename wrote it under another is a rename that does nothing.
-    static func key(for tab: Tab) -> URL? {
+    package static func key(for tab: Tab) -> URL? {
         named(stays: tab.stays, home: tab.homeURL, at: tab.currentURL)
     }
 
@@ -484,7 +447,7 @@ import Foundation
     /// page had at the moment it was pinned. The recorded title stands in for the live one
     /// and goes through the same cleaner, so a row whose name was frozen before the tidier
     /// ever ran still reads as a chip rather than as a paragraph.
-    static func pick(override: String?, tidied: String?, recorded: String?,
+    package static func pick(override: String?, tidied: String?, recorded: String?,
                      raw: String, host: String?) -> String {
         if let override { return override }
         if let tidied { return tidied }
@@ -511,7 +474,7 @@ import Foundation
     /// swipe is built from `spaces.json`, and for the width of that swipe it used to call
     /// every row by its host. Same ladder as `title(for:)`, with the sidecar's saved title
     /// standing in for the live one, and the host only when nothing has ever named the row.
-    static func previewName(for url: URL, in profileID: UUID, saved: String?, stays: Bool = true) -> String {
+    package static func previewName(for url: URL, in profileID: UUID, saved: String?, stays: Bool = true) -> String {
         let raw = previewRaw(saved: saved, url: url)
         if shadowsLockedRow(url, in: profileID, besides: nil) { return raw }
         return rowName(for: url, in: profileID, raw: raw, stays: stays)
@@ -519,7 +482,7 @@ import Foundation
 
     /// The bottom rung: the saved title when it is a real one, else the host without its
     /// `www.` — the same label the address pill would show.
-    nonisolated static func previewRaw(saved: String?, url: URL) -> String {
+    package nonisolated static func previewRaw(saved: String?, url: URL) -> String {
         if let saved, realTitle(saved, at: url) { return saved }
         return Files.pillLabel(url) ?? url.absoluteString
     }
@@ -529,7 +492,7 @@ import Foundation
     /// ponytail: the rename wins even for an unpinned tab. "Never retitle an unpinned tab"
     /// is a rule about *us* inventing a name behind the user's back; a name the user typed
     /// is not us, and Arc keeps it across an unpin too.
-    static func title(for tab: Tab) -> String {
+    package static func title(for tab: Tab) -> String {
         if let name = tab.workspaceName { return name.isEmpty ? tab.title : name }
         if tab.easelID != nil || tab.vanePage != nil { return tab.title }
         guard let url = key(for: tab) else { return tab.title }
@@ -544,7 +507,7 @@ import Foundation
     /// ponytail: live windows only (stores, their stashed Spaces). A locked folder in a Space
     /// no window has loaded this session does not shadow; reading every saved shape on each
     /// title is the upgrade if that matters. Stores with nothing locked cost one cached lookup.
-    static func shadowsLockedRow(_ url: URL, in profileID: UUID, besides tab: Tab?) -> Bool {
+    package static func shadowsLockedRow(_ url: URL, in profileID: UUID, besides tab: Tab?) -> Bool {
         if dict(lockedRenameKey, profileID)[url.absoluteString] != nil, !(tab.map(isProtectedRow) ?? false) { return true }
         return liveLockedRowShares(url, in: profileID, besides: tab)
     }
@@ -593,234 +556,26 @@ import Foundation
 
     /// The menu and the request share this gate. A wandered row needs its home's saved
     /// title; the current page's title must never become the pinned row's name.
-    static func canRegenerate(_ tab: Tab) -> Bool {
-        guard BrowserAI.enabled, enabled, tab.kind == .pinned, !tab.isPrivate,
+    package static func canRegenerate(_ tab: Tab) -> Bool {
+        guard AIHooks.enabled(), enabled, tab.kind == .pinned, !tab.isPrivate,
               tab.workspaceName == nil, tab.easelID == nil,
               let url = key(for: tab), ["http", "https"].contains(url.scheme ?? "") else { return false }
         return pinnedName(for: url, in: tab.profileID) != nil
             || (tab.atHome && realTitle(tab.title, at: url))
     }
 
-    private struct RegenerationKey: Hashable {
-        let profileID: UUID
-        let url: URL
+    package struct RegenerationKey: Hashable {
+        package let profileID: UUID
+        package let url: URL
+        package init(profileID: UUID, url: URL) { self.profileID = profileID; self.url = url }
     }
-    private static var regenerations: [RegenerationKey: UUID] = [:]
-
-    /// An explicit request bypasses the cache. Keep the old name until a valid model
-    /// answer arrives, then replace any manual name and use the normal AI title reveal.
-    static func regenerate(_ tab: Tab,
-                           generate: (String, URL) async -> String? = { await BrowserAI.shortTitle(for: $0, url: $1) }) async {
-        guard canRegenerate(tab), let url = key(for: tab) else { return }
-        let profileID = tab.profileID
-        let raw = pinnedName(for: url, in: profileID) ?? tab.title
-        let typed = override(for: url, in: profileID)
-        let revision = UserDefaults.vane.integer(forKey: "aiSettingsRevision")
-        let requestKey = RegenerationKey(profileID: profileID, url: url)
-        let request = UUID()
-        regenerations[requestKey] = request
-        defer {
-            if regenerations[requestKey] == request { regenerations[requestKey] = nil }
-        }
-        guard let out = await tidy(title: raw, url: url, generate: generate), out.fromModel,
-              !Task.isCancelled, regenerations[requestKey] == request,
-              revision == UserDefaults.vane.integer(forKey: "aiSettingsRevision"),
-              canRegenerate(tab), key(for: tab) == url,
-              override(for: url, in: profileID) == typed else { return }
-        let was = title(for: tab)
-        rename(url, in: profileID, to: nil)
-        put(cacheKey, profileID, url.absoluteString, out.text)
-        tab.noteAITitle(replacing: was)
-    }
-
-    /// Fill the cache for a favorite or pinned tab. Fire and forget:
-    /// call it when a tab is pinned and when a pinned tab finishes retitling.
-    ///
-    /// The cache is what keeps a pinned tab from re-running a multi-second inference on every
-    /// reload, and it is persisted per profile so a relaunch does not pay for it again.
-    ///
-    /// ponytail: keyed by url, so a single-page app that swaps its title without navigating
-    /// keeps the first name it was tidied under. Ceiling: refreshing it would need a
-    /// title-versus-cache comparison on every KVO tick, which is a lot of machinery to fix
-    /// the label on a chip.
-    ///
-    /// A row that has wandered off its home is not tidied at all: the title in front of us
-    /// belongs to the page it went to, and the name on the row belongs to the page it was
-    /// pinned at (`named`), so tidying here would spend an inference on a name nothing will
-    /// ever show. At home the two urls are the same one, which is every call that matters —
-    /// a tab is refreshed as it is pinned.
-    private static func isLocked(_ tab: Tab) -> Bool {
-        TabStore.all.contains { $0.profileID == tab.profileID && $0.isTabLocked(tab.id) }
-    }
-
-    @discardableResult
-    static func refresh(_ tab: Tab,
-                        generate: (@MainActor (String, URL) async -> String?)? = nil) -> Task<Void, Never>? {
-        guard enabled, tab.stays, !tab.isPrivate, tab.atHome,
-              !isLocked(tab),
-              let url = tab.currentURL, url.scheme?.hasPrefix("http") == true else { return nil }
-        let key = url.absoluteString
-        guard dict(cacheKey, tab.profileID)[key] == nil else { return nil }
-        let raw = tab.title
-        guard !raw.isEmpty, raw != "New Tab" else { return nil }
-        let profileID = tab.profileID
-        let aiRevision = UserDefaults.vane.integer(forKey: "aiSettingsRevision")
-        return Task { @MainActor [weak tab] in
-            guard let tab, !isLocked(tab) else { return }
-            let generation = generate ?? { [weak tab] title, url in
-                await BrowserAI.shortTitle(for: title, url: url, isCurrent: {
-                    guard let tab else { return false }
-                    return !isLocked(tab)
-                })
-            }
-            guard let out = await tidy(title: raw, url: url, generate: generation),
-                  !isLocked(tab),
-                  aiRevision == UserDefaults.vane.integer(forKey: "aiSettingsRevision"),
-                  dict(cacheKey, profileID)[key] == nil else { return }
-            // Read *before* the cache is written, because `title(for:)` reads the cache: this
-            // is the name the row is showing at this instant, and it is what the shimmer
-            // fades out from under the new one.
-            let was = title(for: tab)
-            var cache = dict(cacheKey, profileID)
-            // ponytail: no LRU. A pinned strip is a handful of urls; if it ever gets absurd,
-            // throwing the whole cache away costs one re-run per pin and zero code.
-            if cache.count > 200 {
-                drop(cacheKey, profileID)
-                cache = [:]
-            }
-            put(cacheKey, profileID, key, out.text)
-            // A name the model wrote is an event about the row and is announced as one; the
-            // cheap answer is just a title and arrives the way titles always have.
-            if out.fromModel { tab.noteAITitle(replacing: was) }
-            else { tab.objectWillChange.send() }
-        }
-    }
+    /// In-flight Regenerate Title requests (Sources/VaneAI/TidyTitlesModel.swift).
+    package static var regenerations: [RegenerationKey: UUID] = [:]
 
     /// Drop everything remembered for a profile. For profile deletion and for a settings
     /// toggle that should not leave stale names behind.
-    static func forget(_ profileID: UUID) {
+    package static func forget(_ profileID: UUID) {
         regenerations = regenerations.filter { $0.key.profileID != profileID }
         for base in [cacheKey, overrideKey, pinnedKey, lockedRenameKey] { drop(base, profileID) }
-    }
-
-    // MARK: - check
-
-    /// Offline only: the per-profile rename storage, which is user data.
-    static func check() -> [(String, Bool)] {
-        var out: [(String, Bool)] = []
-        func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
-        // --- Storage. Two profiles, restored afterwards so check() leaves no footprint. ---
-        let alpha = UUID(uuidString: "00000000-0000-0000-0000-0000000A1FA0")!
-        let beta = UUID(uuidString: "00000000-0000-0000-0000-0000000BE7A0")!
-        let keys = [alpha, beta].flatMap {
-            [ProfileManager.defaultsKey(cacheKey, $0), ProfileManager.defaultsKey(overrideKey, $0),
-             ProfileManager.defaultsKey(pinnedKey, $0)]
-        } + ["tidyTitles"]
-        let saved = keys.map { ($0, UserDefaults.vane.object(forKey: $0)) }
-        // These go straight to UserDefaults, behind `dict`'s back, so the memo has to go too
-        // — on the way in and on the way out.
-        defer {
-            for (k, v) in saved { UserDefaults.vane.set(v, forKey: k) }
-            decoded.removeAll()
-        }
-        for k in keys { UserDefaults.vane.removeObject(forKey: k) }
-        decoded.removeAll()
-
-        let docs = URL(string: "https://docs.example.com/guide")!
-        let other = URL(string: "https://other.example.com/")!
-
-        assert("nothing renamed reads back as nil", override(for: docs, in: alpha) == nil)
-        rename(docs, in: alpha, to: "Guide")
-        assert("a rename round-trips", override(for: docs, in: alpha) == "Guide")
-        assert("a rename is keyed by url, not by profile alone", override(for: other, in: alpha) == nil)
-        assert("a rename in one profile is invisible in another", override(for: docs, in: beta) == nil)
-        rename(docs, in: beta, to: "Handbook")
-        assert("the two profiles hold different names",
-               override(for: docs, in: alpha) == "Guide" && override(for: docs, in: beta) == "Handbook")
-        rename(docs, in: alpha, to: nil)
-        assert("nil clears the rename", override(for: docs, in: alpha) == nil)
-        assert("clearing one profile leaves the other alone", override(for: docs, in: beta) == "Handbook")
-        rename(docs, in: beta, to: "   ")
-        assert("an all-whitespace rename clears rather than blanking the tab",
-               override(for: docs, in: beta) == nil)
-
-        // --- The frozen name: what a row that stays is called, and the page it is called by ---
-        assert("nothing pinned reads back as nil", pinnedName(for: docs, in: alpha) == nil)
-        recordPinnedName("Guide - Docs", for: docs, in: alpha)
-        assert("a pinned name round-trips", pinnedName(for: docs, in: alpha) == "Guide - Docs")
-        assert("a pinned name is keyed by url", pinnedName(for: other, in: alpha) == nil)
-        assert("a pinned name in one profile is invisible in another",
-               pinnedName(for: docs, in: beta) == nil)
-        recordPinnedName(nil, for: docs, in: alpha)
-        assert("unpinning clears the name the row was frozen under",
-               pinnedName(for: docs, in: alpha) == nil)
-        recordPinnedName("  ", for: docs, in: alpha)
-        assert("a page with nothing but spaces for a title records no name",
-               pinnedName(for: docs, in: alpha) == nil)
-        // What may be frozen at all. A row pinned before its page had a title of its own
-        // must record nothing, or the placeholder is the name forever: `refresh` skips those
-        // titles too, so nothing would ever come along and better it.
-        assert("a row pinned mid-load freezes nothing", !realTitle("New Tab", at: docs))
-        assert("nor does a parked row wearing its host",
-               !realTitle("docs.example.com", at: docs))
-        assert("nor one with no title at all", !realTitle("", at: docs))
-        assert("the page's own title is what gets frozen", realTitle("Guide - Docs", at: docs))
-        assert("a Space's ghost calls a row by the title the sidecar saved for it",
-               previewRaw(saved: "Guide - Docs", url: docs) == "Guide - Docs")
-        assert("…and by its host only when nothing real was saved",
-               previewRaw(saved: "docs.example.com", url: docs) == "docs.example.com"
-                   && previewRaw(saved: nil, url: URL(string: "https://www.google.com/search?q=x")!)
-                       == "google.com")
-
-        // The key, from both sides. The rename and the chip are one expression — `key(for:)`,
-        // which is `named` with a tab's fields in it — and this is that expression driven
-        // with a wandered pinned row's three values, the case where the two used to differ.
-        let wandered = named(stays: true, home: docs, at: other)!
-        rename(wandered, in: alpha, to: "Mine")
-        assert("a rename on a wandered pinned row is written under its home",
-               override(for: named(stays: true, home: docs, at: other)!, in: alpha) == "Mine")
-        assert("and not under the page it wandered to", override(for: other, in: alpha) == nil)
-        rename(wandered, in: alpha, to: nil)
-
-        recordPinnedName("Guide", for: docs, in: beta)
-        forget(beta)
-        assert("a forgotten profile takes its pinned names with it",
-               pinnedName(for: docs, in: beta) == nil)
-
-        // The precedence, in the order the row reads it.
-        assert("a name the user typed beats everything",
-               pick(override: "Mine", tidied: "Tidied", recorded: "Recorded",
-                    raw: "Raw - Site", host: "example.com") == "Mine")
-        assert("the tidied name of the pinned page beats the name it was pinned under",
-               pick(override: nil, tidied: "Tidied", recorded: "Recorded",
-                    raw: "Raw - Site", host: "example.com") == "Tidied")
-        assert("the name the page had when it was pinned beats the page it wandered to",
-               pick(override: nil, tidied: nil, recorded: "Apollo program - Wikipedia",
-                    raw: "Google", host: "en.wikipedia.org") == "Apollo program")
-        assert("with nothing recorded the row is the cleaned-up page it is on",
-               pick(override: nil, tidied: nil, recorded: nil,
-                    raw: "Apollo program - Wikipedia", host: "en.wikipedia.org")
-                   == "Apollo program")
-
-        // The key. A row that stays is named by its home wherever it has been; a Today tab
-        // is named by the page it is on, exactly as every tab always was.
-        assert("a wandered pinned row is still named by the page it was pinned at",
-               named(stays: true, home: docs, at: other) == docs)
-        assert("a Today tab is named by the page it is on",
-               named(stays: false, home: docs, at: other) == other)
-        assert("a row pinned while it was still blank is named by where it went",
-               named(stays: true, home: nil, at: other) == other)
-        assert("a row with no page at all has no name to look up",
-               named(stays: true, home: nil, at: nil) == nil)
-
-        UserDefaults.vane.removeObject(forKey: "tidyTitles")
-        let byDefault = enabled
-        enabled = false
-        let offRoundTrip = enabled
-        enabled = true
-        assert("tidying is on unless it was turned off", byDefault == true)
-        assert("the switch round-trips through UserDefaults", offRoundTrip == false && enabled == true)
-
-        return out
     }
 }

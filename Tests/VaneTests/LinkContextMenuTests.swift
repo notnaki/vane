@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneDownloads
 
 @MainActor final class LinkContextMenuTests: XCTestCase {
     private func fixture() -> (LinkContextWebView, NSMenu, NSEvent) {

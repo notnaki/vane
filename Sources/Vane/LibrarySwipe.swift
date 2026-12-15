@@ -301,7 +301,7 @@ private struct LibrarySwipe: ViewModifier {
 /// respectively with Natural Scrolling on; the other way round with it off.
 /// Decide on fingers-up and consume momentum so one gesture cannot do both.
 /// Page content, vertical scrolling and other Spaces' gestures keep their recipient.
-@MainActor final class LibrarySwipeMonitor {
+@MainActor package final class LibrarySwipeMonitor {
     /// The store's render-server slide, here so `Library.open`/`close` can lead it.
     let slide = LibrarySlideAnimator()
     private var monitor: Any?
@@ -396,7 +396,7 @@ private struct LibrarySwipe: ViewModifier {
 
     /// Route a second gesture against the released gesture's intent while the
     /// visible layout is still landing. The browser itself changes only at rest.
-    func intendsOpen(in store: TabStore) -> Bool { destination?.open ?? store.libraryOpen }
+    package func intendsOpen(in store: TabStore) -> Bool { destination?.open ?? store.libraryOpen }
 
     /// Explicit commands supersede a pending swipe, including a close issued
     /// before the opening has published its destination.
@@ -544,7 +544,7 @@ private struct LibrarySwipe: ViewModifier {
         // than restarting it, so the wait is only what WebKit still needs.
         if !waited, target == 0, store.libraryOpen, !Motion.spaceReduced,
            let paint = store.libraryGesture.paint, paint.progress == 1, paint.isPreparing {
-            let resume = { [weak self, weak store] in
+            let resume: @MainActor @Sendable () -> Void = { [weak self, weak store] in
                 guard let self, let store, self.heldRelease != nil else { return }
                 self.settle(in: store, commit: commit, waited: true)
             }
@@ -738,6 +738,7 @@ private struct LibrarySwipe: ViewModifier {
                 // rather than decoding every profile's Spaces on vertical/page scrolls.
                 claim = travel.x > 0 && store.strip.first?.id == space ? .mine : .theirs
             }
+            if claim == .mine { NativeSidebarLiveScroll.end(in: window) }
         }
         // Battery Saver keeps the swipe, as it keeps Space swipes; only Reduce Motion drops it.
         if claim == .mine, valid(action, in: store), !Motion.spaceReduced {

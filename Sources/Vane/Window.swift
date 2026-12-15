@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 import WebKit
+import VaneCore
 
 /// The native browser frame, page-paint coordination, and traffic-light placement.
 ///
@@ -10,12 +11,12 @@ import WebKit
 /// metric *close* to `Look.lightsCentre` — measured 19.75 against a row centred on 19 — but
 /// close is what the user saw as "the traffic lights aren't in the same place as the others".
 /// So the buttons are moved back onto the line after every layout pass, whatever AppKit did.
-final class VaneWindow: NSWindow {
+package final class VaneWindow: NSWindow {
     #if DEBUG
     /// Test-only: a window never ordered in reports itself visible, so a benchmark can run
     /// the app's real motion paths (which skip hidden windows) without showing anything.
     var visibleForTesting = false
-    override var isVisible: Bool { visibleForTesting || super.isVisible }
+    package override var isVisible: Bool { visibleForTesting || super.isVisible }
     #endif
     /// Whether the pointer is over the sidebar. Per window, not per profile store: a Space
     /// switch across profiles swaps the sidebar's store under a pointer that never moved.
@@ -76,22 +77,22 @@ final class VaneWindow: NSWindow {
         }
     }
 
-    override func selectNextKeyView(_ sender: Any?) {
+    package override func selectNextKeyView(_ sender: Any?) {
         rebuildStaleKeyViewLoop()
         super.selectNextKeyView(sender)
     }
 
-    override func selectPreviousKeyView(_ sender: Any?) {
+    package override func selectPreviousKeyView(_ sender: Any?) {
         rebuildStaleKeyViewLoop()
         super.selectPreviousKeyView(sender)
     }
 
-    override func selectKeyView(following view: NSView) {
+    package override func selectKeyView(following view: NSView) {
         rebuildStaleKeyViewLoop()
         super.selectKeyView(following: view)
     }
 
-    override func selectKeyView(preceding view: NSView) {
+    package override func selectKeyView(preceding view: NSView) {
         rebuildStaleKeyViewLoop()
         super.selectKeyView(preceding: view)
     }
@@ -131,7 +132,7 @@ final class VaneWindow: NSWindow {
                 guard let self, let store else { return false }
                 return store.window === self && store.profileVisible && store.libraryOpen
             }, commit: { [weak self, weak store] in
-                guard let self, let store else { return }
+                guard let self, store != nil else { return }
                 self.committingLibraryClose = true
                 defer { self.committingLibraryClose = false }
                 commit()
@@ -187,7 +188,7 @@ final class VaneWindow: NSWindow {
         }
     }
 
-    override var contentView: NSView? {
+    package override var contentView: NSView? {
         willSet {
             if newValue !== contentView {
                 keyViewLoopStale = false
@@ -214,7 +215,7 @@ final class VaneWindow: NSWindow {
         ])
     }
 
-    override func orderOut(_ sender: Any?) {
+    package override func orderOut(_ sender: Any?) {
         resizeAnchor = nil
         keyViewLoopStale = false
         livePageResizeBuffer?.cancel()
@@ -509,7 +510,7 @@ final class VaneWindow: NSWindow {
     private(set) var isRebuildingKeyViewLoop = false
     var heldPageHosts: [WebHost] = []
 
-    override func close() {
+    package override func close() {
         _ = cancelSidebarResize()
         endPageResize(rebuildingKeyViewLoop: false)
         livePageResizeBuffer?.cancel()
@@ -517,7 +518,7 @@ final class VaneWindow: NSWindow {
         super.close()
     }
 
-    override func miniaturize(_ sender: Any?) {
+    package override func miniaturize(_ sender: Any?) {
         _ = cancelSidebarResize()
         endPageResize(rebuildingKeyViewLoop: false)
         livePageResizeBuffer?.cancel()
@@ -525,7 +526,7 @@ final class VaneWindow: NSWindow {
         super.miniaturize(sender)
     }
 
-    override func toggleFullScreen(_ sender: Any?) {
+    package override func toggleFullScreen(_ sender: Any?) {
         _ = cancelSidebarResize()
         endPageResize(rebuildingKeyViewLoop: false)
         livePageResizeBuffer?.cancel()
@@ -572,7 +573,7 @@ final class VaneWindow: NSWindow {
 
     /// True while the sidebar is hidden *and* the pointer has peeked the floating panel back.
     /// Set from `BrowserWindow`, which is the only thing that knows.
-    var peekingSidebar = false {
+    package var peekingSidebar = false {
         didSet { if peekingSidebar != oldValue { centreTrafficLights() } }
     }
 
@@ -587,7 +588,7 @@ final class VaneWindow: NSWindow {
     /// AppKit's replacements (style mask or fullscreen changes) detach the old one.
     private let lightButtons = NSMapTable<NSNumber, NSButton>.strongToWeakObjects()
 
-    override func standardWindowButton(_ kind: NSWindow.ButtonType) -> NSButton? {
+    package override func standardWindowButton(_ kind: NSWindow.ButtonType) -> NSButton? {
         let key = NSNumber(value: kind.rawValue)
         if let button = lightButtons.object(forKey: key), button.window === self { return button }
         let button = super.standardWindowButton(kind)
@@ -649,7 +650,7 @@ final class VaneWindow: NSWindow {
 
     /// The three buttons, in AppKit's own left-to-right order — which is the order
     /// `Look.lightColours` is written in.
-    static let lightKinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+    package static let lightKinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
 
     func centreTrafficLights() {
         let peeking = peekingSidebar
@@ -691,14 +692,14 @@ final class VaneWindow: NSWindow {
 
     /// Every AppKit relayout ends here, which makes this the one hook that catches a resize,
     /// a live-resize step, a restored frame and a first ordering-in alike.
-    override func layoutIfNeeded() {
+    package override func layoutIfNeeded() {
         super.layoutIfNeeded()
         centreTrafficLights()
     }
 
     /// Nothing under a Library takes the keyboard, including while its panel is still
     /// sliding over a sidebar that has not been disabled yet.
-    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    package override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         guard MainActor.assumeIsolated({ LibrarySidebarCover.admits(responder, in: self) }) else { return false }
         if let view = responder as? NSView, MainActor.assumeIsolated({ SearchCover.covers(view) }) { return false }
         return super.makeFirstResponder(responder)
@@ -708,7 +709,7 @@ final class VaneWindow: NSWindow {
     /// act on a key (for example YouTube's L) without preventing its default, so
     /// reaching the window is not evidence that the user's shortcut was invalid.
     /// This is only the fallback: the page and Vane's shortcut monitor run first.
-    override func keyDown(with event: NSEvent) {
+    package override func keyDown(with event: NSEvent) {
         var view = firstResponder as? NSView
         while let current = view {
             if current is WKWebView { return }
@@ -722,7 +723,7 @@ final class VaneWindow: NSWindow {
     /// own answer to "is the pointer on bare ground", so this is the whole of it — and it
     /// deliberately does not use `isMovableByWindowBackground`, which cannot tell the
     /// difference and moved the window from a drag on a tab row.
-    override func sendEvent(_ event: NSEvent) {
+    package override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseUp { MainActor.assumeIsolated { PictureInPicture.browserMouseUp = event.timestamp } }
         MainActor.assumeIsolated { AutoDownloads.note(event); TrackpadHaptics.note(event) }
         // Setup and the quit scrim own their input. In particular,
@@ -811,8 +812,8 @@ final class VaneWindow: NSWindow {
 
     /// Becoming or resigning key swaps the buttons' images and can re-lay them without a
     /// layout pass of the window's own.
-    override func becomeKey() { super.becomeKey(); centreTrafficLights() }
-    override func resignKey() { super.resignKey(); centreTrafficLights() }
+    package override func becomeKey() { super.becomeKey(); centreTrafficLights() }
+    package override func resignKey() { super.resignKey(); centreTrafficLights() }
 }
 
 /// The traffic lights, in the two faces Vane draws itself.
@@ -836,6 +837,12 @@ final class VaneWindow: NSWindow {
 /// AppKit's own hover, still land on the real buttons underneath. One overlay across all
 /// three rather than one each, so "any of them" is a single tracking area instead of three
 /// that have to agree with each other.
+/// The resting lights' painter, for VaneWindows' welcome preview (its sample window draws
+/// the same three discs). `TrafficLightRest` itself stays internal.
+@MainActor package func drawTrafficLightDiscs(_ discs: [CGRect], key: Bool) {
+    TrafficLightRest.drawDiscs(discs, key: key)
+}
+
 final class TrafficLightRest: NSView {
     /// Each light's disc, in this view's own coordinates, left to right.
     private var discs: [CGRect] = []
@@ -938,7 +945,7 @@ final class TrafficLightRest: NSView {
 
 /// Window bookkeeping + session restore. ponytail: no NSDocument, no window controller
 /// hierarchy — a list of live TabStores and their NSWindows is the whole model.
-@MainActor enum Windows {
+@MainActor package enum Windows {
     private static var delegates: [WindowDelegate] = []
 
     /// The window in front, whatever kind it is — a Little Arc included, because ⌘L, ⌘R,
@@ -947,7 +954,7 @@ final class TrafficLightRest: NSView {
     /// than doing nothing; the fallback skips Little Arcs, since a menu item fired with no
     /// key window meant the browser.
     /// Anything that moves rows around a sidebar, a Space or the archive wants `main`.
-    static var current: TabStore? {
+    package static var current: TabStore? {
         // Browser commands in a website dialog must never target the opener behind it.
         if WebsitePopupWindow.owns(NSApp.keyWindow) { return nil }
         return TabStore.all.first { $0.window?.isKeyWindow == true } ?? main
@@ -956,7 +963,7 @@ final class TrafficLightRest: NSView {
     // MARK: ⌘W
 
     /// What ⌘W closes.
-    enum CloseTarget: Equatable, Sendable {
+    package enum CloseTarget: Equatable, Sendable {
         /// A tab in the window the keystroke was aimed at — `current`.
         case tab
         /// The key window itself, because it holds no tabs to close.
@@ -980,7 +987,7 @@ final class TrafficLightRest: NSView {
     /// The Library is a panel *in* the window, not a window of its own, so the key window
     /// holds tabs while it is up and ⌘W archived a tab behind it — a tab the user could not
     /// even see go. Arc's ⌘W there shuts the Library, which is the thing in front.
-    nonisolated static func closeTarget(hasKey: Bool, keyHoldsTabs: Bool,
+    package nonisolated static func closeTarget(hasKey: Bool, keyHoldsTabs: Bool,
                                         keyIsAttached: Bool,
                                         libraryOpen: Bool) -> CloseTarget {
         guard !hasKey || keyHoldsTabs || keyIsAttached else { return .window }
@@ -1034,7 +1041,7 @@ final class TrafficLightRest: NSView {
     /// item that needs a sidebar acts on. See LittleArc.swift.
     /// Never a parked store: it is a profile a window *has been* in, with no window of its
     /// own to raise and no chrome on screen to act on. See `Windows.hop`.
-    static var main: TabStore? {
+    package static var main: TabStore? {
         let ordinary = TabStore.all.filter { !$0.isLittle && !$0.isParked && $0.window != nil }
         return ordinary.first { $0.window?.isKeyWindow == true } ?? ordinary.last
     }
@@ -1053,7 +1060,7 @@ final class TrafficLightRest: NSView {
     /// A parked store is not one either: it is this profile all right, but it is behind
     /// another profile's in a window that is showing that one, so handing a page to it would
     /// put it somewhere nobody is looking. `switchTo(profile:)` is what brings one back.
-    static func current(in profileID: UUID, isPrivate: Bool = false) -> TabStore? {
+    package static func current(in profileID: UUID, isPrivate: Bool = false) -> TabStore? {
         let mine = TabStore.all.filter {
             $0.profileID == profileID && !$0.isLittle && !$0.isParked
                 && $0.window != nil && $0.isPrivate == isPrivate
@@ -1062,7 +1069,7 @@ final class TrafficLightRest: NSView {
     }
 
     @discardableResult
-    static func open(isPrivate: Bool = false, urls: [URL] = [],
+    package static func open(isPrivate: Bool = false, urls: [URL] = [],
                      profile: Profile? = nil, space: Space? = nil,
                      parked: [String: Parked] = [:], focus: Bool = true,
                      session: [Session.Entry]? = nil, selected: UUID? = nil,
@@ -1081,7 +1088,7 @@ final class TrafficLightRest: NSView {
         // Live folders keep themselves filled for as long as a window is open. A private
         // window holds none — it has no Pinned section — so it does not start the clock.
         if !isPrivate {
-            LiveFolders.shared(for: profile.id).begin()
+            LiveFoldersHooks.begin(profile.id)
             FavouritePreviewWarmup.shared.begin()
         }
         let window = VaneWindow(
@@ -1156,7 +1163,7 @@ final class TrafficLightRest: NSView {
     /// the one the front window has parked behind the profile it is showing, else its restored
     /// session, else a fresh window. This is what a "Profiles" menu item calls.
     @discardableResult
-    static func switchTo(profile: Profile) -> TabStore {
+    package static func switchTo(profile: Profile) -> TabStore {
         ProfileManager.shared.active = profile
         if let existing = current(in: profile.id) {
             existing.window?.makeKeyAndOrderFront(nil)
@@ -1181,7 +1188,7 @@ final class TrafficLightRest: NSView {
     /// The command bar lists tabs from every store; a parked store has no `window` to raise,
     /// so bring its profile to the front before selecting its tab.
     @discardableResult
-    static func reveal(_ tab: Tab, in owner: TabStore) -> Bool {
+    package static func reveal(_ tab: Tab, in owner: TabStore) -> Bool {
         guard owner.everyTab.contains(where: { $0 === tab }) else { return false }
         if let window = owner.parkedIn {
             guard let showing = TabStore.all.first(where: { $0.window === window }),
@@ -1259,7 +1266,7 @@ final class TrafficLightRest: NSView {
         arriving.profileVisible = true
         ProfileManager.shared.active = profile
         // Live folders keep themselves filled for as long as a window is showing the profile.
-        LiveFolders.shared(for: profile.id).begin()
+        LiveFoldersHooks.begin(profile.id)
         // A Space deleted while this store was parked leaves it pointing at one that is not
         // on disk, and an ordinary window always shows a real Space.
         arriving.resolveStaleSpace()
@@ -1375,7 +1382,7 @@ final class TrafficLightRest: NSView {
                     // After the removal, so it can see whether this was the profile's last
                     // window: the live folders' timer must not outlive the sidebar drawing
                     // them.
-                    LiveFolders.forget(one.profileID)
+                    LiveFoldersHooks.forgetProfile(one.profileID)
                 }
                 SharedTabs.refreshPresentation()
                 delegates.removeAll { $0 === self }
@@ -2384,7 +2391,7 @@ extension TabStore {
     /// into rather than one hidden behind Settings. A passive query (which page is playing,
     /// what the zoom is) still reads `Windows.current` and moves nothing. The rule is
     /// `Windows.raises`, proved offline.
-    var shown: TabStore {
+    package var shown: TabStore {
         let key = NSApp.keyWindow
         guard let window,
               Windows.raises(hasKey: key != nil, targetIsKey: window.isKeyWindow,
@@ -2404,7 +2411,7 @@ extension TabStore {
     /// "Nobody has it" is either of AppKit's two spellings — the window is its own first
     /// responder, or the first responder is a view that has already left the window — so the
     /// answer does not depend on which of the two happens first.
-    func focusPage(from previousPage: NSView? = nil, remaining: Int = 12,
+    package func focusPage(from previousPage: NSView? = nil, remaining: Int = 12,
                    waitingFor dismissedResponder: NSResponder? = nil) {
         DispatchQueue.main.async { [weak self, weak previousPage, weak dismissedResponder] in
             guard let self, let window, palette == nil,
@@ -2434,7 +2441,7 @@ extension TabStore {
     }
 
     /// F6 crosses the page/chrome boundary even when WebKit keeps Tab inside its document.
-    func focusNextArea() {
+    package func focusNextArea() {
         guard let window, palette == nil, window.attachedSheet == nil,
               NSApp.modalWindow == nil else { return }
         let holder = window.firstResponder
@@ -2453,8 +2460,6 @@ extension TabStore {
                 libraryOpen = false
                 sidebarShown = true
             }
-            // The address pill must be enabled by the time chrome focus is delivered.
-            librarySidebarCover.settle()
         } else {
             librarySwipeMonitor.cancelPendingActivation(toward: false)
             if mountedAddressEndpoint?.takeFocus(from: holder) == true { return }
@@ -2495,7 +2500,7 @@ extension TabStore {
 
 /// Reopen what was open last time. Private windows are deliberately never written down.
 /// One file per profile — the default profile's is still `session.json`.
-@MainActor enum Session {
+@MainActor package enum Session {
     private static var restoring = false
     /// Set by any published change on a tab or window (and by window ordering, suspension).
     /// The 30 s autosave skips a session that has not changed; see `Crash.autosavePersisted`.
@@ -2507,19 +2512,19 @@ extension TabStore {
 
     /// One tab as the session file remembers it. `state` is a base64 `interactionState`:
     /// the back/forward list, the current item and its scroll offset.
-    struct Entry: Codable, Equatable, Sendable {
-        var id: String?
-        var url: String
-        var title: String?
-        var state: String?
-        var kind: TabKind?
-        var home: String?
+    package struct Entry: Codable, Equatable, Sendable {
+        package var id: String?
+        package var url: String
+        package var title: String?
+        package var state: String?
+        package var kind: TabKind?
+        package var home: String?
         var customName: String?
         var needsRecovery: Bool?
 
         private enum CodingKeys: String, CodingKey { case id, url, title, state, kind, home, customName, needsRecovery }
 
-        init(from decoder: Decoder) throws {
+        package init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             url = (try? values.decode(String.self, forKey: .url)) ?? ""
             id = try? values.decode(String.self, forKey: .id)
@@ -2531,7 +2536,7 @@ extension TabStore {
             needsRecovery = try? values.decode(Bool.self, forKey: .needsRecovery)
         }
 
-        init(id: String? = nil, url: String, title: String? = nil, state: String? = nil,
+        package init(id: String? = nil, url: String, title: String? = nil, state: String? = nil,
              kind: TabKind? = nil, home: String? = nil, customName: String? = nil, needsRecovery: Bool? = nil) {
             self.id = id
             self.url = url
@@ -2544,26 +2549,26 @@ extension TabStore {
         }
     }
 
-    private struct Disk: Codable, Sendable {
-        var version: Int
-        var windows: [[Entry]]
+    package struct Disk: Codable, Sendable {
+        package var version: Int
+        package var windows: [[Entry]]
         /// Each window's split views, as the urls of their panes. Optional, so a v2 file —
         /// written before splits existed — still decodes into a session with none.
-        var splits: [[Split.Saved]]?
+        package var splits: [[Split.Saved]]?
         /// Which Space each window was showing, aligned index-for-index with `windows`.
         /// Optional so a session written before this existed still decodes, and `""` for a
         /// window that was in none, including a profile whose last Space was deleted.
-        var spaces: [String]?
+        package var spaces: [String]?
         /// Selected tab identity per window. Optional so every v1-v3 file still decodes.
-        var selected: [String?]?
+        package var selected: [String?]?
     }
 
     /// One validated generation supplies every restoration field. Keep the file choice
     /// with its metadata so a recovery fallback never needs a second primary-file read.
-    struct RestorationSnapshot: Sendable {
-        let windows: [[Entry]]
-        let splits: [[Split.Saved]]
-        let spaces: [UUID?]
+    package struct RestorationSnapshot: Sendable {
+        package let windows: [[Entry]]
+        package let splits: [[Split.Saved]]
+        package let spaces: [UUID?]
         let selected: [UUID?]
         let hasIdentityFormat: Bool
 
@@ -2574,7 +2579,7 @@ extension TabStore {
         }
     }
 
-    static func load(_ file: URL, read: (URL) -> Data? = { try? Data(contentsOf: $0) })
+    package static func load(_ file: URL, read: (URL) -> Data? = { try? Data(contentsOf: $0) })
         -> (snapshot: RestorationSnapshot, recoveringFile: Bool)? {
         for (index, candidate) in [file, file.appendingPathExtension("previous")].enumerated() {
             if let data = read(candidate), let snapshot = restorationSnapshot(data) {
@@ -2586,7 +2591,7 @@ extension TabStore {
 
     /// Recover damaged optional identity metadata one row at a time. Healthy rows keep
     /// their state and identity; duplicate identifiers keep their first unambiguous use.
-    static func normalizedEntries(_ entries: [Entry]) -> [Entry] {
+    package static func normalizedEntries(_ entries: [Entry]) -> [Entry] {
         var seen = Set<UUID>()
         return entries.map { entry in
             var result = entry
@@ -2608,7 +2613,7 @@ extension TabStore {
     /// fidelity.
     /// ponytail: no writer for v1 or v2. Downgrading loses the session once, and a browser
     /// that can be downgraded mid-session is not a thing anyone does twice.
-    nonisolated static func encode(_ windows: [[Entry]], splits: [[Split.Saved]] = [],
+    package nonisolated static func encode(_ windows: [[Entry]], splits: [[Split.Saved]] = [],
                        spaces: [String] = [], selected: [String?] = []) -> Data? {
         try? JSONEncoder().encode(Disk(version: 4, windows: windows,
                                        splits: splits.contains { !$0.isEmpty } ? splits : nil,
@@ -2616,7 +2621,7 @@ extension TabStore {
                                        selected: selected.isEmpty ? nil : selected))
     }
 
-    static func decode(_ data: Data) -> [[Entry]] { disk(data).windows }
+    package static func decode(_ data: Data) -> [[Entry]] { disk(data).windows }
 
     /// Keep optional row-metadata tolerance, but never mistake corruption or a future
     /// schema for a successfully saved empty session.
@@ -2641,47 +2646,13 @@ extension TabStore {
                                    hasIdentityFormat: false)
     }
 
-    /// Restore previews must distinguish an empty session from a damaged file. Keep
-    /// the browsing reader's legacy tolerance, but require a known schema at import.
-    nonisolated static func validateBackup(_ data: Data) throws -> (windows: [[Entry]], spaces: [UUID?]) {
-        if let legacy = try? JSONDecoder().decode([[String]].self, from: data) {
-            return (legacy.map { $0.map { Entry(url: $0) } }, legacy.map { _ in nil })
-        }
-        let saved: Disk
-        do { saved = try JSONDecoder().decode(Disk.self, from: data) }
-        catch { throw BackupError.invalid("The session file is damaged.") }
-        guard (2...4).contains(saved.version),
-              saved.spaces.map({ $0.count == saved.windows.count }) ?? true,
-              saved.selected.map({ $0.count == saved.windows.count }) ?? true,
-              saved.splits.map({ $0.count == saved.windows.count }) ?? true else {
-            throw BackupError.invalid("Unsupported or inconsistent session metadata.")
-        }
-        for rows in saved.splits ?? [] {
-            for split in rows {
-                guard (2...4).contains(split.urls.count), split.urls.indices.contains(split.active),
-                      split.ids.map({ $0.count == split.urls.count && $0.allSatisfy { UUID(uuidString: $0) != nil } }) ?? true,
-                      split.urls.allSatisfy({ TabAddress.restorable(URL(string: $0)) }) else {
-                    throw BackupError.invalid("Invalid split view metadata.")
-                }
-            }
-        }
-        for id in saved.spaces ?? [] where !id.isEmpty && UUID(uuidString: id) == nil { throw BackupError.invalid("Invalid window Space identity.") }
-        for id in (saved.selected ?? []).compactMap({ $0 }) where UUID(uuidString: id) == nil { throw BackupError.invalid("Invalid selected tab identity.") }
-        for row in saved.windows.flatMap({ $0 }) {
-            if let id = row.id, UUID(uuidString: id) == nil { throw BackupError.invalid("Invalid session tab identity.") }
-        }
-        return (saved.windows, saved.windows.indices.map { index in
-            saved.spaces.flatMap { $0.indices.contains(index) ? UUID(uuidString: $0[index]) : nil }
-        })
-    }
-
     /// Each window's splits, in the same order as `decode`'s windows. Empty for a file that
     /// predates them.
     static func decodeSplits(_ data: Data) -> [[Split.Saved]] { disk(data).splits ?? [] }
 
     /// The Space each of `decode`'s windows was in, padded to the same length so the two
     /// lists can be zipped whatever wrote the file.
-    static func decodeSpaces(_ data: Data) -> [UUID?] {
+    package static func decodeSpaces(_ data: Data) -> [UUID?] {
         let d = disk(data)
         let ids = d.spaces ?? []
         return d.windows.indices.map { i in
@@ -2690,7 +2661,7 @@ extension TabStore {
     }
 
     /// The selected tab in each window, padded to the windows list like `decodeSpaces`.
-    static func decodeSelected(_ data: Data) -> [UUID?] {
+    package static func decodeSelected(_ data: Data) -> [UUID?] {
         let d = disk(data)
         let ids = d.selected ?? []
         return d.windows.indices.map { i in
@@ -2719,7 +2690,7 @@ extension TabStore {
     /// exactly as they do today.
     /// ponytail: keyed by url, so the same page open in two tabs of one window comes back
     /// twice on the same scroll position. Nobody has ever noticed.
-    static func parked(_ entries: [Entry]) -> [String: Parked] {
+    package static func parked(_ entries: [Entry]) -> [String: Parked] {
         var out: [String: Parked] = [:]
         for e in entries where e.title != nil || e.state != nil || e.needsRecovery == true {
             out[e.url] = Parked(title: e.title ?? "",
@@ -2732,18 +2703,18 @@ extension TabStore {
     /// `save()` only rewrites profiles with live stores, so it cannot clear a closed
     /// profile's prior crash snapshot. Keep every other window and its aligned metadata.
     @discardableResult
-    static func forget(space id: UUID, in profileID: UUID) -> Bool {
+    package static func forget(space id: UUID, in profileID: UUID) -> Bool {
         let destination = file(profileID)
         return SessionPersistence.shared.sync(file: destination, requiresPendingWrite: true) { forgetFile(space: id, file: destination) }
     }
 
     @discardableResult
-    static func forgetAsync(space id: UUID, in profileID: UUID) async -> Bool {
+    package static func forgetAsync(space id: UUID, in profileID: UUID) async -> Bool {
         let destination = file(profileID)
         return await SessionPersistence.shared.perform(file: destination, requiresPendingWrite: true) { forgetFile(space: id, file: destination) }
     }
 
-    struct StagedForget: Sendable {
+    package struct StagedForget: Sendable {
         fileprivate let file: URL
         fileprivate let before: RecoverySnapshots.Generations
         fileprivate let after: RecoverySnapshots.Generations
@@ -2752,7 +2723,7 @@ extension TabStore {
     static func stageForget(space id: UUID, in profileID: UUID) async -> (succeeded: Bool, change: StagedForget?) {
         await stageForget(spaces: [id], in: profileID)
     }
-    static func stageForget(spaces: Set<UUID>, in profileID: UUID) async -> (succeeded: Bool, change: StagedForget?) {
+    package static func stageForget(spaces: Set<UUID>, in profileID: UUID) async -> (succeeded: Bool, change: StagedForget?) {
         let destination = file(profileID)
         let edit = await SessionPersistence.shared.mutate(file: destination, requiresPendingWrite: true, ownsResult: { $0.1 != nil && $0.2 != nil }) {
             () -> (Bool, RecoverySnapshots.Generations?, RecoverySnapshots.Generations?) in
@@ -2765,7 +2736,7 @@ extension TabStore {
         return (edit.value.0, StagedForget(file: destination, before: before, after: after,
             ownership: edit.ownership))
     }
-    static func repair(_ change: StagedForget) async -> Bool {
+    package static func repair(_ change: StagedForget) async -> Bool {
         await SessionPersistence.shared.repair(change.ownership) { ownsFile in
             guard ownsFile else { return (true, .unchanged) }
             guard let current = try? RecoverySnapshots.Generations.capture(change.file) else { return (false, .failed) }
@@ -2805,14 +2776,14 @@ extension TabStore {
     /// closed keeps the session it already had — only profiles with a live window are
     /// rewritten, so quitting from profile B does not erase profile A's session.
     @discardableResult
-    static func save() -> Bool { captureSave(background: false) }
+    package static func save() -> Bool { captureSave(background: false) }
 
     @discardableResult
-    static func enqueueSave() -> Bool { captureSave(background: true) }
+    package static func enqueueSave() -> Bool { captureSave(background: true) }
 
     /// Async backup and quit boundary. Every job already admitted is durable, or a
     /// failure is returned so the dirty marker / existing originals remain intact.
-    static func flushPersistence() async -> Bool {
+    package static func flushPersistence() async -> Bool {
         let boosts = await SiteBoosts.flushPersistence()
         let session = await SessionPersistence.shared.flush()
         return boosts && session
@@ -2900,7 +2871,7 @@ extension TabStore {
 
     /// Returns false when there was nothing to restore, so the caller opens a fresh window.
     @discardableResult
-    static func restore(profile: Profile? = nil) -> Bool {
+    package static func restore(profile: Profile? = nil) -> Bool {
         guard let profile else {
             let manager = ProfileManager.shared
             // Open the active profile last, so its last-used window finishes in front.
@@ -2957,20 +2928,20 @@ extension TabStore {
 
 /// ⌘⇧T. Keep the last 32 closed pages in memory, without retaining their tabs,
 /// web views, website data stores or password UI. Nothing in this stack is persisted.
-@MainActor enum ClosedTabs {
-    struct Entry {
-        let url: URL
-        let profileID: UUID
-        let snapshot: Parked
+@MainActor package enum ClosedTabs {
+    package struct Entry {
+        package let url: URL
+        package let profileID: UUID
+        package let snapshot: Parked
         /// `chrome.sessions`' sessionId, and when it closed.
-        var id = 0
-        var closed = Date.now
+        package var id = 0
+        package var closed = Date.now
 
         /// Reopen as a new Today row in the current context, just like opening its URL.
         /// Session state stays inside its originating profile; a different profile or a
         /// private window gets a fresh URL load using that destination's website data.
         @MainActor @discardableResult
-        func reopen(in store: TabStore) -> Tab? {
+        package func reopen(in store: TabStore) -> Tab? {
             guard !AppLifecycle.shared.persistenceExitInProgress else { return nil }
             // Private windows and Little Vane can't hold one; VanePages.open picks a window that can.
             if let page = VanePage(url) { return VanePages.open(page, profileID: profileID, from: store) }
@@ -2985,8 +2956,8 @@ extension TabStore {
     }
 
     /// Posted when the stack changes; `chrome.sessions.onChanged` listens.
-    static let changed = Notification.Name("vane.closedTabsChanged")
-    private(set) static var stack: [Entry] = [] {
+    package static let changed = Notification.Name("vane.closedTabsChanged")
+    package private(set) static var stack: [Entry] = [] {
         didSet { NotificationCenter.default.post(name: changed, object: nil) }
     }
     private static var lastID = 0
@@ -3001,10 +2972,10 @@ extension TabStore {
     }
     /// The last page closed in `profileID`'s windows, or in any when nil: a page closed in
     /// Work does not come back in Personal.
-    static func pop(profileID: UUID? = nil) -> Entry? {
+    package static func pop(profileID: UUID? = nil) -> Entry? {
         guard let profileID else { return stack.popLast() }
         return stack.lastIndex { $0.profileID == profileID }.map { stack.remove(at: $0) }
     }
-    static func take(_ id: Int) -> Entry? { stack.firstIndex { $0.id == id }.map { stack.remove(at: $0) } }
-    static func forget(profileID: UUID) { stack.removeAll { $0.profileID == profileID } }
+    package static func take(_ id: Int) -> Entry? { stack.firstIndex { $0.id == id }.map { stack.remove(at: $0) } }
+    package static func forget(profileID: UUID) { stack.removeAll { $0.profileID == profileID } }
 }

@@ -3,6 +3,9 @@ import WebKit
 import Synchronization
 import XCTest
 @testable import vane
+@testable import VaneExtensions
+@testable import VaneSync
+import VaneCore
 
 final class ICloudPreferencesAdapterTests: XCTestCase {
     func testExtensionFieldsDigestIgnoresOrderButNotBoundaries() {
@@ -310,17 +313,18 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
         try await fixture { root, defaults, profile in
             let gate = ParserGate()
             var profiles = [profile]
-            var retired = false
+            final class Flag { var on = false }
+            let retired = Flag()
             let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { profiles },
                 ensureProfile: { id in
-                    guard !retired else { throw CancellationError() }
+                    guard !retired.on else { throw CancellationError() }
                     if !profiles.contains(id) { profiles.append(id) }
                 }, parseExtension: { url in await gate.hold(); return try await WKWebExtension(resourceBaseURL: url) })
             let package = try packageItem(profile: profile)
             let task = Task { @MainActor in try await adapter.apply([package], deleted: [], enabled: [.extensions]) }
             defer { gate.open() }
             try await gate.waitUntilEntered()
-            retired = true; profiles = []
+            retired.on = true; profiles = []
             gate.open()
             do { try await task.value; XCTFail("A retired profile must not be recreated by an old import") } catch { }
             XCTAssertTrue(profiles.isEmpty)

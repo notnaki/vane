@@ -4,7 +4,7 @@ import WebKit
 extension Prefs {
     /// Settings › Advanced › Performance, experimental: learn the user's habits and get
     /// pages ready before they are asked for. Off unless turned on.
-    static var predictiveLoading: Bool {
+    package static var predictiveLoading: Bool {
         get { UserDefaults.vane.bool(forKey: "predictiveLoading") }
         set { UserDefaults.vane.set(newValue, forKey: "predictiveLoading") }
     }
@@ -22,18 +22,18 @@ extension Prefs {
 /// ponytail: in memory, per launch, never written anywhere. Habits rebuild after a few
 /// switches; persist the log if a cold first hour turns out to matter. Ceiling: one entry
 /// per tab ever left after a real visit, pruned only when that id is visited again.
-@MainActor enum Habits {
+@MainActor package enum Habits {
     nonisolated static let window: TimeInterval = 8 * 3600
     nonisolated static let threshold = 3
     nonisolated static let dwell: TimeInterval = 5
 
     private static var visits: [UUID: [Date]] = [:]
 
-    nonisolated static func isFrequent(_ visits: [Date], now: Date) -> Bool {
+    package nonisolated static func isFrequent(_ visits: [Date], now: Date) -> Bool {
         visits.lazy.filter { now.timeIntervalSince($0) < window }.count >= threshold
     }
 
-    nonisolated static func counts(arrivedAt: Date, leftAt: Date) -> Bool { leftAt.timeIntervalSince(arrivedAt) >= dwell }
+    package nonisolated static func counts(arrivedAt: Date, leftAt: Date) -> Bool { leftAt.timeIntervalSince(arrivedAt) >= dwell }
 
     /// Off with the setting, with Battery Saver, and once open pages are over their memory
     /// budget: holding pages back from the sweep is the opposite of what those ask for.
@@ -61,12 +61,12 @@ extension Prefs {
     }
 
     /// A tab the user keeps returning to.
-    static func keepsReady(_ id: UUID, now: Date = .now) -> Bool {
+    package static func keepsReady(_ id: UUID, now: Date = .now) -> Bool {
         active && isFrequent(visits[id] ?? [], now: now)
     }
 
     /// The tabs to keep ready in a stashed Space: the one it was left on, plus its split.
-    static func landing(of stash: Stash, space: UUID, now: Date = .now) -> [Tab] {
+    package static func landing(of stash: Stash, space: UUID, now: Date = .now) -> [Tab] {
         guard let current = stash.current, keepsReady(space, now: now) else { return [] }
         let ids = stash.splits.first { $0.contains(current) }.map { Set($0.tabs) } ?? [current]
         return stash.tabs.filter { ids.contains($0.id) }
@@ -78,7 +78,7 @@ extension Prefs {
 /// Only connections are warmed (DNS, TCP, TLS), never pages: a preconnect sends no request,
 /// no cookie and no path, so nothing on the other end can act on it. Prerendering a page
 /// would run its scripts and fire its GETs before the user chose to go there.
-@MainActor enum Predictive {
+@MainActor package enum Predictive {
     /// How long the pointer or selection has to rest before it counts as intent.
     static let linger: Duration = .milliseconds(120)
 
@@ -88,7 +88,7 @@ extension Prefs {
     /// Public https origins only. A page can post any "hovered link" it likes, so a link to
     /// a router, a `.local` printer or an IP literal must never turn into a connection the
     /// page could not have made itself.
-    nonisolated static func origin(_ url: URL?) -> URL? {
+    package nonisolated static func origin(_ url: URL?) -> URL? {
         guard let url, url.scheme?.lowercased() == "https", url.user == nil,
               var host = url.host?.lowercased(), !host.isEmpty else { return nil }
         while host.hasSuffix(".") { host.removeLast() }
@@ -138,24 +138,5 @@ extension Prefs {
             tab.lastActive = .now
             tab.resume()
         }
-    }
-
-    static func check() -> [(String, Bool)] {
-        func o(_ s: String) -> String? { origin(URL(string: s))?.absoluteString }
-        return [
-            ("a public https link warms its origin only", o("https://Example.com/a/b?q=secret#x") == "https://example.com"),
-            ("the default port is warmed", o("https://example.com:443/x") == "https://example.com"),
-            ("another port is not", o("https://example.com:8443/x") == nil),
-            ("a hex IPv4 host is not warmed", o("https://0x7f.1/") == nil && o("https://0xc0.0xa8.1.1/") == nil),
-            ("a host ending in a number is not warmed", o("https://127.0.0.0x1/") == nil && o("https://10.0.0.010/") == nil),
-            ("plain http is not warmed", o("http://example.com/") == nil),
-            ("an IP literal is not warmed", o("https://192.168.1.1/") == nil),
-            ("an IPv6 literal is not warmed", o("https://[::1]/") == nil),
-            ("localhost is not warmed", o("https://localhost/") == nil),
-            ("a .local host is not warmed", o("https://printer.local/") == nil),
-            ("a single-label intranet host is not warmed", o("https://intranet/") == nil),
-            ("credentials in a link are not warmed", o("https://user:pw@example.com/") == nil),
-            ("a non-web scheme is not warmed", o("file:///etc/passwd") == nil),
-        ]
     }
 }

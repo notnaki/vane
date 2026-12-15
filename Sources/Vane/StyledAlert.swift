@@ -9,46 +9,46 @@ import SwiftUI
 ///
 /// ponytail: button titles and keys are read once, when the alert is shown — every caller
 /// configures before presenting. Only `isEnabled` follows changes while visible.
-@MainActor final class StyledAlert {
-    final class Button: ObservableObject {
-        var title: String
+@MainActor package final class StyledAlert {
+    package final class Button: ObservableObject {
+        package var title: String
         /// "\r" is the default button, "\u{1b}" the cancel one, "" neither — as on NSButton.
-        var keyEquivalent: String
-        var hasDestructiveAction = false
+        package var keyEquivalent: String
+        package var hasDestructiveAction = false
         /// Live: a type-to-confirm field can enable the button while the card is up.
-        @Published var isEnabled = true
+        @Published package var isEnabled = true
         init(title: String, keyEquivalent: String) { self.title = title; self.keyEquivalent = keyEquivalent }
     }
 
-    var messageText = ""
-    var informativeText = ""
-    var alertStyle: NSAlert.Style = .warning
+    package var messageText = ""
+    package var informativeText = ""
+    package var alertStyle: NSAlert.Style = .warning
     /// An SF Symbol. Nil picks one from `alertStyle`.
-    var symbol: String?
-    var accessoryView: NSView?
+    package var symbol: String?
+    package var accessoryView: NSView?
     /// SwiftUI content under the text, for screens that are more than a question.
-    var accessory: AnyView?
+    package var accessory: AnyView?
     /// What `accessory` says, as plain text, for code holding only the window (tests that
     /// answer a prompt by its content).
-    var accessoryText = ""
-    var showsSuppressionButton = false
-    let suppressionButton: NSButton? = NSButton(checkboxWithTitle: "Don’t ask again", target: nil, action: nil)
-    private(set) var buttons: [Button] = []
+    package var accessoryText = ""
+    package var showsSuppressionButton = false
+    package let suppressionButton: NSButton? = NSButton(checkboxWithTitle: "Don’t ask again", target: nil, action: nil)
+    package private(set) var buttons: [Button] = []
     /// Content width; grows to fit a wider accessory view.
-    var width: CGFloat = 380
+    package var width: CGFloat = 380
     /// Asked before a button press closes the card; false keeps it open (the caller shows
     /// why in its accessory). Nil closes on every press, as NSAlert does.
-    var shouldClose: ((NSApplication.ModalResponse) -> Bool)?
+    package var shouldClose: ((NSApplication.ModalResponse) -> Bool)?
 
     /// The card's window, which knows its card: tests and accessibility tooling holding only
     /// the sheet can reach `press(_:)` and the text.
-    final class Panel: NSPanel {
+    package final class Panel: NSPanel {
         weak var alert: StyledAlert?
     }
 
-    init() { window.alert = self }
+    package init() { window.alert = self }
 
-    let window: Panel = {
+    package let window: Panel = {
         let panel = Panel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView],
                             backing: .buffered, defer: true)
         panel.titlebarAppearsTransparent = true
@@ -63,7 +63,7 @@ import SwiftUI
 
     /// NSAlert's defaults: the first button answers Return, one titled Cancel answers Escape.
     @discardableResult
-    func addButton(withTitle title: String) -> Button {
+    package func addButton(withTitle title: String) -> Button {
         let key = buttons.isEmpty ? "\r" : title == "Cancel" ? "\u{1b}" : ""
         let button = Button(title: title, keyEquivalent: key)
         buttons.append(button)
@@ -123,7 +123,7 @@ import SwiftUI
     /// card's own button actions until that outer action returns, so no button works and the
     /// card cannot be closed (#1013). Present from a `Task` instead.
     @discardableResult
-    func runModal() -> NSApplication.ModalResponse {
+    package func runModal() -> NSApplication.ModalResponse {
         prepare { NSApp.stopModal(withCode: $0) }
         window.center()
         DispatchQueue.main.async { self.focusInitialResponder() }
@@ -135,7 +135,7 @@ import SwiftUI
         return response
     }
 
-    func beginSheetModal(for parent: NSWindow,
+    package func beginSheetModal(for parent: NSWindow,
                          completionHandler: ((NSApplication.ModalResponse) -> Void)? = nil) {
         prepare { [weak self] response in
             guard let self, let parent = self.window.sheetParent else { return }
@@ -151,7 +151,7 @@ import SwiftUI
         focusInitialResponder()
     }
 
-    func beginSheetModal(for parent: NSWindow) async -> NSApplication.ModalResponse {
+    package func beginSheetModal(for parent: NSWindow) async -> NSApplication.ModalResponse {
         await withCheckedContinuation { continuation in
             beginSheetModal(for: parent) { continuation.resume(returning: $0) }
         }
@@ -246,19 +246,20 @@ private struct StyledAlertButton: View {
 
 /// Facts as short rows under the text — one symbol and one line each — in place of a
 /// paragraph. Set as a card's `accessory`.
-struct StyledAlertRows: View {
-    struct Row {
+package struct StyledAlertRows: View {
+    package struct Row {
         let symbol: String
-        let text: String
+        package let text: String
         /// Nil draws the symbol in the card's ink; orange marks a warning.
         var tint: Color?
-        init(_ symbol: String, _ text: String, tint: Color? = nil) {
+        package init(_ symbol: String, _ text: String, tint: Color? = nil) {
             self.symbol = symbol; self.text = text; self.tint = tint
         }
     }
     let rows: [Row]
+    package init(rows: [Row]) { self.rows = rows }
 
-    var body: some View {
+    package var body: some View {
         VStack(spacing: 2) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -281,21 +282,25 @@ struct StyledAlertRows: View {
 
 /// A one-of-many choice as selectable rows, like `DeviceChooserList`. The caller reads
 /// `selection.index` after the card closes.
-struct StyledAlertPicker: View {
-    @MainActor final class Selection: ObservableObject {
-        @Published var index: Int
-        init(_ index: Int = 0) { self.index = index }
+package struct StyledAlertPicker: View {
+    @MainActor package final class Selection: ObservableObject {
+        @Published package var index: Int
+        package init(_ index: Int = 0) { self.index = index }
     }
-    struct Row {
+    package struct Row {
         let title: String
         var detail: String?
+        package init(title: String, detail: String? = nil) { self.title = title; self.detail = detail }
     }
     let rows: [Row]
     @ObservedObject var selection: Selection
     /// Rows past this height scroll.
     var maxHeight: CGFloat = 200
+    package init(rows: [Row], selection: Selection, maxHeight: CGFloat = 200) {
+        self.rows = rows; self.selection = selection; self.maxHeight = maxHeight
+    }
 
-    var body: some View {
+    package var body: some View {
         let rowHeight: CGFloat = rows.contains { $0.detail != nil } ? 46 : 30
         ScrollView {
             VStack(spacing: 2) {
@@ -335,11 +340,12 @@ private struct HostedAccessory: NSViewRepresentable {
 
 /// A vertical scroll view as tall as its content, up to `maxHeight`, for a list or log
 /// in a `StyledAlert` accessory: short content does not leave a gap, long content scrolls.
-struct StyledAlertScroll<Content: View>: View {
+package struct StyledAlertScroll<Content: View>: View {
     let maxHeight: CGFloat
     @ViewBuilder let content: Content
+    package init(maxHeight: CGFloat, @ViewBuilder content: () -> Content) { self.maxHeight = maxHeight; self.content = content() }
 
-    var body: some View {
+    package var body: some View {
         CappedHeight(maxHeight: maxHeight) {
             ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }
         }
@@ -359,10 +365,11 @@ struct StyledAlertScroll<Content: View>: View {
 }
 
 /// A small uppercase section heading inside a `StyledAlert` accessory.
-struct StyledAlertHeading: View {
+package struct StyledAlertHeading: View {
     let title: String
     var warning = false
-    var body: some View {
+    package init(title: String, warning: Bool = false) { self.title = title; self.warning = warning }
+    package var body: some View {
         Text(title.uppercased())
             .font(.system(size: 10.5, weight: .semibold))
             .tracking(0.4)
@@ -374,7 +381,7 @@ struct StyledAlertHeading: View {
 
 extension View {
     /// A list row's background, as in the device chooser; orange for a warning.
-    func styledAlertRow(warning: Bool = false) -> some View {
+    package func styledAlertRow(warning: Bool = false) -> some View {
         background(warning ? AnyShapeStyle(.orange.opacity(0.1)) : AnyShapeStyle(.primary.opacity(0.04)),
                    in: .rect(cornerRadius: 6))
     }

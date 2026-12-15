@@ -1,0 +1,142 @@
+import SwiftUI
+import vane
+import VaneSettingsKit
+
+// MARK: - Settings › Links
+
+/// Air Traffic Control's card in the Links pane: one row per rule, read as a sentence.
+/// ponytail: the rules are `@State` mirroring `AirTraffic.rules` rather than a published
+/// store — nothing else in the app watches them, and the only reader (`URLHandling.open`)
+/// re-reads defaults on every link. Ceiling: two settings windows would not see each other's
+/// edits, and there is only ever one.
+package struct AirTrafficCard: View {
+    @State private var rules = AirTraffic.rules
+    /// The Spaces the destination picker offers. Read once: adding a Space is done in
+    /// another pane, and reopening Settings is what picks it up.
+    private let spaces = ProfileManager.shared.spaces(for: ProfileManager.shared.active.id)
+
+    package init() {}
+
+    package var body: some View {
+        SettingsCard {
+            ForEach($rules) { $rule in
+                RuleRow(rule: $rule, spaces: spaces) { remove(rule.id) }
+                    // Drag to reorder, because "first match wins" is the whole model and a
+                    // list you cannot reorder is one you have to delete and retype.
+                    .draggable(rule.id.uuidString)
+                    // ponytail: the payload is the rule's id as a plain String, so the row
+                    // lights up for any text drag and not only for another rule. `move`
+                    // refuses anything that is not the id of a rule in this list, so such a
+                    // drop changes nothing — macOS 26 favours the `(items, session) -> Void`
+                    // overload, so that refusal has nowhere to be reported anyway. Ceiling:
+                    // the highlight is keener than the drop. Upgrade path is a `Transferable`
+                    // Rule with its own UTType, which is a type and an exported identifier
+                    // for one settings row.
+                    .dropDestination(for: String.self) { items, _ in
+                        _ = move(items, above: rule.id)
+                    }
+            }
+            HStack(spacing: Look.inset) {
+                Button {
+                    rules.append(AirTraffic.Rule())
+                    save()
+                } label: {
+                    Label("Add a Rule", systemImage: "plus")
+                        .font(Look.text)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHint("Adds a rule to the bottom of the list.")
+                Spacer(minLength: Look.inset)
+            }
+            .padding(.horizontal, Look.cardInset)
+            .frame(minHeight: Look.settingsRow)
+            Footnote("Links from other apps are checked against these rules in order, and the "
+                     + "first one that matches decides where the link opens. Drag a rule to "
+                     + "move it up. A link that matches nothing follows the setting above.")
+        }
+        // Every edit writes straight through: a settings window has no Save button, and a
+        // rule that only existed until the window closed would be a bug you cannot see.
+        .onChange(of: rules) { save() }
+    }
+
+    private func save() { AirTraffic.rules = rules }
+
+    private func remove(_ id: UUID) { rules.removeAll { $0.id == id } }
+
+    /// Dropping rule A on rule B puts A where B was — the one gesture, and enough to build
+    /// any order out of. Returns false when the drag was not one of ours, which is what
+    /// makes a dragged link or a dragged file bounce back instead of scrambling the list.
+    private func move(_ items: [String], above target: UUID) -> Bool {
+        guard let dragged = items.first.flatMap(UUID.init(uuidString:)),
+              let order = AirTraffic.reordered(rules.map(\.id), moving: dragged, onto: target)
+        else { return false }
+        rules = order.compactMap { id in rules.first { $0.id == id } }
+        return true
+    }
+}
+
+/// "When a link [contains ▾] [pattern] open in [destination ▾] −", laid out on the settings
+/// row grid so it sits in the card like every other row.
+private struct RuleRow: View {
+    @Binding var rule: AirTraffic.Rule
+    let spaces: [Space]
+    let remove: () -> Void
+
+    /// True when the rule points at a Space this profile does not have.
+    private var orphaned: Bool {
+        rule.destination != AirTraffic.Destination.littleTag
+            && rule.destination != AirTraffic.Destination.recentTag
+            && !spaces.contains { $0.id.uuidString == rule.destination }
+    }
+
+    var body: some View {
+        HStack(spacing: Look.inset) {
+            Text("When a link").font(Look.text).foregroundStyle(Look.inkPrimary)
+            Picker("", selection: $rule.match) {
+                ForEach(AirTraffic.Match.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .labelsHidden().fixedSize()
+            .accessibilityLabel("How this rule matches")
+            TextField("", text: $rule.pattern, prompt: Text("figma.com"))
+                .ruleField().frame(minWidth: 100)
+                .accessibilityLabel("What this rule matches")
+            Text("open in").font(Look.text).foregroundStyle(Look.inkPrimary)
+            Picker("", selection: $rule.destination) {
+                Text("Little Vane").tag(AirTraffic.Destination.littleTag)
+                Text("Most Recent Space").tag(AirTraffic.Destination.recentTag)
+                // A Space is offered by name; the tag it carries is its id, so renaming one
+                // keeps the rule pointing at it.
+                ForEach(spaces) { Text($0.name).tag($0.id.uuidString) }
+                // A rule aimed at a Space that has since been deleted — or one belonging to
+                // another profile — has no row to select, and a Picker with no matching tag
+                // draws blank. `route` already skips such a rule; this is what says so on
+                // screen, so the fix is to pick a real destination rather than to wonder why
+                // the row does nothing.
+                if orphaned {
+                    Text("Deleted Space").tag(rule.destination)
+                }
+            }
+            .labelsHidden().fixedSize()
+            .accessibilityLabel("Where a matching link opens")
+            Button(action: remove) { Image(systemName: "minus.circle") }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .accessibilityLabel("Remove this rule")
+        }
+        .padding(.horizontal, Look.cardInset)
+        .frame(minHeight: Look.settingsRow)
+        .contentShape(.rect)          // the whole row is the drag handle, not just the text
+    }
+}
+
+/// A text field that reads as a control rather than a hole in the card. The same shape
+/// SettingsWindow's own fields have; duplicated rather than exported because one modifier
+/// is not worth a shared file, and this is the only user outside that file.
+private extension View {
+    func ruleField() -> some View {
+        textFieldStyle(.plain).font(Look.text)
+            .padding(.horizontal, Look.inset)
+            .frame(height: Look.control)
+            .background(Look.controlFill, in: .rect(cornerRadius: Look.chipRadius))
+    }
+}

@@ -1,6 +1,7 @@
 import XCTest
 import CloudKit
 @testable import vane
+@testable import VaneCore
 
 @MainActor
 final class ICloudTransportTests: XCTestCase {

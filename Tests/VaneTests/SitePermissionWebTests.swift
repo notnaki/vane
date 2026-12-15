@@ -5,6 +5,7 @@ import ExtensionResourceBridge
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 
 /// All devices are WebKit's synthetic test sources; no camera, microphone, or screen
 /// is opened and no system authorization settings are changed by these fixtures.

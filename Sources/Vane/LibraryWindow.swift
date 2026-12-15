@@ -17,10 +17,10 @@ import UniformTypeIdentifiers
 
 /// Library destinations. History remains a hover-preview destination and opens the
 /// searchable history window (⌘Y); it has no tile in the rail.
-enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
+package enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     case media, downloads, readingQueue, easels, boosts, spaces, archived, history
 
-    var id: String { rawValue }
+    package var id: String { rawValue }
 
     var title: String {
         switch self {
@@ -78,16 +78,16 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
 /// What the Library is showing. App-wide rather than per window: which section you were last
 /// looking at is a preference, not a property of a window, and every window's Library opening
 /// on the section you left is what Arc does.
-@MainActor @Observable final class Library {
-    static let shared = Library()
+@MainActor @Observable package final class Library {
+    package static let shared = Library()
 
     /// Never `.history`: that destination raises a window instead of changing the pane, so ⇧⌘L can
     /// never come back to a section that would raise it again.
-    private(set) var section: LibrarySection = .archived
+    package private(set) var section: LibrarySection = .archived
     /// The pane's search field, live as it is typed. One field for whichever section is
     /// showing: it is the same box in the same place, and a query left behind from the
     /// section before would silently hide rows.
-    var query = ""
+    package var query = ""
 
     /// Private searches belong to their originating window and never enter the normal query.
     private var privateQueries: [ObjectIdentifier: String] = [:]
@@ -127,7 +127,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     /// Bumped to put the keyboard in the pane's search field — on opening, and on ⌘F, which
     /// while the Library is up means this box rather than the find bar over a hidden page.
     /// Each explicit request is heard once, including consecutive requests in one section.
-    private(set) var focusToken = 0
+    package private(set) var focusToken = 0
 
     func focusSearch() {
         if filterSection != nil { filterSection = nil }
@@ -139,7 +139,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     static func focusSearch() { shared.focusSearch() }
 
     /// Opening at a section — the footer glyph, the Archive menu, ⇧⌘J, "Manage Spaces…".
-    static func open(_ requested: LibrarySection, in store: TabStore?) {
+    package static func open(_ requested: LibrarySection, in store: TabStore?) {
         // History is a window of its own. Raising it must not become the rail's section,
         // or every later ⇧⌘L would raise it again.
         guard requested != .history else {
@@ -154,7 +154,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         if let window = store.window as? VaneWindow, window.libraryClosePending { window.cancelLibraryClosePreparation() }
         // First, before anything else here changes state: the flush that hands the slide
         // to the render server would otherwise lay that out before it could start.
-        let led = !store.libraryOpen && store.librarySwipeMonitor.slide.lead(to: 1)
+        if !store.libraryOpen { _ = store.librarySwipeMonitor.slide.lead(to: 1) }
         store.librarySwipeMonitor.cancelPendingActivation(toward: true)
         // A private window has no Spaces, and ⇧⌘L must still open *something*: falling back
         // beats a keystroke that silently does nothing and a rail with no tile lit.
@@ -177,20 +177,15 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         // The command bar would stay drawn over the Library and keep every click (⇧⌘L, the
         // Archive menu and toasts can open it under the bar; the swipe clears it the same way).
         if store.palette != nil { store.palette = nil }
-        // Before the cover's own transaction below: bumped after it, the token's change
-        // forced SwiftUI to flush that transaction on the spot, about 8 ms of each open.
+        // Before `libraryOpen` below: bumped after it, the token's change forced SwiftUI to
+        // flush that transaction on the spot, about 8 ms of each open.
         // A field mounted by this open takes the keyboard whatever the token says.
         shared.focusSearch()
-        if !store.libraryOpen {
-            store.libraryOpen = true
-            // The render server is sliding already: cover the sidebar in this same
-            // update rather than with a stall of its own as the slide lands.
-            if led { store.librarySidebarCover.settle() }
-        }
+        if !store.libraryOpen { store.libraryOpen = true }
     }
 
     /// ⇧⌘L and the footer glyph: the same keystroke that opened it closes it again.
-    static func toggle(_ section: LibrarySection, in store: TabStore?) {
+    package static func toggle(_ section: LibrarySection, in store: TabStore?) {
         guard let store else { return }
         if store.librarySwipeMonitor.intendsOpen(in: store) && shared.section == section {
             close(store, paintFirst: true, toggled: true)
@@ -213,7 +208,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     /// Escape) paints the page's wider viewport before it slides
     /// (`VaneWindow.prepareLibraryClose`). Every other close goes at once, taking over any
     /// close still waiting; `toggled` (a second ⇧⌘L or glyph click) takes it back instead.
-    static func close(_ store: TabStore, paintFirst: Bool = false, toggled: Bool = false) {
+    package static func close(_ store: TabStore, paintFirst: Bool = false, toggled: Bool = false) {
         (store.window as? VaneWindow)?.deferKeyViewLoop(through: Look.appearDuration + 0.15)  // see `open`
         if let window = store.window as? VaneWindow, !window.isCommittingLibraryClose {
             if window.libraryClosePending {
@@ -223,7 +218,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
                 return
             }
         }
-        let led = store.libraryOpen && store.librarySwipeMonitor.slide.lead(to: 0)
+        if store.libraryOpen { _ = store.librarySwipeMonitor.slide.lead(to: 0) }
         shared.forgetPrivateQuery(in: store)
         store.librarySwipeMonitor.cancelPendingActivation(toward: false)
         // The prepared panel stays mounted through its exit. Relinquish its responder
@@ -233,10 +228,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
             window.makeFirstResponder(nil)
         }
         if shared.filterSection != nil { shared.filterSection = nil }
-        if store.libraryOpen {
-            store.libraryOpen = false
-            if led { store.librarySidebarCover.settle() }
-        }
+        if store.libraryOpen { store.libraryOpen = false }
         store.focusPage()
     }
 }
@@ -248,7 +240,7 @@ extension Library {
     /// fuzzy — the Library lists things the user has actually seen, and they type the word
     /// they remember. The fields are whatever the row shows: a title and an address, a
     /// filename and where it came from.
-    nonisolated static func matches(_ fields: [String], _ query: String) -> Bool {
+    package nonisolated static func matches(_ fields: [String], _ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
         let how: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
@@ -484,7 +476,7 @@ struct CardRow: Identifiable, Equatable, Sendable {
 
 /// Live rows carry a tab identity. Legacy saved rows bind their position to the exact
 /// metadata and protection snapshot that produced the card, so stale actions fail closed.
-enum LibraryOccurrence: Equatable {
+package enum LibraryOccurrence: Equatable {
     case live(UUID)
     case saved(space: Space, index: Int, shape: Pins?)
 }
@@ -497,13 +489,13 @@ extension Library {
     /// saves — so a move that edits the file behind such a window's back is undone by its
     /// next save and the page either comes back or disappears. Every move therefore asks who
     /// owns each end first. A Little Arc and a private window are in no Space and own none.
-    static func owner(of space: UUID) -> TabStore? {
+    package static func owner(of space: UUID) -> TabStore? {
         TabStore.all.first { $0.currentSpaceID == space && !$0.isLittle && !$0.isPrivate }
     }
 
     /// Use the sidebar's profile hop so a parked profile returns in this same window.
     @discardableResult
-    static func show(_ space: Space, from store: TabStore) -> TabStore? {
+    package static func show(_ space: Space, from store: TabStore) -> TabStore? {
         let profiles = ProfileManager.shared
         guard !store.isPrivate, !store.isLittle, !store.isParked,
               profiles.profiles.contains(where: { $0.id == space.profileID }),
@@ -524,7 +516,7 @@ extension Library {
 
     /// Profiles keep separate tabs and website data. A card in another profile is a
     /// navigation destination, but never a destination for moving this profile's tabs.
-    static func canMove(from source: UUID, to target: UUID, profile: UUID,
+    package static func canMove(from source: UUID, to target: UUID, profile: UUID,
                         profiles: ProfileManager = .shared) -> Bool {
         guard source != target else { return false }
         let spaces = profiles.spaces(for: profile)
@@ -538,7 +530,7 @@ extension Library {
     /// A profile id rather than a `TabStore`: nothing here belongs to the window the drag
     /// started in, and a drop's payload arrives on a background queue, where a store is not
     /// something that can be carried.
-    static func liveTab(_ url: URL, kind: TabKind, occurrence: LibraryOccurrence?, in store: TabStore) -> Tab? {
+    package static func liveTab(_ url: URL, kind: TabKind, occurrence: LibraryOccurrence?, in store: TabStore) -> Tab? {
         let id: UUID?
         switch occurrence {
         case .live(let value): id = value
@@ -619,12 +611,12 @@ extension Library {
         if target !== store { close(target) }
     }
 
-    private struct Removal {
-        var space: Space
-        var shape: Pins?
+    package struct Removal {
+        package var space: Space
+        package var shape: Pins?
     }
 
-    private static func removing(_ url: URL, kind: TabKind, from space: Space,
+    package static func removing(_ url: URL, kind: TabKind, from space: Space,
                                  occurrence: LibraryOccurrence?) -> Removal? {
         let shape = TabStore.savedShape(kind, space: space.id, profileID: space.profileID)
         var urls = kind == .pinned ? space.pinnedTabURLs ?? [] : space.tabURLs
@@ -670,147 +662,21 @@ extension Library {
         return Removal(space: out, shape: remainingShape)
     }
 
-    private static func commit(_ removal: Removal, kind: TabKind) -> Bool {
-        guard ProfileManager.shared.updateSpace(removal.space) else { return false }
-        if removal.space.layout == nil, let shape = removal.shape,
-           let data = try? JSONEncoder().encode(shape) {
-            UserDefaults.vane.set(data, forKey: TabStore.shapeKey(kind, space: removal.space.id,
-                                                               profileID: removal.space.profileID))
-        }
-        return true
-    }
-
-    static func move(_ url: URL, from source: UUID, to target: UUID,
-                     pinned: Bool, profile: UUID, occurrence: LibraryOccurrence? = nil) {
-        guard canMove(from: source, to: target, profile: profile) else { return }
-        let kind: TabKind = pinned ? .pinned : .today
-        let into = owner(of: target)
-        // What the target opens. The card names a row by the page it is on, and a pinned row
-        // browsed away from its home travels as its home — the same page `Spaces.move`
-        // writes down — or the target window's strip would put the wander back on disk.
-        var opens = url
-
-        if let live = owner(of: source) {
-            guard let tab = liveTab(url, kind: kind, occurrence: occurrence, in: live) else { return }
-            // The source is on screen: hand the live tab to the code that already moves one,
-            // which carries its scroll position and back/forward list across. That also
-            // writes the target's list — harmless when the target is on screen too, because
-            // that window rewrites the same list from its strip when it saves.
-            opens = tab.pinnedURL ?? url
-            Spaces.move(tab.id, to: target, as: kind, from: live)
-        } else {
-            let spaces = ProfileManager.shared.spaces(for: profile)
-            guard let from = spaces.first(where: { $0.id == source }),
-                  let removal = removing(url, kind: kind, from: from, occurrence: occurrence),
-                  commit(removal, kind: kind) else { return }
-            // The row leaves the source's sidecar with the page; what crosses into the
-            // target is stripped down to its title — see below.
-            var parked = Suspension.SpaceState.load(space: source, profileID: profile,
-                                                    in: Store.directory)
-            let carried = parked[url.absoluteString]
-            if !(removal.space.tabURLs + (removal.space.pinnedTabURLs ?? [])).contains(url) {
-                parked.removeValue(forKey: url.absoluteString)
-            }
-            Suspension.SpaceState.save(parked, space: source, profileID: profile,
-                                       in: Store.directory)
-            if into == nil, var to = spaces.first(where: { $0.id == target }) {
-                switch kind {
-                case .pinned: to.pinnedTabURLs = Spaces.appending(url, to: to.pinnedTabURLs ?? [])
-                default:      to.tabURLs = Spaces.appending(url, to: to.tabURLs)
-                }
-                ProfileManager.shared.updateSpace(to)
-                if let carried = carried.map({ Parked(title: $0.title) }) {
-                    var landing = Suspension.SpaceState.load(space: target, profileID: profile,
-                                                             in: Store.directory)
-                    // Title only — no wander, no state — which is `Spaces.move`'s rule for
-                    // the same handover: the target's list names the row at home, and state
-                    // that wakes on another page would say otherwise.
-                    landing[url.absoluteString] = carried
-                    Suspension.SpaceState.save(landing, space: target, profileID: profile,
-                                               in: Store.directory)
-                }
-            }
-        }
-        // The target is on screen: that window's strip is the truth, so the page has to open
-        // there rather than only landing in a file the window is about to overwrite.
-        if let into {
-            let opened = into.newTabFromApp(opens)
-            if pinned, let id = opened?.id { into.move(id, to: .pinned) }
-        }
-        // Every window of the profile draws these columns, and `spaces` is a file read.
-        for store in TabStore.all where store.profileID == profile { store.spacesChanged() }
-    }
-    private static var movingProfiles: Set<UUID> = []
+    package static var movingProfiles: Set<UUID> = []
     private static var moveWaiters: [CheckedContinuation<Void, Never>] = []
-    static func waitForMoves() async {
+    package static func waitForMoves() async {
         while !movingProfiles.isEmpty { await withCheckedContinuation { moveWaiters.append($0) } }
     }
-    /// UI transfers persist the destination before removing the source row. The synchronous
-    /// counterpart above remains available to offline layout checks.
+    /// Ends a `moveAsync` begun by `VaneLibrary`, waking anything waiting for moves to settle.
+    package static func endMove(_ profile: UUID) {
+        movingProfiles.remove(profile)
+        if movingProfiles.isEmpty { let waiting = moveWaiters; moveWaiters = []; waiting.forEach { $0.resume() } }
+    }
+    /// UI transfers persist the destination before removing the source row. The work is
+    /// in VaneLibrary (`LibraryHooks.moveAsync`); drops and the Move to Space menu call here.
     static func moveAsync(_ url: URL, from source: UUID, to target: UUID,
                           pinned: Bool, profile: UUID, occurrence: LibraryOccurrence? = nil) async {
-        guard !AppLifecycle.shared.persistenceExitInProgress,
-              canMove(from: source, to: target, profile: profile), movingProfiles.insert(profile).inserted else { return }
-        defer {
-            movingProfiles.remove(profile)
-            if movingProfiles.isEmpty { let waiting = moveWaiters; moveWaiters = []; waiting.forEach { $0.resume() } }
-        }
-        let kind: TabKind = pinned ? .pinned : .today
-        if let live = owner(of: source) {
-            guard let tab = liveTab(url, kind: kind, occurrence: occurrence, in: live) else { return }
-            await Spaces.moveAsync(tab.id, to: target, as: kind, from: live)
-            return
-        }
-        await Suspension.SpaceState.prepare(profiles: [profile], in: Store.directory)
-        let manager = ProfileManager.shared
-        let original = manager.spaces(for: profile)
-        guard let from = original.first(where: { $0.id == source }),
-              var to = original.first(where: { $0.id == target }),
-              removing(url, kind: kind, from: from, occurrence: occurrence) != nil else { return }
-        var parked = Suspension.SpaceState.load(space: source, profileID: profile, in: Store.directory)
-        let carried = parked[url.absoluteString]
-        let into = owner(of: target)
-        if let into {
-            let opened = into.newTabFromApp(url)
-            if pinned, let id = opened?.id { into.move(id, to: .pinned) }
-            guard into.saveCurrentSpace(), await SessionPersistence.shared.flush() else {
-                Toasts.show("Could not save Space", in: into); return
-            }
-        } else {
-            let previousLanding = Suspension.SpaceState.load(space: target, profileID: profile, in: Store.directory)
-            var landing = previousLanding
-            if let carried { landing[url.absoluteString] = Parked(title: carried.title) }
-            guard await Suspension.SpaceState.saveAsync(landing, space: target, profileID: profile, in: Store.directory) else {
-                Toasts.show("Could not save Space"); return
-            }
-            // A live owner or another metadata edit supersedes this captured transfer.
-            guard manager.spaces(for: profile) == original, owner(of: target) == nil, owner(of: source) == nil else {
-                // Keep any newer sidecar publication. A title-only orphan row is safe;
-                // rolling back a captured document could overwrite a newer live edit.
-                Toasts.show("The Space changed during the move. Try again."); return
-            }
-            switch kind {
-            case .pinned: to.pinnedTabURLs = Spaces.appending(url, to: to.pinnedTabURLs ?? [])
-            default: to.tabURLs = Spaces.appending(url, to: to.tabURLs)
-            }
-            guard manager.updateSpace(to) else { return }
-        }
-        // The destination is durable. Re-resolve the source before removing anything,
-        // keeping a concurrently edited or newly opened source intact.
-        guard owner(of: source) == nil,
-              manager.spaces(for: profile).first(where: { $0.id == source }) == from else {
-            Toasts.show("The source Space changed during the move. Its original tab was kept."); return
-        }
-        // Protection can change independently of Space metadata during either await.
-        guard let removal = removing(url, kind: kind, from: from, occurrence: occurrence),
-              commit(removal, kind: kind) else { return }
-        if !(removal.space.tabURLs + (removal.space.pinnedTabURLs ?? [])).contains(url) {
-            parked.removeValue(forKey: url.absoluteString)
-        }
-        if !(await Suspension.SpaceState.saveAsync(parked, space: source, profileID: profile, in: Store.directory)) {
-            Toasts.show("The tab moved, but its old saved state could not be removed. Try saving again.")
-        }
-        for store in TabStore.all where store.profileID == profile { store.spacesChanged() }
+        await LibraryHooks.moveAsync(url, source, target, pinned, profile, occurrence)
     }
 }
 
@@ -854,7 +720,7 @@ extension Look {
     /// and one grey line, and a title that runs half a window wide is not read, it is
     /// scanned past.
     static let libraryList: CGFloat = 304
-    static let easelLibraryList: CGFloat = 330
+    package static let easelLibraryList: CGFloat = 330
     /// What the page keeps, however many Spaces the Spaces section wants to show side by
     /// side. Past this the cards scroll instead of the panel growing. The card's own gaps are
     /// in it, so this is the width of the *page*, not of the space it is given.
@@ -889,7 +755,7 @@ extension Look {
     static let librarySubtitleText = LibraryTextStyle(size: 13, weight: .regular)
     /// Above that field, measured from the window's top edge (the column runs to it).
     /// Arc's field sits 10pt down, a little below the traffic lights' line.
-    static let libraryHead: CGFloat = 10
+    package static let libraryHead: CGFloat = 10
     /// A Space's card in the Spaces section, and the air around it. Each card wears its own
     /// Space's ground, so the gap between two of them has to read as a gap.
     static let spaceCard: CGFloat = 180
@@ -995,7 +861,7 @@ private struct LibraryPanelSurface: View {
         case .media:     MediaPane(store: store, downloads: DownloadLibrary.library(for: store.profileID))
         case .downloads: DownloadsPane(store: store, downloads: DownloadLibrary.library(for: store.profileID))
         case .readingQueue where !store.isPrivate: ReadingQueueHost(origin: store)
-        case .easels where !store.isPrivate: GlobalEaselsPane()
+        case .easels where !store.isPrivate: EaselHooks.libraryPane()
         case .boosts where !store.isPrivate: BoostsPane(store: store)
         case .spaces where !store.isPrivate: SpacesPane(catalog: catalog, managesCatalog: managesCatalog)
         // History never becomes the section, and Spaces is not offered in a private
@@ -1476,6 +1342,7 @@ private struct ArchivedTabsPane: View {
         let littleOnly: Bool
         let profileIDs: Set<UUID>
     }
+    private struct Refresh: Equatable { let request: Request; let open: Bool }
     private var request: Request {
         Request(revision: archives.revision, query: library.query(in: store), littleOnly: library.littleArcOnly,
                 profileIDs: store.isPrivate ? [] : library.profileFilters[.archived, default: []])
@@ -1515,8 +1382,16 @@ private struct ArchivedTabsPane: View {
                 }
             }
         }
-        .task(id: request) {
+        .task(id: Refresh(request: request, open: store.libraryOpen)) {
             let asked = request
+            // Opening or closing asks only for what is not shown yet.
+            if resultGate.isCurrent(asked, refreshing: false) { searching = false; return }
+            if !store.libraryOpen {
+                // Closed, the panel is still laid out offscreen. A tab archived now must not
+                // re-search and re-lay out the list under the sidebar's own motion, about
+                // 15 ms of it: the list catches up once archiving pauses, or as it opens.
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
             searching = true
             if !asked.query.isEmpty {
                 do { try await Task.sleep(for: LocalSuggestionReader.debounce) } catch { return }
@@ -1711,7 +1586,7 @@ private struct DownloadsPane: View {
     @ObservedObject private var presentation: Feel05DownloadPresentation
     @State private var groups: [(title: String, items: [Downloads.Item])] = []
 
-    init(store: TabStore, downloads: DownloadLibrary) {
+    package init(store: TabStore, downloads: DownloadLibrary) {
         self.store = store
         self.downloads = downloads
         presentation = Feel05DownloadPresentation.shared(for: downloads)
@@ -1788,8 +1663,8 @@ private struct DownloadVerbs: View {
         if item.status == .done {
             Button("Open") { downloads.open(item) }
             Button("Show in Finder") { downloads.reveal(item) }
-            if TidyDownloads.canUndo(item) {
-                Button("Undo Rename") { _ = TidyDownloads.undo(item, in: downloads) }
+            if TidyHooks.canUndoDownloadRename(item) {
+                Button("Undo Rename") { _ = TidyHooks.undoDownloadRename(item, downloads) }
             }
         }
         if item.status == .running {
@@ -1843,7 +1718,7 @@ private struct MediaPane: View {
     @State private var items: [Downloads.Item] = []
     @State private var wall: [[Cell]] = []
 
-    init(store: TabStore, downloads: DownloadLibrary) {
+    package init(store: TabStore, downloads: DownloadLibrary) {
         self.store = store
         self.downloads = downloads
         presentation = Feel05DownloadPresentation.shared(for: downloads)
@@ -2018,7 +1893,7 @@ struct ThumbnailRequest: Equatable {
         let image: NSImage?
         let signature: String
         let bytes: Int
-        init(_ result: Feel05ThumbnailLoader.Result) {
+        package init(_ result: Feel05ThumbnailLoader.Result) {
             image = result.image; signature = result.signature; bytes = max(1, result.bytes)
         }
     }
@@ -2211,7 +2086,7 @@ private struct SpaceCard: View {
     @EnvironmentObject var profiles: ProfileManager
     @Bindable private var library = Library.shared
     @Environment(\.colorScheme) private var scheme
-    let space: Space
+    package let space: Space
     let snapshot: LibrarySpaceCatalog.Entry?
     let destinations: [Space]
     @ObservedObject var catalog: LibrarySpaceCatalog
@@ -2405,7 +2280,7 @@ private struct SpaceCard: View {
                 .accessibilityLabel("Edit \(space.name)")
                 .disabled(catalog.editable(space, manager: profiles) == nil && editing?.isCurrent != true)
                 .popover(item: $editing, arrowEdge: .bottom) { session in
-                    ThemeEditor(store: live ?? store, space: session.space, naming: true,
+                    SpaceToolsHooks.themeEditor(store: live ?? store, space: session.space, naming: true,
                                 canEdit: { session.isCurrent }, saveSpace: { copy in
                         session.perform { (live ?? store).update(space: copy) }
                     })
@@ -2556,7 +2431,7 @@ private struct FolderCardRow: View {
 private struct PageRow: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let store: TabStore
-    let space: Space
+    package let space: Space
     let url: URL
     let pinned: Bool
     let destinations: [Space]

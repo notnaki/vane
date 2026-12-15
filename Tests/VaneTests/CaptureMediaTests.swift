@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneDownloads
 
 @MainActor final class CaptureMediaTests: XCTestCase {
     private let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!

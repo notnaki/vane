@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneWindows
 
 @MainActor final class HistorySearchTests: XCTestCase {
     func testDateRangeIsInclusiveAtStartAndExclusiveAtEnd() async throws {

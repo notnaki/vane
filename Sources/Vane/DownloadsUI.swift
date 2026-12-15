@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// ever said "downloading…" leaves the user watching a bar with no idea whether to wait; a
 /// finished row still talking in bytes would be a progress display for something that stopped.
 extension Downloads.Item {
-    var subtitle: String {
+    package var subtitle: String {
         if retryPending { return "Starting retry…" }
         switch status {
         case .running:

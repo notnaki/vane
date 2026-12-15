@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 
 @MainActor final class SpaceCreationFlowTests: XCTestCase {
     private func fixture() -> (Profile, Space, TabStore) {

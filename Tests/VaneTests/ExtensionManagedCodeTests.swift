@@ -4,6 +4,7 @@ import Darwin
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 @MainActor final class ExtensionManagedCodeTests: XCTestCase {
     private var profile: UUID!

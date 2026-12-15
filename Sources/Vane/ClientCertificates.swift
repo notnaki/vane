@@ -4,14 +4,14 @@ import Security
 
 /// Client identities are discovered only for a current HTTPS challenge. The session
 /// remembers a fingerprint, never a private key or a system-wide identity preference.
-enum ClientCertificates {
-    struct Scope: Hashable {
-        let profileID: UUID
-        let host: String
-        let port: Int
+package enum ClientCertificates {
+    package struct Scope: Hashable {
+        package let profileID: UUID
+        package let host: String
+        package let port: Int
         let scheme: String
 
-        init?(profileID: UUID, host: String, port: Int, scheme: String?) {
+        package init?(profileID: UUID, host: String, port: Int, scheme: String?) {
             guard scheme?.lowercased() == "https", !host.isEmpty,
                   port <= 65535 else { return nil }
             self.profileID = profileID
@@ -20,18 +20,18 @@ enum ClientCertificates {
             self.scheme = "https"
         }
 
-        var display: String { port == 443 ? host : "\(host):\(port)" }
+        package var display: String { port == 443 ? host : "\(host):\(port)" }
     }
 
     // Identity references cross from the off-main metadata search to the main actor.
     // They are immutable here; only WebKit uses the chosen private key, after consent.
-    struct Candidate: @unchecked Sendable {
+    package struct Candidate: @unchecked Sendable {
         let identity: SecIdentity
-        let id: String
-        let title: String
+        package let id: String
+        package let title: String
         let issuerChain: [SecCertificate]
 
-        var credential: URLCredential {
+        package var credential: URLCredential {
             URLCredential(identity: identity, certificates: issuerChain.isEmpty ? nil : issuerChain,
                           persistence: .forSession)
         }
@@ -64,7 +64,7 @@ enum ClientCertificates {
         return query
     }
 
-    static func candidates(issuers: [Data]?) async -> [Candidate] {
+    package static func candidates(issuers: [Data]?) async -> [Candidate] {
         await Task.detached(priority: .userInitiated) {
             var result: CFTypeRef?
             guard SecItemCopyMatching(query(issuers: issuers) as CFDictionary, &result) == errSecSuccess,
@@ -105,10 +105,10 @@ enum ClientCertificates {
         return (SecTrustCopyCertificateChain(trust) as? [SecCertificate]) ?? []
     }
 
-    @MainActor final class Session {
+    @MainActor package final class Session {
         private var choices: [Scope: String] = [:]
 
-        func choose(scope: Scope, isPrivate: Bool, previousFailureCount: Int,
+        package func choose(scope: Scope, isPrivate: Bool, previousFailureCount: Int,
                     load: () async -> [Candidate], prompt: ([Candidate]) async -> String?,
                     isCurrent: () -> Bool) async -> Candidate? {
             guard !Task.isCancelled, isCurrent() else { return nil }

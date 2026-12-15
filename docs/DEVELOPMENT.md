@@ -375,7 +375,8 @@ checks, see [release validation](RELEASING.md#updater-and-distribution-validatio
 
 | Path | Purpose |
 | --- | --- |
-| [`Sources/Vane/main.swift`](../Sources/Vane/main.swift) | CLI dispatch and application startup. |
+| [`Package.swift`](../Package.swift), [`docs/agents/modules.md`](agents/modules.md) | How the code is split into modules (`VaneCore`, `vane`, feature modules, `VaneApp`). |
+| [`Sources/VaneApp/Launch.swift`](../Sources/VaneApp/Launch.swift) | CLI dispatch and application startup. |
 | [`Sources/Vane/AppLifecycle.swift`](../Sources/Vane/AppLifecycle.swift) | Application delegate, Dock actions, and window lifecycle. |
 | [`Sources/Vane/Engine.swift`](../Sources/Vane/Engine.swift) | Tabs, WebViews, navigation, and WebKit delegates. |
 | [`Sources/Vane/SharedTabs.swift`](../Sources/Vane/SharedTabs.swift) | Shared Space tabs and live-page ownership between windows. |
@@ -383,15 +384,16 @@ checks, see [release validation](RELEASING.md#updater-and-distribution-validatio
 | [`Sources/Vane/Profiles.swift`](../Sources/Vane/Profiles.swift) | Profile and Space state, paths, and isolation. |
 | [`Sources/Vane/Store.swift`](../Sources/Vane/Store.swift) | SQLite history and bookmarks. |
 | [`Sources/Vane/LibraryWindow.swift`](../Sources/Vane/LibraryWindow.swift) | Downloads, media, archives, Spaces, and Easels browsing. |
-| [`Sources/Vane/Easels.swift`](../Sources/Vane/Easels.swift), [`EaselWindow.swift`](../Sources/Vane/EaselWindow.swift) | Saved board data and the editing canvas. |
-| [`Sources/Vane/PageCapture.swift`](../Sources/Vane/PageCapture.swift) | Element and region selection, page snapshots, and capture outputs. |
+| [`Sources/Vane/Easels.swift`](../Sources/Vane/Easels.swift), [`VaneEasel/EaselWindow.swift`](../Sources/VaneEasel/EaselWindow.swift) | Saved board data and the editing canvas. |
+| [`Sources/VaneEasel/PageCapture.swift`](../Sources/VaneEasel/PageCapture.swift) | Element and region selection, page snapshots, and capture outputs. |
 | [`Sources/Vane/BatterySaver.swift`](../Sources/Vane/BatterySaver.swift) | Battery-aware suspension and reduced preview/motion policy. |
 | [`Sources/Vane/AppIcon.swift`](../Sources/Vane/AppIcon.swift), [`AppIcons/`](../AppIcons/) | Dock icon selection and bundled Icon Composer assets. |
-| [`Sources/Vane/CloudAI.swift`](../Sources/Vane/CloudAI.swift), [`AIKeys.swift`](../Sources/Vane/AIKeys.swift) | Provider requests, privacy rules, and local API-key storage. |
+| [`Sources/Vane/CloudAI.swift`](../Sources/Vane/CloudAI.swift), [`Sources/VaneAI/CloudAIRequests.swift`](../Sources/VaneAI/CloudAIRequests.swift), [`AIKeys.swift`](../Sources/Vane/AIKeys.swift) | Provider requests, privacy rules, and local API-key storage. |
 | [`Sources/Vane/Passwords.swift`](../Sources/Vane/Passwords.swift) | Keychain integration, autofill, and the selfcheck runner. |
-| [`Sources/Vane/Updater.swift`](../Sources/Vane/Updater.swift) | Release checks and authenticated XPC installation; the signed installer checks Gatekeeper and removes update quarantine before the locked, crash-recoverable swap. |
+| [`Sources/VaneUpdater/Updater.swift`](../Sources/VaneUpdater/Updater.swift) | Release checks and authenticated XPC installation; the signed installer checks Gatekeeper and removes update quarantine before the locked, crash-recoverable swap. |
 | [`Tests/VaneTests/`](../Tests/VaneTests/) | XCTest browser and UI regressions. |
 | [`scripts/`](../scripts/) | Browser smoke, release-candidate, packaging, and integration checks. |
+| [`iOS/`](../iOS/README.md) | The iPhone app, which syncs Spaces and tabs with the Mac over iCloud. Built with XcodeGen. |
 
 Additional persistence areas include `Backup*`, `ReadingQueue*`, `SpaceTemplate*`, and
 `SiteBoost*` under `Sources/Vane`. The signed XPC entry points live under

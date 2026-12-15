@@ -7,7 +7,7 @@ extension WKContentWorld {
     /// worlds cost a few MB per tab plus about 1 MB per iframe. Scripts here keep their
     /// state in closures and `__vane…` names, and each handler name is unique. Autofill,
     /// Boosts and the Chrome Web Store page keep their own worlds on purpose.
-    static let vane = WKContentWorld.world(name: "vane")
+    package static let vane = WKContentWorld.world(name: "vane")
 }
 
 /// Picture-in-picture. WebKit already puts a PiP button in its own media controls, so this
@@ -17,7 +17,7 @@ extension WKContentWorld {
 /// ponytail: driven from JS, because macOS has no API for this — WKWebView's
 /// `allowsPictureInPictureMediaPlayback` is `API_AVAILABLE(ios(9_0))` and does not exist
 /// here. `webkitSetPresentationMode` is the same non-standard hook Safari's own UI uses.
-@MainActor enum PictureInPicture {
+@MainActor package enum PictureInPicture {
     static let messageName = "vanepip"
 
     /// Injected at document end, all frames: a video worth detaching is very often in an
@@ -277,7 +277,7 @@ extension WKContentWorld {
         }
     }
 
-    static func toggle(_ tab: Tab?) {
+    package static func toggle(_ tab: Tab?) {
         guard let tab else { return }
         if tab.inMeetCall { CallPopout.toggle(tab); return }
         if tab.pictureInPicture {
@@ -357,7 +357,7 @@ extension WKContentWorld {
 
     /// Leaving a tab that is playing a video pops it out; coming back puts it inline again.
     /// On by default, the way Arc ships it, and off is a real preference, so it persists.
-    static let prefKey = "autoPiP"
+    package static let prefKey = "autoPiP"
 
     static var autoEnabled: Bool {
         get { UserDefaults.standard.object(forKey: prefKey) as? Bool ?? true }

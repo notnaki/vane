@@ -120,7 +120,7 @@ enum TabTooltipLayout {
     }
 
     private func show(for anchor: TabTooltipAnchorView) {
-        guard anchor.enabled, !SearchCover.covers(anchor), let owner = anchor.window, owner.isKeyWindow, NSApp.isActive,
+        guard anchor.enabled, !SearchCover.covers(anchor), !anchor.sidebarInert, let owner = anchor.window, owner.isKeyWindow, NSApp.isActive,
               !anchor.isHiddenOrHasHiddenAncestor, !anchor.tooltipRect.isEmpty,
               let screen = owner.screen else { dismiss(); return }
         let pointer = anchor.convert(owner.convertPoint(fromScreen: mouseLocation()), from: nil)
@@ -342,6 +342,10 @@ final class TabTooltipAnchorView: NSView {
     private(set) var shortcut: String?
     private(set) var centered = false
     private(set) var enabled = true
+    /// In the sidebar, which stays enabled hidden or under the Library: its tracking area
+    /// still sees the pointer over whatever covers it then (`LibrarySidebarCover`).
+    private(set) var inSidebar = false
+    var sidebarInert: Bool { inSidebar && LibrarySidebarCover.hidesSidebar(in: window) }
     /// Set on sidebar tab rows: the tooltip shows the tab's preview card instead.
     private(set) weak var previewTab: Tab?
     private(set) weak var previewStore: TabStore?
@@ -364,7 +368,8 @@ final class TabTooltipAnchorView: NSView {
 
     func configure(title: String, hint: String? = "Double-click to rename", shortcut: String? = nil,
                    centered: Bool = false, enabled: Bool, theme: SpaceChromeTheme = SpaceChromeTheme(),
-                   preview: Tab? = nil, store: TabStore? = nil) {
+                   preview: Tab? = nil, store: TabStore? = nil, inSidebar: Bool = false) {
+        self.inSidebar = inSidebar
         previewTab = preview
         previewStore = store
         let changed = self.title != title || self.hint != hint || self.shortcut != shortcut
@@ -393,7 +398,7 @@ final class TabTooltipAnchorView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        if enabled, !SearchCover.covers(self) { tooltip.enter(for: self) }
+        if enabled, !SearchCover.covers(self), !sidebarInert { tooltip.enter(for: self) }
     }
     override func mouseExited(with event: NSEvent) { tooltip.exit(for: self) }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -411,10 +416,11 @@ private struct TabTooltipAnchor: NSViewRepresentable {
     var preview: Tab? = nil
     var store: TabStore? = nil
     @Environment(\.spaceChromeTheme) private var theme
+    @Environment(\.windowDragGroundInSidebar) private var inSidebar
     func makeNSView(context: Context) -> TabTooltipAnchorView { TabTooltipAnchorView() }
     func updateNSView(_ view: TabTooltipAnchorView, context: Context) {
         view.configure(title: title, hint: hint, shortcut: shortcut, centered: centered, enabled: enabled, theme: theme,
-                       preview: preview, store: store)
+                       preview: preview, store: store, inSidebar: inSidebar)
     }
     static func dismantleNSView(_ view: TabTooltipAnchorView, coordinator: ()) {
         view.tooltip.dismiss(for: view)
@@ -448,7 +454,7 @@ extension View {
     }
 
     /// Custom chrome hints share the tabs' passive panel and cancellation rules.
-    func vaneTooltip(_ title: String, hint: String? = nil, shortcut: String? = nil,
+    package func vaneTooltip(_ title: String, hint: String? = nil, shortcut: String? = nil,
                      enabled: Bool = true) -> some View {
         let shortcut = shortcut == "" || shortcut == Keybinding.unassigned.display ? nil : shortcut
         return modifier(TabTooltipModifier(title: title, hint: hint,
@@ -460,9 +466,9 @@ extension View {
 
 /// The sidebar row's hover preview: the page as it last looked, its title and its site, on
 /// the Space's flat bubble like the tooltip it replaces. Never wakes the tab.
-struct TabPreviewCard: View {
+package struct TabPreviewCard: View {
     static let width: CGFloat = 200
-    static let key = "tabPreviews"
+    package static let key = "tabPreviews"
     /// The store Settings' toggle writes (`defaultAppStorage(.vane)`), not `.standard`.
     static var enabled: Bool { UserDefaults.vane.object(forKey: key) as? Bool ?? true }
     /// Turning previews off frees every tab's preview image. Activated by the first
@@ -499,7 +505,7 @@ struct TabPreviewCard: View {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
                 if let image {

@@ -1,6 +1,7 @@
 import XCTest
 import SQLite3
 @testable import vane
+@testable import VaneSync
 
 @MainActor final class BackupHardeningTests: XCTestCase {
     private func fixture() throws -> BackupFixture {

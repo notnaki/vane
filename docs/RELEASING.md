@@ -182,7 +182,7 @@ returning to the app if at least five minutes have elapsed since the last check,
 and on its minute timer once at least 30 minutes have elapsed. After a network or
 rate-limit error, automatic activation/timer checks back off to one hour. These
 intervals live in `Release.activationFloor`, `Release.period`, and
-`Release.backoffPeriod` in [Updater.swift](../Sources/Vane/Updater.swift); launch
+`Release.backoffPeriod` in [Updater.swift](../Sources/VaneUpdater/Updater.swift); launch
 delay and timer tick are in `Updater.begin()`. **Check for Updates…** bypasses the
 automatic toggle and timing floors. Active downloads/installations and updates
 awaiting relaunch keep their existing transaction rather than starting another.

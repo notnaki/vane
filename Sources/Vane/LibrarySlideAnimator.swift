@@ -218,7 +218,7 @@ import SwiftUI
         guard let sidebar = layers[.sidebar] else { return }
         let marker = markers[.sidebar]?()?.layer
         let shown = (geometry.sidebarShown(from), geometry.sidebarShown(target))
-        let place = { [weak self] in
+        let place: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self, self.lastTarget == target else { return }
             self.reveal.reveal(sidebar, origin: marker, from: shown.0, to: shown.1, begin: begin, timing: timing)
         }

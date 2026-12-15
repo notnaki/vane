@@ -131,7 +131,7 @@ enum AppIconPersistence {
         init(_ connection: NSXPCConnection) { self.connection = connection }
     }
 
-    final class Reply: @unchecked Sendable {
+    package final class Reply: @unchecked Sendable {
         private let lock = NSLock()
         private let deadline: DispatchTime
         private var continuation: CheckedContinuation<Bool, Never>?

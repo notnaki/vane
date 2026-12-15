@@ -26,10 +26,10 @@ import WebKit
 /// share this file's neighbour rather than each growing their own hand-off. Ceiling: two
 /// Peeks cannot be open at once; opening a second replaces the first, and the first is what
 /// Reopen Last Peek brings back.
-@MainActor enum Peek {
+@MainActor package enum Peek {
 
-    struct Identity: Equatable {
-        let origin: String
+    package struct Identity: Equatable {
+        package let origin: String
         let fullURL: String
         let glyph: String
         let connection: String
@@ -56,7 +56,7 @@ import WebKit
 
     /// Where the Settings › Links toggle is written. `Prefs.peekLinks` reads it; the pane's
     /// `@AppStorage` writes it. One spelling, so the two cannot drift.
-    static let prefKey = "peekLinks"
+    package static let prefKey = "peekLinks"
 
     // MARK: - Routing
 
@@ -130,7 +130,7 @@ import WebKit
     /// It is a comparison of hosts, not of origins: the scheme and the port are deliberately
     /// ignored, so http→https and `:8000`→`:8001` are the same site and stay in the tab.
     /// A url with no host is nobody's site, itself included.
-    nonisolated static func sameSite(_ a: URL, _ b: URL) -> Bool {
+    package nonisolated static func sameSite(_ a: URL, _ b: URL) -> Bool {
         guard let x = registrable(a), let y = registrable(b) else { return false }
         return x == y
     }
@@ -431,7 +431,7 @@ import WebKit
 
     /// Whether Archive ▸ Reopen Last Peek has anything to do: one was closed a moment
     /// ago, none is up now, and the window and tab it belongs to are both still there.
-    static var canReopen: Bool { recoverable != nil }
+    package static var canReopen: Bool { recoverable != nil }
 
     /// The record, if it is still good for anything — and dropped where it is not, so a
     /// stale one never sits there holding on to a window it can no longer use.
@@ -454,7 +454,7 @@ import WebKit
     /// draft anyone was writing. Ceiling: it stays a menu item until something tracks the
     /// page's own editing focus; Settings ▸ Shortcuts can bind a key to it meanwhile.
     @discardableResult
-    static func reopen() -> Bool {
+    package static func reopen() -> Bool {
         guard let (last, parent, source) = recoverable else { return false }
         lastClosed = nil
         open(last.url, from: source, in: parent, parked: last.page)
@@ -471,7 +471,7 @@ import WebKit
     /// Nothing here fires while no Peek is up, so this costs one comparison on the app's
     /// key path and can never take a key away from anything else. Reopening is a menu item
     /// rather than a shortcut — see `reopen`.
-    static func handleKey(_ event: NSEvent) -> Bool {
+    package static func handleKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, let session = live, session.window.isKeyWindow
         else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])

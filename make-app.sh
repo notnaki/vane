@@ -82,13 +82,13 @@ build_helper() {
 
 echo ">> building update installer..."
 INSTALLER_BIN=".build/$CONF/VaneUpdateInstaller"
-build_helper "$INSTALLER_BIN" -O Sources/Vane/BundleReplacement.swift Sources/Vane/UpdateVersion.swift Sources/Vane/UpdateInstaller.swift \
-  Sources/UpdateInstaller/UpdateInstallation.swift Sources/UpdateInstaller/InstallerService.swift Sources/UpdateInstaller/InstallerRelaunch.swift Sources/Vane/UpdateRelaunch.swift \
+build_helper "$INSTALLER_BIN" -O -package-name vane Sources/VaneUpdater/BundleReplacement.swift Sources/VaneUpdater/UpdateVersion.swift Sources/VaneUpdater/UpdateInstaller.swift \
+  Sources/UpdateInstaller/UpdateInstallation.swift Sources/UpdateInstaller/InstallerService.swift Sources/UpdateInstaller/InstallerRelaunch.swift Sources/VaneUpdater/UpdateRelaunch.swift \
   Sources/UpdateInstaller/main.swift
 
 echo ">> building icon persistence service..."
 ICON_SERVICE_BIN=".build/$CONF/VaneIconService"
-build_helper "$ICON_SERVICE_BIN" -swift-version 6 -O Sources/Vane/AppIconPersistence.swift Sources/IconService/main.swift
+build_helper "$ICON_SERVICE_BIN" -swift-version 6 -O -package-name vane Sources/Vane/AppIconPersistence.swift Sources/IconService/main.swift
 
 echo ">> compiling app icon..."
 ICONOUT="$(mktemp -d)"
@@ -155,8 +155,8 @@ if TOOLCHAIN_SWIFTC="$(xcrun --find swiftc 2>/dev/null)" \
   OTHER_SOURCES=()
   while IFS= read -r source; do OTHER_SOURCES+=("$source"); done \
     < <(find "$(pwd)/Sources/Vane" -name '*.swift' ! -name Intents.swift | sort)
-  xcrun swiftc -frontend -typecheck -primary-file "$(pwd)/Sources/Vane/Intents.swift" "${OTHER_SOURCES[@]}" \
-    -module-name vane -target "$TRIPLE" -sdk "$SDK" -swift-version 6 "${DEFINES[@]}" -I "$INTENTS/bridge" \
+  xcrun swiftc -frontend -typecheck -package-name vane -primary-file "$(pwd)/Sources/Vane/Intents.swift" "${OTHER_SOURCES[@]}" \
+    -module-name vane -target "$TRIPLE" -sdk "$SDK" -swift-version 6 "${DEFINES[@]}" -I "$INTENTS/bridge" -I "$(pwd)/.build/$CONF" -I "$(pwd)/.build/$CONF/Modules" \
     -emit-const-values-path "$INTENTS/Intents.swiftconstvalues" -const-gather-protocols-file "$INTENTS/protocols.json"
   echo "$(pwd)/Sources/Vane/Intents.swift" > "$INTENTS/sources.txt"
   echo "$INTENTS/Intents.swiftconstvalues" > "$INTENTS/constvalues.txt"
@@ -247,9 +247,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   </array>
   <!-- Plain http to a hostname is refused by ATS without this, so HTTPS-only's "Load
        Insecurely" and any page with HTTPS-only off would fail with -1022. Web content only:
-       Vane's own URLSession traffic keeps ATS. -->
+       Vane's own URLSession traffic keeps ATS, except the captive-portal check
+       (CaptivePortal.probe), which has to be plain http. -->
   <key>NSAppTransportSecurity</key>
-  <dict><key>NSAllowsArbitraryLoadsInWebContent</key> <true/></dict>
+  <dict><key>NSAllowsArbitraryLoadsInWebContent</key> <true/>
+    <key>NSExceptionDomains</key> <dict><key>captive.apple.com</key> <dict><key>NSExceptionAllowsInsecureHTTPLoads</key> <true/></dict></dict></dict>
   <key>NSCameraUsageDescription</key>     <string>Websites you visit can ask to use your camera.</string>
   <key>NSMicrophoneUsageDescription</key> <string>Websites you visit can ask to use your microphone.</string>
   <key>NSSpeechRecognitionUsageDescription</key> <string>Websites you visit can ask to use speech recognition, which uses your microphone.</string>

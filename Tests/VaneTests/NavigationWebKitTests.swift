@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 
 /// Real WebKit plus deterministic replay of callbacks retained from actual loads.
 @MainActor final class NavigationWebKitTests: XCTestCase {

@@ -116,7 +116,7 @@ import QuartzCore
 
 extension CAAnimation {
     /// Core Animation may present an unpinned animation below the display's refresh rate.
-    func pinToDisplayRate(of screen: NSScreen?) {
+    package func pinToDisplayRate(of screen: NSScreen?) {
         let rate = Float((screen ?? NSScreen.main)?.maximumFramesPerSecond ?? 60)
         preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
     }
@@ -126,7 +126,7 @@ extension NSView {
     /// Fades a layer-backed view on the compositor at the display's full rate, like
     /// `animator().alphaValue` but pinned. A newer fade starts from the presented value.
     /// The completion runs when the fade ends or is superseded, as AppKit's does.
-    func fade(to alpha: CGFloat, duration: TimeInterval, completion: (() -> Void)? = nil) {
+    package func fade(to alpha: CGFloat, duration: TimeInterval, completion: (() -> Void)? = nil) {
         guard let layer, duration > 0 else {
             self.layer?.removeAnimation(forKey: "vane.fade")
             alphaValue = alpha

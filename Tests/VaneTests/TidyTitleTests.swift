@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneAI
 
 @MainActor final class TidyTitleTests: XCTestCase {
     private func withPin(_ body: (vane.Tab, URL) async -> Void) async {

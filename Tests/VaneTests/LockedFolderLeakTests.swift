@@ -1,6 +1,9 @@
 import AppKit
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
+@testable import VaneSync
+@testable import VaneAI
 
 @MainActor final class LockedFolderLeakTests: XCTestCase {
     private func store(profile: UUID = UUID()) -> TabStore {

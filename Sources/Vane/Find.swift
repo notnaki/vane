@@ -16,26 +16,27 @@ import WebKit
 /// text inside an iframe, and text inside a shadow root are not counted the way WebKit
 /// finds them. Fixing that properly means reimplementing WebKit's own text iterator; the
 /// day the count is wrong often enough to matter, the fix is `_countStringMatches` SPI.
-@MainActor final class Find: ObservableObject {
+@MainActor package final class Find: ObservableObject {
+    package init() {}
 
     /// What is typed in the bar. Survives closing it, so ⌘G can pick the search back up.
     @Published var query = ""
-    @Published private(set) var focusRequest = 0
+    @Published package private(set) var focusRequest = 0
 
     func requestFocus() { focusRequest &+= 1 }
     /// The bar shows Ask on Page instead of find. Reset whenever the bar closes.
     @Published var asking = false
     /// The question Ask opens with: the find query, when the bar's Ask pill was used.
-    var askDraft = ""
+    package var askDraft = ""
     let ask = AskOnPage()
     /// The last query WebKit searched and found nothing for. A count of 0 can also mean "not
     /// searched yet" (a reopened bar, a tab switch), so only this says Ask may be offered.
     /// Keyed to the document it was searched in: a navigation leaves it behind.
     @Published private(set) var missed: (query: String, document: UUID)?
     /// Total matches on the page, 0 when there are none (or nothing typed).
-    @Published private(set) var count = 0
+    @Published package private(set) var count = 0
     /// Which match is showing, 1-based. 0 means "none" — nothing typed, or no match.
-    @Published private(set) var index = 0
+    @Published package private(set) var index = 0
 
     /// Typing "banana" starts six searches, and each one awaits WebKit twice. They can
     /// finish in any order, so without this the count on screen is whichever search
@@ -47,7 +48,7 @@ import WebKit
 
     /// One session per window: two windows each searching for something different is the
     /// normal case, and a shared query would fight over the count.
-    static func session(for store: TabStore) -> Find { store.findSession }
+    package static func session(for store: TabStore) -> Find { store.findSession }
 
     // MARK: Pure
 
@@ -143,7 +144,7 @@ import WebKit
 
     /// A fresh search: the query changed, so recount and land on the first match after the
     /// caret. Anything else is a step through what was already counted.
-    func run(_ text: String, in tab: Tab, forward: Bool = true, fresh: Bool = false) async {
+    package func run(_ text: String, in tab: Tab, forward: Bool = true, fresh: Bool = false) async {
         guard !Task.isCancelled else { return }
         generation += 1
         let ticket = generation
@@ -240,7 +241,7 @@ import WebKit
 
     /// ⌘G and ⇧⌘G, from the menu or the key. With the bar closed but a query remembered
     /// they bring it back rather than doing nothing, which is what every other browser does.
-    static func advance(forward: Bool) {
+    package static func advance(forward: Bool) {
         guard let store = Windows.current, let tab = store.active else { return }
         let session = session(for: store)
         // Like ⌘F, ⌘G goes back to find: stepping matches behind the Ask panel shows nothing.
@@ -283,7 +284,7 @@ private struct FindBarMode: View {
     @ObservedObject var tab: Tab
     var body: some View {
         Group {
-            if session.asking { AskPanel(session: session, ask: session.ask, tab: tab).transition(.opacity) }
+            if session.asking { AIHooks.askPanel(session, session.ask, tab).transition(.opacity) }
             else { FindBarBody(session: session, tab: tab).transition(.opacity) }
         }
         .animation(Motion.reduced ? nil : Look.quick, value: session.asking)
@@ -429,7 +430,7 @@ extension TabStore {
     /// Library open at all. It means the Library's *own* field only when the keyboard is
     /// already in the panel and that section has a field: on Spaces there is nothing to type
     /// into, and sending ⌘F there would be a dead key.
-    func openFind() {
+    package func openFind() {
         if librarySwipeMonitor.intendsOpen(in: self),
            (!libraryOpen || !keyboardOnPage), Library.shared.section.searchable {
             Library.focusSearch()

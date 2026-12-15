@@ -2,7 +2,7 @@ import Foundation
 import CoreFoundation
 
 /// Arc's versioned link-routing file. Parsing never reads or changes Vane preferences.
-struct ArcLinkRouting: Sendable {
+package struct ArcLinkRouting: Sendable {
     enum Destination: Equatable, Sendable {
         case littleArc, mostRecentSpace, space(String)
     }
@@ -13,12 +13,12 @@ struct ArcLinkRouting: Sendable {
         var destination: Destination
     }
     var rules: [Rule] = []
-    var defaultTarget: String?
+    package var defaultTarget: String?
     var skippedRules = 0
-    var unsupportedDefault = false
+    package var unsupportedDefault = false
 
     /// Nil means the file itself cannot be read, rather than an empty set of rules.
-    static func parse(_ data: Data) -> ArcLinkRouting? {
+    package static func parse(_ data: Data) -> ArcLinkRouting? {
         guard let top = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let version = top["version"] as? NSNumber,
               CFGetTypeID(version) != CFBooleanGetTypeID(), version == 1,
@@ -66,14 +66,14 @@ struct ArcLinkRouting: Sendable {
         return .space(key)
     }
 
-    struct Plan {
-        var rules: [AirTraffic.Rule]
-        var added = 0
-        var already = 0
-        var skipped = 0
+    package struct Plan {
+        package var rules: [AirTraffic.Rule]
+        package var added = 0
+        package var already = 0
+        package var skipped = 0
     }
 
-    func plan(existing: [AirTraffic.Rule], spaceIDs: [String: UUID]) -> Plan {
+    package func plan(existing: [AirTraffic.Rule], spaceIDs: [String: UUID]) -> Plan {
         var plan = Plan(rules: existing, skipped: skippedRules)
         for rule in rules {
             let target: String
@@ -95,7 +95,7 @@ struct ArcLinkRouting: Sendable {
         return plan
     }
 
-    var consent: String {
+    package var consent: String {
         var parts = ["Air Traffic Control: append up to \(rules.count) rule\(rules.count == 1 ? "" : "s") after existing Vane rules; duplicates are kept once."]
         if let defaultTarget {
             parts.append("Change ‘Open links from other apps in’ to \(defaultTarget == LinkTarget.littleArc ? "Little Vane" : "the current Space").")

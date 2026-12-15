@@ -1,6 +1,7 @@
 import Security
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 @MainActor final class PasswordKeychainTests: XCTestCase {
     func testEnumerationFailureIsActionableAndDoesNotBecomeEmptyList() {

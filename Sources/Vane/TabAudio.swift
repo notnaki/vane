@@ -25,11 +25,11 @@ import WebKit
 /// added later for free, and — measured — it survives a navigation inside the same tab, so
 /// "mute this tab" outlives the ad break. The JS fallback has to work for all three of
 /// those by hand, which is why it is the fallback.
-@MainActor enum TabAudio {
+@MainActor package enum TabAudio {
     static let messageName = "vaneaudio"
     /// Isolated: in the page's world any frame could post fake playing/muted state, and
     /// `webkit.messageHandlers.vaneaudio` would fingerprint Vane.
-    static let world = WKContentWorld.vane
+    package static let world = WKContentWorld.vane
 
     /// `_WKMediaMutedState`'s audio bit. Capture and screen-capture have their own bits and
     /// are none of our business — muting a tab must not revoke its microphone.
@@ -215,7 +215,7 @@ import WebKit
     /// than asked per tab per render: the page card and the tray both need the answer for
     /// every tab on every pass, and `_isPlayingAudio` is a cross-process property read.
     /// Written only where audibility is already being recomputed, so it cannot drift.
-    private(set) static var playingIDs: Set<UUID> = []
+    package private(set) static var playingIDs: Set<UUID> = []
 
     /// Media running, whether or not the user can hear it. The mini audio player asks this
     /// rather than `isAudible`: muting a tab is not the same as closing its player, and Arc
@@ -223,7 +223,7 @@ import WebKit
     /// ponytail: under the JS fallback a tab muted element-by-element reads as not playing,
     /// because that is all the page reports. Ceiling: a second flag in the payload; on the
     /// SPI path — every machine that has `_isPlayingAudio` — this is already right.
-    static func isPlaying(_ tab: Tab) -> Bool { playingIDs.contains(tab.id) }
+    package static func isPlaying(_ tab: Tab) -> Bool { playingIDs.contains(tab.id) }
 
     /// Anything that has to redraw when a tab it is *not* observing changes. The media tray
     /// draws the tab you left, whose row may be scrolled off or in another window's sidebar,
@@ -277,7 +277,7 @@ import WebKit
     }
 
     /// The tab is gone. Without this the maps grow by one entry per tab ever opened.
-    static func forget(_ id: UUID) {
+    package static func forget(_ id: UUID) {
         mutedIDs.remove(id)
         audibleIDs.remove(id)
         playingIDs.remove(id)
@@ -307,10 +307,10 @@ import WebKit
 
     // MARK: - Muting
 
-    static func isMuted(_ tab: Tab) -> Bool { mutedIDs.contains(tab.id) }
+    package static func isMuted(_ tab: Tab) -> Bool { mutedIDs.contains(tab.id) }
     static func isMuted(_ id: UUID) -> Bool { mutedIDs.contains(id) }
 
-    static func toggleMute(_ tab: Tab) { setMuted(tab, !isMuted(tab)) }
+    package static func toggleMute(_ tab: Tab) { setMuted(tab, !isMuted(tab)) }
 
     static func setMuted(_ tab: Tab, _ on: Bool) {
         guard tab.easelID == nil else { return }

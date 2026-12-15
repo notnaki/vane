@@ -2,6 +2,8 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
+@testable import VaneReader
 
 @MainActor final class SiteBoostTests: XCTestCase {
     override func setUp() async throws { TestEnvironment.prepare(); _ = NSApplication.shared }

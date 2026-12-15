@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneImport
 
 /// The empty Space a default profile is born with gives way to an Arc import: an Arc Space
 /// sharing its name is imported rather than skipped, and the placeholder goes afterwards.

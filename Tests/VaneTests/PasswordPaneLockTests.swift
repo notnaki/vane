@@ -2,6 +2,7 @@ import AppKit
 import LocalAuthentication
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 /// Records whether the lock took its prompt down. Never evaluated, so never on screen.
 final class SpyContext: LAContext {
@@ -32,7 +33,7 @@ final class SpyContext: LAContext {
     private let workspace = NotificationCenter()
     private let distributed = NotificationCenter()
 
-    override func setUp() {
+    override func setUp() async throws {
         TestEnvironment.prepare()
         UserDefaults.vane.removeObject(forKey: PasswordPaneLock.requiredKey)
         UserDefaults.vane.removeObject(forKey: FolderUnlockMethod.key)
@@ -99,12 +100,13 @@ final class SpyContext: LAContext {
     func testTheScanWaitsForSettingsToBeInFront() {
         let sheet = StubAuthenticator(), scan = StubAuthenticator()
         let (lock, _) = inlineLock(sheet, scan)
-        var front = false
-        lock.mayPrompt = { front }
+        final class Flag { var on = false }
+        let front = Flag()
+        lock.mayPrompt = { front.on }
         let profile = UUID()
         lock.beginAutomaticUnlock(profile)
         XCTAssertTrue(scan.reasons.isEmpty && sheet.reasons.isEmpty, "Nothing may start while Settings is not key")
-        front = true
+        front.on = true
         lock.beginAutomaticUnlock(profile)
         XCTAssertEqual(scan.reasons.count, 1)
     }
@@ -271,7 +273,7 @@ final class SpyContext: LAContext {
 private struct DeleteFailure: LocalizedError { var errorDescription: String? { "Fixture refusal." } }
 
 @MainActor final class PasswordPendingDeletionTests: XCTestCase {
-    override func setUp() { TestEnvironment.prepare() }
+    override func setUp() async throws { TestEnvironment.prepare() }
 
     private let login = Passwords.Login(host: "mail.example", account: "ada@example.com")
     private let profile = UUID()

@@ -1,6 +1,8 @@
 import XCTest
 import WebKit
 @testable import vane
+@testable import VaneBlocker
+import VaneCore
 
 @MainActor final class BlockerTests: XCTestCase {
     override func setUp() async throws { TestEnvironment.prepare() }

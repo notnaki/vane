@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+import VaneCore
 
 final class BackupArchiveTests: XCTestCase {
     private func archive() -> BackupArchive {

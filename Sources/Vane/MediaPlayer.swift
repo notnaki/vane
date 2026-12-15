@@ -13,7 +13,7 @@ import WebKit
 /// page reports; `MediaTrayView` only draws. The rule is the part that is easy to get wrong
 /// — two tabs playing, a muted tab, a tab closed while it was the one on the tray — and the
 /// part a screenshot cannot prove.
-enum MediaTray {
+package enum MediaTray {
     static let messageName = "vanemedia"
 
     // MARK: - The rule
@@ -74,7 +74,7 @@ enum MediaTray {
 
     /// The page's own idea of what is playing. Everything here is read out of the page and
     /// never written back into it.
-    struct Info: Equatable {
+    package struct Info: Equatable {
         var title = ""
         var artist = ""
         var playing = false
@@ -154,19 +154,20 @@ enum MediaTray {
     /// The three things the tray can ask the page to do. An enum, so the only strings that
     /// ever reach `evaluateJavaScript` are these three literals — nothing from the page and
     /// nothing from a title is ever evaluated.
-    enum Command: String { case playpause, next, prev, pause, pauseAll }
+    package enum Command: String { case playpause, next, prev, pause, pauseAll }
 
     /// How fast one frame is allowed to talk. A gate on the interval was wrong: a page
     /// legitimately reports three or four times in the same millisecond as it loads — one
     /// per `setActionHandler`, one for the metadata, one for `play` — and dropping those
     /// keeps the *first*, which is the empty one. A bucket passes the burst and still cuts a
     /// page posting in a loop down to `refill` a second.
-    struct Bucket {
-        static let burst = 12.0
-        static let refill = 8.0
+    package struct Bucket {
+        package static let burst = 12.0
+        package static let refill = 8.0
 
         var tokens = Bucket.burst
         var at: Date
+        package init(tokens: Double = Bucket.burst, at: Date) { self.tokens = tokens; self.at = at }
 
         /// The tokens there would be at `now`, without spending one.
         func level(at now: Date) -> Double {
@@ -174,7 +175,7 @@ enum MediaTray {
         }
 
         /// True if this message is allowed through.
-        mutating func take(_ now: Date) -> Bool {
+        package mutating func take(_ now: Date) -> Bool {
             tokens = level(at: now)
             at = now
             guard tokens >= 1 else { return false }
@@ -185,7 +186,7 @@ enum MediaTray {
         /// The buckets still worth remembering at `now`. One that has refilled completely
         /// admits exactly what a new one would, so forgetting it never lifts a limit — which
         /// is what lets a page whose adverts have come and gone go on hearing new frames.
-        static func pruned<Key: Hashable>(_ buckets: [Key: Bucket], at now: Date) -> [Key: Bucket] {
+        package static func pruned<Key: Hashable>(_ buckets: [Key: Bucket], at now: Date) -> [Key: Bucket] {
             buckets.filter { $0.value.level(at: now) < Bucket.burst }
         }
     }
@@ -197,45 +198,13 @@ enum MediaTray {
     /// that says nothing has nothing to add, and a goodbye has nothing to remove: every
     /// advert frame says goodbye as it unloads, and admitting those would spend the tab's
     /// buckets on documents that never showed anything.
-    static func admitsNewSource(_ d: [String: Any]) -> Bool {
+    package static func admitsNewSource(_ d: [String: Any]) -> Bool {
         d["gone"] as? Bool != true
             && (d["hasMedia"] as? Bool == true || d["playing"] as? Bool == true
                 || !(d["title"] as? String ?? "").isEmpty || !(d["artist"] as? String ?? "").isEmpty)
     }
 
-    /// Offline checks for the report gate and the rate limit's memory.
-    static func check() -> [(String, Bool)] {
-        let t0 = Date(timeIntervalSince1970: 1_000_000)
-        var spent = Bucket(at: t0)
-        _ = spent.take(t0)
-        var drained = Bucket(at: t0)
-        for _ in 0..<Int(Bucket.burst) { _ = drained.take(t0) }
-        let buckets = ["fresh": Bucket(at: t0), "spent": spent, "drained": drained]
-        let soon = Bucket.pruned(buckets, at: t0)
-        let later = Bucket.pruned(buckets, at: t0 + Bucket.burst / Bucket.refill)
-        return [
-            ("a goodbye from a document with no row is dropped before the rate limit",
-             !admitsNewSource(["source": "a", "playing": false, "gone": true])),
-            ("a goodbye from a playing document is still not a new source",
-             !admitsNewSource(["source": "a", "playing": true, "gone": true])),
-            ("an empty report from a new document is dropped",
-             !admitsNewSource(["source": "a", "playing": false, "hasMedia": false, "title": "", "artist": ""])),
-            ("a new document with a player is admitted",
-             admitsNewSource(["source": "a", "playing": false, "hasMedia": true])),
-            ("a new document with a title is admitted",
-             admitsNewSource(["source": "a", "playing": false, "title": "Song"])),
-            ("a full bucket is forgotten: it limits nothing a new one would not",
-             soon["fresh"] == nil),
-            ("a bucket still refilling is kept, so going quiet never resets a limit",
-             soon["spent"] != nil && soon["drained"] != nil),
-            ("a bucket is forgotten once it has refilled",
-             later.isEmpty),
-            ("a drained bucket still refuses after pruning",
-             { var b = soon["drained"]!; return !b.take(t0) }()),
-        ]
-    }
-
-    static func command(_ c: Command) -> String {
+    package static func command(_ c: Command) -> String {
         "window.__vaneMedia && window.__vaneMedia('\(c.rawValue)')"
     }
 
@@ -272,14 +241,26 @@ enum MediaTray {
       // A short sound nobody asked for is a notification, not a player: it is never the
       // element the tray is for, so it cannot start a card or make a paused one look
       // resumed. See `notificationLength`. No activation API, no rule.
-      var prompted = new WeakSet();
+      // A video that has never made a sound is decoration (a hero loop, a muted autoplaying
+      // ad), not a player: Arc shows no tray for it either. Once heard it stays one, so
+      // muting a video you are watching keeps its card. Not activation: a click lasts
+      // seconds, and a feed's muted video starting in that window is still an ad.
+      var prompted = new WeakSet(), heard = new WeakSet();
       function counts(el) {
-        return el.tagName !== 'AUDIO' || el.loop || el.duration >= \(Int(notificationLength)) || prompted.has(el);
+        if (el === pipMedia) { return true; }
+        if (el.tagName !== 'AUDIO') { return !el.muted || heard.has(el); }
+        return el.loop || el.duration >= \(Int(notificationLength)) || prompted.has(el);
+      }
+      function hear(ev) {
+        var el = ev.target;
+        if (el && el.tagName === 'VIDEO' && !el.muted && !el.paused) { heard.add(el); }
       }
       document.addEventListener('play', function (ev) {
         var ua = navigator.userActivation;
         if (!ua || ua.isActive) { prompted.add(ev.target); }
+        hear(ev);
       }, true);
+      document.addEventListener('volumechange', hear, true);
       function post(msg) {
         pending = msg;
         if (queued) { return; }
@@ -414,7 +395,7 @@ enum MediaTray {
       Object.defineProperty(window, '__vaneMedia', { value: drive });
       // Captured at the document, like the audio and PiP listeners, so a player built after
       // load is covered without re-injecting anything.
-      ['play', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach(function (e) {
+      ['play', 'pause', 'ended', 'emptied', 'loadedmetadata', 'volumechange'].forEach(function (e) {
         document.addEventListener(e, report, true);
       });
       window.addEventListener('pagehide', function () {
@@ -431,8 +412,8 @@ enum MediaTray {
 /// What the pages are saying, app-wide. One store rather than one per window: a tab belongs
 /// to exactly one window's strip, and the tray in that window is the only thing that reads
 /// its row.
-@MainActor final class MediaState: ObservableObject {
-    static let shared = MediaState()
+@MainActor package final class MediaState: ObservableObject {
+    package static let shared = MediaState()
 
     /// A document token distinguishes even same-origin sibling frames. The WKFrameInfo
     /// that delivered its latest report is also the destination for its controls.
@@ -501,12 +482,12 @@ enum MediaTray {
         }?.key
     }
 
-    func info(for id: UUID) -> MediaTray.Info? {
+    package func info(for id: UUID) -> MediaTray.Info? {
         guard let source = source(for: id) else { return nil }
         return reports[id]?[source]?.info
     }
 
-    func isPlaying(_ tab: Tab) -> Bool {
+    package func isPlaying(_ tab: Tab) -> Bool {
         info(for: tab.id)?.playing == true || TabAudio.isPlaying(tab)
     }
 
@@ -577,7 +558,7 @@ enum MediaTray {
         }
     }
 
-    func forget(_ id: UUID) {
+    package func forget(_ id: UUID) {
         // Each published write notifies every observer, even when nothing was removed.
         if reports[id] != nil { reports[id] = nil }
         buckets[id] = nil
@@ -695,7 +676,7 @@ enum MediaTray {
     }
 
     /// `send`'s failure cleanup, for a caller that holds the frame rather than the source.
-    func drop(_ frame: WKFrameInfo, of id: UUID) {
+    package func drop(_ frame: WKFrameInfo, of id: UUID) {
         if let source = reports[id]?.first(where: { $0.value.frame === frame })?.key { drop(source, of: id) }
     }
 }
@@ -939,7 +920,7 @@ extension MediaState {
     /// Every frame whose latest report says it is playing, in every tab that has a live web
     /// view — all windows, Spaces, profiles, Little Vane and private ones alike. A sleeping
     /// tab has no web view and so no report, which is why reading this never wakes one.
-    var playingFrames: [(tab: UUID, frame: WKFrameInfo)] {
+    package var playingFrames: [(tab: UUID, frame: WKFrameInfo)] {
         reports.flatMap { id, rows in rows.values.filter { $0.info.playing }.map { (id, $0.frame) } }
     }
 }

@@ -2,6 +2,7 @@ import Darwin
 import Network
 import XCTest
 @testable import vane
+@testable import VaneAI
 
 // Real loopback sockets exercise receive EOF, oversize rejection, and idle deadlines,
 // without running OAuth or opening a browser. Client reads have an independent bound.

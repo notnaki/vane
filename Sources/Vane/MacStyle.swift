@@ -58,8 +58,10 @@ struct ChromeGlassHoverShape: Shape {
 /// A folder row's icon in Mac style: Finder's folder, drawn to the full favicon slot like
 /// the symbols in a Finder sidebar, in the sidebar's own ink — the accent colour Finder
 /// uses fights the Space's colour.
-struct MacFolderIcon: View {
-    var body: some View {
+package struct MacFolderIcon: View {
+    package init() {}
+
+    package var body: some View {
         Image(systemName: "folder")
             .resizable()
             .scaledToFit()
@@ -136,19 +138,36 @@ struct MacRowGlass: View {
 
 // MARK: - Space dock
 
-extension View {
-    /// Mac style's footer: the Space icons gathered into one capsule of Liquid Glass,
-    /// centred, like the tab bars of Apple's own apps. Static glass: the icons inside are
-    /// the buttons, so the capsule takes no press response of its own.
-    @ViewBuilder func macSpaceDock(_ on: Bool) -> some View {
-        if on {
-            frame(height: Look.footer)
-                .clipShape(.capsule)
-                .glassEffect(.regular, in: .capsule)
-        } else {
-            self
-        }
+/// The glass behind Mac style's footer: the Space icons gathered into one capsule of Liquid
+/// Glass, centred, like the tab bars of Apple's own apps. Static glass: the icons over it
+/// are the buttons, so the capsule takes no press response of its own.
+struct MacDockGlass: View {
+    var body: some View {
+        Color.clear
+            .glassEffect(.regular, in: .capsule)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
+}
+
+/// The bubble behind the current Space's icon in Mac style's dock: a step lighter than the
+/// glass around it, as the selected tab in a tab bar is. One view that slides from Space to
+/// Space under the dots.
+@MainActor final class MacSpaceBubbleView: NSView {
+    static let inset: CGFloat = 3
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.16 : 0.55).cgColor
+        layer?.cornerRadius = bounds.height / 2
+        layer?.cornerCurve = .circular
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 // MARK: - Address field
@@ -190,17 +209,33 @@ struct MacAddressFill: View {
     }
 }
 
-/// The bubble behind the current Space's icon in Mac style's dock: a step lighter than the
-/// glass around it, as the selected tab in a tab bar is.
-struct MacSpaceSelection: View {
-    @Environment(\.colorScheme) private var colorScheme
+// MARK: - Create
+
+/// Create (+) outside the footer, following the one store value it draws: the Space whose
+/// editor hangs off it.
+struct MacCreateButton: View {
+    let store: TabStore
+    let placement: NewSpaceButton.Placement
+    @State private var editingSpace: UUID?
 
     var body: some View {
-        Capsule()
-            .fill(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.55))
-            .padding(3)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        NewSpaceButton(store: store, editingSpace: editingSpace, placement: placement)
+            .onReceive(store.$editingSpace) { if editingSpace != $0 { editingSpace = $0 } }
+    }
+}
+
+/// Mac style, narrow: Create sits beside the address when the top row has no room for it,
+/// and the footer is left to the Spaces. The pill keeps its identity as the sidebar is
+/// dragged across that width.
+struct MacCreateBeside: ViewModifier {
+    let store: TabStore
+    let shown: Bool
+
+    func body(content: Content) -> some View {
+        HStack(spacing: Look.inset) {
+            content
+            if shown { MacCreateButton(store: store, placement: .header) }
+        }
     }
 }
 

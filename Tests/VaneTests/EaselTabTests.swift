@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import vane
+@testable import VaneEasel
 
 @MainActor final class EaselTabTests: XCTestCase {
     // Only fixtures that actually open normal-profile extension/WebKit resources.

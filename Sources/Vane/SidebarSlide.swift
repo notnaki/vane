@@ -77,7 +77,7 @@ struct SidebarSlideDriver: NSViewRepresentable {
         let now = (shown: shown, peeking: peeking)
         defer { context.coordinator.last = now }
         guard let last = context.coordinator.last, last != now else { return }
-        // Hidden, the rows are not disabled (`libraryCoversSidebar`), and a row that has
+        // Hidden, the rows are not disabled (`LibrarySidebarCover`), and a row that has
         // the keyboard would keep it offscreen: a rename field still typing, say. Take it
         // out of them, as an opening Library does.
         if !shown, !peeking, let window = view.window {

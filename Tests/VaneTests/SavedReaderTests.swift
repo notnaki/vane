@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneReader
 
 @MainActor final class SavedReaderTests: XCTestCase {
     func testEscapingLabelAndNoNetworkImages() {

@@ -1,12 +1,12 @@
 import AppKit
 import SwiftUI
 
-enum SpaceFooterPreferences {
-    static let showIconsKey = "showSpaceIconsInFooter"
+package enum SpaceFooterPreferences {
+    package static let showIconsKey = "showSpaceIconsInFooter"
     /// How large the footer's Space icons and dots are drawn, as a multiple of the default.
-    static let iconScaleKey = "spaceFooterIconScale"
+    package static let iconScaleKey = "spaceFooterIconScale"
     /// Capped per slot in `SpaceStripLayout`, so narrow strips keep icons inside their targets.
-    static let iconScales: ClosedRange<Double> = 0.8...1.6
+    package static let iconScales: ClosedRange<Double> = 0.8...1.6
 }
 
 /// Where each footer Space icon is drawn, in window coordinates, per window. The command
@@ -26,9 +26,9 @@ enum SpaceFooterPreferences {
 }
 
 /// Density of the footer's Space targets, within the gap between Library and Create.
-struct SpaceStripLayout: Equatable {
+package struct SpaceStripLayout: Equatable {
     let count: Int
-    let itemWidth: CGFloat
+    package let itemWidth: CGFloat
     let dotSize: CGFloat
     let iconSize: CGFloat
     let showsButtonBackground: Bool
@@ -36,7 +36,7 @@ struct SpaceStripLayout: Equatable {
     let showsAllIcons: Bool
     var buttonSize: CGFloat { min(itemWidth, Look.spaceDotHit) }
 
-    init(count: Int, availableWidth: CGFloat, showIcons: Bool = true, iconScale: Double = 1) {
+    package init(count: Int, availableWidth: CGFloat, showIcons: Bool = true, iconScale: Double = 1) {
         let scale = CGFloat(min(SpaceFooterPreferences.iconScales.upperBound,
                                 max(SpaceFooterPreferences.iconScales.lowerBound, iconScale)))
         let count = max(0, count)
@@ -59,32 +59,5 @@ struct SpaceStripLayout: Equatable {
         scrolls = count > 10 || itemWidth * CGFloat(count) > width + 0.5
         // Overflow changes scrolling, never the user's chosen marker appearance.
         showsAllIcons = showIcons
-    }
-}
-
-/// Measure the real footer viewport in window coordinates so both sidebar navigation
-/// monitors leave its scroll gestures alone, including in the floating sidebar.
-struct SpaceFooterScrollAnchor: NSViewRepresentable {
-    let gesture: SpaceGesture
-    let enabled: Bool
-
-    final class Anchor: NSView {
-        weak var gesture: SpaceGesture?
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-
-    func makeNSView(context: Context) -> Anchor { Anchor() }
-
-    func updateNSView(_ view: Anchor, context: Context) {
-        if view.gesture !== gesture, view.gesture?.scrollingFooter === view {
-            view.gesture?.scrollingFooter = nil
-        }
-        view.gesture = gesture
-        if enabled { gesture.scrollingFooter = view }
-        else if gesture.scrollingFooter === view { gesture.scrollingFooter = nil }
-    }
-
-    static func dismantleNSView(_ view: Anchor, coordinator: ()) {
-        if view.gesture?.scrollingFooter === view { view.gesture?.scrollingFooter = nil }
     }
 }

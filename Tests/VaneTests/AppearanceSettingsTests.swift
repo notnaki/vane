@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import vane
+@testable import VaneSettings
 
 @MainActor final class AppearanceSettingsTests: XCTestCase {
     func testAppearanceReplacesIconAndReadsTheInterfaceStylePreference() async throws {
@@ -59,7 +60,7 @@ import XCTest
     /// The offscreen host can render controls without populating its AX tree.
     /// Compare actual rendered preferences without a foreground/AX prerequisite.
     private func renderAppearance() throws -> Data {
-        let content = NSHostingView(rootView: AppearancePane()
+        let content = NSHostingView(rootView: AppearancePane(selection: SettingsSelection())
             .font(Look.text).toggleStyle(SettingsToggleStyle()).controlSize(.regular)
             .defaultAppStorage(.vane).environment(\.colorScheme, .light)
             .padding(.horizontal, 64).frame(width: 760, height: 480, alignment: .top)

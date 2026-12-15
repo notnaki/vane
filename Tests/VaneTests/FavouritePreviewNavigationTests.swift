@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneMedia
 
 @MainActor final class FavouritePreviewNavigationTests: XCTestCase {
     func testEmbeddedFrameFailureDoesNotAbortPreview() {

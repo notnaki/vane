@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Transient feedback belongs to the window where the action happened.
-@MainActor final class InteractionFeedback: ObservableObject {
+@MainActor package final class InteractionFeedback: ObservableObject {
     @Published private(set) var copiedURL: String?
     @Published private(set) var copyStamp = UUID()
     @Published private(set) var arrivingTab: UUID?
@@ -34,7 +34,7 @@ import SwiftUI
         return try body()
     }
 
-    func copied(_ url: URL) {
+    package func copied(_ url: URL) {
         copyReset?.cancel()
         copiedURL = url.absoluteString
         copyStamp = UUID()
@@ -87,9 +87,9 @@ import SwiftUI
 }
 
 /// Small, synthesized wooden ticks and soft tones; no network or audio assets.
-@MainActor enum InteractionSounds {
-    static let preferenceKey = "interactionSounds"
-    enum Cue: CaseIterable, Hashable, Sendable { case press, copy, snap, complete }
+@MainActor package enum InteractionSounds {
+    package static let preferenceKey = "interactionSounds"
+    package enum Cue: CaseIterable, Hashable, Sendable { case press, copy, snap, complete }
     private static var sounds: [Cue: NSSound] = [:]
     private static var lastPlayed = Date.distantPast
     private static var lastCue: Cue?
@@ -103,7 +103,7 @@ import SwiftUI
         return cue != .press && cue != previous
     }
 
-    static func play(_ cue: Cue) {
+    package static func play(_ cue: Cue) {
         guard shouldPlay(cue, enabled: UserDefaults.vane.bool(forKey: preferenceKey),
                          previous: lastCue, elapsed: Date.now.timeIntervalSince(lastPlayed)) else { return }
         if sounds[cue] == nil {
@@ -177,17 +177,18 @@ struct CopyLinkGlyph: View {
 }
 
 /// Pointer feedback uses the button's own pressed state, preserving native activation.
-struct TactileButtonStyle: ButtonStyle {
+package struct TactileButtonStyle: ButtonStyle {
     var scales = true
+    package init(scales: Bool = true) { self.scales = scales }
 
-    func makeBody(configuration: Configuration) -> some View {
+    package func makeBody(configuration: Configuration) -> some View {
         TactileButtonBody(configuration: configuration, scales: scales)
     }
 }
 
 /// Small utility controls share a steady hit target, a quiet hover fill, and the
 /// same press acknowledgement as the browser chrome.
-struct CompactControlStyle: ButtonStyle {
+package struct CompactControlStyle: ButtonStyle {
     var size: CGFloat = Look.control
     var bar = false
     @Environment(\.spaceChromeTheme) private var chromeTheme
@@ -196,9 +197,14 @@ struct CompactControlStyle: ButtonStyle {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @State private var hovering = false
 
+    package init(size: CGFloat = Look.control, bar: Bool = false) {
+        self.size = size
+        self.bar = bar
+    }
+
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
 
-    func makeBody(configuration: Configuration) -> some View {
+    package func makeBody(configuration: Configuration) -> some View {
         TactileButtonStyle().makeBody(configuration: configuration)
             .frame(width: size, height: size)
             .contentShape(.rect)
@@ -356,8 +362,8 @@ struct Feel09FeedbackHighlight: ViewModifier {
 
 /// Force Touch taps for the moments a drag snaps into place (HIG):
 /// a drop slot, a width stop. Nothing else.
-@MainActor enum TrackpadHaptics {
-    static let preferenceKey = "trackpadHaptics"
+@MainActor package enum TrackpadHaptics {
+    package static let preferenceKey = "trackpadHaptics"
     /// A Force Touch click sends `.pressure` events between mouse-down and mouse-up; a
     /// mouse never does, so a drag without them did not start from the trackpad.
     /// ponytail: tap-to-click and three-finger drags send no pressure either and stay quiet.

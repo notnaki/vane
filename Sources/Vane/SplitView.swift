@@ -10,10 +10,10 @@ import WebKit
 ///
 /// Pure and id-only: no `Tab`, no view, no store. Everything that needs a live tab is in the `TabStore` extension
 /// further down.
-struct Split: Equatable, Sendable {
+package struct Split: Equatable, Sendable {
     /// Arc's ceiling, and a real one: a fifth pane on a 1280pt card is 250pt of page, which
     /// is under most sites' own minimum width.
-    static let maxPanes = 4
+    package static let maxPanes = 4
 
     /// Every route that tries a fifth pane says no the same way: spoken, and the green
     /// top-right notice Battery Saver uses, in the window that asked.
@@ -31,20 +31,20 @@ struct Split: Equatable, Sendable {
 
     /// The panes, in the order they are drawn. Never fewer than two — one pane is a plain
     /// tab, and `removing` says so by handing back nil.
-    private(set) var tabs: [UUID]
+    package private(set) var tabs: [UUID]
     /// Top-and-bottom rather than side-by-side. Horizontal is Arc's default; a drop on the
     /// card's top or bottom edge is what asks for the other one.
-    var vertical: Bool
+    package var vertical: Bool
     /// The pane ⌘L, the address pill and the keyboard act on, as an index. Kept here rather
     /// than read off `TabStore.current` alone so that leaving the split for another tab and
     /// coming back lands on the pane the user was last in.
-    private(set) var active: Int
+    package private(set) var active: Int
     /// Each pane's share of the card, in order, summing to 1.
-    private(set) var weights: [Double]
+    package private(set) var weights: [Double]
 
     /// Nil for anything that is not a split: fewer than two distinct panes. Duplicates are
     /// dropped rather than rejected — the same tab cannot be two panes of one split.
-    init?(tabs: [UUID], vertical: Bool = false) {
+    package init?(tabs: [UUID], vertical: Bool = false) {
         var unique: [UUID] = []
         for id in tabs where !unique.contains(id) { unique.append(id) }
         guard unique.count >= 2 else { return nil }
@@ -60,15 +60,15 @@ struct Split: Equatable, Sendable {
     }
 
     /// Weights that always sum to 1, whatever arithmetic produced them.
-    static func normalised(_ w: [Double]) -> [Double] {
+    package static func normalised(_ w: [Double]) -> [Double] {
         let sum = w.reduce(0, +)
         guard sum > 0 else { return equal(w.count) }
         return w.map { $0 / sum }
     }
 
-    var activeTab: UUID { tabs[min(max(active, 0), tabs.count - 1)] }
+    package var activeTab: UUID { tabs[min(max(active, 0), tabs.count - 1)] }
     var isFull: Bool { tabs.count >= Split.maxPanes }
-    func contains(_ id: UUID) -> Bool { tabs.contains(id) }
+    package func contains(_ id: UUID) -> Bool { tabs.contains(id) }
 
     /// Whose place in the strip a split's one row stands in: the first of its panes to
     /// appear there, skipping favourites (a tile, not a row — see `TabStore.leadPane`), and
@@ -139,7 +139,7 @@ struct Split: Equatable, Sendable {
         return out
     }
 
-    func focusing(_ id: UUID) -> Split {
+    package func focusing(_ id: UUID) -> Split {
         guard let i = tabs.firstIndex(of: id) else { return self }
         var out = self
         out.active = i
@@ -176,7 +176,7 @@ struct Split: Equatable, Sendable {
         return out
     }
 
-    func withWeights(_ weights: [Double]) -> Split {
+    package func withWeights(_ weights: [Double]) -> Split {
         guard weights.count == tabs.count, weights.allSatisfy({ $0.isFinite && $0 > 0 }) else { return self }
         var out = self
         out.weights = Self.normalised(weights)
@@ -193,8 +193,8 @@ struct Split: Equatable, Sendable {
 
     /// Where a tab dropped on the page card lands: the gap before pane `index`, along the
     /// axis `vertical` names (`index == tabs.count` is after the last pane).
-    struct Slot: Equatable, Sendable {
-        var vertical: Bool
+    package struct Slot: Equatable, Sendable {
+        package var vertical: Bool
         var index: Int
     }
 
@@ -247,14 +247,14 @@ struct Split: Equatable, Sendable {
         }
     }
 
-    struct Saved: Codable, Equatable, Sendable {
-        var urls: [String]
-        var vertical: Bool
-        var active: Int
-        var ids: [String]?
-        var weights: [Double]?
+    package struct Saved: Codable, Equatable, Sendable {
+        package var urls: [String]
+        package var vertical: Bool
+        package var active: Int
+        package var ids: [String]?
+        package var weights: [Double]?
 
-        init(urls: [String], vertical: Bool, active: Int, ids: [String]? = nil, weights: [Double]? = nil) {
+        package init(urls: [String], vertical: Bool, active: Int, ids: [String]? = nil, weights: [Double]? = nil) {
             self.urls = urls
             self.vertical = vertical
             self.active = active
@@ -273,12 +273,12 @@ struct Split: Equatable, Sendable {
 /// not a thing, and a dictionary keyed by tab id would need two entries per pane kept honest.
 @MainActor extension TabStore {
 
-    func split(containing id: Tab.ID) -> Split? {
+    package func split(containing id: Tab.ID) -> Split? {
         splits.first { $0.contains(id) && $0.tabs.allSatisfy { !isTabLocked($0) } }
     }
 
     /// The split the user is in right now, if any: the one holding the selected tab.
-    var activeSplit: Split? { current.flatMap { split(containing: $0) } }
+    package var activeSplit: Split? { current.flatMap { split(containing: $0) } }
 
     /// Which of a split's panes owns its sidebar row — the first one in the strip, so the row
     /// stays where the user's eye already is when panes are added or swapped.
@@ -304,7 +304,7 @@ struct Split: Equatable, Sendable {
 
     /// ⌃⇧= "Add Split View": a new pane beside the current tab, with the command bar up in
     /// `.address` so the next thing typed loads *into the new pane*.
-    func addSplit(side: Landing.Side = .trailing) {
+    package func addSplit(side: Landing.Side = .trailing) {
         // A Little Arc is one page in a window with no sidebar: it has nowhere to draw a
         // split's row and nothing to split with. The menu already targets `Windows.main`;
         // this is the same refusal said where every other route has to pass it too.
@@ -335,7 +335,7 @@ struct Split: Equatable, Sendable {
     /// the page card: `id` becomes a pane beside the tab the user is looking at. `side` is
     /// which beside — the half of the row a drop landed on (see `Landing.side`); everything
     /// that has no pointer behind it takes the default and joins after the anchor.
-    func addPane(_ id: Tab.ID, beside anchor: Tab.ID? = nil, at end: Split.Slot? = nil,
+    package func addPane(_ id: Tab.ID, beside anchor: Tab.ID? = nil, at end: Split.Slot? = nil,
                  side: Landing.Side = .trailing) {
         let anchor = anchor ?? current
         guard let anchor, anchor != id else { return }
@@ -401,14 +401,14 @@ struct Split: Equatable, Sendable {
     }
 
     /// ⌃⇧− "Remove Split": the pane you are in closes, exactly as ⌘W would close it.
-    func removeSplitPane() {
+    package func removeSplitPane() {
         guard !isLittle, let split = activeSplit, let id = current,
               split.contains(id) else { return }
         archive(id)
     }
 
     /// ⌃⇧N: focus moves to the next pane, wrapping.
-    func focusNextPane() {
+    package func focusNextPane() {
         guard !isLittle, let split = activeSplit, let here = current else { return }
         let moved = split.focusing(here).next()
         replace(moved, keyedOn: here)
@@ -419,7 +419,7 @@ struct Split: Equatable, Sendable {
     /// Clicking a pane, or the sidebar row coming back to the split it was last in. Cheap on
     /// purpose: the click monitor calls it on every mouse-down inside a pane, and setting
     /// `current` wakes a tab and re-syncs the extension host.
-    func focusPane(_ id: Tab.ID) {
+    package func focusPane(_ id: Tab.ID) {
         if let split = split(containing: id), split.activeTab != id {
             replace(split.focusing(id), keyedOn: id)
         }
@@ -429,7 +429,7 @@ struct Split: Equatable, Sendable {
 
     /// "Separate All Tabs": the split dissolves and its panes go back to being ordinary rows.
     /// Nothing closes — this is the opposite of Remove Split, not a tidier spelling of it.
-    func separateSplit(_ split: Split) {
+    package func separateSplit(_ split: Split) {
         if let current, split.contains(current) { PageDropPreview.shared.reveal(current, from: split, in: self) }
         // The sidebar's split row comes apart into its rows rather than swapping at once.
         Motion.list { splits.removeAll { $0.tabs == split.tabs } }
@@ -458,7 +458,7 @@ struct Split: Equatable, Sendable {
 
     /// "Swap": the panes change places. Named rather than assumed, so the sidebar row's own
     /// menu can swap a split the keyboard is not currently in.
-    func swapPanes(_ split: Split? = nil) {
+    package func swapPanes(_ split: Split? = nil) {
         guard let split = split ?? activeSplit else { return }
         replace(split.swapped(), keyedOn: split.activeTab)
     }
@@ -903,7 +903,7 @@ struct DropGap {
     let after: CGFloat
     let frame: CGRect
 
-    init(slot: Split.Slot, size: CGSize, weights: [Double]) {
+    package init(slot: Split.Slot, size: CGSize, weights: [Double]) {
         let length = slot.vertical ? size.height : size.width
         let n = CGFloat(max(1, weights.count)), g = Look.splitGap
         let room = (length - g * n) / (n + 1) + g

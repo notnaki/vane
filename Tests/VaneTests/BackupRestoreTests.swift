@@ -1,5 +1,9 @@
 import XCTest
 @testable import vane
+@testable import VaneExtensions
+@testable import VaneSync
+@testable import VanePasswords
+import VaneCore
 
 @MainActor final class BackupRestoreTests: XCTestCase {
     private enum Interrupted: Error { case now }

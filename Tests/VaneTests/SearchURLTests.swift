@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneCommands
 
 @MainActor final class SearchURLTests: XCTestCase {
     func testInvalidHostGuessesFallBackToSearch() throws {

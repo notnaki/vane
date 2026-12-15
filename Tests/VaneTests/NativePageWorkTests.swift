@@ -3,6 +3,7 @@ import WebKit
 import Security
 import XCTest
 @testable import vane
+@testable import VaneTools
 
 private final class PasswordReadGate: @unchecked Sendable {
     let entered = XCTestExpectation(description: "worker entered")

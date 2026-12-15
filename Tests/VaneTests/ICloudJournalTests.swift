@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneCore
 
 final class ICloudJournalTests: XCTestCase {
     private func root() throws -> URL {
@@ -280,7 +281,7 @@ final class ICloudJournalTests: XCTestCase {
         let expected = item("before")
         var current = expected; current.fields["title"] = Data("local edit".utf8)
         let remote = item("before", url: "https://remote.example")
-        await ICloudApplyContext.$baseline.withValue([expected.key: expected]) {
+        ICloudApplyContext.$baseline.withValue([expected.key: expected]) {
             let patch = ICloudApplyContext.reconcile(remote, current: current.fields)
             XCTAssertNil(patch.fields["title"])
             XCTAssertEqual(patch.fields["url"], remote.fields["url"])

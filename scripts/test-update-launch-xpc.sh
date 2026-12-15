@@ -30,11 +30,11 @@ let listener = NSXPCListener.service()
 listener.delegate = service
 listener.resume()
 SWIFT
-xcrun swiftc Sources/Vane/BundleReplacement.swift Sources/Vane/UpdateVersion.swift Sources/Vane/UpdateInstaller.swift \
+xcrun swiftc -package-name vane Sources/VaneUpdater/BundleReplacement.swift Sources/VaneUpdater/UpdateVersion.swift Sources/VaneUpdater/UpdateInstaller.swift \
   Sources/UpdateInstaller/UpdateInstallation.swift Sources/UpdateInstaller/InstallerService.swift \
   "$WORK/main.swift" -o "$SERVICE/Contents/MacOS/VaneUpdateInstaller"
-xcrun swiftc Sources/Vane/UpdateInstaller.swift Tests/UpdateLaunchClient/main.swift -o "$APP/Contents/MacOS/Vane"
-xcrun swiftc Sources/Vane/BundleReplacement.swift Tests/UpdateLaunchDriver/main.swift -o "$WORK/install"
+xcrun swiftc -package-name vane Sources/VaneUpdater/UpdateInstaller.swift Tests/UpdateLaunchClient/main.swift -o "$APP/Contents/MacOS/Vane"
+xcrun swiftc -package-name vane Sources/VaneUpdater/BundleReplacement.swift Tests/UpdateLaunchDriver/main.swift -o "$WORK/install"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

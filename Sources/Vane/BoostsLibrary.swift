@@ -2,13 +2,13 @@ import Foundation
 
 /// A site's Boost belongs to a profile, even though the Library lists every profile.
 @MainActor enum BoostsLibrary {
-    struct Entry: Identifiable, Equatable {
-        struct ID: Hashable { let profile: UUID; let origin: String }
+    package struct Entry: Identifiable, Equatable {
+        package struct ID: Hashable { let profile: UUID; let origin: String }
         let profileID: UUID
         let profileName: String
         let origin: String
         let boost: SiteBoost
-        var id: ID { ID(profile: profileID, origin: origin) }
+        package var id: ID { ID(profile: profileID, origin: origin) }
     }
 
     static func entries(profiles: [Profile], query: String = "") -> [Entry] {

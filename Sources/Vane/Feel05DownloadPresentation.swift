@@ -4,7 +4,7 @@ import Foundation
 /// Membership and ordering change independently of transfer progress. Keep the former
 /// out of repeated view evaluation; individual rows still observe live byte/rate changes.
 @MainActor final class Feel05DownloadPresentation: ObservableObject {
-    struct Row: Equatable {
+    package struct Row: Equatable {
         let item: Downloads.Item
         let profileID: UUID
         let name: String

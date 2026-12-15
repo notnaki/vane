@@ -11,12 +11,18 @@ import Security
 /// in one attribute update. Changing attributes of the item just added is safe: Vane
 /// created it, and its data and access list are never touched after the add.
 /// scripts/check-cloud-ai.sh compiles this file alongside AIKeys.
-enum KeychainReplace {
-    struct Operations {
+package enum KeychainReplace {
+    package struct Operations {
         var add: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemAdd
         var update: (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate
         var delete: (CFDictionary) -> OSStatus = SecItemDelete
         var copy: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching
+        package init(add: @escaping (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemAdd,
+                     update: @escaping (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate,
+                     delete: @escaping (CFDictionary) -> OSStatus = SecItemDelete,
+                     copy: @escaping (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching) {
+            self.add = add; self.update = update; self.delete = delete; self.copy = copy
+        }
     }
 
     /// 'Vane' as an OSType: the creator code of every item Vane stores.
@@ -24,12 +30,12 @@ enum KeychainReplace {
     /// 'VnSv': carried by an item between its add and the moment it takes its real account.
     static let pendingCreator: NSNumber = 0x566E_5376
 
-    struct Outcome {
+    package struct Outcome {
         /// errSecSuccess once the new item is stored under its real attributes.
-        let status: OSStatus
+        package let status: OSStatus
         /// Whether the replaced item was removed. False on every failure except the last
         /// fallback, so a failed save normally leaves the previous value in place.
-        let removedPrevious: Bool
+        package let removedPrevious: Bool
     }
 
     private static let marker = " (saving "
@@ -39,7 +45,7 @@ enum KeychainReplace {
     }
 
     /// The real account a placeholder stands for, or nil for any other account.
-    static func account(fromPlaceholder placeholder: String) -> String? {
+    package static func account(fromPlaceholder placeholder: String) -> String? {
         let tail = marker.count + 36 + 1
         guard placeholder.count >= tail, placeholder.hasSuffix(")") else { return nil }
         let suffix = placeholder.suffix(tail)
@@ -50,7 +56,7 @@ enum KeychainReplace {
 
     /// `item` is the complete add query with the real account and creator. `removePrevious`
     /// deletes the item(s) being replaced; errSecItemNotFound counts as nothing to remove.
-    static func add(_ item: [String: Any], operations: Operations = .init(),
+    package static func add(_ item: [String: Any], operations: Operations = .init(),
                     removePrevious: () -> OSStatus) -> Outcome {
         guard let account = item[kSecAttrAccount as String] as? String,
               let realCreator = item[kSecAttrCreator as String] as? NSNumber else {
@@ -90,18 +96,18 @@ enum KeychainReplace {
         return Outcome(status: direct, removedPrevious: removed == errSecSuccess)
     }
 
-    struct Settled {
+    package struct Settled {
         /// False when the enumeration or a removal failed.
-        var complete = true
+        package var complete = true
         /// Items that took their real account.
-        var finished = 0
+        package var finished = 0
     }
 
     /// Items `query` matches that still carry the pending creator. With `finish`, each one
     /// takes its real account if nothing holds that account now, and is removed once Vane's own
     /// item holds it; one that can't be finished otherwise stays for the next launch.
     /// `query` names the class and the owner's scope, never the creator.
-    static func settle(_ query: [String: Any], finish: Bool, operations: Operations = .init(),
+    package static func settle(_ query: [String: Any], finish: Bool, operations: Operations = .init(),
                        including: ([String: Any]) -> Bool = { _ in true }) -> Settled {
         var q = query
         q[kSecAttrCreator as String] = pendingCreator

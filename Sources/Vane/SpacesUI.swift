@@ -3,14 +3,9 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Native finger tracking only republishes the small footer, not sidebar lists or tint.
-@MainActor final class SpaceFooterProgress: ObservableObject {
-    @Published var drag: CGFloat?
-}
-
 /// Only the sliding sections, tint and footer track these per-frame gesture values.
 /// Publishing them on TabStore would invalidate the entire browser on every scroll event.
-@MainActor final class SpaceGesture: ObservableObject {
+@MainActor package final class SpaceGesture: ObservableObject {
     let monitor = SwipeMonitor()
     struct Presentation: Equatable {
         var drag: CGFloat = 0
@@ -84,10 +79,7 @@ import UniformTypeIdentifiers
     var liveContentDrag: CGFloat { profileSliding ? 0 : drag }
 
     /// While native surfaces follow the fingers, keep raw input out of SwiftUI publication.
-    let footer = SpaceFooterProgress()
-    var nativeDrag: CGFloat? {
-        didSet { if footer.drag != nativeDrag { footer.drag = nativeDrag } }
-    }
+    var nativeDrag: CGFloat?
     var trackGround: ((Double) -> Void)?
     // The floating sidebar shares the window's wash without taking ownership of
     // its native gesture callbacks. Both registrations may arrive in either order.
@@ -111,15 +103,15 @@ import UniformTypeIdentifiers
         get { read(\.swiping) }
         set { write(\.swiping, newValue) }
     }
-    var travelsFavorites: Bool {
+    package var travelsFavorites: Bool {
         get { read(\.travelsFavorites) }
         set { write(\.travelsFavorites, newValue) }
     }
     var sidebarOffset: CGFloat = 0
-    var strip: [Space]?
-    var neighbour: Space?
-    var previewDirection = 0
-    var previews: [UUID: SpacePreviewList] = [:]
+    package var strip: [Space]?
+    package var neighbour: Space?
+    package var previewDirection = 0
+    package var previews: [UUID: SpacePreviewList] = [:]
     /// Only for a store with no window yet; see `TabStore.sidebarPointer`.
     let pointer = SidebarPointer()
     /// The sidebar stays on its captured origin while the active page changes immediately.
@@ -167,7 +159,7 @@ extension Look {
     /// Returning from a canceled drag keeps its gentler timing.
     static let spaceReturn = Animation.spring(response: 0.16, dampingFraction: 0.9)
     /// A footer-height target leaves room for a rounded hover fill around the glyph.
-    static let spaceDotHit: CGFloat = Look.footer
+    package static let spaceDotHit: CGFloat = Look.footer
 }
 
 // MARK: - The Space's name
@@ -177,7 +169,7 @@ extension Look {
 /// something the user is already looking at.
 struct SpaceName: View {
     @ObservedObject var store: TabStore
-    let space: Space?
+    package let space: Space?
     /// What a window outside any Space shows instead — the profile's name.
     let fallback: String
     @State private var draft = ""
@@ -226,8 +218,10 @@ struct NewSpaceButton: View {
         /// Inside the top row's glass capsule, beside the sidebar toggle.
         case toolbar
     }
+    let store: TabStore
+    /// `store.editingSpace`, handed down: the button draws nothing else of the store.
+    let editingSpace: UUID?
     var placement: Placement = .footer
-    @EnvironmentObject var store: TabStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var menuAnchor = ChromeMenuAnchor()
     @ObservedObject private var batterySaver = BatterySaver.shared
@@ -267,13 +261,13 @@ struct NewSpaceButton: View {
             .vaneTooltip("Create Something", hint: "Folder, Easel, Split, Tab, or Space", enabled: !menuAnchor.isPresented)
             .accessibilityLabel(menuAnchor.isPresented ? "Close creation menu" : "New Folder, Easel, Split, Tab, or Space")
             .onDisappear { if menuAnchor.isPresented { ChromeMenu.shared.dismiss() } }
-            .popover(isPresented: Binding(get: { store.editingSpace != nil },
+            .popover(isPresented: Binding(get: { editingSpace != nil },
                                           set: { if !$0 { store.editingSpace = nil } }),
                      arrowEdge: placement == .footer ? .top : .bottom) {
                 // The strip, not this profile's list: `+` can make a Space in another
                 // profile, and the editor that opens on it hangs off this same button.
-                if let id = store.editingSpace, let space = store.strip.first(where: { $0.id == id }) {
-                    ThemeEditor(store: store, space: space, naming: true)
+                if let id = editingSpace, let space = store.strip.first(where: { $0.id == id }) {
+                    SpaceToolsHooks.themeEditor(store: store, space: space, naming: true)
                 }
             }
     }
@@ -362,12 +356,19 @@ struct NewSpaceButton: View {
 /// for "Move to Space"); a dot dropped on it reorders the strip.
 struct SpaceDrop: DropDelegate {
     let store: TabStore
-    let space: Space
+    package let space: Space
     /// The strip's order before the drag, which a dot reorder is measured against.
-    let strip: [UUID]
+    package let strip: [UUID]
     @Binding var over: Bool
 
-    func validateDrop(info: DropInfo) -> Bool {
+    func validateDrop(info: DropInfo) -> Bool { validate() }
+    func dropEntered(info: DropInfo) { entered() }
+    func dropExited(info: DropInfo) { exited() }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool { perform() }
+
+    // The same, for a native dot (`NativeSpaceDotView`): nothing here reads the drop itself.
+    func validate() -> Bool {
         // A tab may not cross profiles: its page belongs to this profile's cookie jar and its
         // history, and `Spaces.move` only ever writes into a Space this store owns. Refused
         // here rather than in `performDrop` so the dot never lights up as somewhere to drop.
@@ -375,14 +376,13 @@ struct SpaceDrop: DropDelegate {
         // The dragged dot itself accepts the drop: it already stands where it will land.
         return SpaceDragging.shared.id != nil
     }
-    func dropEntered(info: DropInfo) {
+    func entered() {
         guard Dragging.shared.tab == nil else { over = true; return }
         if SpaceDragging.shared.id != space.id { SpaceDragging.shared.enter(space.id, strip: strip) }
     }
-    func dropExited(info: DropInfo) { over = false }
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func exited() { over = false }
 
-    func performDrop(info: DropInfo) -> Bool {
+    func perform() -> Bool {
         over = false
         if Dragging.shared.tab != nil {
             // A dragged multi-select moves as one, in the order its rows were drawn.
@@ -465,20 +465,17 @@ extension View {
 /// Profile favourites travel with the incoming Space only at a profile boundary.
 /// Observing the gesture here keeps the rest of the browser out of per-frame updates.
 struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
-    // Section membership changes must refresh the shell's readiness declaration
-    // even when the gesture, store identity and generic section view stay equal.
-    @SidebarObserved var store: TabStore
+    /// Deaf to folding: the readiness declaration, which folding changes, is
+    /// `SpaceStripReadiness`'s.
+    @SidebarMembershipObserved var store: TabStore
     let favorites: Favorites
     let sections: Sections
     private let favoriteCount: Int
     @ObservedObject private var gesture: SpaceGesture
-    @Environment(\.nativeCachedSidebarBatches) private var nativeCachedBatches
-    @State private var readinessPinnedRows = Feel02SidebarRowsCache()
-    @State private var readinessTodayRows = Feel02SidebarRowsCache()
     @State private var readinessOwnerID = UUID()
 
-    init(store: TabStore, favorites: Favorites, sections: Sections) {
-        _store = SidebarObserved(wrappedValue: store)
+    package init(store: TabStore, favorites: Favorites, sections: Sections) {
+        _store = SidebarMembershipObserved(wrappedValue: store)
         self.favorites = favorites
         self.sections = sections
         favoriteCount = store.tabs.filter { $0.kind == .favourite }.count
@@ -498,19 +495,8 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
         store.window?.contentView is BrowserWindowHost && gesture.sectionsView != nil
     }
 
-    private func declareNativePopulation(_ scope: SidebarNativeReadinessScope) -> [String: [String]]? {
-        guard nativeCachedBatches || NativeCachedSidebarBatchesExperiment.enabled else { return nil }
-        let pinned = readinessPinnedRows.resolve(in: store, shape: store.pins).rows
-        let today = readinessTodayRows.resolve(in: store, shape: store.todayShape).rows
-        let sections = ["today": today.map(\.id),
-                        "pinned": store.pinnedSectionCollapsed ? [] : pinned.map(\.id)]
-        SidebarNativeReadinessCoordinator.shared.expectPopulation(scope, sections: sections, populationOwnerID: readinessOwnerID)
-        return sections
-    }
-
     var body: some View {
         let readinessScope = SidebarNativeReadinessScope(store: store, spaceID: store.currentSpaceID)
-        let readinessSections = declareNativePopulation(readinessScope)
 
         // Keep both sections in one tree when a gesture starts, reverses or springs back.
         // Only profile boundaries move the grid; ordinary Space switches leave it fixed.
@@ -518,7 +504,6 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
             favorites.offset(x: gesture.travelsFavorites ? gesture.liveContentDrag : 0)
             ZStack(alignment: .topLeading) {
                 sections.spaceSlide(store)
-                    .environment(\.sidebarNativeReadinessScope, readinessScope)
                     .environment(\.sidebarNativeReadinessOwnerID, readinessOwnerID)
                     .transaction(value: store.currentSpaceID) {
                         if gesture.swiping {
@@ -540,10 +525,8 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
                         .accessibilityHidden(true)
                 }
             }
-            .background(SpaceStripAnchor(store: store, gesture: gesture, moving: false, sectionsOnly: true,
-                                         renderedSpaceID: store.currentSpaceID,
-                                         renderedAtRest: !gesture.swiping && !gesture.profileSliding && gesture.drag == 0,
-                                         readinessSections: readinessSections, readinessOwnerID: readinessOwnerID))
+            .background(SpaceStripReadiness(store: store, gesture: gesture, scope: readinessScope,
+                                            ownerID: readinessOwnerID))
             .opacity(gesture.profileSliding ? 0 : 1)
         }
         .background(SpaceStripAnchor(store: store, gesture: gesture, moving: false))
@@ -562,6 +545,36 @@ struct SpaceSidebarStrip<Favorites: View, Sections: View>: View {
             SpaceSidebarPreview(preview: store.swipePreview(in: space), spaceID: space.id,
                 drag: gesture.drag, direction: gesture.previewDirection, favoriteCount: favoriteCount)
         }
+    }
+}
+
+/// The rows the sections will mount, declared to the shell's readiness. Section membership
+/// changes, folding included, must refresh it even when the gesture, store identity and
+/// generic section view stay equal.
+private struct SpaceStripReadiness: View {
+    @SidebarObserved var store: TabStore
+    @ObservedObject var gesture: SpaceGesture
+    let scope: SidebarNativeReadinessScope
+    let ownerID: UUID
+    @Environment(\.nativeCachedSidebarBatches) private var nativeCachedBatches
+    @State private var pinnedRows = Feel02SidebarRowsCache()
+    @State private var todayRows = Feel02SidebarRowsCache()
+
+    private func declareNativePopulation() -> [String: [String]]? {
+        guard nativeCachedBatches || NativeCachedSidebarBatchesExperiment.enabled else { return nil }
+        let pinned = pinnedRows.resolve(in: store, shape: store.pins).rows
+        let today = todayRows.resolve(in: store, shape: store.todayShape).rows
+        let sections = ["today": today.map(\.id),
+                        "pinned": store.pinnedSectionCollapsed ? [] : pinned.map(\.id)]
+        SidebarNativeReadinessCoordinator.shared.expectPopulation(scope, sections: sections, populationOwnerID: ownerID)
+        return sections
+    }
+
+    var body: some View {
+        SpaceStripAnchor(store: store, gesture: gesture, moving: false, sectionsOnly: true,
+                         renderedSpaceID: store.currentSpaceID,
+                         renderedAtRest: !gesture.swiping && !gesture.profileSliding && gesture.drag == 0,
+                         readinessSections: declareNativePopulation(), readinessOwnerID: ownerID)
     }
 }
 
@@ -673,7 +686,7 @@ private struct SpaceSlide: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var liveIdentity = LiveSidebarIdentity()
 
-    init(store: TabStore) {
+    package init(store: TabStore) {
         self.store = store
         gesture = store.spaceGesture
     }
@@ -709,14 +722,14 @@ private struct SpaceSlide: ViewModifier {
 /// Ceiling: a site never visited has no cached favicon. The label climbs the same ladder the
 /// real row does — a typed name, the tidied name, the name it was pinned under, the title
 /// the sidecar saved — and only a row nothing has ever named is its host.
-struct SpacePreviewList: View, Equatable {
+package struct SpacePreviewList: View, Equatable {
     @WindowSidebarWidth private var sidebarWidth
-    let space: Space
+    package let space: Space
     let liveTabs: [Tab]?
     private let identity = UUID()
     private let saved: [String: Parked]
     private let savedNames: [String: String]
-    let rows: (pinned: [Row], today: [Row])
+    package let rows: (pinned: [Row], today: [Row])
     private let todayCount: Int
     private let selectedID: UUID?
     private let selectedSavedRow: String?
@@ -728,11 +741,11 @@ struct SpacePreviewList: View, Equatable {
     private let pointer: SidebarPointer?
     private let splits: [Split]
     private let unlocked: Set<UUID>
-    private let live: LiveFolders?
+    private let live: LiveFoldersState?
     private let favoriteItems: [(url: URL?, tab: Tab?)]
     private let pinnedAvailable: Bool
-    let favorites: [URL]
-    let includingFavorites: Bool
+    package let favorites: [URL]
+    package let includingFavorites: Bool
     let pinnedCollapsed: Bool
     let eagerlyMountsVisibleRows: Bool
     private let tracksNativePopulation: Bool
@@ -745,9 +758,9 @@ struct SpacePreviewList: View, Equatable {
 
     /// Capture once, before the preview moves. Decoding interaction states and rebuilding
     /// folders in body would repeat disk work on every frame of a populated Space swipe.
-    init(space requested: Space, liveTabs: [Tab]?, state: Stash? = nil,
+    package init(space requested: Space, liveTabs: [Tab]?, state: Stash? = nil,
          favorites: [URL] = [], includingFavorites: Bool = false, pinnedCollapsed: Bool = false,
-         live: LiveFolders? = nil, renderStore: TabStore? = nil,
+         live: LiveFoldersState? = nil, renderStore: TabStore? = nil,
          favoriteTabs: [Tab] = [], unlocked: Set<UUID> = [], newProfile: Bool = false,
          selection: Set<UUID> = [], scrollOffset: CGFloat = 0, preservesSelection: Bool = false,
          pointer: SidebarPointer? = nil) {
@@ -812,7 +825,7 @@ struct SpacePreviewList: View, Equatable {
             let name = Self.savedName(url: item.url, kind: item.kind, profile: space.profileID, saved: capturedSaved)
             return ("\(item.kind)-\(item.url.absoluteString)", name)
         }, uniquingKeysWith: { first, _ in first })
-        let live = live ?? LiveFolders.existing(for: space.profileID)
+        let live = live ?? LiveFoldersState.existing(for: space.profileID)
         self.live = live
         capturedPRs = Dictionary((self.liveTabs ?? []).compactMap { tab in
             guard let folder = state?.pins.folder(holding: tab.id.uuidString), folder.live != nil,
@@ -840,14 +853,14 @@ struct SpacePreviewList: View, Equatable {
         coveredOffset = scrollOffset + screen
     }
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
+    package nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
 
-    enum Row {
+    package enum Row {
         case folder(Folder, depth: Int = 0, showsArrivals: Bool = false)
         case blank(Tab, depth: Int = 0)
         case site(URL, TabKind, Tab? = nil, depth: Int = 0, pr: GitHub.Row? = nil, savedIndex: Int? = nil)
 
-        var depth: Int {
+        package var depth: Int {
             switch self {
             case .folder(_, let depth, _), .blank(_, let depth), .site(_, _, _, let depth, _, _): return depth
             }
@@ -868,7 +881,7 @@ struct SpacePreviewList: View, Equatable {
         }
     }
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: Look.rowGap) {
             if includingFavorites { favoriteGrid }
             SpaceSectionsLayout(initialOffset: scrollOffset, animatesCutoffs: false) {
@@ -948,7 +961,7 @@ struct SpacePreviewList: View, Equatable {
     /// Disk shapes name URLs; live shapes name Tab IDs, so restore the former with the
     /// same counted URL mapping as the real section (duplicates remain distinct).
     private static func section(space: Space, kind: TabKind, tabs: [Tab]?,
-                                liveShape: Pins?, splits: [Split], live: LiveFolders?, unlocked: Set<UUID>)
+                                liveShape: Pins?, splits: [Split], live: LiveFoldersState?, unlocked: Set<UUID>)
         -> (rows: [Row], folderCount: Int) {
         let urls = kind == .pinned ? space.pinnedTabURLs ?? [] : space.tabURLs
         let loaded = tabs?.filter { $0.kind == kind }
@@ -1111,13 +1124,13 @@ struct SpacePreviewList: View, Equatable {
         .overlay { if developer { DeveloperTabBorder() } }
     }
 
-    func title(for row: Row) -> String {
+    package func title(for row: Row) -> String {
         if case .site(let url, let kind, nil, _, _, _) = row,
            let title = savedNames["\(kind)-\(url.absoluteString)"] { return title }
         return title(for: row, saved: saved)
     }
 
-    func title(for row: Row, saved: [String: Parked]) -> String {
+    package func title(for row: Row, saved: [String: Parked]) -> String {
         switch row {
         case .folder(let folder, _, _): return folder.name
         case .blank(let tab, _): return TidyTitles.title(for: tab)
@@ -1182,7 +1195,7 @@ extension TabStore {
     }
 
     /// Cache the complete visual state once per neighbour, including a parked profile.
-    func swipePreview(in space: Space, includingFavorites: Bool = false) -> SpacePreviewList {
+    package func swipePreview(in space: Space, includingFavorites: Bool = false) -> SpacePreviewList {
         if !includingFavorites, spaceSwiping, let preview = spaceGesture.previews[space.id] { return preview }
         let state = previewState(in: space)
         let owner = previewOwner(for: space)
@@ -1306,7 +1319,8 @@ private struct SpaceSwipe: ViewModifier {
 /// on the store. Everything that can be got wrong — the threshold, the velocity, the band at
 /// the ends, the one-commit rule — lives in the pure state machine, where `check()` can hold
 /// it to account.
-@MainActor final class SwipeMonitor {
+@MainActor package final class SwipeMonitor {
+    package init() {}
     private(set) var preparedSlides: [UUID: ProfileSpaceSlide] = [:]
     private var preparation: DispatchWorkItem?
     private var preparationNotBefore: TimeInterval = 0
@@ -1838,7 +1852,7 @@ private struct SpaceSwipe: ViewModifier {
         return true
     }
 
-    func install(_ store: TabStore) {
+    package func install(_ store: TabStore) {
         guard monitor == nil else { return }
         if let previous = self.store, previous !== store { remove() }
         self.store = store
@@ -2036,7 +2050,7 @@ private struct SpaceSwipe: ViewModifier {
         watchers = []
     }
 
-    func remove() {
+    package func remove() {
         preparationObservers.removeAll()
         preparationPeers.removeAll()
         preparationProfiles.removeAll()
@@ -2094,7 +2108,7 @@ private struct SpaceSwipe: ViewModifier {
     /// The gesture is gone rather than finished: put the strip back where an idle sidebar
     /// has it. A cut, not a spring — the fingers have already left, and there is nothing
     /// left for a spring to be the tail of.
-    func abort() {
+    package func abort() {
         forget()
         (store?.window?.contentView as? BrowserWindowHost)?.clearQueuedSpaceSelection()
         // Several teardown notifications can arrive for the same window. A committed
@@ -2448,6 +2462,7 @@ private struct SpaceSwipe: ViewModifier {
         // that drift is enough to lose the toss.
         claim = travelled.h > travelled.v * 1.5 ? .mine : .theirs
         guard claim == .mine else { return false }
+        NativeSidebarLiveScroll.end(in: window)
         // A momentum tail is claimed only to be consumed: no fingers are down to carry a
         // caught slide on. Catching the return of a short flick with it stopped that
         // return where it was, with nothing left to restart it.
@@ -2561,7 +2576,7 @@ struct PullPlus: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @ObservedObject private var gesture: SpaceGesture
 
-    init(store: TabStore) { gesture = store.spaceGesture }
+    package init(store: TabStore) { gesture = store.spaceGesture }
 
     var body: some View {
         let pull = gesture.pull
@@ -2591,134 +2606,11 @@ struct PullPlus: View {
 }
 
 /// Arc's Create a Space: the sidebar's sections give way to a name, a profile, a theme and
-/// two buttons. Nothing exists until Create Space is pressed; Cancel puts the sections back.
+/// two buttons. Shown only while a Space is being created; the form itself lives in
+/// VaneSpaceTools (`SidebarToolsHooks.createSpaceForm`). Not observing the store here, so
+/// the hook is called when the form appears, not on every store change.
 struct CreateSpaceForm: View {
-    @Environment(\.spaceChromeTheme) private var chromeTheme
-    @ObservedObject var store: TabStore
-    @ObservedObject private var profiles = ProfileManager.shared
-    @State private var name = ""
-    @State private var profile: Profile?
-    @State private var colorHex: String?
-    @State private var theming = false
-    @FocusState private var naming: Bool
-    /// Under the Library. Hidden, the sidebar around it stays enabled (see
-    /// `LibrarySidebarCoverGate`); this form's Return and Escape buttons must not fire.
-    @Environment(\.libraryCoversSidebar) private var covered
-    private var inert: Bool { covered || !store.sidebarShown && !store.sidebarPeeking }
+    let store: TabStore
 
-    private var chosenProfile: Profile {
-        profile ?? profiles.profiles.first { $0.id == store.profileID } ?? profiles.active
-    }
-
-    var body: some View {
-        VStack(spacing: Look.inset) {
-            Spacer(minLength: Look.rowHeight)
-            Image(systemName: "square.stack.3d.up.fill")
-                .font(.system(size: 40, weight: .regular))
-                .foregroundStyle(Look.inkSecondary)
-                .padding(.bottom, Look.inset)
-            Text("Create a Space").font(Look.dialogTitle)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(Look.inkPrimary)
-            Text("Separate your tabs for life, work, projects, and more.")
-                .font(Look.text).foregroundStyle(Look.inkSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, Look.inset * 2)
-            field {
-                Image(systemName: "plus.square.dashed").frame(width: Look.tileIcon)
-                TextField("Space name…", text: $name)
-                    .textFieldStyle(.plain)
-                    .focused($naming)
-                    .onSubmit(create)
-            }
-            field {
-                Image(systemName: "person.crop.square").frame(width: Look.tileIcon)
-                Text("Profile")
-                Spacer(minLength: 0)
-                Menu {
-                    ForEach(profiles.profiles) { p in
-                        Button(p.name) { profile = p }
-                    }
-                } label: {
-                    Text(chosenProfile.name).lineLimit(1)
-                }
-                .menuStyle(.borderlessButton).tint(Look.inkSecondary)
-            }
-            field {
-                Image(systemName: "paintbrush").frame(width: Look.tileIcon)
-                Button(colorHex == nil ? "Choose a Theme" : "Theme") { theming.toggle() }
-                    .buttonStyle(.plain)
-                Spacer(minLength: 0)
-                if let colorHex, let color = Color(hex: colorHex) {
-                    Circle().fill(color).frame(width: 14, height: 14)
-                }
-            }
-            if theming {
-                // The first page of the theme editor's own swatches: one tap, one colour.
-                // The full editor, with its gradients and grain, is a right-click away once
-                // the Space exists.
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: Look.swatch * 0.6),
-                                           spacing: Look.inset / 2)], spacing: Look.inset / 2) {
-                    ForEach(Look.themeSwatches.prefix(Look.swatchPage), id: \.self) { hex in
-                        Button { colorHex = hex; theming = false } label: {
-                            Circle().fill(Color(hex: hex) ?? .clear)
-                                .frame(width: Look.swatch * 0.6, height: Look.swatch * 0.6)
-                                .overlay(Circle().stroke(Look.inkPrimary,
-                                                         lineWidth: colorHex == hex ? 2 : 0))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Theme colour \(hex)")
-                    }
-                }
-                .padding(.vertical, Look.inset / 2)
-            }
-            Spacer(minLength: 0)
-            Button(action: create) {
-                Text("Create Space").font(Look.rowTitle).frame(maxWidth: .infinity)
-                    .frame(height: Look.rowHeight)
-            }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-            .disabled(cleaned == nil)
-            Button {
-                store.showWorkspaceTemplates(for: chosenProfile.id, creatingSpace: true, creationName: cleaned)
-            } label: {
-                Label("Use Template", systemImage: "rectangle.stack")
-                    .font(Look.text)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: Look.rowHeight)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(TactileButtonStyle())
-            .foregroundStyle(Look.inkSecondary)
-            Button("Cancel") { store.cancelCreatingSpace() }
-                .buttonStyle(.plain)
-                .foregroundStyle(Look.inkSecondary)
-                .keyboardShortcut(.cancelAction)
-                .padding(.bottom, Look.inset)
-        }
-        .padding(.horizontal, Look.inset)
-        .disabled(inert)
-        .onAppear { naming = true }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Create a Space")
-    }
-
-    private var cleaned: String? { TabActions.cleanName(name) }
-
-    private func create() {
-        guard let cleaned else { return }
-        store.createSpace(named: cleaned, in: chosenProfile, colorHex: colorHex)
-    }
-
-    @ViewBuilder private func field<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: Look.rowSpacing) { content() }
-            .font(Look.rowTitle)
-            .foregroundStyle(Look.inkPrimary)
-            .padding(.horizontal, Look.rowInset)
-            .frame(height: Look.rowHeight)
-            .background(chromeTheme.selected, in: .rect(cornerRadius: Look.pillRadius))
-    }
+    var body: some View { SidebarToolsHooks.createSpaceForm(store) }
 }

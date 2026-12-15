@@ -3,19 +3,21 @@ import SwiftUI
 
 /// One accepted download, routed to its originating window. This is transient UI state;
 /// loading history or switching profiles must never replay the arrival animation.
-@MainActor final class DownloadFeedback: ObservableObject {
-    static let started = Notification.Name("VaneDownloadStarted")
+@MainActor package final class DownloadFeedback: ObservableObject {
+    package static let started = Notification.Name("VaneDownloadStarted")
+    /// Explicit so VaneWindows' welcome preview can own an idle one.
+    package init() {}
     static let flightSeconds = 1.1
 
     struct Origin { weak var window: NSWindow? }
 
-    final class Start: Identifiable {
-        let id = UUID()
-        let name: String
-        let profileID: UUID
-        weak var window: NSWindow?
+    package final class Start: Identifiable {
+        package let id = UUID()
+        package let name: String
+        package let profileID: UUID
+        package weak var window: NSWindow?
 
-        init(name: String, profileID: UUID, window: NSWindow?) {
+        package init(name: String, profileID: UUID, window: NSWindow?) {
             self.name = name
             self.profileID = profileID
             self.window = window
@@ -182,11 +184,13 @@ private struct PageSlide: ViewModifier {
     }
 }
 
-struct LibraryDownloadGlyph: View {
+package struct LibraryDownloadGlyph: View {
     let filled: Bool
     let hovered: Bool
 
-    var body: some View {
+    package init(filled: Bool, hovered: Bool) { self.filled = filled; self.hovered = hovered }
+
+    package var body: some View {
         // The bucket itself never changes: the landed arrow sits on its corner instead.
         LibraryBucket(filled: filled, hovered: hovered)
     }
@@ -195,7 +199,7 @@ struct LibraryDownloadGlyph: View {
 /// Measure the live page and the actual Library control in the same window overlay,
 /// including when the sidebar is floating or has been resized.
 struct DownloadFeedbackBounds: PreferenceKey {
-    enum Target: Hashable { case page, bucket }
+    package enum Target: Hashable { case page, bucket }
     static let defaultValue: [Target: Anchor<CGRect>] = [:]
 
     /// With chrome hidden, give the flight a visible landing point inside the page.

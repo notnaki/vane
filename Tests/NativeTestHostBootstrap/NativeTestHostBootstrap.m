@@ -3,6 +3,8 @@
 #include <stdio.h>
 
 static bool bootstrapRan;
+// Tests/VaneTests/InstallFeatures.swift: connects feature modules to vane, as launch does.
+extern void VaneTestsInstallFeatures(void) __attribute__((weak_import));
 static bool bootstrapWasEarly;
 static bool bootstrapConfigured;
 
@@ -27,6 +29,8 @@ static void VaneConfigureNativeTestHost(void)
             [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
             bootstrapConfigured = ![defaults boolForKey:@"NSEventConcurrentProcessingEnabled"];
         }
+        if (VaneTestsInstallFeatures)
+            VaneTestsInstallFeatures();
         fprintf(stderr, "Native test host bootstrap: beforeAppKit=%s, configured=%s\n",
                 bootstrapWasEarly ? "true" : "false", bootstrapConfigured ? "true" : "false");
     }

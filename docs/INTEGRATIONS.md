@@ -268,7 +268,7 @@ treated as page content, but answers can still be wrong or swayed by the page.
 
 ### Link summaries and titles
 
-With **Settings → General → Previews → Preview links on hover** on, pausing over a link
+With **Settings → Max → Link Previews** on, pausing over a link
 shows its title, screenshot and description. With Max on, a two-sentence summary follows.
 Battery Saver pauses link previews.
 
@@ -300,7 +300,8 @@ requests, since they have no team ID, so try them in a build signed with your te
 ## GitHub Live Folders
 
 A Live Folder is a pinned folder of GitHub pull requests. Choose **New Live Folder…** from
-a Space's menu, then pick pull requests you're involved in or one repository, optionally
+a Space's menu, then pick pull requests you're involved in, ones opened on your own repositories (**On My
+Repos**), or one repository, optionally
 only recent ones. It refreshes every five minutes, when you unfold it, or with
 **Refresh Now**. A row you take out stays out. A folder shows up to 200 pull requests.
 

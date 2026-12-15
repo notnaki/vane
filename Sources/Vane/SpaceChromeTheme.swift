@@ -4,14 +4,14 @@ import SwiftUI
 
 /// Window-local surfaces and accents follow the large primary dot. Interaction
 /// overlays stay neutral, so hovering lifts the surface without adding another hue.
-struct SpaceChromeTheme: Equatable {
+package struct SpaceChromeTheme: Equatable {
     var primary: ThemeColor?
     /// Mac style's command bar and chrome menus: system material, label colours, and the
     /// accent for selection, instead of the Space-tinted near-black bubble. See `floating`.
     var system = false
 
-    init(primary: ThemeColor? = nil) { self.primary = primary }
-    init(space: Space?, fallback: String) {
+    package init(primary: ThemeColor? = nil) { self.primary = primary }
+    package init(space: Space?, fallback: String) {
         primary = space.flatMap { Spaces.palette(of: $0).first } ?? ThemeColor(hex: fallback)
     }
 
@@ -22,18 +22,30 @@ struct SpaceChromeTheme: Equatable {
     }
 
     var favoriteSelected: Color { Look.ink(0.32) }
-    var pillFill: Color { Look.pillFill }
-    var controlFill: Color { Look.controlFill }
-    var cardFill: Color { Look.cardFill }
-    var barFill: Color { system ? MacSurface.fill : primary == nil ? Look.barFill : bubble }
-    var barSelected: Color { system ? .accentColor : Look.barSelected }
+    package var pillFill: Color { Look.pillFill }
+    package var controlFill: Color { Look.controlFill }
+    package var cardFill: Color { Look.cardFill }
+    package var barFill: Color { system ? MacSurface.fill : primary == nil ? Look.barFill : bubble }
+    package var barSelected: Color { system ? .accentColor : Look.barSelected }
+    /// The command bar's selected row, which Arc paints in the Space's own colour: a grey
+    /// Space gets a dark grey, a vivid one a vivid block. Saturation lifts the lightness so
+    /// strong hues stay strong, and the luminance cap keeps white text readable on yellows.
+    package var barHighlight: Color {
+        if system { return .accentColor }
+        guard let primary else { return Look.barHighlight }
+        let hsl = primary.hsl
+        // HSL calls a barely tinted near-white fully saturated; chroma does not.
+        let s = min(hsl.s, 2 * hsl.s * (1 - abs(2 * hsl.l - 1)))
+        return ThemeColor.hsl(h: hsl.h, s: s, l: 0.24 + 0.3 * s)
+            .bounded(luminance: 0.03...0.12).color
+    }
     var barHovered: Color { system ? MacSurface.hovered : Look.barHovered }
-    var accentSelected: Color { primary == nil ? Look.accentSelected : tone(0.58).opacity(0.16) }
+    package var accentSelected: Color { primary == nil ? Look.accentSelected : tone(0.58).opacity(0.16) }
     var paneFrame: Color { primary == nil ? Look.paneFrame : tone(0.62).opacity(0.5) }
     var dropHalf: Color { primary == nil ? Look.dropHalf : tone(0.58).opacity(0.22) }
     /// Keep native tinted controls readable even when the primary dot is near black
     /// or white. Preserve its hue while bounding luminance for both pale and dark UI.
-    var accent: Color {
+    package var accent: Color {
         guard let primary else { return .accentColor }
         return Self.accents.withLock { known in
             if let accent = known[primary] { return accent }
@@ -53,16 +65,16 @@ struct SpaceChromeTheme: Equatable {
     private static func accent(for primary: ThemeColor) -> Color {
         primary.bounded(luminance: 0.16...0.22).color
     }
-    var hovered: Color { Look.hovered }
-    var selected: Color { Look.selected }
+    package var hovered: Color { Look.hovered }
+    package var selected: Color { Look.selected }
     var selectedEdge: Color { primary == nil ? Look.selectedEdge : tone(0.62).opacity(0.65) }
     // Keep floating surfaces near black in lighter spaces, while allowing dark
     // primaries to take them all the way to black without a brightness floor.
-    var bubble: Color {
+    package var bubble: Color {
         system ? MacSurface.fill : tone(min(0.08, (primary?.hsl.l ?? 0.5) * 0.16), saturation: 0.65)
     }
     var bubbleHint: Color { tone(0.80, saturation: 0.35) }
-    var bubbleHover: Color { system ? .accentColor : Color.white.opacity(0.14) }
+    package var bubbleHover: Color { system ? .accentColor : Color.white.opacity(0.14) }
     /// This theme for the command bar and chrome menus: the system variant in Mac style.
     var floating: SpaceChromeTheme {
         var theme = self
@@ -76,7 +88,7 @@ private struct SpaceChromeThemeKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    var spaceChromeTheme: SpaceChromeTheme {
+    package var spaceChromeTheme: SpaceChromeTheme {
         get { self[SpaceChromeThemeKey.self] }
         set { self[SpaceChromeThemeKey.self] = newValue }
     }
@@ -96,7 +108,7 @@ private struct SpaceChromeModifier: ViewModifier {
 }
 
 extension View {
-    func spaceChrome(_ store: TabStore) -> some View {
+    package func spaceChrome(_ store: TabStore) -> some View {
         modifier(SpaceChromeModifier(store: store))
     }
 }

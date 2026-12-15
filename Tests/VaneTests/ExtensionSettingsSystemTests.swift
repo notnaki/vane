@@ -3,6 +3,7 @@ import AVFoundation
 import JavaScriptCore
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// `contentSettings`, `ChromeSetting`s (privacy, proxy, fontSettings), system information,
 /// `idle`, `i18n.detectLanguage` and `tts`: the host's rules, and what the injected script
@@ -12,19 +13,19 @@ import XCTest
     private var savedDefaults: UserDefaults!
     private var savedSettings: [String: ExtensionChromeSettings.Setting]!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         suite = "vane.tests.extension-settings.\(UUID())"
         savedDefaults = ExtensionChromeSettings.defaults
         savedSettings = ExtensionChromeSettings.settings
         ExtensionChromeSettings.defaults = UserDefaults(suiteName: suite)!
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         ExtensionChromeSettings.defaults = savedDefaults
         ExtensionChromeSettings.settings = savedSettings
         UserDefaults().removePersistentDomain(forName: suite)
-        super.tearDown()
+        try await super.tearDown()
     }
 
     func testContentPatternsMatchSitesAsChromeDoes() throws {

@@ -1,32 +1,42 @@
 import Foundation
 import WebKit
 
-struct SiteBoost: Codable, Equatable, Sendable {
-    var enabled = true
-    var font = ""
-    var textScale = 1.0
-    var background = ""
-    var textColor = ""
-    var linkColor = ""
-    var hidden: [String] = []
-    var css = ""
-    var script = ""
-    var scriptEnabled = false
-    var contrast = 1.0
-    var brightness = 1.0
-    var saturation = 1.0
-    var textCase = ""
+package struct SiteBoost: Codable, Equatable, Sendable {
+    package var enabled = true
+    package var font = ""
+    package var textScale = 1.0
+    package var background = ""
+    package var textColor = ""
+    package var linkColor = ""
+    package var hidden: [String] = []
+    package var css = ""
+    package var script = ""
+    package var scriptEnabled = false
+    package var contrast = 1.0
+    package var brightness = 1.0
+    package var saturation = 1.0
+    package var textCase = ""
+
+    package init(enabled: Bool = true, font: String = "", textScale: Double = 1.0, background: String = "",
+                 textColor: String = "", linkColor: String = "", hidden: [String] = [], css: String = "",
+                 script: String = "", scriptEnabled: Bool = false, contrast: Double = 1.0, brightness: Double = 1.0,
+                 saturation: Double = 1.0, textCase: String = "") {
+        self.enabled = enabled; self.font = font; self.textScale = textScale; self.background = background
+        self.textColor = textColor; self.linkColor = linkColor; self.hidden = hidden; self.css = css
+        self.script = script; self.scriptEnabled = scriptEnabled; self.contrast = contrast
+        self.brightness = brightness; self.saturation = saturation; self.textCase = textCase
+    }
 
     /// The Boost panel's font grid; "" is the website's own font.
-    static let fonts = ["", "Helvetica Neue", "Avenir Next", "Futura", "Gill Sans", "Optima", "Verdana",
+    package static let fonts = ["", "Helvetica Neue", "Avenir Next", "Futura", "Gill Sans", "Optima", "Verdana",
                         "Trebuchet MS", "Arial Rounded MT Bold", "Menlo", "Courier New", "Georgia", "Palatino",
                         "Times New Roman", "Baskerville", "Didot", "Hoefler Text", "American Typewriter",
                         "Snell Roundhand", "Copperplate", "Chalkboard SE"]
     /// Fonts every synced release accepts; see ICloudContentAdapter's `fontName`.
-    static let legacyFonts = ["", "Georgia", "Helvetica Neue", "Avenir Next", "Menlo", "Palatino", "Times New Roman"]
-    static let cases = ["", "lowercase", "uppercase", "capitalize"]
+    package static let legacyFonts = ["", "Georgia", "Helvetica Neue", "Avenir Next", "Menlo", "Palatino", "Times New Roman"]
+    package static let cases = ["", "lowercase", "uppercase", "capitalize"]
 
-    var sanitized: Self {
+    package var sanitized: Self {
         var copy = self
         if !Self.fonts.contains(font) { copy.font = "" }
         copy.textScale = textScale.isFinite ? min(2, max(0.75, textScale)) : 1
@@ -72,7 +82,7 @@ struct SiteBoost: Codable, Equatable, Sendable {
 
 extension SiteBoost {
     // Saved and synced Boosts predate some fields; a missing key keeps its default instead of dropping the Boost.
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init()
         func read<T: Decodable>(_ key: CodingKeys, _ path: WritableKeyPath<Self, T>) throws {
@@ -86,7 +96,7 @@ extension SiteBoost {
     }
 }
 
-@MainActor final class SiteBoostStore {
+@MainActor package final class SiteBoostStore {
     private struct Cached {
         var data: Data?
         var table: [String: SiteBoost]
@@ -128,15 +138,15 @@ extension SiteBoost {
 
     /// Standalone stores remain durable for import/check callers. The application store
     /// warms asynchronously and coalesces editor keystrokes before worker serialization.
-    init(defaults: UserDefaults, background: Bool = false) {
+    package init(defaults: UserDefaults, background: Bool = false) {
         self.defaults = defaults; self.writer = DefaultsWriter(defaults); self.background = background
     }
-    nonisolated static func key(_ profile: UUID) -> String { ProfileManager.defaultsKey("siteBoosts.v1", profile) }
+    package nonisolated static func key(_ profile: UUID) -> String { ProfileManager.defaultsKey("siteBoosts.v1", profile) }
     private nonisolated static func decoded(_ data: Data?) -> [String: SiteBoost] {
         guard let data, let raw = try? JSONDecoder().decode([String: SiteBoost].self, from: data) else { return [:] }
         return raw.filter { URL(string: $0.key).flatMap(SiteBoosts.origin) == $0.key }.mapValues(\.sanitized)
     }
-    func prepare(profiles: [UUID]) async {
+    package func prepare(profiles: [UUID]) async {
         for profile in profiles where cache[profile] == nil {
             let key = Self.key(profile), writer = writer
             let loaded = await lane.perform {
@@ -146,7 +156,7 @@ extension SiteBoost {
             if cache[profile] == nil { cache[profile] = Cached(data: loaded.0, table: loaded.1) }
         }
     }
-    func records(profile: UUID) -> [String: SiteBoost] {
+    package func records(profile: UUID) -> [String: SiteBoost] {
         // Pending local changes own the profile until the ordered publication completes.
         if dirty.contains(profile) { return cache[profile]?.table ?? [:] }
         let data = defaults.data(forKey: Self.key(profile))
@@ -155,8 +165,8 @@ extension SiteBoost {
         cache[profile] = Cached(data: data, table: table)
         return table
     }
-    func get(origin: String, profile: UUID) -> SiteBoost { records(profile: profile)[origin] ?? SiteBoost() }
-    func set(_ value: SiteBoost, origin: String, profile: UUID) {
+    package func get(origin: String, profile: UUID) -> SiteBoost { records(profile: profile)[origin] ?? SiteBoost() }
+    package func set(_ value: SiteBoost, origin: String, profile: UUID) {
         guard URL(string: origin).flatMap(SiteBoosts.origin) == origin else { return }
         var table = records(profile: profile)
         let value = value.sanitized
@@ -199,7 +209,7 @@ extension SiteBoost {
             return ok
         }
     }
-    func flush() async -> Bool {
+    package func flush() async -> Bool {
         repeat {
             for profile in Array(dirty) { submit(profile) }
             guard await lane.flush() else { return false }
@@ -228,23 +238,25 @@ extension SiteBoost {
     }
 }
 
-@MainActor enum SiteBoosts {
-    final class Document {
-        weak var tab: Tab?
-        let tabID: UUID
-        let origin: String
-        let stamp: Double // Captured only for diagnostics; identity uses tokens.
-        let token: String
-        var pageToken: String?
-        var tokenCapture: (id: UUID, task: Task<String?, Never>)?
-        var scriptRan = false
-        init(tab: Tab, origin: String, stamp: Double, token: String) { self.tab = tab; self.tabID = tab.id; self.origin = origin; self.stamp = stamp; self.token = token }
+@MainActor package enum SiteBoosts {
+    /// One page's Boost runtime, from its "ready" message to the next navigation. The
+    /// messages and script runs that fill it are in VaneReader (`SiteBoostRuntime.swift`).
+    package final class Document {
+        package weak var tab: Tab?
+        package let tabID: UUID
+        package let origin: String
+        package let stamp: Double // Captured only for diagnostics; identity uses tokens.
+        package let token: String
+        package var pageToken: String?
+        package var tokenCapture: (id: UUID, task: Task<String?, Never>)?
+        package var scriptRan = false
+        package init(tab: Tab, origin: String, stamp: Double, token: String) { self.tab = tab; self.tabID = tab.id; self.origin = origin; self.stamp = stamp; self.token = token }
     }
     private static let store = SiteBoostStore(defaults: .vane, background: true)
     private static var privateValues: [UUID: [String: SiteBoost]] = [:]
-    private static var documents: [UUID: Document] = [:]
+    package static var documents: [UUID: Document] = [:]
 
-    nonisolated static func origin(_ url: URL) -> String? {
+    package nonisolated static func origin(_ url: URL) -> String? {
         guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               var host = url.host()?.lowercased(), !host.isEmpty else { return nil }
         if host.contains(":"), !host.hasPrefix("[") { host = "[\(host)]" }
@@ -253,16 +265,16 @@ extension SiteBoost {
         return "\(scheme)://\(host)\(suffix)"
     }
 
-    static func prepare(profiles: [UUID]) async { await store.prepare(profiles: profiles) }
+    package static func prepare(profiles: [UUID]) async { await store.prepare(profiles: profiles) }
     static func flushPersistence() async -> Bool { await store.flush() }
-    static var synchronizationStore: SiteBoostStore { store }
+    package static var synchronizationStore: SiteBoostStore { store }
 
     static func document(for tab: Tab) -> Document? { documents[tab.id] }
-    static func records(profile: UUID) -> [String: SiteBoost] { store.records(profile: profile) }
-    static func value(origin: String, tab: Tab) -> SiteBoost {
+    package static func records(profile: UUID) -> [String: SiteBoost] { store.records(profile: profile) }
+    package static func value(origin: String, tab: Tab) -> SiteBoost {
         tab.isPrivate ? privateValues[tab.id]?[origin] ?? SiteBoost() : store.get(origin: origin, profile: tab.profileID)
     }
-    static func set(_ boost: SiteBoost, origin: String, tab: Tab) {
+    package static func set(_ boost: SiteBoost, origin: String, tab: Tab) {
         guard URL(string: origin).flatMap(Self.origin) == origin else { return }
         let boost = boost.sanitized
         if !tab.isPrivate {
@@ -279,7 +291,7 @@ extension SiteBoost {
     }
 
     /// Library actions also work when the boosted site has no open tab.
-    static func set(_ boost: SiteBoost, origin: String, profile: UUID) {
+    package static func set(_ boost: SiteBoost, origin: String, profile: UUID) {
         guard URL(string: origin).flatMap(Self.origin) == origin else { return }
         store.set(boost, origin: origin, profile: profile)
         for doc in documents.values {
@@ -290,151 +302,12 @@ extension SiteBoost {
         SiteChanges.shared.bump()
     }
 
-    static func receive(_ message: WKScriptMessage, tab: Tab) {
-        guard message.webView === tab.existingWeb, message.frameInfo.isMainFrame,
-              let body = message.body as? [String: Any], let origin = body["origin"] as? String,
-              let stamp = body["stamp"] as? Double, stamp.isFinite,
-              let token = body["token"] as? String, validToken(token),
-              let frameURL = message.frameInfo.request.url, Self.origin(frameURL) == origin,
-              let url = tab.currentURL, Self.origin(url) == origin else { return }
-        switch body["kind"] as? String {
-        case "ready", "restored":
-            let doc = Document(tab: tab, origin: origin, stamp: stamp, token: token)
-            documents[tab.id] = doc
-            apply(to: tab, document: doc)
-            if body["kind"] as? String == "restored" {
-                // BFCache restoration does not run document-end scripts again.
-                doc.scriptRan = true
-                Task { _ = await pageToken(document: doc) }
-            }
-        case "loaded":
-            guard let doc = documents[tab.id], doc.token == token, !doc.scriptRan else { return }
-            Task {
-                guard await pageToken(document: doc) != nil, documents[doc.tabID] === doc, !doc.scriptRan else { return }
-                doc.scriptRan = true
-                applyCurrent(doc)
-                let result = await runScript(document: doc)
-                if documents[doc.tabID] === doc, let tab = doc.tab { SiteBoostEditor.report(result, tab: tab) }
-            }
-        case "pick":
-            guard let doc = documents[tab.id], doc.token == token,
-                  let selector = body["selector"] as? String, !selector.isEmpty,
-                  selector.utf8.count <= 4096, SiteBoostEditor.acceptsPick(tab: tab) else { return }
-            SiteBoostEditor.pick(selector, tab: tab)
-        case "undo":
-            guard documents[tab.id]?.token == token, SiteBoostEditor.acceptsPick(tab: tab) else { return }
-            SiteBoostEditor.undo(tab: tab)
-        case "done":
-            guard documents[tab.id]?.token == token else { return }
-            SiteBoostEditor.stopZap(tab: tab)
-        default: break
-        }
-    }
-
-    private static func apply(to tab: Tab, document: Document) {
+    package static func apply(to tab: Tab, document: Document) {
         guard let web = tab.existingWeb else { return }
         let boost = value(origin: document.origin, tab: tab)
         web.callAsyncJavaScript("if (window.__vaneBoost?.documentToken === token && location.origin === origin) window.__vaneBoost.apply(css, scale);",
             arguments: ["token": document.token, "origin": document.origin, "css": boost.style, "scale": boost.enabled ? boost.textScale : 1],
             in: nil, in: SiteBoostScripts.world) { _ in }
-    }
-
-    static func zap(_ on: Bool, tab: Tab) {
-        guard let doc = documents[tab.id], let web = tab.existingWeb else { return }
-        web.callAsyncJavaScript("if (window.__vaneBoost?.documentToken === token && location.origin === origin) window.__vaneBoost.zap(on);",
-            arguments: ["token": doc.token, "origin": doc.origin, "on": on], in: nil, in: SiteBoostScripts.world) { _ in }
-    }
-
-    private static func validToken(_ token: String) -> Bool {
-        token.utf8.count == 32 && token.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-    }
-
-    // Keep strong Tab reads inside synchronous calls. Background document work can
-    // outlive Close while WebKit answers, but must not keep the closed tab alive.
-    private static func currentWeb(_ doc: Document) -> WKWebView? {
-        guard let tab = doc.tab, documents[doc.tabID] === doc else { return nil }
-        return tab.existingWeb
-    }
-
-    private static func currentBoost(_ doc: Document) -> SiteBoost? {
-        guard let tab = doc.tab, documents[doc.tabID] === doc else { return nil }
-        return value(origin: doc.origin, tab: tab)
-    }
-
-    private static func applyCurrent(_ doc: Document) {
-        guard let tab = doc.tab, documents[doc.tabID] === doc else { return }
-        apply(to: tab, document: doc)
-    }
-
-    private static func matches(_ doc: Document, web: WKWebView) async -> Bool {
-        guard currentWeb(doc) === web else { return false }
-        let matches: Bool = await withCheckedContinuation { continuation in
-            web.callAsyncJavaScript("return window.__vaneBoost?.documentToken === token && location.origin === origin;",
-                arguments: ["token": doc.token, "origin": doc.origin], in: nil, in: SiteBoostScripts.world) { result in
-                continuation.resume(returning: (try? result.get()) as? Bool ?? false)
-            }
-        }
-        return matches && currentWeb(doc) === web
-    }
-
-    /// timeOrigin can drift in a live WebKit document. Bind the immutable page marker
-    /// to its isolated token, checking both sides of the asynchronous cross-world read.
-    /// Manual and automatic script runs share this capture instead of racing it.
-    private static func pageToken(document doc: Document) async -> String? {
-        guard let web = currentWeb(doc), await matches(doc, web: web) else { return nil }
-        if let token = doc.pageToken { return token }
-        let capture: (id: UUID, task: Task<String?, Never>)
-        if let existing = doc.tokenCapture { capture = existing }
-        else {
-            capture = (UUID(), Task { @MainActor [weak web, weak doc] in
-                guard let web, let doc, await matches(doc, web: web) else { return nil }
-                let token: String? = await withCheckedContinuation { continuation in
-                    web.callAsyncJavaScript("return document.__vaneBoostPageToken;", arguments: [:], in: nil, in: .page) { result in
-                        continuation.resume(returning: (try? result.get()) as? String)
-                    }
-                }
-                guard let token, validToken(token), await matches(doc, web: web) else { return nil }
-                return token
-            })
-            doc.tokenCapture = capture
-        }
-        let token = await capture.task.value
-        if doc.tokenCapture?.id == capture.id { doc.tokenCapture = nil }
-        guard let token, currentWeb(doc) === web else { return nil }
-        doc.pageToken = token
-        return token
-    }
-
-    static func runScript(tab: Tab) async -> String {
-        guard let doc = documents[tab.id] else { return "Load a page first." }
-        return await runScript(document: doc)
-    }
-
-    private static func runScript(document doc: Document) async -> String {
-        guard let web = currentWeb(doc), var boost = currentBoost(doc) else { return "Load a page first." }
-        guard boost.enabled, boost.scriptEnabled else { return "Enable JavaScript to run this script." }
-        guard !boost.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "The script is empty." }
-        guard let token = await pageToken(document: doc) else { return "Page changed. Reload and try again." }
-        // The user's settings can change during token capture. Queue only current code
-        // and current opt-in, with no asynchronous gap after reading either one.
-        guard let current = currentBoost(doc) else { return "Page changed. Reload and try again." }
-        boost = current
-        guard boost.enabled, boost.scriptEnabled else { return "Enable JavaScript to run this script." }
-        guard !boost.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "The script is empty." }
-        // Compile user code directly through WebKit: page CSP can block JavaScript eval().
-        let source = SiteBoostScripts.guardedScript(boost.script)
-        let result: String = await withCheckedContinuation { continuation in
-            web.callAsyncJavaScript(source, arguments: ["__vaneOrigin": doc.origin, "__vaneToken": token], in: nil, in: .page) { result in
-                switch result {
-                case .success(let value): continuation.resume(returning: value as? String ?? "Script applied.")
-                case .failure(let error):
-                    let details = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
-                    continuation.resume(returning: String(details.prefix(500)))
-                }
-            }
-        }
-        guard documents[doc.tabID] === doc else { return "Page changed. Reload and try again." }
-        return result
     }
 
     /// A provisional load can be cancelled or turn into a download; its old document survives.
@@ -454,7 +327,7 @@ extension SiteBoost {
         for origin in matching { set(SiteBoost(), origin: origin, tab: tab) }
     }
 
-    static func forget(profile: UUID, deleting: Bool = false) {
+    package static func forget(profile: UUID, deleting: Bool = false) {
         store.forget(profile: profile, deleting: deleting)
         for doc in documents.values where doc.tab?.profileID == profile {
             if let tab = doc.tab { apply(to: tab, document: doc) }

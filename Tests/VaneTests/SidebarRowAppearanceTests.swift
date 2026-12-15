@@ -44,7 +44,7 @@ import XCTest
         }
     }
 
-    override func setUp() { TestEnvironment.prepare() }
+    override func setUp() async throws { TestEnvironment.prepare() }
 
     func testRowsFollowTheWindowsAppearance() throws {
         let model = Model(), seen = Seen()

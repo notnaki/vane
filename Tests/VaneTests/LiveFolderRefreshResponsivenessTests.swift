@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneLiveFolders
 
 private final class LiveRefreshReadGate: @unchecked Sendable {
     private let lock = NSLock()

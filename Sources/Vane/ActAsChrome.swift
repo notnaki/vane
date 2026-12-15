@@ -7,25 +7,25 @@ import WebKit
 ///
 /// A global Develop → User Agent choice wins: the user already picked an identity for every
 /// site, and quietly replacing it on one would make that menu lie.
-@MainActor enum ActAsChrome {
-    static let chromeUA = Settings.userAgents.first { $0.name == "Chrome" }!.value
+@MainActor package enum ActAsChrome {
+    package static let chromeUA = Settings.userAgents.first { $0.name == "Chrome" }!.value
 
     /// Private windows remember nothing on disk, the same way the blocker's exceptions do.
     private static var privateHosts: Set<String> = []
     static func endPrivateSession() { privateHosts = [] }
 
-    private static func key(_ profileID: UUID) -> String { ProfileManager.defaultsKey("actAsChromeHosts", profileID) }
+    package static func key(_ profileID: UUID) -> String { ProfileManager.defaultsKey("actAsChromeHosts", profileID) }
 
     static func hosts(profileID: UUID, isPrivate: Bool) -> Set<String> {
         isPrivate ? privateHosts : Set(UserDefaults.vane.stringArray(forKey: key(profileID)) ?? [])
     }
 
-    static func isOn(_ url: URL?, profileID: UUID, isPrivate: Bool) -> Bool {
+    package static func isOn(_ url: URL?, profileID: UUID, isPrivate: Bool) -> Bool {
         guard let host = url?.host()?.lowercased(), !host.isEmpty else { return false }
         return hosts(profileID: profileID, isPrivate: isPrivate).contains(host)
     }
 
-    static func set(_ host: String, on: Bool, profileID: UUID, isPrivate: Bool) {
+    package static func set(_ host: String, on: Bool, profileID: UUID, isPrivate: Bool) {
         let host = host.lowercased()
         guard !host.isEmpty else { return }
         var all = hosts(profileID: profileID, isPrivate: isPrivate)
@@ -39,15 +39,15 @@ import WebKit
     static var overridden: Bool { Settings.userAgent != safariUA }
 
     /// The identity a navigation to `url` goes out with.
-    static func userAgent(for url: URL?, profileID: UUID, isPrivate: Bool) -> String {
+    package static func userAgent(for url: URL?, profileID: UUID, isPrivate: Bool) -> String {
         resolve(global: Settings.userAgent, siteOn: isOn(url, profileID: profileID, isPrivate: isPrivate))
     }
 
-    static func resolve(global: String, siteOn: Bool, safari: String = safariUA) -> String {
+    package static func resolve(global: String, siteOn: Bool, safari: String = safariUA) -> String {
         siteOn && global == safari ? chromeUA : global
     }
 
-    static func toggle(_ tab: Tab) {
+    package static func toggle(_ tab: Tab) {
         guard let url = tab.currentURL, let host = url.host(), !overridden else { return }
         set(host, on: !isOn(url, profileID: tab.profileID, isPrivate: tab.isPrivate),
             profileID: tab.profileID, isPrivate: tab.isPrivate)
@@ -126,30 +126,4 @@ import WebKit
       define('userAgentData', data);
     })();
     """#
-
-    static func check() -> [(String, Bool)] {
-        let chrome = chromeUA, firefox = Settings.userAgents.first { $0.name == "Firefox" }!.value
-        let profile = UUID()
-        defer { UserDefaults.vane.removeObject(forKey: key(profile)) }
-        let site = URL(string: "https://Example.com/a")!, other = URL(string: "https://www.example.com/")!
-        set("EXAMPLE.com", on: true, profileID: profile, isPrivate: false)
-        let stored = UserDefaults.vane.stringArray(forKey: key(profile)) == ["example.com"]
-        let exact = isOn(site, profileID: profile, isPrivate: false) && !isOn(other, profileID: profile, isPrivate: false)
-        let privateApart = !isOn(site, profileID: profile, isPrivate: true)
-        set("example.com", on: false, profileID: profile, isPrivate: false)
-        set("p.test", on: true, profileID: profile, isPrivate: true)
-        let privateNotPersisted = UserDefaults.vane.object(forKey: key(profile)) == nil
-            && isOn(URL(string: "https://p.test/")!, profileID: UUID(), isPrivate: true)
-        set("p.test", on: false, profileID: profile, isPrivate: true)
-        return [
-            ("act as chrome: off by default", !isOn(site, profileID: UUID(), isPrivate: false)),
-            ("act as chrome: stored as the exact lowercased host", stored && exact),
-            ("act as chrome: private windows keep their own, in memory", privateApart && privateNotPersisted),
-            ("act as chrome: off again removes the key", UserDefaults.vane.object(forKey: key(profile)) == nil),
-            ("act as chrome: on uses the Chrome identity", resolve(global: "S", siteOn: true, safari: "S") == chrome),
-            ("act as chrome: off keeps the default", resolve(global: "S", siteOn: false, safari: "S") == "S"),
-            ("act as chrome: a Develop override wins", resolve(global: firefox, siteOn: true, safari: "S") == firefox),
-            ("act as chrome: the Chrome entry is a Chrome UA", chrome.contains(" Chrome/") && !chrome.contains("Version/")),
-        ]
-    }
 }

@@ -4,6 +4,7 @@ import SQLite3
 import CommonCrypto
 import CryptoKit
 @testable import vane
+@testable import VaneImport
 
 /// All databases, secrets and cookie stores here are synthetic and memory/temp-only.
 @MainActor final class ChromiumCookieImportTests: XCTestCase {
