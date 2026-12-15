@@ -834,10 +834,10 @@ package enum GitHubOAuth {
     /// made when it comes back, and the tab GitHub's consent page was opened in. One at a
     /// time — a second "New Live Folder…" while the consent page is still up shows the user
     /// that page again rather than starting another sign-in behind it.
-    package var pending: (state: String, verifier: String, thenCreate: Bool, tab: Tab.ID)?
+    package var pending: (state: String, verifier: String, thenCreate: Bool, tab: vane.Tab.ID)?
 
     /// The tab the consent page is on.
-    package var authTab: Tab.ID? { pending?.tab }
+    package var authTab: vane.Tab.ID? { pending?.tab }
 
     /// Whether a `vane:` navigation is the one this flow is waiting for. The redirect is
     /// only ever the main frame of the tab the consent page was opened in: an iframe on any
@@ -845,7 +845,7 @@ package enum GitHubOAuth {
     /// did would otherwise cancel a sign-in the user is in the middle of somewhere else.
     /// Everything else is cancelled and dropped — no toast, no closed tab, no `pending`
     /// cleared, and so nothing a page can learn from.
-    package nonisolated static func accepts(tabID: Tab.ID, pending: Tab.ID?, isMainFrame: Bool) -> Bool {
+    package nonisolated static func accepts(tabID: vane.Tab.ID, pending: vane.Tab.ID?, isMainFrame: Bool) -> Bool {
         isMainFrame && pending != nil && tabID == pending
     }
 
@@ -855,10 +855,10 @@ package enum GitHubOAuth {
         case open
         /// One is up already: show the user the tab it is on, rather than a second consent
         /// page and a second `state` that quietly voids the first.
-        case show(Tab.ID)
+        case show(vane.Tab.ID)
     }
 
-    package nonisolated static func consent(pending: Tab.ID?, open tabs: [Tab.ID]) -> Consent {
+    package nonisolated static func consent(pending: vane.Tab.ID?, open tabs: [vane.Tab.ID]) -> Consent {
         if let pending, tabs.contains(pending) { return .show(pending) }
         return .open
     }

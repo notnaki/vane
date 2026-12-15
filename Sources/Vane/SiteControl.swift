@@ -498,7 +498,7 @@ extension SiteControlModel {
     }
 
     /// Inspect the exact tab's store before choosing which website data to clear.
-    static func clearSiteData(host: String, tab: Tab) {
+    package static func clearSiteData(host: String, tab: Tab) {
         guard !host.isEmpty else { return }
         SettingsHooks.showWebsiteData(host, tab)
     }
