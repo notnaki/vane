@@ -5,12 +5,14 @@ import io
 import os
 import pathlib
 import plistlib
+import random
 import stat
 import struct
 import subprocess
 import tempfile
 import zipfile
 import warnings
+import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -42,6 +44,31 @@ def patch(data, signature, offset, fmt, value):
     struct.pack_into(fmt, result, result.index(signature) + offset, value)
     return result
 
+def deflate_chunk_boundary():
+    # End the first input chunk exactly when inflate fills its output buffer.
+    sample = random.Random(222).randbytes(65_536)
+    for count in range(65_000, 65_537):
+        prefix = sample[:count] + bytes(65_536 - count)
+        compressor = zlib.compressobj(wbits=-15)
+        head = compressor.compress(prefix) + compressor.flush(zlib.Z_SYNC_FLUSH)
+        if len(head) == 65_536:
+            break
+    else:
+        raise AssertionError("Could not construct a DEFLATE chunk boundary")
+    suffix = b'next input chunk'
+    compressed = head + compressor.compress(suffix) + compressor.flush()
+    body = prefix + suffix
+    name = 'Vane.app/chunks'
+    original = archive([(name, body, stat.S_IFREG | 0o644)])
+    central = struct.unpack_from('<I', original, len(original) - 6)[0]
+    start = 30 + len(name)
+    local = original[:start]
+    entries = original[central:]
+    struct.pack_into('<I', local, 18, len(compressed))
+    struct.pack_into('<I', entries, 20, len(compressed))
+    struct.pack_into('<I', entries, len(entries) - 6, start + len(compressed))
+    return local + compressed + entries, body
+
 
 with tempfile.TemporaryDirectory(prefix='vane-update-archive-') as temporary:
     root = pathlib.Path(temporary)
@@ -56,6 +83,7 @@ with tempfile.TemporaryDirectory(prefix='vane-update-archive-') as temporary:
     two_files = archive([('Vane.app/a', b'x' * 60, stat.S_IFREG | 0o644),
                          ('Vane.app/b', b'y' * 60, stat.S_IFREG | 0o644)])
     metadata = bytes.fromhex('0005160700020000') + b'\0' * 18
+    chunks, chunk_body = deflate_chunk_boundary()
     cases = [('metadata accepted', archive([('Vane.app/._payload', metadata, stat.S_IFREG | 0o644)]), '', True),
              ('metadata not materialized', archive([('Vane.app/._payload', metadata, stat.S_IFREG | 0o644)]), '', True),
              ('metadata invalid', archive([('Vane.app/._payload', b'not metadata', stat.S_IFREG | 0o644)]), '', False),
@@ -65,6 +93,7 @@ with tempfile.TemporaryDirectory(prefix='vane-update-archive-') as temporary:
              ('version mismatch', patch(good, b'PK\x03\x04', 4, '<H', 10), '', False),
              ('overlapping local records', patch(many, b'PK\x01\x02', 42, '<I', 1), '', False),
              ('normal deflate', good, '', True),
+             ('deflate across a full input and output chunk', chunks, '', True),
              ('normal stored', archive([('Vane.app/payload', b'hello', stat.S_IFREG | 0o644)], zipfile.ZIP_STORED), '', True),
              ('data descriptors', archive([('Vane.app/data', b'descriptor payload', stat.S_IFREG | 0o644)], streaming=True), '', True),
              ('compressed budget', good, 'compressed', False),
@@ -102,6 +131,8 @@ with tempfile.TemporaryDirectory(prefix='vane-update-archive-') as temporary:
         if accepted and name == 'normal deflate':
             payload = destination / 'Vane.app/Contents/payload'
             ok = ok and payload.read_bytes() == b'correct payload' and bool(payload.stat().st_mode & stat.S_IXUSR)
+        if accepted and name == 'deflate across a full input and output chunk':
+            ok = ok and (destination / 'Vane.app/chunks').read_bytes() == chunk_body
         if accepted and name == 'metadata not materialized':
             ok = ok and not (destination / 'Vane.app/._payload').exists()
         if accepted and name == 'set-id executable sanitized':
