@@ -12,8 +12,9 @@ package struct Keybinding: Codable, Hashable, Sendable {
 
     /// ponytail: our own flag set rather than `NSEvent.ModifierFlags`, purely because that
     /// one is not Codable and this has to survive in UserDefaults.
-    struct Mods: OptionSet, Codable, Hashable, Sendable {
-        let rawValue: Int
+    package struct Mods: OptionSet, Codable, Hashable, Sendable {
+        package let rawValue: Int
+        package init(rawValue: Int) { self.rawValue = rawValue }
         static let control = Mods(rawValue: 1 << 0)
         static let option  = Mods(rawValue: 1 << 1)
         static let shift   = Mods(rawValue: 1 << 2)
@@ -23,9 +24,9 @@ package struct Keybinding: Codable, Hashable, Sendable {
     /// Always canonical: lowercased, one character (or one function-key scalar). Empty
     /// means unassigned.
     private(set) var key: String
-    private(set) var mods: Mods
+    package private(set) var mods: Mods
 
-    static let unassigned = Keybinding("", [])
+    package static let unassigned = Keybinding("", [])
 
     /// The only initialiser, so every binding — a default, a decoded one, a recorded one —
     /// goes through the same canonicalisation and can therefore be compared with `==`.
@@ -53,7 +54,7 @@ package struct Keybinding: Codable, Hashable, Sendable {
 
     /// From a key-down event, so a recorder view can capture one. Nil for events that
     /// carry no character at all (modifier presses, dead keys).
-    init?(event: NSEvent) {
+    package init?(event: NSEvent) {
         guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty else { return nil }
         var mods: Mods = []
         let flags = event.modifierFlags
@@ -64,12 +65,12 @@ package struct Keybinding: Codable, Hashable, Sendable {
         self.init(chars, mods)
     }
 
-    var isAssigned: Bool { !key.isEmpty }
+    package var isAssigned: Bool { !key.isEmpty }
 
     // MARK: Display
 
     /// Conventional macOS order: ⌃⌥⇧⌘ then the key. `---` when unassigned.
-    var display: String {
+    package var display: String {
         guard isAssigned else { return "---" }
         var out = ""
         if mods.contains(.control) { out += "⌃" }
@@ -201,7 +202,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         case window = "Window", help = "Help"
     }
 
-    var title: String {
+    package var title: String {
         switch self {
         case .newEasel: "New Easel"
         case .captureToEasel: "Capture Page to Easel"
@@ -344,7 +345,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
 
     /// What the app ships with. These must stay equal to the key equivalents Menu.swift
     /// and UI.swift hardcode today, or upgrading would silently move somebody's keys.
-    var defaultBinding: Keybinding {
+    package var defaultBinding: Keybinding {
         switch self {
         case .newEasel:         Keybinding("e", [.command, .option])
         case .captureToEasel:   Keybinding("e", [.command, .shift])
@@ -548,38 +549,38 @@ package enum Command: String, CaseIterable, Codable, Sendable {
 
     // MARK: Bindings
 
-    static func binding(for command: Command) -> Keybinding {
+    package static func binding(for command: Command) -> Keybinding {
         state.bindings[command.rawValue] ?? command.defaultBinding
     }
 
     /// Setting `.unassigned` is a real choice (unbind it), not a reset — it is stored.
-    static func set(_ binding: Keybinding, for command: Command) {
+    package static func set(_ binding: Keybinding, for command: Command) {
         state.bindings[command.rawValue] = binding
     }
 
-    static func reset(_ command: Command) {
+    package static func reset(_ command: Command) {
         state.bindings[command.rawValue] = nil
         state.priorities[command.rawValue] = nil
     }
 
-    static func resetAll() {
+    package static func resetAll() {
         state = Saved()
     }
 
     /// Every command already holding these keys. Unassigned collides with nothing —
     /// forty unbound commands are not forty conflicts.
-    static func conflicts(_ binding: Keybinding) -> [Command] {
+    package static func conflicts(_ binding: Keybinding) -> [Command] {
         guard binding.isAssigned else { return [] }
         return Command.allCases.filter { Keybindings.binding(for: $0) == binding }
     }
 
     // MARK: Priority
 
-    static func priority(for command: Command) -> Priority {
+    package static func priority(for command: Command) -> Priority {
         state.priorities[command.rawValue] ?? .browser
     }
 
-    static func setPriority(_ p: Priority, for command: Command) {
+    package static func setPriority(_ p: Priority, for command: Command) {
         state.priorities[command.rawValue] = p
     }
 
@@ -590,7 +591,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     ///
     /// Pure and `nonisolated`: `migrate` is the other caller, and it runs wherever the store
     /// is first read.
-    nonisolated static func reserved(_ binding: Keybinding) -> String? {
+    package nonisolated static func reserved(_ binding: Keybinding) -> String? {
         guard binding.isAssigned else { return nil }
         let m = binding.mods
         let isFunctionKey = binding.key.unicodeScalars.first.map {
@@ -635,7 +636,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
 
     /// Matches a command by name *or* by shortcut, so "new tab", "⌘T", "cmd t" and
     /// "command+t" all land on New Tab. Pure — no defaults, no AppKit.
-    static func search(_ query: String) -> [Command] {
+    package static func search(_ query: String) -> [Command] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return Command.allCases }
         // Shortcut matches first: typing "cmd t" is a deliberate spelling of ⌘T, and it
@@ -710,7 +711,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
 
     /// Populated from Menu.swift. A command with no entry simply does not fire, which is
     /// what keeps this file from importing the rest of the app.
-    static var actions: [Command: @MainActor () -> Void] = [:]
+    package static var actions: [Command: @MainActor () -> Void] = [:]
 
     static func command(for binding: Keybinding) -> Command? {
         guard binding.isAssigned else { return nil }

@@ -56,7 +56,7 @@ import WebKit
 
     /// Where the Settings › Links toggle is written. `Prefs.peekLinks` reads it; the pane's
     /// `@AppStorage` writes it. One spelling, so the two cannot drift.
-    static let prefKey = "peekLinks"
+    package static let prefKey = "peekLinks"
 
     // MARK: - Routing
 

@@ -8,16 +8,16 @@ import Foundation
 /// bang and an engine differ only in *which list* they live in, and that is the difference
 /// that matters: engines show up in the Search Engine picker and can be `Search.current`,
 /// bangs do not and cannot. Same data, two lists, one lookup.
-typealias Bang = SearchEngine
+package typealias Bang = SearchEngine
 
 extension SearchEngine {
     /// Reads better than `.init(id:name:queryTemplate:)` in a forty-row table.
-    init(bang: String, _ name: String, _ template: String) {
+    package init(bang: String, _ name: String, _ template: String) {
         self.init(id: bang, name: name, queryTemplate: template)
     }
 
     /// The bang spelling of `id`, so call sites do not have to pretend a keyword is an id.
-    var keyword: String { id }
+    package var keyword: String { id }
 }
 
 /// `!gh swift concurrency` → GitHub. `swift concurrency !gh` → the same place.
@@ -46,7 +46,7 @@ extension SearchEngine {
     /// straight to the formula page (and 404s on a name that is not a formula), and `!w`
     /// / `!dict` / `!aw` use MediaWiki's search box, which lands on the article when the
     /// query names one exactly and shows results when it does not.
-    static let builtIn: [Bang] = [
+    package static let builtIn: [Bang] = [
         // Engines. `!g`, `!ddg` and `!b` are here rather than left to engine-id matching so
         // that `!b` is unambiguously Bing — as an id prefix it also matches "brave".
         .init(bang: "g",        "Google",           "https://www.google.com/search?q=%s"),
@@ -135,7 +135,7 @@ extension SearchEngine {
     /// Persisted as `[SearchEngine]` under its own key — a separate list from
     /// `customSearchEngines` precisely so a user's bang never appears in the Search Engine
     /// picker and can never become `Search.current` by accident.
-    static var custom: [Bang] {
+    package static var custom: [Bang] {
         get { Search.stored("customBangs") }
         set { defaults.set(try? JSONEncoder().encode(newValue), forKey: "customBangs") }
     }
@@ -143,7 +143,7 @@ extension SearchEngine {
     /// What `add` decided. `.accepted` still carries what happened, because "I replaced the
     /// one you already had" and "this now overrides a built-in" are both things a settings
     /// screen should be able to say out loud instead of silently doing.
-    enum AddResult: Equatable {
+    package enum AddResult: Equatable {
         case accepted(replaced: Bool, shadows: Bool)
         case rejected(String)
     }
@@ -155,7 +155,7 @@ extension SearchEngine {
     /// Rejection returns the reason as a sentence rather than a bool, because the caller is
     /// a text field and the user needs to know which of four things was wrong.
     @discardableResult
-    static func add(_ bang: Bang) -> AddResult {
+    package static func add(_ bang: Bang) -> AddResult {
         let keyword = normalise(bang.keyword)
         guard !keyword.isEmpty else { return .rejected("A bang needs a keyword.") }
         guard !keyword.contains(where: \.isWhitespace) else {
@@ -189,14 +189,14 @@ extension SearchEngine {
     }
 
     /// Accepts `gh` or `!gh`, same as `add`.
-    static func remove(_ keyword: String) {
+    package static func remove(_ keyword: String) {
         let k = normalise(keyword)
         custom = custom.filter { $0.keyword != k }
     }
 
     /// Back to the shipped table only. Deliberately not "restore defaults" — it never
     /// touches search engines, only the user's own bangs.
-    static func reset() { defaults.removeObject(forKey: "customBangs") }
+    package static func reset() { defaults.removeObject(forKey: "customBangs") }
 
     private static func normalise(_ keyword: String) -> String {
         String(keyword.trimmingCharacters(in: .whitespacesAndNewlines)

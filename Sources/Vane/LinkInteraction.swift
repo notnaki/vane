@@ -2,7 +2,7 @@ import AppKit
 
 /// One decision for the navigation delegate and the modifier hint. Page scripts can
 /// override a click themselves; this describes the browser's handling of an ordinary link.
-enum LinkInteraction {
+package enum LinkInteraction {
     nonisolated static func allows(_ destination: URL, from source: URL?) -> Bool {
         !destination.isFileURL || source?.isFileURL == true
     }
@@ -33,13 +33,13 @@ enum LinkInteraction {
         var floating = false
     }
 
-    struct Preferences {
+    package struct Preferences {
         var littleLinks = true
         var shiftPeek = true
         var automaticPeek = true
 
-        static let littleKey = "optionCommandClickLittleVane"
-        static let shiftKey = "shiftClickPeek"
+        package static let littleKey = "optionCommandClickLittleVane"
+        package static let shiftKey = "shiftClickPeek"
 
         @MainActor static var current: Self {
             .init(littleLinks: UserDefaults.vane.object(forKey: littleKey) as? Bool ?? true,

@@ -4,7 +4,7 @@ import WebKit
 extension Prefs {
     /// Settings › Advanced › Performance, experimental: learn the user's habits and get
     /// pages ready before they are asked for. Off unless turned on.
-    static var predictiveLoading: Bool {
+    package static var predictiveLoading: Bool {
         get { UserDefaults.vane.bool(forKey: "predictiveLoading") }
         set { UserDefaults.vane.set(newValue, forKey: "predictiveLoading") }
     }

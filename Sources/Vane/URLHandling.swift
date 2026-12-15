@@ -99,7 +99,7 @@ import AppKit
 
     /// LaunchServices answers for a concrete url, not a scheme; https is the one that
     /// decides whether the OS thinks you are a browser.
-    static var isDefaultBrowser: Bool {
+    package static var isDefaultBrowser: Bool {
         guard let me = Bundle.main.bundleIdentifier,
               let app = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!),
               let handlerID = Bundle(url: app)?.bundleIdentifier
@@ -110,7 +110,7 @@ import AppKit
     /// macOS 12+ API, so no LSSetDefaultHandlerForURLScheme fallback is reachable at our
     /// 26.0 deployment target. macOS puts up its own "Use Vane as your default browser?"
     /// confirmation; a refusal there comes back as an error, not a silent no-op.
-    static func makeDefaultBrowser() {
+    package static func makeDefaultBrowser() {
         let me = Bundle.main.bundleURL
         // https alone is what puts up macOS's one "default web browser?" question. Asking
         // for http in the same breath made a second request race that dialog and fail at

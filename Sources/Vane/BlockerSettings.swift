@@ -3,8 +3,9 @@ import SwiftUI
 import VaneCore
 
 /// Filter sources are shared, but the site exceptions shown here belong to this profile.
-struct BlockerSettingsSection: View {
+package struct BlockerSettingsSection: View {
     let profileID: UUID
+    package init(profileID: UUID) { self.profileID = profileID }
     @ObservedObject private var subscriptions = FilterSubscriptions.shared
     @ObservedObject private var localSources = LocalFilterSources.shared
     @ObservedObject private var status = BlockerStatus.shared
@@ -12,7 +13,7 @@ struct BlockerSettingsSection: View {
     @State private var error: String?
     @State private var adding = false
 
-    var body: some View {
+    package var body: some View {
         SettingsSection("Content Blocking") {
             SettingsCard {
                 SettingsRow("Rule status") {

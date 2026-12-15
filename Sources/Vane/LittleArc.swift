@@ -569,8 +569,8 @@ struct LittleArcBar: View {
 /// is exactly the old layout: the bar above, the page under it. On, the page takes the bar's
 /// room and the bar slides down over it — never pushing it — from the window's top edge.
 /// Website dialogs (`WebsitePopupWindow`) keep their origin strip regardless.
-enum CompactBar {
-    static let prefKey = "compactAutoHideToolbar"
+package enum CompactBar {
+    package static let prefKey = "compactAutoHideToolbar"
     /// The strip along the top edge that brings a hidden bar back.
     static let edge: CGFloat = 6
     /// How long a shortcut keeps the bar up, and how long the pointer may stray before it goes.

@@ -389,13 +389,15 @@ import UniformTypeIdentifiers
 /// store — nothing else in the app watches them, and the only reader (`URLHandling.open`)
 /// re-reads defaults on every link. Ceiling: two settings windows would not see each other's
 /// edits, and there is only ever one.
-struct AirTrafficCard: View {
+package struct AirTrafficCard: View {
     @State private var rules = AirTraffic.rules
     /// The Spaces the destination picker offers. Read once: adding a Space is done in
     /// another pane, and reopening Settings is what picks it up.
     private let spaces = ProfileManager.shared.spaces(for: ProfileManager.shared.active.id)
 
-    var body: some View {
+    package init() {}
+
+    package var body: some View {
         SettingsCard {
             ForEach($rules) { $rule in
                 RuleRow(rule: $rule, spaces: spaces) { remove(rule.id) }

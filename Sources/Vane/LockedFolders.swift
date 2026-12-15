@@ -8,7 +8,7 @@ import LocalAuthentication
     package typealias Reply = @MainActor (Bool) -> Void
     package typealias Authenticator = @MainActor (String, @escaping Reply) -> LAContext?
 
-    static let shared = FolderAuthentication(observingSession: true)
+    package static let shared = FolderAuthentication(observingSession: true)
     private var unlocked: Set<Key> = []
     private struct Pending {
         let token: UUID

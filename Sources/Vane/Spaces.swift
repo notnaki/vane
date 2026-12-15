@@ -389,7 +389,7 @@ package enum Spaces {
     }
 
     @discardableResult
-    @MainActor static func deleteAsync(_ id: UUID, in profileID: UUID,
+    @MainActor package static func deleteAsync(_ id: UUID, in profileID: UUID,
                                        authentication: FolderAuthentication = .shared) async -> Bool {
         PendingSessionTransactions.begin()
         defer { PendingSessionTransactions.end() }

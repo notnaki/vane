@@ -45,7 +45,7 @@ import AppKit
     ///
     /// A dev build is the bare binary out of `.build`: no bundle, so no catalogue and no
     /// choice. Dark alone then, and nothing crashes.
-    static var variants: [(name: String, image: NSImage)] {
+    package static var variants: [(name: String, image: NSImage)] {
         catalogue.compactMap { row in
             if let asset = row.asset, let image = NSImage(named: asset) { return (row.name, image) }
             return row.name == `default` ? (row.name, composed) : nil
@@ -54,7 +54,7 @@ import AppKit
 
     /// The chosen icon's name — the default whenever nothing is chosen, or the chosen one is
     /// no longer in the bundle (an older release, a dev build).
-    static var current: String {
+    package static var current: String {
         let saved = canonicalName(UserDefaults.vane.string(forKey: key) ?? `default`)
         return variants.contains { $0.name == saved } ? saved : `default`
     }
@@ -64,7 +64,7 @@ import AppKit
     /// a persistence request was queued; the first two always happen immediately.
     /// `flushPersistence` reports the helper result at quit or another durability boundary.
     @discardableResult
-    static func apply(_ name: String) -> Bool {
+    package static func apply(_ name: String) -> Bool {
         let name = canonicalName(name)
         guard let v = variants.first(where: { $0.name == name }) else { return false }
         // Only a resource-free dev build hands the tile back to AppKit. Every bundled

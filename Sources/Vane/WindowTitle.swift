@@ -2,8 +2,8 @@ import SwiftUI
 
 /// AppKit exposes this title to the Window menu, accessibility and other applications,
 /// even though Vane hides the visual title bar. Keep private pages out of that boundary.
-@MainActor enum WindowTitle {
-    static let preferenceKey = "pageTitlesInWindows"
+@MainActor package enum WindowTitle {
+    package static let preferenceKey = "pageTitlesInWindows"
 
     static func current(in store: TabStore) -> String {
         text(in: store, tab: store.active, profile: store.profile,

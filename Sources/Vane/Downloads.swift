@@ -2563,7 +2563,7 @@ import Darwin
 /// decides where to write the next download.
 @MainActor package enum DownloadLocation {
     /// The system folder, and what an unset preference means.
-    nonisolated static var systemDownloads: URL {
+    package nonisolated static var systemDownloads: URL {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
     }
@@ -2580,7 +2580,7 @@ import Darwin
 
     /// Where this profile files its downloads. A stored folder that has since been deleted
     /// or renamed is not an error the user should meet as a failed download.
-    static func directory(for id: UUID, defaults: UserDefaults = .vane,
+    package static func directory(for id: UUID, defaults: UserDefaults = .vane,
                           fm: FileManager = .default) -> URL {
         let key = directoryKey(id)
         // Older builds saved a path. Upgrade it if it is still accessible (for example,
@@ -2666,7 +2666,7 @@ import Darwin
         return nil
     }
 
-    static func askEveryTime(for id: UUID, defaults: UserDefaults = .vane) -> Bool {
+    package static func askEveryTime(for id: UUID, defaults: UserDefaults = .vane) -> Bool {
         defaults.bool(forKey: askKey(id))
     }
 
@@ -2675,7 +2675,7 @@ import Darwin
     }
 
     /// The folder picker behind the settings row.
-    static func choose(for id: UUID, current: URL) -> URL? {
+    package static func choose(for id: UUID, current: URL) -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -2701,7 +2701,7 @@ import Darwin
 
     /// The folder's name, as the settings row draws it: the last component, or "Downloads"
     /// for the system folder wherever it is and whatever the user has renamed it to.
-    nonisolated static func label(_ url: URL) -> String {
+    package nonisolated static func label(_ url: URL) -> String {
         url.path == systemDownloads.path ? "Downloads" : url.lastPathComponent
     }
 }

@@ -1,12 +1,12 @@
 import AppKit
 import SwiftUI
 
-enum SpaceFooterPreferences {
-    static let showIconsKey = "showSpaceIconsInFooter"
+package enum SpaceFooterPreferences {
+    package static let showIconsKey = "showSpaceIconsInFooter"
     /// How large the footer's Space icons and dots are drawn, as a multiple of the default.
-    static let iconScaleKey = "spaceFooterIconScale"
+    package static let iconScaleKey = "spaceFooterIconScale"
     /// Capped per slot in `SpaceStripLayout`, so narrow strips keep icons inside their targets.
-    static let iconScales: ClosedRange<Double> = 0.8...1.6
+    package static let iconScales: ClosedRange<Double> = 0.8...1.6
 }
 
 /// Where each footer Space icon is drawn, in window coordinates, per window. The command

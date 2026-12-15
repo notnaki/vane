@@ -464,7 +464,7 @@ extension SiteBoost {
         for origin in matching { set(SiteBoost(), origin: origin, tab: tab) }
     }
 
-    static func forget(profile: UUID, deleting: Bool = false) {
+    package static func forget(profile: UUID, deleting: Bool = false) {
         store.forget(profile: profile, deleting: deleting)
         for doc in documents.values where doc.tab?.profileID == profile {
             if let tab = doc.tab { apply(to: tab, document: doc) }

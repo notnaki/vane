@@ -287,12 +287,13 @@ final class MetricKitInbox: NSObject, MXMetricManagerSubscriber, Sendable {
 }
 
 /// Settings › Advanced › Performance › Diagnostics: the numbers, an export, and a way to throw them away.
-struct PerformanceSettingsCard: View {
+package struct PerformanceSettingsCard: View {
+    package init() {}
     @ObservedObject private var log = PerformanceLog.shared
     @AppStorage(PerformanceLog.includeMacKey) private var includeMac = false
     @State private var status = ""
 
-    var body: some View {
+    package var body: some View {
         SettingsCard {
             ForEach(PerformanceLog.Metric.allCases, id: \.self) { metric in
                 SettingsRow(metric.title) {

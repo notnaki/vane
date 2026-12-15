@@ -1,3 +1,5 @@
+import vane
+import VaneCore
 import SwiftUI
 
 /// Max's feature tour uses bundled captures of the real browser, never remote images.

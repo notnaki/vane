@@ -174,7 +174,7 @@ import WebKit
         }
     }
 
-    static func forget(profile profileID: UUID) {
+    package static func forget(profile profileID: UUID) {
         clientSession.forget(profileID: profileID)
         for key in defaults.dictionaryRepresentation().keys
             where scope(from: key)?.profileID == profileID { defaults.removeObject(forKey: key) }

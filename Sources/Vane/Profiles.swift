@@ -635,7 +635,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
     // MARK: CRUD
 
-    static let palette = ["#6E7DD2", "#D2795E", "#4FA07A", "#B45FA8", "#C7A03E", "#5AA3C7"]
+    package static let palette = ["#6E7DD2", "#D2795E", "#4FA07A", "#B45FA8", "#C7A03E", "#5AA3C7"]
 
     @discardableResult
     package func create(name: String, colorHex: String? = nil) -> Profile {
@@ -646,7 +646,7 @@ package struct Space: Identifiable, Codable, Equatable {
         return p
     }
 
-    func rename(_ id: UUID, to name: String) {
+    package func rename(_ id: UUID, to name: String) {
         guard let i = profiles.firstIndex(where: { $0.id == id }), !name.isEmpty else { return }
         profiles[i].name = name
         persist()
@@ -654,7 +654,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
     /// The profile's accent, picked from `palette`. Same shape as `rename` — `profiles` is
     /// `private(set)` and `persist` is private, so the settings pane cannot do this itself.
-    func setColor(_ colorHex: String, for id: UUID) {
+    package func setColor(_ colorHex: String, for id: UUID) {
         guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
         profiles[i].colorHex = colorHex
         persist()
@@ -807,7 +807,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
     /// A deleted profile lives on in every recovery point, so deleting one clears them all;
     /// the confirmation says so, as Clear History does.
-    static let recoveryNote = " All local recovery points are also deleted, including other profiles’. Exported backups are kept."
+    package static let recoveryNote = " All local recovery points are also deleted, including other profiles’. Exported backups are kept."
 
     /// Per-profile defaults a deleted profile takes with it. Both delete paths use this list.
     static let deletedProfileKeys = ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions",

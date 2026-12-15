@@ -12,7 +12,7 @@ package enum Look {
     /// Interface style: Default, or Streamlined — a denser sidebar and command bar, set as one
     /// style rather than separate presets. Read once at launch: the sidebar's native row caches
     /// are laid out on these numbers, so a change applies the next time Vane opens.
-    static let interfaceStyleKey = "interfaceStyle"
+    package static let interfaceStyleKey = "interfaceStyle"
     static let streamlined = UserDefaults.vane.string(forKey: interfaceStyleKey) == "streamlined"
     /// Settings cards, the find bar, and compact popovers. Arc's card corner is tight —
     /// 5–6pt fitted to the 2x corner profile — while their rows are round; they are not one
@@ -42,7 +42,7 @@ package enum Look {
     package static let pillRadius: CGFloat = 12
     /// The sidebar's three heights, one family: a row, the address pill above it, and a
     /// favourites tile — Arc's, measured off the reference at 2x (36 on a 41 pitch, 36, 46).
-    static let rowHeight: CGFloat = streamlined ? 30 : 36
+    package static let rowHeight: CGFloat = streamlined ? 30 : 36
     /// Between rows, so a selected fill never touches its neighbour's. `rowHeight + rowGap`
     /// is the 41pt pitch the whole sidebar is laid out on (Vesta 474 → NoNote 556 → … every
     /// row 82px apart in ref 1).
@@ -122,20 +122,20 @@ package enum Look {
     static let barRowHeight: CGFloat = streamlined ? 38 : 46
     static let barRowGap: CGFloat = streamlined ? 2 : 4
     /// How many rows the bar draws before the rest are a scroll away.
-    static let barVisibleRows = 8
+    package static let barVisibleRows = 8
     /// Search Settings can show more or fewer rows; never fewer than the bar at rest needs.
-    static let barVisibleRowsKey = "searchBarVisibleRows"
-    static let barVisibleRowsRange = (barEmptyTabs + 1)...12
-    static func clampedVisibleRows(_ n: Int) -> Int {
+    package static let barVisibleRowsKey = "searchBarVisibleRows"
+    package static let barVisibleRowsRange = (barEmptyTabs + 1)...12
+    package static func clampedVisibleRows(_ n: Int) -> Int {
         min(max(n, barVisibleRowsRange.lowerBound), barVisibleRowsRange.upperBound)
     }
     /// Where the search bar's top edge sits, as a fraction of the window's height. A
     /// quarter down is where a full list of `barVisibleRows` used to centre itself.
-    static let barTopKey = "searchBarTop"
+    package static let barTopKey = "searchBarTop"
     /// Off makes the bar change at once: rows, height and scope chips stop easing.
-    static let barAnimationsKey = "searchBarAnimations"
-    static let barTop = 0.25
-    static let barTopRange = 0.05...0.5
+    package static let barAnimationsKey = "searchBarAnimations"
+    package static let barTop = 0.25
+    package static let barTopRange = 0.05...0.5
     static func clampedBarTop(_ f: Double) -> CGFloat {
         CGFloat(min(max(f, barTopRange.lowerBound), barTopRange.upperBound))
     }
@@ -162,8 +162,8 @@ package enum Look {
     /// The slot stays fixed so larger favicons do not move row titles or controls.
     static let sidebarFaviconScale: CGFloat = 18.0 / 16.0
     /// The "→" square on a row that has a trailing label: what Return will press.
-    static let chip: CGFloat = 24
-    static let chipRadius: CGFloat = 6
+    package static let chip: CGFloat = 24
+    package static let chipRadius: CGFloat = 6
     /// The magnifying glass beside it, and the symbols standing in for favicons on rows —
     /// Arc's are small (24px at 2x) and regular weight.
     static let fieldIcon = Font.system(size: 13)
@@ -193,16 +193,16 @@ package enum Look {
     // Settings. Arc's rows are 43 (86px), its link rows 34, its list rows 32 on a 40 pitch.
     package static let settingsRow: CGFloat = 43
     /// Settings fields and search share a comfortable height, independently of compact browser chrome.
-    static let settingsControl: CGFloat = 32
+    package static let settingsControl: CGFloat = 32
     static let settingsSearch: CGFloat = 36
     package static let settingsPicker: CGFloat = 200
     /// From a card's edge to its row content, and where its dividers start and stop.
     package static let cardInset: CGFloat = inset + 6
     /// A row that is only a title and an arrow ("Your Data and Settings").
-    static let linkRow: CGFloat = 34
+    package static let linkRow: CGFloat = 34
     /// A row of the Profiles list: its fill, and the vertical margin that makes the pitch.
-    static let listRow: CGFloat = 32
-    static let listRowGap: CGFloat = 4
+    package static let listRow: CGFloat = 32
+    package static let listRowGap: CGFloat = 4
     /// The coloured glyph square on a link row.
     static let iconTile: CGFloat = 24
     static let iconTileRadius: CGFloat = 6
@@ -367,7 +367,7 @@ package enum Look {
         /// The sidebar URL editor keeps the sidebar's scale inside its compact field row.
         static let addressInput = Style(size: 14, weight: .medium)
         static let input = Style(size: 18, weight: .medium)
-        static let featureHeading = Style(size: 16, weight: .semibold)
+        package static let featureHeading = Style(size: 16, weight: .semibold)
         static let compactCaption = Style(size: 10, weight: .semibold)
         static let dialog = Style(size: 20, weight: .semibold)
         package static let shortcut = Style(size: 12, weight: .semibold)
@@ -378,7 +378,7 @@ package enum Look {
     package static let text = Typography.body.font
     /// A sidebar row's title and New Tab: Arc sets these a point larger than
     /// body ("Vesta macOS Terminal" is 288px wide at 2x — 14 regular to the pixel).
-    static let rowTitle = Typography.sidebar.font
+    package static let rowTitle = Typography.sidebar.font
     /// Space headers are compact; folder names keep the row size. Both are semibold.
     static let spaceTitle = Typography.heading.font
     static let folderTitle = Typography.sidebarHeading.font
@@ -471,7 +471,7 @@ package enum Look {
     package static let warning = Color.orange
 
     /// The one-pixel lines: dividers, field borders.
-    static let hairline = ink(0.08)
+    package static let hairline = ink(0.08)
     /// Settings cards: barely lifted from the window (30 on 27), with a stroke that does the
     /// separating (52 on 27).
     static let cardFillAlpha = 0.015

@@ -71,13 +71,13 @@ import WebKit
     /// A `let`, not a computed property: answering it costs a whole WKWebView, and the
     /// command bar now asks on every keystroke while it builds its actions catalogue. The
     /// answer is a property of the OS this process is running on and cannot change under us.
-    static let available: Bool = WKWebView().responds(to: Selector(("_inspector")))
+    package static let available: Bool = WKWebView().responds(to: Selector(("_inspector")))
 }
 
 /// The handful of preferences that exist so far. ponytail: UserDefaults directly, no
 /// settings window and no observable settings object until there is a screen to put it on.
 @MainActor package enum Settings {
-    static let userAgents: [(name: String, value: String)] = [
+    package static let userAgents: [(name: String, value: String)] = [
         ("Safari (default)", safariUA),
         ("Chrome", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"),

@@ -132,7 +132,7 @@ extension Prefs {
     /// Settings › Advanced › Performance: sites Vane never suspends, wherever their tab is.
     /// Global like the two keys above, not per profile. Decoded once per stored value —
     /// the sweep asks for every tab.
-    static var keepLoaded: [KeepLoadedRule] {
+    package static var keepLoaded: [KeepLoadedRule] {
         get {
             let data = UserDefaults.vane.data(forKey: "keepLoaded")
             if data != keepLoadedCache.data {
@@ -146,9 +146,14 @@ extension Prefs {
 }
 
 /// One "keep this site loaded" exception: a host, alone or with everything under it.
-struct KeepLoadedRule: Codable, Equatable, Sendable {
-    var host: String
-    var subdomains = false
+package struct KeepLoadedRule: Codable, Equatable, Sendable {
+    package var host: String
+    package var subdomains = false
+
+    package init(host: String, subdomains: Bool = false) {
+        self.host = host
+        self.subdomains = subdomains
+    }
 
     /// Whole labels only: `example.com` with subdomains covers `app.example.com`, never
     /// `notexample.com` or `example.com.other.test`.
@@ -173,7 +178,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
     /// A leading `*.` or `.` is stripped (the caller turns Subdomains on for it); other
     /// schemes, empty labels and stray characters are refused rather than stored as rules
     /// that can never match.
-    static func host(from input: String) -> String? {
+    package static func host(from input: String) -> String? {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if text.hasPrefix("*.") { text.removeFirst(2) } else if text.hasPrefix(".") { text.removeFirst() }
         if let scheme = text.range(of: "://") {
@@ -364,7 +369,7 @@ struct KeepLoadedRule: Codable, Equatable, Sendable {
 
     /// Include the Spaces held behind the visible strip, without materializing each
     /// store's concatenated `everyTab` collection first.
-    static var allTabs: [Tab] {
+    package static var allTabs: [Tab] {
         var seen = Set<ObjectIdentifier>(), result: [Tab] = []
         for store in TabStore.all {
             for tab in store.tabs where seen.insert(ObjectIdentifier(tab)).inserted { result.append(tab) }

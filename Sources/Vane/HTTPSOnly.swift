@@ -45,7 +45,7 @@ import WebKit
         ProfileManager.defaultsKey(exceptionsKey, profileID)
     }
 
-    static func exceptions(profileID: UUID = ProfileManager.activeProfileID) -> [String] {
+    package static func exceptions(profileID: UUID = ProfileManager.activeProfileID) -> [String] {
         profileID == Profile.incognito.id ? incognitoExceptions
             : (defaults.array(forKey: key(profileID)) as? [String]) ?? []
     }
@@ -70,7 +70,7 @@ import WebKit
 
     /// Exact host, never a suffix match: an exception for `example.com` must not cover
     /// `evil.example.com`, and forgetting one must not take the other down with it.
-    static func forget(host: String, profileID: UUID = ProfileManager.activeProfileID) {
+    package static func forget(host: String, profileID: UUID = ProfileManager.activeProfileID) {
         let h = canonical(host)
         let list = exceptions(profileID: profileID).filter { $0 != h }
         if profileID == Profile.incognito.id { incognitoExceptions = list }

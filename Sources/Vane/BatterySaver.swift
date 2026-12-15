@@ -11,7 +11,7 @@ import IOKit.ps
 
     package enum Mode: String, CaseIterable {
         case off, automatic, alwaysOn
-        var title: String {
+        package var title: String {
             switch self {
             case .off: "Off"
             case .automatic: "Automatic"

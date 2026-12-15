@@ -6,7 +6,7 @@ extension Prefs {
     /// leaves the sidebar, and stays reachable from the Library. Arc's default is 12 hours,
     /// with 24 hours, 7 days and 30 days offered beside it; 0 is "never", which is a real
     /// answer and so is stored rather than falling back to the default.
-    static var archiveAfter: TimeInterval {
+    package static var archiveAfter: TimeInterval {
         get { UserDefaults.vane.object(forKey: "archiveAfter") as? Double ?? 12 * 3600 }
         set { UserDefaults.vane.set(newValue, forKey: "archiveAfter") }
     }
@@ -14,7 +14,7 @@ extension Prefs {
     /// What the setting offers, in Arc's order. ponytail: a fixed list, not a duration
     /// field — "13 hours" is not a thing anyone wants, and a free field needs parsing,
     /// validation and a unit picker to say the same four things.
-    static let archiveChoices: [(name: String, after: TimeInterval)] = [
+    package static let archiveChoices: [(name: String, after: TimeInterval)] = [
         ("After 12 hours", 12 * 3600),
         ("After 24 hours", 24 * 3600),
         ("After 7 days", 7 * 86_400),

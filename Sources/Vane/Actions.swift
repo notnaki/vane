@@ -9,8 +9,8 @@ import AppKit
 /// the key monitor. So the bar, the menu and the keystroke can never disagree about what
 /// "Reload Page" does, and rebinding a key in Settings ▸ Shortcuts changes what the row
 /// prints without this file knowing anything about keys.
-struct PaletteCommand: Identifiable {
-    let id: String
+package struct PaletteCommand: Identifiable {
+    package let id: String
     let icon: String
     let title: String
     /// The registry entry this row runs, when it is one. Kept rather than folded into `run`

@@ -3,9 +3,9 @@ import Foundation
 /// An AI assistant's website. `template` holds one `%s`, replaced by the percent-encoded
 /// question — deliberately the same shape as `SearchEngine.queryTemplate`, so the two
 /// tables read alike and a future settings row can be copy-pasted between them.
-struct AIAssistant: Identifiable, Codable, Hashable {
-    let id: String
-    var name: String
+package struct AIAssistant: Identifiable, Codable, Hashable {
+    package let id: String
+    package var name: String
     var template: String
 }
 
@@ -41,14 +41,14 @@ struct AIAssistant: Identifiable, Codable, Hashable {
 /// drops the question on the floor — no login wall, no pre-fill, nothing in the DOM. There
 /// is no url to ship, so there is no row. Same for Copilot, which redirects to a bare
 /// `copilot.microsoft.com` and loses it. Ceiling: recheck if either ever publishes one.
-@MainActor enum AIChat {
+@MainActor package enum AIChat {
 
-    typealias Assistant = AIAssistant
+    package typealias Assistant = AIAssistant
 
     /// ponytail: a `var` for the same reason `PaletteCommand.all` is one — later code can
     /// append without this file learning about it. There is no custom-assistant editor and
     /// no need for one: an assistant that took a `%s` template would just be a search engine.
-    static var all: [Assistant] = [
+    package static var all: [Assistant] = [
         .init(id: "chatgpt",    name: "ChatGPT",    template: "https://chatgpt.com/?q=%s"),
         .init(id: "claude",     name: "Claude",     template: "https://claude.ai/new?q=%s"),
         .init(id: "perplexity", name: "Perplexity", template: "https://www.perplexity.ai/search?q=%s"),

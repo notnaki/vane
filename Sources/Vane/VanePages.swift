@@ -417,8 +417,8 @@ struct VanePageView: View {
                     // Leaving the section, the tab or the window is this page's "closing
                     // Settings": the list locks, so coming back asks again.
                     .onDisappear { PasswordsHooks.lockPane() }
-            case .search: SearchPane()
-            default: PrivacyPane(selection: selection)
+            case .search: SettingsHooks.searchPane()
+            default: SettingsHooks.privacyPane(selection)
             }
         }
         .toggleStyle(SettingsToggleStyle())

@@ -9,6 +9,12 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
     package var name: String
     package var queryTemplate: String
 
+    package init(id: String, name: String, queryTemplate: String) {
+        self.id = id
+        self.name = name
+        self.queryTemplate = queryTemplate
+    }
+
     /// Validated origin of the template, also used when a bang has no search words.
     package var home: URL? {
         guard Search.validTemplate(queryTemplate),
@@ -48,7 +54,7 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
     /// cosmetic change to the picker and nothing else. Everything that used to mean "the
     /// default" by writing `builtIn[0]` should say this instead — index 0 answering both
     /// questions is how "reorder the array" turns into "silently changed the default".
-    static let defaultEngine: SearchEngine = builtIn.first { $0.id == "google" } ?? builtIn[0]
+    package static let defaultEngine: SearchEngine = builtIn.first { $0.id == "google" } ?? builtIn[0]
 
     /// Swapped out by `check()` so the assertions never touch the user's real preferences.
     static var defaults = UserDefaults.vane
@@ -65,17 +71,17 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
         return engines
     }
 
-    static var custom: [SearchEngine] {
+    package static var custom: [SearchEngine] {
         get { stored("customSearchEngines") }
         set { defaults.set(try? JSONEncoder().encode(newValue), forKey: "customSearchEngines") }
     }
 
-    static var all: [SearchEngine] { builtIn + custom }
+    package static var all: [SearchEngine] { builtIn + custom }
 
     /// Falls back to `defaultEngine` when nothing is stored, or when the stored id names an
     /// engine that was removed. Reading the stored id first is what guarantees that
     /// changing the default never moves a user who already chose one.
-    static var current: SearchEngine {
+    package static var current: SearchEngine {
         get {
             let id = defaults.string(forKey: "searchEngine")
             // A custom engine saved before validation existed falls back rather than
@@ -86,7 +92,7 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
     }
 
     /// Same id replaces rather than duplicates, so editing a custom engine is add-again.
-    static func add(_ engine: SearchEngine) {
+    package static func add(_ engine: SearchEngine) {
         guard validTemplate(engine.queryTemplate),
               !builtIn.contains(where: { $0.id == engine.id }) else { return }
         var list = custom
@@ -95,7 +101,7 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
         custom = list
     }
 
-    static func remove(_ engine: SearchEngine) {
+    package static func remove(_ engine: SearchEngine) {
         custom = custom.filter { $0.id != engine.id }
         if defaults.string(forKey: "searchEngine") == engine.id {
             defaults.removeObject(forKey: "searchEngine")
@@ -105,7 +111,7 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
     // MARK: - The address bar decision
 
     /// A URL or search destination; empty input and executable JavaScript URLs are refused.
-    static func url(for input: String) -> URL? {
+    package static func url(for input: String) -> URL? {
         let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty, !isJavaScriptURL(s) else { return nil }
         // A leading ? is the user overriding the guess: search this, verbatim. It is tested
@@ -135,7 +141,7 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
     }
 
     /// Shared by Settings, add, and use-time validation of already persisted engines.
-    nonisolated static func validTemplate(_ template: String) -> Bool {
+    package nonisolated static func validTemplate(_ template: String) -> Bool {
         // Engines have always filled every %s; only the scheme and authority are new rules.
         template.contains("%s")
             && webURL(template.replacingOccurrences(of: "%s", with: "vane")) != nil

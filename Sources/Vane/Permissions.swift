@@ -369,7 +369,7 @@ import WebKit
         effective(scope: scope, type: type) == nil && effective(scope: scope, type: type, tabID: tabID) == true
     }
 
-    static func reset(scope: Scope) {
+    package static func reset(scope: Scope) {
         cancelPrompts(scope: scope)
         revoke(scope: scope)
         for id in Array(onceAnswers.keys) {
@@ -399,11 +399,11 @@ import WebKit
         return out
     }
 
-    struct Grant: Identifiable, Equatable, Sendable {
-        let scope: Scope
-        let what: String
-        let allowed: Bool
-        var id: String { scope.origin + "." + what }
+    package struct Grant: Identifiable, Equatable, Sendable {
+        package let scope: Scope
+        package let what: String
+        package let allowed: Bool
+        package var id: String { scope.origin + "." + what }
     }
 
     /// Old host-only keys cannot safely map to one origin or profile, so they are ignored.
@@ -428,7 +428,7 @@ import WebKit
         return (scope, what)
     }
 
-    static func all(profileID: UUID) -> [Grant] {
+    package static func all(profileID: UUID) -> [Grant] {
         defaults.dictionaryRepresentation().compactMap { name, value in
             guard let parsed = parse(key: name), parsed.scope.profileID == profileID,
                   let allowed = value as? Bool else { return nil }
@@ -438,7 +438,7 @@ import WebKit
     }
 
     /// A global reset also removes old host-only keys. Private answers are never persisted.
-    static func resetAll(profileID: UUID? = nil) {
+    package static func resetAll(profileID: UUID? = nil) {
         let scopes = Set(captureOwners.values.flatMap { $0.permissions.keys })
         for scope in scopes where profileID == nil || scope.profileID == profileID { revoke(scope: scope) }
         for id in Array(pending.keys) where profileID == nil || pending[id]?.scope.profileID == profileID {

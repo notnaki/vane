@@ -36,8 +36,8 @@ struct BrowserSampleTrafficLights: NSViewRepresentable {
     func updateNSView(_ view: Lights, context: Context) { view.needsDisplay = true }
 }
 
-enum BrowserPageFrame {
-    static let hiddenKey = "mainWindowHidesPageFrame"
+package enum BrowserPageFrame {
+    package static let hiddenKey = "mainWindowHidesPageFrame"
     static var gap: CGFloat { UserDefaults.vane.bool(forKey: hiddenKey) ? 0 : Look.cardGap }
 }
 

@@ -216,16 +216,20 @@ import WebKit
 
 /// Chromium's dialog, in the shape the rest of this window is built from: a card of rows,
 /// a footnote that says exactly what the buttons will do, and no surprises.
-struct ClearDataSheet: View {
+package struct ClearDataSheet: View {
     let profileID: UUID
     let profileName: String
+    package init(profileID: UUID, profileName: String) {
+        self.profileID = profileID
+        self.profileName = profileName
+    }
     @Environment(\.dismiss) private var dismiss
     @State private var options = BrowsingData.Options()
     @State private var isClearing = false
     @State private var status: String?
     @State private var watchdog: Task<Void, Never>?
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: Look.inset * 1.5) {
             Text("Clear Browsing Data").font(Look.heading)
             Text("From “\(profileName)”. Other profiles are not touched.")

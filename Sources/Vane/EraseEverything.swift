@@ -15,7 +15,7 @@ import VaneCore
         typed.trimmingCharacters(in: .whitespaces) == word
     }
 
-    static func ask() {
+    package static func ask() {
         // After the Settings button's action returns: see `StyledAlert.runModal`.
         Task { askNow() }
     }

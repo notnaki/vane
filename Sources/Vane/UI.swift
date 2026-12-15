@@ -6733,7 +6733,7 @@ package enum TabRowGlyph: Equatable, Sendable, CaseIterable {
 
     /// Whether a wandered favourite tile shows its corner button. The menu and
     /// accessibility actions offer going back either way.
-    static let favouriteGoHomeKey = "favouriteGoHomeButton"
+    package static let favouriteGoHomeKey = "favouriteGoHomeButton"
     static var favouriteGoHomeShown: Bool { UserDefaults.vane.object(forKey: favouriteGoHomeKey) as? Bool ?? true }
 
     /// The other end of the row: whether the favicon is showing the return arrow instead.

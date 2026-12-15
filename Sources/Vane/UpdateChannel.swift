@@ -10,8 +10,8 @@ package enum UpdateChannel: String, CaseIterable {
         value.flatMap(Self.init(rawValue:)) ?? .stable
     }
 
-    var title: String { self == .stable ? "Stable" : "Nightly" }
-    var explanation: String {
+    package var title: String { self == .stable ? "Stable" : "Nightly" }
+    package var explanation: String {
         switch self {
         case .stable: "Recommended releases. Returning from Nightly waits for a newer stable version."
         case .nightly: "Try the latest changes before release. Nightly builds may have bugs."

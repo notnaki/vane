@@ -1,0 +1,34 @@
+import SwiftUI
+import vane
+
+extension SettingsHooks {
+    @MainActor package static func install() {
+        SettingsTab.all = [
+            .init(id: "general", title: "General", icon: "gearshape",
+                  pane: { AnyView(GeneralPane(selection: $0)) }),
+            .init(id: "profiles", title: "Profiles", icon: "person",
+                  pane: { AnyView(ProfilesPane(selection: $0)) }),
+            .init(id: "max", title: "Max", icon: "command",
+                  pane: { _ in AnyView(MaxPane()) }),
+            .init(id: "links", title: "Links", icon: "macwindow.on.rectangle",
+                  pane: { _ in AnyView(LinksPane()) }),
+            .init(id: "shortcuts", title: "Shortcuts", icon: "keyboard",
+                  pane: { _ in AnyView(ShortcutsPane()) }),
+            .init(id: "appearance", title: "Appearance", icon: "paintpalette",
+                  pane: { _ in AnyView(AppearancePane()) }),
+            .init(id: "icloud", title: "iCloud", icon: "icloud",
+                  pane: { _ in SyncHooks.iCloudPane() }),
+            .init(id: "advanced", title: "Advanced", icon: "slider.horizontal.3",
+                  pane: { AnyView(AdvancedPane(selection: $0)) }),
+            .init(id: "animations", title: "UI Animations", icon: "waveform.path", parent: "advanced",
+                  pane: { _ in AnyView(UIAnimationsPane()) }),
+            .init(id: "previews", title: "Previews", icon: "rectangle.on.rectangle", parent: "general",
+                  pane: { _ in AnyView(PreviewsPane()) }),
+            .init(id: "commandBar", title: "Command Bar", icon: "magnifyingglass", parent: "advanced",
+                  pane: { _ in AnyView(Pane { CommandBarSettings() }) }),
+        ]
+
+        searchPane = { AnyView(SearchPane()) }
+        privacyPane = { AnyView(PrivacyPane(selection: $0)) }
+    }
+}

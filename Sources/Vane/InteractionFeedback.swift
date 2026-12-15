@@ -87,9 +87,9 @@ import SwiftUI
 }
 
 /// Small, synthesized wooden ticks and soft tones; no network or audio assets.
-@MainActor enum InteractionSounds {
-    static let preferenceKey = "interactionSounds"
-    enum Cue: CaseIterable, Hashable, Sendable { case press, copy, snap, complete }
+@MainActor package enum InteractionSounds {
+    package static let preferenceKey = "interactionSounds"
+    package enum Cue: CaseIterable, Hashable, Sendable { case press, copy, snap, complete }
     private static var sounds: [Cue: NSSound] = [:]
     private static var lastPlayed = Date.distantPast
     private static var lastCue: Cue?
@@ -103,7 +103,7 @@ import SwiftUI
         return cue != .press && cue != previous
     }
 
-    static func play(_ cue: Cue) {
+    package static func play(_ cue: Cue) {
         guard shouldPlay(cue, enabled: UserDefaults.vane.bool(forKey: preferenceKey),
                          previous: lastCue, elapsed: Date.now.timeIntervalSince(lastPlayed)) else { return }
         if sounds[cue] == nil {
@@ -357,8 +357,8 @@ struct Feel09FeedbackHighlight: ViewModifier {
 
 /// Force Touch taps for the moments a drag snaps into place (HIG):
 /// a drop slot, a width stop. Nothing else.
-@MainActor enum TrackpadHaptics {
-    static let preferenceKey = "trackpadHaptics"
+@MainActor package enum TrackpadHaptics {
+    package static let preferenceKey = "trackpadHaptics"
     /// A Force Touch click sends `.pressure` events between mouse-down and mouse-up; a
     /// mouse never does, so a drag without them did not start from the trackpad.
     /// ponytail: tap-to-click and three-finger drags send no pressure either and stay quiet.

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import WebKit
 
-struct WebsiteDataSheet: View {
+package struct WebsiteDataSheet: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let profileName: String
     let isPrivate: Bool
@@ -12,7 +12,7 @@ struct WebsiteDataSheet: View {
     @State private var confirming = false
     @FocusState private var searchFocused: Bool
 
-    init(profileID: UUID, profileName: String, store: WKWebsiteDataStore? = nil,
+    package init(profileID: UUID, profileName: String, store: WKWebsiteDataStore? = nil,
          initialHost: String? = nil, isValid: (() -> Bool)? = nil, onClose: (() -> Void)? = nil) {
         let valid = isValid ?? { ProfileManager.shared.profiles.contains { $0.id == profileID } }
         self.init(model: WebsiteDataModel(profileID: profileID,
@@ -27,7 +27,7 @@ struct WebsiteDataSheet: View {
         _model = StateObject(wrappedValue: model)
     }
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: Look.cardInset) {
             SecondaryWindowHeader(title: "Website Data", subtitle: isPrivate
                 ? "Temporary data from this private tab. Saved profiles are not touched."

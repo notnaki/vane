@@ -5892,7 +5892,7 @@ package struct Stash {
     /// A Space deleted from another window, from Settings or from the Library leaves this
     /// window pointing at one that is not on disk. Switch to a survivor, or clear the
     /// deleted Space's tabs and let the profile remain without any Spaces.
-    func resolveStaleSpace() {
+    package func resolveStaleSpace() {
         guard !isPrivate, !isLittle,
               !spaces.contains(where: { $0.id == currentSpaceID }) else { return }
         previewSpace = nil
