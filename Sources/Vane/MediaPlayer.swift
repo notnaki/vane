@@ -272,9 +272,12 @@ enum MediaTray {
       // A short sound nobody asked for is a notification, not a player: it is never the
       // element the tray is for, so it cannot start a card or make a paused one look
       // resumed. See `notificationLength`. No activation API, no rule.
+      // A muted video nobody started is decoration (a hero loop, an autoplaying ad), not a
+      // player: Arc shows no tray for it either. Unmuting it, or starting it, makes it one.
       var prompted = new WeakSet();
       function counts(el) {
-        return el.tagName !== 'AUDIO' || el.loop || el.duration >= \(Int(notificationLength)) || prompted.has(el);
+        if (el.tagName !== 'AUDIO') { return !el.muted || prompted.has(el); }
+        return el.loop || el.duration >= \(Int(notificationLength)) || prompted.has(el);
       }
       document.addEventListener('play', function (ev) {
         var ua = navigator.userActivation;
@@ -414,7 +417,7 @@ enum MediaTray {
       Object.defineProperty(window, '__vaneMedia', { value: drive });
       // Captured at the document, like the audio and PiP listeners, so a player built after
       // load is covered without re-injecting anything.
-      ['play', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach(function (e) {
+      ['play', 'pause', 'ended', 'emptied', 'loadedmetadata', 'volumechange'].forEach(function (e) {
         document.addEventListener(e, report, true);
       });
       window.addEventListener('pagehide', function () {
