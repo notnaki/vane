@@ -544,7 +544,7 @@ private struct LibrarySwipe: ViewModifier {
         // than restarting it, so the wait is only what WebKit still needs.
         if !waited, target == 0, store.libraryOpen, !Motion.spaceReduced,
            let paint = store.libraryGesture.paint, paint.progress == 1, paint.isPreparing {
-            let resume = { [weak self, weak store] in
+            let resume: @MainActor @Sendable () -> Void = { [weak self, weak store] in
                 guard let self, let store, self.heldRelease != nil else { return }
                 self.settle(in: store, commit: commit, waited: true)
             }

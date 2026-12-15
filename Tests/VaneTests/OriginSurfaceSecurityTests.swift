@@ -4,7 +4,7 @@ import XCTest
 @testable import vane
 
 @MainActor final class OriginSurfaceSecurityTests: XCTestCase {
-    override func setUp() { TestEnvironment.prepare() }
+    override func setUp() async throws { TestEnvironment.prepare() }
 
     func testPeekIdentityShowsCurrentOriginPortAndSecurityAcrossNavigation() throws {
         let first = Peek.identity(url: URL(string: "https://source.invalid/path"), secureContent: true, trusted: true, failed: false)

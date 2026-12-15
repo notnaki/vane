@@ -317,7 +317,7 @@ import os
         if let scroll = sidebarScrollView(in: window) {
             try await measure("sidebar-scroll", motion: 500) { i in
                 let down = i.isMultiple(of: 2)
-                func send(_ phase: CGScrollPhase, _ dy: Int32) {
+                @MainActor func send(_ phase: CGScrollPhase, _ dy: Int32) {
                     guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                                            wheel1: dy, wheel2: 0, wheel3: 0) else { return }
                     cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
