@@ -3,6 +3,7 @@ import Foundation
 import XCTest
 @testable import vane
 @testable import VaneExtensions
+@testable import VaneUpdater
 
 final class ChromeWebStoreTests: XCTestCase {
     private let id = "eimadpbcbfnmbkopoojfekhnkhdbieeh"

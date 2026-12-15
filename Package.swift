@@ -33,11 +33,11 @@ let package = Package(
             ]
         ),
         .target(name: "VaneCore", swiftSettings: library),
-        .target(name: "VaneSettings", dependencies: ["vane", "VaneCore", "VaneTools"]),
+        .target(name: "VaneSettings", dependencies: ["vane", "VaneCore", "VaneTools", "VaneUpdater"]),
         .target(name: "VaneReader", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneLiveFolders", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneWindows", dependencies: ["vane", "VaneCore"]),
-        .target(name: "VaneExtensions", dependencies: ["vane", "VaneCore", "ExtensionResourceBridge"]),
+        .target(name: "VaneExtensions", dependencies: ["vane", "VaneCore", "ExtensionResourceBridge", "VaneUpdater"]),
         .target(name: "VaneAI", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneChecks", dependencies: ["vane", "VaneCore", "VaneAI", "VaneDevices", "VaneEasel", "VaneImport", "VaneLiveFolders", "VanePasswords", "VaneSync", "VaneUpdater", "VaneTools", "VaneExtensions"]),
         .target(name: "VaneTools", dependencies: ["vane", "VaneCore"]),

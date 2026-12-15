@@ -54,7 +54,7 @@ listener.delegate = service
 listener.resume()
 SWIFT
 SERVICE="$FIXTURE/Contents/XPCServices/io.github.notnaki.vane.UpdateInstaller.xpc"
-xcrun swiftc -O -package-name vane Sources/VaneUpdater/BundleReplacement.swift Sources/Vane/UpdateVersion.swift Sources/VaneUpdater/UpdateInstaller.swift \
+xcrun swiftc -O -package-name vane Sources/VaneUpdater/BundleReplacement.swift Sources/VaneUpdater/UpdateVersion.swift Sources/VaneUpdater/UpdateInstaller.swift \
   Sources/UpdateInstaller/UpdateInstallation.swift Sources/UpdateInstaller/InstallerService.swift Sources/VaneUpdater/UpdateRelaunch.swift \
   "$WORK/main.swift" -o "$SERVICE/Contents/MacOS/VaneUpdateInstaller"
 codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$SERVICE"

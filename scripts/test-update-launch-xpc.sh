@@ -30,7 +30,7 @@ let listener = NSXPCListener.service()
 listener.delegate = service
 listener.resume()
 SWIFT
-xcrun swiftc -package-name vane Sources/VaneUpdater/BundleReplacement.swift Sources/Vane/UpdateVersion.swift Sources/VaneUpdater/UpdateInstaller.swift \
+xcrun swiftc -package-name vane Sources/VaneUpdater/BundleReplacement.swift Sources/VaneUpdater/UpdateVersion.swift Sources/VaneUpdater/UpdateInstaller.swift \
   Sources/UpdateInstaller/UpdateInstallation.swift Sources/UpdateInstaller/InstallerService.swift \
   "$WORK/main.swift" -o "$SERVICE/Contents/MacOS/VaneUpdateInstaller"
 xcrun swiftc Sources/VaneUpdater/UpdateInstaller.swift Tests/UpdateLaunchClient/main.swift -o "$APP/Contents/MacOS/Vane"
