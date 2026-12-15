@@ -405,7 +405,7 @@ private struct NativeSidebarSlotOffset: GeometryEffect {
 /// that is only environment (the command bar disabling the sidebar, a theme) reaches the
 /// rows through this, without replacing a root or rebuilding its rows.
 @MainActor @Observable final class NativeSidebarInheritedEnvironment {
-    var values = EnvironmentValues()
+    var values = NativeSidebarRowEnvironment()
 }
 
 /// The one reader of the shared environment, so a change to it re-evaluates no row builder.
@@ -772,7 +772,7 @@ private final class NativeBatchMouseObservation {
     private var rowIndexByID: [String: Int] = [:]
     private var anchors: [String: WeakAnchor] = [:]
     private var content: ((SidebarRows.Row, Int, Int) -> Content)?
-    private var inherited = EnvironmentValues()
+    private var inherited = NativeSidebarRowEnvironment()
     private var sharedEnvironment = NativeSidebarInheritedEnvironment()
     /// The list motion of the structural update being applied, or nil when it is immediate.
     private var motion: NativeSidebarFlip?
@@ -1047,7 +1047,7 @@ private final class NativeBatchMouseObservation {
         case roll(String)
     }
 
-    func configure(rows supplied: [SidebarRows.Row], modelIDs: Set<String>, environment: EnvironmentValues,
+    func configure(rows supplied: [SidebarRows.Row], modelIDs: Set<String>, environment: NativeSidebarRowEnvironment,
                    lockedRows: Set<String> = [],
                    protectedRows: Set<String> = [], readinessSection: String? = nil, transaction: Transaction = Transaction(),
                    owner: TabStore? = nil,
@@ -1472,7 +1472,7 @@ private final class NativeBatchMouseObservation {
 
     /// An update that changed only the inherited environment: hand it to every cached root
     /// through the shared box instead of replacing them. False when it must configure.
-    func refreshEnvironment(_ environment: EnvironmentValues) -> Bool {
+    func refreshEnvironment(_ environment: NativeSidebarRowEnvironment) -> Bool {
         guard !disposed, content != nil,
               environment.sidebarNativeReadinessScope == inherited.sidebarNativeReadinessScope,
               environment.sidebarNativeReadinessOwnerID == inherited.sidebarNativeReadinessOwnerID,
@@ -1889,7 +1889,7 @@ private final class NativeBatchMouseObservation {
         releaseMask()
         motionEnd = 0
         motion = nil; placements.removeAll(); carriedOwners.removeAll()
-        content = nil; inherited = EnvironmentValues()
+        content = nil; inherited = NativeSidebarRowEnvironment()
     }
 }
 
@@ -1911,12 +1911,13 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NativeCachedSidebarBatchesView<Content> { NativeCachedSidebarBatchesView(frame: .zero) }
     func updateNSView(_ view: NativeCachedSidebarBatchesView<Content>, context: Context) {
+        let environment = NativeSidebarRowEnvironment(context.environment)
         if context.coordinator.revision == revision {
             view.batchCounts.environmentConfigures += 1
-            if view.refreshEnvironment(context.environment) { return }
+            if view.refreshEnvironment(environment) { return }
         }
         context.coordinator.revision = revision
-        view.configure(rows: rows, modelIDs: modelIDs, environment: context.environment, lockedRows: lockedRows,
+        view.configure(rows: rows, modelIDs: modelIDs, environment: environment, lockedRows: lockedRows,
                        protectedRows: protectedRows, readinessSection: readinessSection,
                        transaction: context.transaction, owner: owner, content: content)
     }

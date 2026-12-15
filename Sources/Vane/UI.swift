@@ -5451,7 +5451,7 @@ extension View {
     /// A native row host owns its focus, presentation and window lifecycle.
     /// Copy only the public appearance and Vane row context across that boundary;
     /// replacing EnvironmentValues wholesale also replaces SwiftUI's FocusStore.
-    func nativeSidebarPublicEnvironment(_ inherited: EnvironmentValues) -> some View {
+    func nativeSidebarPublicEnvironment(_ inherited: NativeSidebarRowEnvironment) -> some View {
         modifier(NativeSidebarPublicEnvironment(inherited: inherited))
     }
 
@@ -5461,12 +5461,75 @@ extension View {
     }
 }
 
+/// What a section hands its native rows, copied out value by value. The `EnvironmentValues`
+/// SwiftUI gives a native view stays live: a stored one answers with today's values, so
+/// comparing it against the next update always found nothing changed, and rows kept the old
+/// Light or Dark Mode's ink. Keep the fields in step with `NativeSidebarPublicEnvironment`.
+struct NativeSidebarRowEnvironment {
+    let spaceChromeTheme: SpaceChromeTheme
+    let sidebarDropMarker: SidebarDropMarker?
+    let feedbackOcclusionScope: FeedbackOcclusionScope?
+    let feel02PressFeedbackEnabled: Bool
+    let sidebarRetainsControls: Bool
+    fileprivate let strip: Namespace.ID?
+    let ghostTileMorph: GhostTileMorph?
+    let sidebarDragPreview: SidebarDragPreview?
+    let colorScheme: ColorScheme
+    let displayScale: CGFloat
+    let layoutDirection: LayoutDirection
+    let locale: Locale
+    let font: Font?
+    let dynamicTypeSize: DynamicTypeSize
+    let legibilityWeight: LegibilityWeight?
+    let controlSize: ControlSize
+    let isEnabled: Bool
+    let libraryCoversSidebar: Bool
+    let multilineTextAlignment: TextAlignment
+    let lineSpacing: CGFloat
+    let lineLimit: Int?
+    let truncationMode: Text.TruncationMode
+    let minimumScaleFactor: CGFloat
+    // Read by the native owner itself, not by the rows.
+    let accessibilityReduceMotion: Bool
+    let sidebarNativeReadinessScope: SidebarNativeReadinessScope?
+    let sidebarNativeReadinessOwnerID: UUID?
+
+    init(_ values: EnvironmentValues = EnvironmentValues()) {
+        spaceChromeTheme = values.spaceChromeTheme
+        sidebarDropMarker = values.sidebarDropMarker
+        feedbackOcclusionScope = values.feedbackOcclusionScope
+        feel02PressFeedbackEnabled = values.feel02PressFeedbackEnabled
+        sidebarRetainsControls = values.sidebarRetainsControls
+        strip = values.strip
+        ghostTileMorph = values.ghostTileMorph
+        sidebarDragPreview = values.sidebarDragPreview
+        colorScheme = values.colorScheme
+        displayScale = values.displayScale
+        layoutDirection = values.layoutDirection
+        locale = values.locale
+        font = values.font
+        dynamicTypeSize = values.dynamicTypeSize
+        legibilityWeight = values.legibilityWeight
+        controlSize = values.controlSize
+        isEnabled = values.isEnabled
+        libraryCoversSidebar = values.libraryCoversSidebar
+        multilineTextAlignment = values.multilineTextAlignment
+        lineSpacing = values.lineSpacing
+        lineLimit = values.lineLimit
+        truncationMode = values.truncationMode
+        minimumScaleFactor = values.minimumScaleFactor
+        accessibilityReduceMotion = values.accessibilityReduceMotion
+        sidebarNativeReadinessScope = values.sidebarNativeReadinessScope
+        sidebarNativeReadinessOwnerID = values.sidebarNativeReadinessOwnerID
+    }
+}
+
 struct NativeSidebarPublicEnvironment: ViewModifier {
-    let inherited: EnvironmentValues
+    let inherited: NativeSidebarRowEnvironment
 
     /// Whether `a` and `b` hand the rows the same values, `isEnabled` aside. Keep in
     /// step with `body`.
-    static func sameRowValues(_ a: EnvironmentValues, _ b: EnvironmentValues) -> Bool {
+    static func sameRowValues(_ a: NativeSidebarRowEnvironment, _ b: NativeSidebarRowEnvironment) -> Bool {
         a.spaceChromeTheme == b.spaceChromeTheme && a.sidebarDropMarker === b.sidebarDropMarker
             && a.feedbackOcclusionScope === b.feedbackOcclusionScope
             && a.feel02PressFeedbackEnabled == b.feel02PressFeedbackEnabled
