@@ -4,6 +4,13 @@
 
 This record separates implementation, automated regressions, metadata parsing, and assembled-app observations. A successful manifest parse does not establish that background code, website injection, blocking, autofill, or every declared API works. No Chrome Web Store installation or full Chromium compatibility is claimed.
 
+## Embedded menus, login writes and playback — 2026-12-15
+
+Fresh, isolated sandboxed Vane installs, unmodified store packages. New Chromium extension installs use a registered `safari-web-extension:` URL with their own host. Existing installs retain their origin to preserve local data. The generic fetch wrapper now forwards the constructed Request instead of reusing an input whose POST body was transferred.
+
+- **Bitwarden 2026.11.1** — `extensioncheck --store nngceckbapebfimnlniiiahkandclblb,/manual-fill`. Use a disposable vault only; enable inline suggestions in Autofill settings. On the loopback form, the empty menu opened New Login with the correct site. The generator inserted a 14-character password into the editor. With the fixture values (`vane-test`, `fixture-only-42`), Save and Fill, clearing and selecting the inline item, and reloading and selecting the nested right-click item each produced “Both test values match”. Submitting a distinct synthetic login displayed the save bar; saving there and reloading the vault showed both items. The update prompt was displayed but dismissed. The form never submits credentials to the server. Finish test records only whether the pair matched at any point, not what supplied it. Manual permission prompts are interactive. Desktop integration and passkeys were not verified.
+- **SponsorBlock 6.1.6** — place a silent 12-second MP4 under 1 MB at `fixtures/playback.mp4` in a fresh check directory and run `extensioncheck --store mnjggcdmjocbbbhaepdhchncahnbgone,/segment-check`. The real extension injected controls and sought to 8 seconds for a 3–8 second preview segment. This synthetic player uses a YouTube watch base URL; it does not demonstrate live YouTube playback or database retrieval.
+
 ## Storage, filter lists and same-document navigation — 2026-12-15
 
 Tested on macOS 27.3 (26C62), debug sandboxed app with an isolated bundle ID and disposable profiles. These are individual workflow observations, not compatibility ratings. The store runs preceded the final storage-order and navigation-lifecycle fixes.

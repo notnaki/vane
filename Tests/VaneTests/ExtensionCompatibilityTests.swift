@@ -97,6 +97,29 @@ import XCTest
         XCTAssertFalse(sidePanel.contains(where: ExtensionDiagnostics.isUnsupported), "\(sidePanel)")
     }
 
+    func testEmbeddedExtensionPageRecognizesItsOwnOrigin() async throws {
+        let url = folder.appendingPathComponent("manifest.json")
+        var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        manifest["web_accessible_resources"] = [["resources": ["frame.html", "frame.js"], "matches": ["https://example.test/*"]]]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: url)
+        try Data(#"<script src="frame.js"></script>"#.utf8).write(to: folder.appendingPathComponent("frame.html"))
+        try Data("parent.postMessage([location.protocol, chrome.runtime.getURL('')], '*')".utf8)
+            .write(to: folder.appendingPathComponent("frame.js"))
+        let context = try await load()
+        let tab = Tab(profileID: profile)
+        defer { tab.tearDown() }
+        let frame = context.baseURL.appendingPathComponent("frame.html")
+        tab.web.loadHTMLString("""
+            <script>window.addEventListener('message', e => { window.result = [...e.data, e.origin]; document.title = 'ready'; });</script>
+            <iframe src="\(frame.absoluteString)"></iframe>
+            """, baseURL: URL(string: "https://example.test/"))
+        let limit = ContinuousClock.now + .seconds(5)
+        while tab.web.title != "ready", ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(20)) }
+        let result = try await tab.web.evaluateJavaScript("window.result")
+        XCTAssertEqual(result as? [String], ["safari-web-extension:", context.baseURL.absoluteString,
+                                              "safari-web-extension://" + (try XCTUnwrap(context.baseURL.host))])
+    }
+
     func testNewTabOpensTheEnabledExtensionsOwnPage() async throws {
         let manifestURL = folder.appendingPathComponent("manifest.json")
         let bytes = try Data(contentsOf: manifestURL)

@@ -21,6 +21,8 @@ package struct ExtensionCodeStore: Sendable {
         package var integratedCapabilities: Set<String>? = nil
         package var safari: SafariExtensionSource? = nil
         package var store: ChromeWebStore? = nil
+        // Older installs retain their original scheme: changing origin strands IndexedDB and localStorage.
+        package var usesSafariWebExtensionScheme: Bool? = nil
         package var installedAt: Date? = nil
         // Approval of error callbacks only; never native-host authorization.
         package var nativeMessagingErrorCompatibilityVersion: Int? = nil

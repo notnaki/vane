@@ -251,14 +251,16 @@ import vane
                 const encode = buffer => { const bytes = new Uint8Array(buffer); let text = ''; for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000)); return btoa(text); };
                 const decode = text => Uint8Array.from(atob(text), character => character.charCodeAt(0));
                 const fetch = async (input, init) => {
+                  // Constructing a Request transfers a Request input's body. Forward the
+                  // resulting request, not the now-consumed input, on both native paths.
                   const request = new Request(input, init), target = new URL(request.url);
-                  if (request.credentials !== 'include' || !/^https?:$/.test(target.protocol) || target.origin === globalThis.location?.origin) return nativeFetch(input, init);
+                  if (request.credentials !== 'include' || !/^https?:$/.test(target.protocol) || target.origin === globalThis.location?.origin) return nativeFetch(request);
                   request.signal.throwIfAborted();
                   const body = ['GET', 'HEAD'].includes(request.method) ? null : encode(await request.clone().arrayBuffer());
                   const aborted = new Promise((resolve, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason), {once: true}));
                   const reply = await Promise.race([ask('fetch', {url: request.url, method: request.method, headers: [...request.headers], body, ua: navigator.userAgent}), aborted]);
                   // Not a site the extension may access: WebKit's answer, as before.
-                  if (reply === null) return nativeFetch(input, init);
+                  if (reply === null) return nativeFetch(request);
                   const response = new Response([101, 103, 204, 205, 304].includes(reply.status) || request.method === 'HEAD' ? null : decode(reply.body),
                                                 {status: reply.status, statusText: reply.statusText, headers: reply.headers});
                   Object.defineProperties(response, {url: {value: reply.url}, redirected: {value: reply.url !== request.url}});

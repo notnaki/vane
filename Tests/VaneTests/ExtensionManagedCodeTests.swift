@@ -177,6 +177,8 @@ extension ExtensionManagedCodeTests {
     func testValidUpdateAndRestartPreserveActualExtensionStorageAndIdentity() async throws {
         let (host, context) = try await install()
         let identity = context.uniqueIdentifier
+        let origin = context.baseURL
+        XCTAssertEqual(origin.scheme, "safari-web-extension")
         var web: WKWebView? = try await options(context)
         _ = try await web!.callAsyncJavaScript("await browser.storage.local.set({fixture:'kept'}); return true", arguments: [:], in: nil, contentWorld: .page)
         web = nil
@@ -196,6 +198,7 @@ extension ExtensionManagedCodeTests {
         XCTAssertEqual(value as? String, "kept")
         web = nil
         let again = try await restored()
+        XCTAssertEqual(again.installed.first?.baseURL, origin)
         web = try await options(XCTUnwrap(again.installed.first))
         value = try await web!.callAsyncJavaScript("return (await browser.storage.local.get('fixture')).fixture", arguments: [:], in: nil, contentWorld: .page)
         XCTAssertEqual(value as? String, "kept")
@@ -217,6 +220,7 @@ extension ExtensionManagedCodeTests {
             return true
         }
         XCTAssertEqual(host.installed.first?.uniqueIdentifier, identity.lowercased())
+        XCTAssertEqual(host.installed.first?.baseURL.scheme, "webkit-extension")
         XCTAssertTrue(host.entries.first?.managed ?? false)
         XCTAssertEqual(host.pins, [folder.path])
         let record = try XCTUnwrap(ExtensionCodeStore(profileID: profile).records()[folder.path])

@@ -231,7 +231,7 @@ extension ExtensionHost {
         contextBookmarks = bookmarks
         ExtensionConsent.remove(for: URL(fileURLWithPath: path), profileID: profileID)
         var identities = contextIdentifiers
-        identities.removeValue(forKey: path)
+        if let id = identities.removeValue(forKey: path) { safariSchemeIDs.remove(id) }
         contextIdentifiers = identities
         folders[path] = nil
         failures[path] = nil
@@ -424,6 +424,8 @@ extension ExtensionHost {
                 required: requested,
                 optional: ExtensionAccess(permissions: Set(ext.optionalPermissions.map(\.rawValue)), sites: Set(ext.optionalPermissionMatchPatterns.map(\.string))),
                 compatibility: issues, integratedCapabilities: requested.permissions.intersection(Self.integratedCapabilities), store: storeSource)
+            record.usesSafariWebExtensionScheme = oldRecord?.usesSafariWebExtensionScheme
+                ?? (oldRecord == nil && (safariSchemeIDs.contains(identity) || (contextIdentifiers[path] == nil && folders[path] == nil)))
             record.installedAt = oldRecord == nil ? Date() : oldRecord?.installedAt
             record.iCloudIdentity = oldRecord?.iCloudIdentity
             record.iCloudStoreID = oldRecord?.iCloudStoreID
@@ -433,6 +435,7 @@ extension ExtensionHost {
                 try deactivate(path)
                 replaced = true
                 let context = try makeContext(ext, identity: identity, runtimeID: storeSource?.id,
+                    safariScheme: record.usesSafariWebExtensionScheme == true,
                     nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion)
                 candidates[path] = context
                 if let storeSource {
@@ -470,6 +473,7 @@ extension ExtensionHost {
             metadataFailure = nil
             var identities = contextIdentifiers
             identities[path] = identity
+            if record.usesSafariWebExtensionScheme == true { safariSchemeIDs.insert(identity) }
             contextIdentifiers = identities
             if let bookmark = ScopedPaths.savedChoices(myKey).first(where: { $0.url?.resolvingSymlinksInPath().path == record.sourcePath })?.data {
                 var bookmarks = contextBookmarks
@@ -822,12 +826,19 @@ extension ExtensionHost {
                                                      userAgent.effective, appBundle != nil, userScripts)
     }
 
-    func makeContext(_ ext: WKWebExtension, identity: String, runtimeID: String? = nil,
+    // Embedded extension pages validate both the protocol and the sender's origin.
+    // Use a recognized WebExtension scheme without altering the per-install host.
+    static func extensionBaseURL(identity: String, safariScheme: Bool) -> URL? {
+        let scheme = safariScheme ? "safari-web-extension" : "webkit-extension"
+        return URL(string: "\(scheme)://\(identity.lowercased())/")
+    }
+
+    func makeContext(_ ext: WKWebExtension, identity: String, runtimeID: String? = nil, safariScheme: Bool = false,
                              nativeMessagingErrorCompatibilityVersion: Int? = nil, safari: Bool = false) throws -> WKWebExtensionContext {
         if safari { markSafariPages(host: identity.lowercased()) }
         let context = WKWebExtensionContext(for: ext)
         context.uniqueIdentifier = runtimeID ?? identity.lowercased()
-        context.baseURL = URL(string: "webkit-extension://\(identity.lowercased())/")!
+        context.baseURL = Self.extensionBaseURL(identity: identity, safariScheme: safariScheme)!
         context.isInspectable = Settings.inspectorEnabled
         context.inspectionName = ext.displayName
         context.unsupportedAPIs = ExtensionDiagnostics.unsupportedAPIs
@@ -882,6 +893,7 @@ extension ExtensionHost {
         guard ExtensionAccess(ext) == record.required else { throw Failure("The accepted extension files changed. Choose " + (record.safari == nil ? "Update from Folder" : "Update from App") + " to validate and review a fresh copy.") }
         try checkLifetime()
         let context = try makeContext(ext, identity: record.identity, runtimeID: record.safari?.runtimeID ?? record.store?.id,
+            safariScheme: record.usesSafariWebExtensionScheme == true,
             nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion, safari: record.safari != nil)
         access?.apply(to: context)
         candidates[path] = context

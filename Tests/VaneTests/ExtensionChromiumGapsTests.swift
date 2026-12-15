@@ -25,6 +25,24 @@ import XCTest
         XCTAssertEqual(ExtensionChromiumGaps.reply(.failure(ExtensionHost.Failure("No."))), #"[vane-gaps] {"error":"No."}"#)
     }
 
+    func testNativeFetchReceivesTheBodyOfAPreconstructedRequest() async throws {
+        TestEnvironment.prepare()
+        let web = WKWebView()
+        let result = try await web.callAsyncJavaScript("""
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3}), getURL: path => 'webkit-extension://abc/' + path, id: 'abc'},
+              tabs: {create: () => Promise.reject(new Error('unused'))}
+            };
+            // Use WebKit's real Request transfer semantics without sending anything.
+            globalThis.fetch = async (input, init) => new Request(input, init).text();
+            \(ExtensionChromiumGaps.script)
+            if (!fetch.vane) throw Error('fetch wrapper not installed');
+            const request = new Request('https://example.test/items', {method: 'POST', body: 'fixture'});
+            return await fetch(request);
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? String, "fixture")
+    }
+
     func testACredentialedFetchCarriesOnlyItsOwnSitesCookies() throws {
         func cookie(_ name: String, _ domain: String, _ path: String = "/", secure: Bool = false) -> HTTPCookie {
             var fields: [HTTPCookiePropertyKey: Any] = [.name: name, .value: "1", .domain: domain, .path: path]

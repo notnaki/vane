@@ -127,6 +127,21 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
             XCTAssertNil(ExtensionConsent.saved(for: URL(fileURLWithPath: installation.key), profileID: profile, in: defaults))
             XCTAssertNil(installation.value.nativeMessagingErrorCompatibilityVersion)
             XCTAssertEqual(try Data(contentsOf: ExtensionCodeStore(profileID: profile, directory: targetRoot).code(for: installation.value).appendingPathComponent("code.js")), Data("console.log('portable');".utf8))
+            XCTAssertEqual(installation.value.usesSafariWebExtensionScheme, true)
+            let target = ExtensionCodeStore(profileID: profile, directory: targetRoot)
+            var legacy = installation.value
+            legacy.usesSafariWebExtensionScheme = nil
+            try target.save([installation.key: legacy])
+            try Data("console.log('updated');".utf8).write(to: source.appendingPathComponent("code.js"))
+            var updated = record
+            updated.revision = try store.stage(source).revision
+            try store.save([source.path: updated])
+            let change = try await sender.capture([.extensions])
+            try await receiver.apply(change, deleted: [], enabled: [.extensions])
+            let replaced = try XCTUnwrap(target.records()[installation.key])
+            XCTAssertNotEqual(replaced.revision, legacy.revision)
+            XCTAssertNil(replaced.usesSafariWebExtensionScheme)
+            XCTAssertEqual(replaced.installedAt, legacy.installedAt)
         }
     }
 

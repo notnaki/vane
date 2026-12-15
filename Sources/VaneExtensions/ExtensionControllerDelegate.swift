@@ -144,7 +144,7 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         return adapter(for: store)
     }
 
-    /// The options page lives at a `webkit-extension:` URL, and WebKit cancels those in any
+    /// The options page lives at an extension URL, and WebKit cancels those in any
     /// web view not built from `context.webViewConfiguration`. A Vane Tab builds its own
     /// configuration, so the page cannot go in a tab — it gets its own window instead.
     /// ponytail: separate window rather than tab-with-swapped-web-view. Upgrade path is the
@@ -458,7 +458,8 @@ extension ExtensionHost {
     /// The base URL an installation's pages have, running or not: `makeContext`'s.
     package func baseURL(of path: String) -> URL? {
         if let context = loaded.first(where: { $0.path == path })?.context { return context.baseURL }
-        return (records[path]?.identity ?? contextIdentifiers[path]).flatMap { URL(string: "webkit-extension://\($0.lowercased())/") }
+        guard let identity = records[path]?.identity ?? contextIdentifiers[path] else { return nil }
+        return Self.extensionBaseURL(identity: identity, safariScheme: records[path]?.usesSafariWebExtensionScheme ?? safariSchemeIDs.contains(identity))
     }
 
     /// The accepted manifest of an installation, running or not. A stopped one's is read from

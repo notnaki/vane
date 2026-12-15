@@ -599,6 +599,7 @@ import VaneCore
 
     /// Security-scoped bookmarks, isolated by profile.
     static let baseKey = "extensionFolders"
+    static let schemeIDsKey = "extensionSafariSchemeIDs"
     static let identifiersKey = "extensionIdentifiers"
     package static let namesKey = "extensionNames"
     package nonisolated static let disabledKey = "extensionDisabled"
@@ -612,6 +613,12 @@ import VaneCore
     package var contextIdentifiers: [String: String] {
         get { UserDefaults.vane.dictionary(forKey: ProfileManager.defaultsKey(Self.identifiersKey, profileID)) as? [String: String] ?? [:] }
         set { UserDefaults.vane.set(newValue, forKey: ProfileManager.defaultsKey(Self.identifiersKey, profileID)) }
+    }
+
+    // Recover the origin alongside contextIdentifiers if the installation index is damaged.
+    package var safariSchemeIDs: Set<String> {
+        get { Set(UserDefaults.vane.stringArray(forKey: ProfileManager.defaultsKey(Self.schemeIDsKey, profileID)) ?? []) }
+        set { UserDefaults.vane.set(newValue.sorted(), forKey: ProfileManager.defaultsKey(Self.schemeIDsKey, profileID)) }
     }
 
     package var contextBookmarks: [String: Data] {

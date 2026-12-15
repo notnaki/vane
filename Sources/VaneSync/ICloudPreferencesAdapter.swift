@@ -586,12 +586,15 @@ import WebKit
             ?? "/icloud-extension/" + package.identity.lowercased()
         try checkProfile(profile)
         if updatesOwners { try ExtensionHost.prepareICloudImport(profileID: profile, identity: existing?.value.identity ?? package.identity) }
-        let record = ExtensionCodeStore.Record(identity: existing?.value.identity ?? package.identity, revision: stage.revision,
+        var record = ExtensionCodeStore.Record(identity: existing?.value.identity ?? package.identity, revision: stage.revision,
             sourcePath: safari?.appPath ?? stage.url.path,
             name: ext.displayName ?? "Synced extension", version: ext.version ?? "Unknown", summary: ext.displayDescription ?? "",
             required: ExtensionAccess(ext), optional: ExtensionAccess(permissions: Set(ext.optionalPermissions.map(\.rawValue)),
                 sites: Set(ext.optionalPermissionMatchPatterns.map(\.string))), compatibility: ExtensionDiagnostics.limitations(manifest, extension: ext),
             safari: safari, iCloudIdentity: package.identity, iCloudStoreID: package.storeID)
+        // The receiving device owns the web origin and installation order, not the sender.
+        record.usesSafariWebExtensionScheme = existing == nil ? safari == nil : existing?.value.usesSafariWebExtensionScheme
+        record.installedAt = existing == nil ? Date() : existing?.value.installedAt
         if let existing, existing.key != path {
             records.removeValue(forKey: existing.key)
             try checkProfile(profile)

@@ -74,8 +74,9 @@ import WebKit
         }
         let check = Runner(directory: directory, syntheticOnly: syntheticOnly, store: store, bitwardenStore: bitwardenStore)
         runner = check
-        DispatchQueue.main.asyncAfter(deadline: .now() + 240) {
-            check.record("overall deadline", .failed, "Exceeded 240 seconds; a platform callback did not finish.")
+        let deadline = check.manualFill ? 660 : 240
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(deadline)) {
+            check.record("overall deadline", .failed, "Exceeded \(deadline) seconds; a platform callback did not finish.")
             check.finish()
         }
         Task { await check.run() }
@@ -115,6 +116,7 @@ import WebKit
         let directory: URL
         let syntheticOnly: Bool
         let storeItems: [String]
+        var manualFill: Bool { storeItems.count == 1 && storeItems[0].hasSuffix(",/manual-fill") }
         let bitwardenStore: Bool
         var profileID: UUID?
         var store: TabStore?
@@ -138,13 +140,13 @@ import WebKit
                 HTTPSOnly.enabled = false
                 let profile = ProfileManager.shared.active
                 profileID = profile.id
-                print("extensioncheck isolated profileID=\(profile.id.uuidString); no real accounts or credentials are used")
+                print("extensioncheck isolated profileID=\(profile.id.uuidString); use disposable test data only")
                 fflush(stdout)
                 // Explicit fixture install consent is injected below. Optional runtime
-                // requests are denied, preventing an unexpected modal from hanging checks.
+                // requests are denied in unattended checks. Manual testers decide normally.
                 let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated {
-                        guard NSApp.modalWindow != nil else { return }
+                        guard self?.manualFill == false, NSApp.modalWindow != nil else { return }
                         self?.record("runtime permission prompt", .unavailable, "Denied by the opt-in fixture harness; no additional access approved.")
                         NSApp.stopModal(withCode: .alertSecondButtonReturn)
                     }
@@ -578,6 +580,10 @@ import WebKit
                     record(label + " new tab", .verified, "New Tab rendered the installed extension page: \(text)")
                     return
                 }
+                if parts.dropFirst().first == "/segment-check" {
+                    try await checkSegmentSkipping(tab: store.newBlankTab(), label: label)
+                    return
+                }
                 if parts.dropFirst().first == "/speed-check" || parts.dropFirst().first == "/pip-check" {
                     guard server?.video != nil else { throw Failure("Add the disposable fixtures/playback.mp4 to run the video check.") }
                     let page = store.newBlankTab(loading: URL(string: base + "/speed-check")!)
@@ -630,6 +636,32 @@ import WebKit
                         throw Failure(error.localizedDescription + (detail.isEmpty ? "" : "\nCapture result: " + detail))
                     }
                     record(label + " full page capture", .verified, "The extension displayed an image of the scrolling fixture beyond one viewport.")
+                    return
+                }
+                let manualFill = parts.dropFirst().first == "/manual-fill"
+                if manualFill {
+                    guard storeItems.count == 1, store.extensions.installed.count == 1 else {
+                        throw Failure("Use one extension in an isolated profile for a manual fill check.")
+                    }
+                    tab.go(URL(string: base + "/test-form")!)
+                    try await wait("isolated login form") { !tab.web.isLoading && tab.web.title == "Vane test form" }
+                    // A standalone extension page allows testing the vault even when a
+                    // native action window would dismiss as focus moves to the form.
+                    if let action = context.webExtension.manifest["action"] as? [String: Any],
+                       let path = action["default_popup"] as? String,
+                       let url = URL(string: path, relativeTo: context.baseURL)?.absoluteURL,
+                       ExtensionHost.ownsPage(url, context: context) {
+                        store.newBlankTab(loading: url, extensionContext: context)
+                    }
+                    store.palette = nil
+                    store.window?.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                    record(label + " form", .verified, "Local form ready. Open the extension using its toolbar or menu.")
+                    try await waitJavaScript("finish the manual test", in: tab.web,
+                        script: "document.getElementById('done')?.disabled", seconds: 600)
+                    let matched = try await tab.web.evaluateJavaScript("document.getElementById('result')?.dataset.matched === 'yes'") as? Bool == true
+                    record(label + " disposable values", matched ? .verified : .unavailable,
+                           "Manual test (input source unknown): both expected test values observed=\(matched). No form data recorded.")
                     return
                 }
                 let actionPage = await popup(context, tab: tab, label: label + " popup",
@@ -719,6 +751,44 @@ import WebKit
                 record(label + " errors after page", context.errors.isEmpty ? .verified : .unavailable,
                        context.errors.isEmpty ? "None." : ExtensionDiagnostics.describe(context.errors))
             } catch { record(label, .failed, error.localizedDescription) }
+        }
+
+        /// Use a disposable document with a matching base URL, a generated silent clip,
+        /// and a local preview segment. No submission, vote or remote video is needed.
+        private func checkSegmentSkipping(tab: Tab, label: String) async throws {
+            guard let video = server?.video else { throw Failure("Add fixtures/playback.mp4 (12 seconds, under 1 MB).") }
+            var components = URLComponents(string: "https://www.youtube.com/watch?v=VaneTest001")!
+            components.fragment = #"segments=[{"category":"sponsor","actionType":"skip","segment":[3,8]}]"#
+            guard let url = components.url else { throw Failure("Invalid segment fixture URL.") }
+            let web = tab.web
+            web.loadHTMLString("""
+                <!doctype html><title>Segment fixture</title>
+                <div id="movie_player" class="html5-video-player">
+                <div class="html5-video-container"><video class="html5-main-video video-stream" muted playsinline
+                     width="480" height="270" src="data:video/mp4;base64,\(video.base64EncodedString())"></video></div>
+                <div class="ytp-chrome-bottom"><div class="ytp-progress-bar" style="height:10px;width:480px"></div>
+                <div class="ytp-right-controls" style="height:40px;width:240px"></div></div></div>
+                <script>
+                const clip = document.querySelector('video');
+                window.seeks = [];
+                clip.addEventListener('seeking', () => window.seeks.push(clip.currentTime));
+                </script>
+                """, baseURL: url)
+            try await wait("segment fixture loads") { !web.isLoading && web.title == "Segment fixture" }
+            try await waitJavaScript("test clip metadata", in: web, script: "document.querySelector('video').duration >= 10")
+            try await waitJavaScript("segment controls", in: web,
+                                     script: "!!document.querySelector('[id*=sponsorBlock i], [class*=sponsorBlock i]')")
+            let result = try await evaluate("""
+                const video = document.querySelector('video');
+                video.muted = true;
+                await video.play();
+                return 'playing';
+                """, in: web)
+            guard result == "playing" else { throw Failure("Video failed to start.") }
+            defer { web.pauseAllMediaPlayback(completionHandler: nil) }
+            try await waitJavaScript("extension seeks to the segment end", in: web,
+                                     script: "window.seeks.some(time => Math.abs(time - 8) < 0.3)", seconds: 7)
+            record(label + " segment", .verified, "Observed a seek to 8 seconds for a local 3–8 second preview segment.")
         }
 
         private func popup(_ context: WKWebExtensionContext, tab: Tab, label: String, expected: String) async -> WKWebView? {
@@ -896,6 +966,46 @@ import WebKit
                     body = "<title>Vane playback fixture</title><body><video muted controls width='320' height='180' src='data:video/mp4;base64,\(payload)'></video></body>"
                 } else if path == "/capture-check" {
                     body = "<title>Vane capture fixture</title><body><div style='height:2400px;background:linear-gradient(white,teal)'>Tall page</div><p>End of page</p></body>"
+                } else if path == "/test-form" {
+                    body = """
+                    <!doctype html><title>Vane test form</title>
+                    <style>body{font:18px system-ui;margin:60px auto;width:520px}
+                    input,label{display:block;width:100%}input,button{font:inherit;padding:12px;margin:10px 0 24px}</style>
+                    <h1>Sign in</h1>
+                    <form id="form" method="post" action="/test-form">
+                    <label>Username<input id="username" autocomplete="username" required></label>
+                    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+                    <button>Sign in</button></form>
+                    <button id="clear">Clear</button> <button id="signup">Create account form</button>
+                    <button id="done">Finish test</button>
+                    <p id="result">Empty</p>
+                    <script>
+                    const field = id => document.getElementById(id);
+                    field('form').onsubmit = event => {
+                      event.preventDefault();
+                      field('form').hidden = true;
+                      field('result').textContent = 'Local success. No data sent.';
+                    };
+                    field('clear').onclick = () => { field('form').reset(); field('form').hidden = false; };
+                    field('signup').onclick = () => {
+                      const creating = field('password').autocomplete !== 'new-password';
+                      field('password').autocomplete = creating ? 'new-password' : 'current-password';
+                      document.querySelector('h1').textContent = document.querySelector('form button').textContent =
+                        creating ? 'Create account' : 'Sign in';
+                      field('signup').textContent = creating ? 'Sign in form' : 'Create account form';
+                      field('clear').click();
+                    };
+                    field('done').onclick = () => { field('done').disabled = true; };
+                    setInterval(() => {
+                      if (field('form').hidden) return;
+                      const user = field('username').value, pass = field('password').value;
+                      const match = user === 'vane-test' && pass === 'fixture-only-42';
+                      if (match) field('result').dataset.matched = 'yes';
+                      field('result').textContent = match ? 'Both test values match' :
+                        user && pass ? 'Both fields populated' : user || pass ? 'One field populated' : 'Empty';
+                    }, 200);
+                    </script>
+                    """
                 } else if path == "/login" {
                     body = "<title>Vane login fixture</title><body><h1>Sign in</h1><form action='/page' method='get'><label>Username <input id='username' name='username' type='text' autocomplete='username'></label> <label>Password <input id='password' name='password' type='password' autocomplete='current-password'></label> <button type='submit'>Sign in</button></form></body>"
                 } else {
