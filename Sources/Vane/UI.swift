@@ -1022,7 +1022,7 @@ struct WebCard: View {
             // page — find, the save prompt, the status bar — still belongs to `store.active`,
             // which *is* the active pane's tab.
             if let folder = store.folderUnlockPage {
-                LockedFolderPage(folder: folder)
+                LockedFoldersHooks.lockedPage(folder)
                     .transition(.opacity)
             } else if let split = store.activeSplit {
                 documentViewport { PageDropGap(split: split) { SplitPanes(split: split) } }

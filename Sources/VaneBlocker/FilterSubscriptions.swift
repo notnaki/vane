@@ -2,29 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import VaneCore
-
-// An extension, so the struct keeps its memberwise initializer for vane's own callers.
-extension FilterSubscription {
-    package init(id: UUID, url: URL) { self.init(id: id, url: url, text: "") }
-}
-
-package struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
-    package var id = UUID()
-    package var url: URL
-    package var text = ""
-    package var etag: String?
-    package var lastModified: String?
-    package var lastAttempt: Date?
-    package var lastSuccess: Date?
-    package var lastError: String?
-    package var report: BlockerReport?
-
-    func isDue(at now: Date) -> Bool {
-        if lastError != nil, let lastAttempt { return now.timeIntervalSince(lastAttempt) >= 3600 }
-        guard let lastSuccess else { return true }
-        return now.timeIntervalSince(lastSuccess) >= 86400
-    }
-}
+import vane
 
 /// One atomic document commits metadata and accepted sources together. Local imports
 /// deliberately never enter this store and are never fetched by the scheduler.
@@ -146,7 +124,7 @@ package struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
             throw BlockerFiles.Failure("Use an HTTPS filter-list URL without a username, password, or fragment.")
         }
         guard !items.contains(where: { $0.url == url }) else { throw BlockerFiles.Failure("That URL is already subscribed.") }
-        let item = FilterSubscription(url: url)
+        let item = FilterSubscription(id: UUID(), url: url)
         let candidate = items + [item]
         try await persist(candidate)
         items = candidate; storageError = nil

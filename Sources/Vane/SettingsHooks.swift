@@ -12,4 +12,6 @@ import VaneCore
     package static var closePrivateWebsiteData: () -> Void = {}
     /// A filter list's unsupported rules, after Import from Disk (Blocker.chooseAndAddList).
     package static var showBlockerReport: (_ report: BlockerReport, _ title: String) -> Void = { _, _ in }
+    /// Open the settings window, at one tab when given (`SettingsWindow.show(tab:)`).
+    package static var showSettings: (_ tab: String?) -> Void = { _ in }
 }

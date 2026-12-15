@@ -1,5 +1,6 @@
 import AppKit
 import vane
+import VaneBlocker
 import VaneSync
 import VaneChecks
 import VaneAI

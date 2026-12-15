@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import WebKit
 import VaneCore
+import vane
 
 /// Public WebKit stores compile to disk. Private exception variants use a transient
 /// directory, separate from the persistent store. An owner lock protects other running

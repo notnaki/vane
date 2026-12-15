@@ -99,74 +99,19 @@ package enum LinkTarget {
 /// no AppDelegate and no `Settings` scene to hang a SwiftUI settings scene off, and the
 /// frame autosave gives "remembers where it was" for free.
 @MainActor package enum SettingsWindow {
-    private static var window: NSWindow?
+    /// Made once by VaneSettings and reused; read here for `holds`, `isKey` and `onClose`.
+    package static var window: NSWindow?
     package static let presentationRequest = Notification.Name("VaneSettingsPresentation")
-    /// The selected tab, shared by the toolbar (AppKit) and the panes (SwiftUI).
-    private static let selection = SettingsSelection()
-    private static let tabs = SettingsToolbar(selection)
 
-    static func show() {
-        if let w = window {
-            w.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            NotificationCenter.default.post(name: presentationRequest, object: selection.id)
-            return
-        }
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
-                         styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                         backing: .buffered, defer: false)
-        w.title = SettingsTab.all.first?.title ?? SettingsTab.placeholder.title
-        // Keep both profile columns and all toolbar tabs visible at the minimum width.
-        w.minSize = NSSize(width: 760, height: 520)
-        w.collectionBehavior = [.fullScreenNone]
-        w.isReleasedWhenClosed = false        // closing must not free the instance we keep
-        // Arc's tab bar is a preference-style toolbar: icon over word, the selected one in
-        // a rounded tile, the title centred above, and the whole band a shade lighter than
-        // the content. AppKit draws every part of that; a row of SwiftUI buttons drew none.
-        let toolbar = NSToolbar(identifier: "VaneSettingsTabs")
-        toolbar.delegate = tabs
-        toolbar.displayMode = .iconAndLabel
-        toolbar.allowsUserCustomization = false
-        w.toolbarStyle = .preference
-        w.toolbar = toolbar
-        toolbar.selectedItemIdentifier = NSToolbarItem.Identifier(selection.id)
-        selection.toolbar = toolbar
-        // Before the hosting view: the pane retitles the window as it appears, and it can
-        // only do that once `window` is the one it is inside.
-        window = w
-        // Every `@AppStorage` in this file binds to `UserDefaults.standard` unless told
-        // otherwise, which would leave a test instance's Settings toggles in the user's own
-        // preferences. `UserDefaults.vane` *is* `.standard` in normal use; see Store.swift.
-        let content = NSHostingView(rootView: SettingsView(selection: selection)
-            .font(Look.text)
-            .disclosureGroupStyle(FullHeaderDisclosureStyle())
-            .defaultAppStorage(.vane))
-        // The window owns its bounds and minimum size. SwiftUI's unconstrained
-        // intrinsic measurement can wrap a pane into thousands of points of height
-        // and enlarge this retained window on a section change.
-        content.sizingOptions = []
-        w.contentView = content
-        // Position first, autosave second: setFrameUsingName reports whether there was one.
-        if !w.setFrameUsingName("VaneSettings") { w.center() }
-        w.setFrameAutosaveName("VaneSettings")
-        w.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-        NotificationCenter.default.post(name: presentationRequest, object: selection.id)
-    }
+    /// Made and shown by VaneSettings (`SettingsHooks.showSettings`).
+    static func show() { SettingsHooks.showSettings(nil) }
 
     /// Open straight at one pane — Help ▸ Keyboard Shortcuts, and anything else that means
     /// "the setting you are after is over there".
     /// Passwords, Privacy and Search live in a vane://settings tab — see VanePages.swift.
     package static func show(tab: String) {
-        // Select before installing or revealing the hosting view. Keep old Icon links
-        // pointed at the picker in its new home.
-        selection.id = tab == "icon" ? "appearance" : tab
-        show()
+        SettingsHooks.showSettings(tab)
     }
-
-    /// The title bar names the pane you are looking at, the way Arc's and System Settings'
-    /// do — the tab bar is icons, so the title is where the full word lives.
-    static func retitle(_ title: String) { window?.title = title }
 
     /// Whether a key event landed in this window. `ShortcutsPane`'s recorder asks: its event
     /// monitor is app-wide, so a keystroke anywhere else is not the shortcut being typed —
@@ -197,24 +142,24 @@ package enum LinkTarget {
 /// rather than an enum plus two switches, so adding a tab is one line.
 @MainActor package struct SettingsTab: Identifiable {
     package let id: String
-    let title: String
-    let icon: String
+    package let title: String
+    package let icon: String
     /// Detail pages stay under their parent tab instead of crowding the toolbar.
-    var parent: String? = nil
-    let pane: (SettingsSelection) -> AnyView
+    package var parent: String? = nil
+    package let pane: (SettingsSelection) -> AnyView
 
     package init(id: String, title: String, icon: String, parent: String? = nil,
                  pane: @escaping (SettingsSelection) -> AnyView) {
         self.id = id; self.title = title; self.icon = icon; self.parent = parent; self.pane = pane
     }
 
-    var toolbarID: String { parent ?? id }
-    static var toolbarTabs: [SettingsTab] { all.filter { $0.parent == nil } }
+    package var toolbarID: String { parent ?? id }
+    package static var toolbarTabs: [SettingsTab] { all.filter { $0.parent == nil } }
 
     /// Filled by VaneSettings' `SettingsHooks.install()`.
     package static var all: [SettingsTab] = []
     /// Stands in while `all` is empty (VaneSettings not installed), so nothing indexes an empty list.
-    static let placeholder = SettingsTab(id: "general", title: "Settings", icon: "gearshape",
+    package static let placeholder = SettingsTab(id: "general", title: "Settings", icon: "gearshape",
                                          pane: { _ in AnyView(EmptyView()) })
 }
 
@@ -232,84 +177,13 @@ package enum LinkTarget {
     /// A dialog Privacy and Security opens on arrival (vane://settings/clearBrowserData).
     package enum PrivacyRequest: Sendable { case clearData, websiteData }
     @Published package var privacyRequest: PrivacyRequest?
-    weak var toolbar: NSToolbar?
+    package weak var toolbar: NSToolbar?
+    package init() {}
 }
 
-/// Feeds `SettingsTab.all` to the window's toolbar, one selectable item per tab.
-@MainActor private final class SettingsToolbar: NSObject, NSToolbarDelegate {
-    private let selection: SettingsSelection
-    init(_ selection: SettingsSelection) { self.selection = selection }
-
-    private var ids: [NSToolbarItem.Identifier] { SettingsTab.toolbarTabs.map { .init($0.id) } }
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ids }
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ids }
-    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ids }
-
-    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
-                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        guard let tab = SettingsTab.all.first(where: { $0.id == id.rawValue }) else { return nil }
-        let item = NSToolbarItem(itemIdentifier: id)
-        item.label = tab.title
-        item.paletteLabel = tab.title
-        item.toolTip = tab.title
-        item.image = NSImage(systemSymbolName: tab.icon, accessibilityDescription: tab.title)
-        item.target = self
-        item.action = #selector(pick(_:))
-        return item
-    }
-
-    @objc private func pick(_ sender: NSToolbarItem) { selection.id = sender.itemIdentifier.rawValue }
-}
-
-private struct SettingsView: View {
-    @ObservedObject var selection: SettingsSelection
-
-    private var current: SettingsTab {
-        SettingsTab.all.first { $0.id == selection.id } ?? SettingsTab.all.first ?? .placeholder
-    }
-
-    var body: some View {
-        Group {
-            if ["shortcuts", "animations"].contains(current.id) {
-                // This pane owns a bounded scrolling list, so its search and guidance
-                // stay in place while the rows scroll.
-                pane
-            } else {
-                ScrollView { pane }.id(current.id)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(.windowBackground)
-        .toggleStyle(SettingsToggleStyle())
-        .controlSize(.regular)
-        .onAppear { SettingsWindow.retitle(current.title) }
-        .onChange(of: selection.id) { SettingsWindow.retitle(current.title) }
-        .vaneMotionPolicy()
-    }
-
-    private var pane: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let parent = current.parent,
-               let tab = SettingsTab.all.first(where: { $0.id == parent }) {
-                Button { selection.id = parent } label: {
-                    Label("Back to \(tab.title)", systemImage: "chevron.left")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
-                .padding(.top, 20)
-            }
-            current.pane(selection)
-        }
-        .frame(maxWidth: current.id == "max" ? .infinity : 760, alignment: .leading)
-        .padding(.horizontal, current.id == "max" ? 0 : 64)
-        .padding(.bottom, 24)
-        .frame(maxWidth: .infinity, alignment: .top)
-    }
-
-}
-
-struct SettingsToggleStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
+package struct SettingsToggleStyle: ToggleStyle {
+    package init() {}
+    package func makeBody(configuration: Configuration) -> some View {
         Toggle(configuration).toggleStyle(.switch).controlSize(.small)
     }
 }
@@ -448,8 +322,9 @@ package struct SettingsSection<Content: View>: View {
 }
 
 /// The native disclosure, but its whole header row toggles, not only the chevron.
-struct FullHeaderDisclosureStyle: DisclosureGroupStyle {
-    func makeBody(configuration: Configuration) -> some View {
+package struct FullHeaderDisclosureStyle: DisclosureGroupStyle {
+    package init() {}
+    package func makeBody(configuration: Configuration) -> some View {
         DisclosureGroup(isExpanded: configuration.$isExpanded) {
             // Undo the `.automatic` below for disclosures nested in this one's content.
             configuration.content.disclosureGroupStyle(FullHeaderDisclosureStyle())

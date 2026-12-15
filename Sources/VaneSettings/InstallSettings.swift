@@ -3,6 +3,7 @@ import vane
 
 extension SettingsHooks {
     @MainActor package static func install() {
+        showSettings = { SettingsWindowChrome.show(tab: $0) }
         SettingsTab.all = [
             .init(id: "general", title: "General", icon: "gearshape",
                   pane: { AnyView(GeneralPane(selection: $0)) }),

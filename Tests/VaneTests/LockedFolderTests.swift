@@ -2,6 +2,7 @@ import XCTest
 import WebKit
 import LocalAuthentication
 @testable import vane
+@testable import VaneLockedFolders
 
 @MainActor final class LockedFolderTests: XCTestCase {
     // Supply the new persisted flag as a session from a newer Vane version would.
