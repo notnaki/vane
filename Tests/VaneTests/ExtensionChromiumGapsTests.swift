@@ -132,6 +132,155 @@ import XCTest
         XCTAssertEqual(js.evaluateScript("evals.join(',')")?.toString(), "ok|||,thrown|true|boom|,|||true")
     }
 
+    func testScriptingNormalizesRelativePackagePathsBeforeNativeValidation() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            const scripting = {
+              registerContentScripts(scripts, callback) { return callback(scripts[0]); },
+              updateContentScripts(scripts) { return scripts[0]; },
+              executeScript(options) { return options; }
+            };
+            globalThis.chrome = {runtime: {getManifest: () => ({manifest_version: 3})}, scripting};
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        let paths = js.evaluateScript("""
+            const original = {id: 'fixture', js: ['./nested/file.js', './../outside.js'], css: ['././style.css']};
+            const registered = chrome.scripting.registerContentScripts([original], value => value);
+            const updated = chrome.scripting.updateContentScripts([original]);
+            const executed = chrome.scripting.executeScript({target: {tabId: 7}, files: ['./script.js']});
+            [registered.js[0], registered.js[1], registered.css[0], updated.id,
+             original.js[0], executed.target.tabId, executed.files[0]].join(',')
+            """)?.toString()
+        XCTAssertEqual(paths, "nested/file.js,./../outside.js,style.css,fixture,./nested/file.js,7,script.js")
+    }
+
+    func testBlockingPermissionProbeKeepsValidationForOtherInputs() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            const calls = [], results = [];
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3})},
+              permissions: {contains(details) {
+                if (details.permissions.some(name => ['webRequestBlocking', 'bad-permission'].includes(name)))
+                  throw new Error('Unsupported permission name');
+                calls.push(details);
+                return Promise.resolve(true);
+              }}
+            };
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        js.evaluateScript("""
+            chrome.permissions.contains({permissions: ['webRequestBlocking', 'tabs'], origins: ['https://example.test/*']})
+              .then(value => results.push(['promise', value]));
+            chrome.permissions.contains({permissions: ['webRequestBlocking']}, value => results.push(['callback', value]));
+            chrome.permissions.contains({permissions: ['privacy']}).then(value => results.push(['privacy', value]));
+            chrome.permissions.contains({permissions: ['storage']});
+            try { chrome.permissions.contains({permissions: ['webRequestBlocking', 'bad-permission']}); }
+            catch (error) { results.push(['native', error.message]); }
+            """)
+        XCTAssertEqual(js.evaluateScript("JSON.stringify(calls)")?.toString(),
+                       #"[{"permissions":["tabs"],"origins":["https://example.test/*"]},{"permissions":[]},{"permissions":[]},{"permissions":["storage"]}]"#)
+        XCTAssertEqual(js.evaluateScript("JSON.stringify(results.sort(([a], [b]) => a.localeCompare(b)))")?.toString(),
+                       #"[["callback",false],["native","Unsupported permission name"],["privacy",false],["promise",false]]"#)
+    }
+
+    func testDNRRewriteRetainsEndOfPathSemanticsForBothRuleStores() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3})},
+              declarativeNetRequest: {
+                updateDynamicRules: (options, callback) => callback(options),
+                updateSessionRules: options => options
+              }
+            };
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        let matches = js.evaluateScript(#"""
+            const rules = chrome.declarativeNetRequest;
+            const original = String.raw`/file\.js(?:\?.*|#.*|$)`;
+            const rule = {id: 1, condition: {regexFilter: original, requestDomains: ['example.test']},
+                          action: {type: 'redirect', redirect: {extensionPath: '/replacement.js'}}};
+            const opts = {addRules: [rule], removeRuleIds: [9]};
+            const dynamic = rules.updateDynamicRules(opts, options => options);
+            const session = rules.updateSessionRules(opts);
+            const normalized = dynamic.addRules[0].condition.regexFilter;
+            const urls = ['/file.js', '/file.js?ref=one#two', '/file.js#two', '/file.json', '/file.js/next'];
+            const bounded = String.raw`^https://[a-z]{2,3}\.test/\d{2}$`;
+            const boundedResult = rules.updateSessionRules({addRules:[{...rule, condition:{regexFilter:bounded}}]}).addRules[0].condition.regexFilter;
+            const examples = ['https://ab.test/12', 'https://abc.test/09', 'https://a.test/12', 'https://abcd.test/12', 'https://ab.test/123'];
+            const same = examples.every(url => new RegExp(bounded).test(url) === new RegExp(boundedResult).test(url));
+            const other = [String.raw`^a[{}]$`, String.raw`^a[0-9]{2,4}?$`,
+                           String.raw`^a([0-9]){2}$`, String.raw`^(\(?:\?.*|#.*|$)`]
+              .every(pattern => rules.updateSessionRules({addRules:[{...rule, condition:{regexFilter:pattern}}]})
+                .addRules[0].condition.regexFilter === pattern);
+            JSON.stringify([normalized, ...urls.map(url => new RegExp(original).test(url) === new RegExp(normalized).test(url)),
+                            JSON.stringify(dynamic) === JSON.stringify(session), rule.condition.regexFilter === original,
+                            dynamic.removeRuleIds[0], dynamic.addRules[0].action.redirect.extensionPath,
+                            boundedResult, same, other]);
+            """#)?.toString()
+        XCTAssertEqual(matches, #"["/file\\.js(?:[?#].*)?$",true,true,true,true,true,true,true,9,"/replacement.js","^https://[a-z][a-z][a-z]?\\.test/[0-9][0-9]$",true,true]"#)
+    }
+
+    func testDNRResourceTypesKeepRulesWebKitCanMatchWithoutBroadeningThem() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3})},
+              declarativeNetRequest: {
+                updateDynamicRules: (options, callback) => callback(options),
+                updateSessionRules: options => options
+              }
+            };
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        let result = js.evaluateScript("""
+            const make = (id, condition) => ({id, condition, action: {type: 'block'}});
+            const request = {addRules: [
+              make(1, {resourceTypes: ['object', 'webtransport']}),
+              make(2, {resourceTypes: ['object', 'script']}),
+              make(3, {excludedResourceTypes: ['object']}),
+              make(4, {resourceTypes: []}),
+              make(5, {resourceTypes: ['invalid_type']}),
+              {id: 6, condition: {resourceTypes: ['object']}},
+              make(7, {resourceTypes: ['object'], excludedResourceTypes: ['image']})
+            ], removeRuleIds: [9]};
+            const rules = chrome.declarativeNetRequest;
+            const result = rules.updateSessionRules(request);
+            const callbackResult = rules.updateDynamicRules(request, options => options);
+            JSON.stringify([result.addRules.map(r => [r.id, r.condition]), result.removeRuleIds,
+                            request.addRules.length, JSON.stringify(result) === JSON.stringify(callbackResult)]);
+            """)?.toString()
+        XCTAssertEqual(result, #"[[[2,{"resourceTypes":["object","script"]}],[3,{"excludedResourceTypes":["object"]}],[4,{"resourceTypes":[]}],[5,{"resourceTypes":["invalid_type"]}],[6,{"resourceTypes":["object"]}],[7,{"resourceTypes":["object"],"excludedResourceTypes":["image"]}]],[9],7,true]"#)
+    }
+
+    func testStaticRuleProbeRejectsChangesWebKitCannotApply() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            const results = [];
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3,
+                declarative_net_request: {rule_resources: [{id: 'main'}]}})},
+              declarativeNetRequest: {getEnabledRulesets: () => Promise.resolve(['main'])}
+            };
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        js.evaluateScript("""
+            const rules = chrome.declarativeNetRequest;
+            rules.getDisabledRuleIds({rulesetId: 'main'}).then(ids => results.push(['disabled', ids]));
+            rules.updateStaticRules({rulesetId: 'main', enableRuleIds: []}).then(() => results.push(['unchanged']));
+            rules.updateStaticRules({rulesetId: 'main', disableRuleIds: [1]}).catch(() => results.push(['refused']));
+            rules.getDisabledRuleIds({rulesetId: 'other'}).catch(() => results.push(['unknown']));
+            """)
+        XCTAssertEqual(js.evaluateScript("JSON.stringify(results.sort(([a], [b]) => a.localeCompare(b)))")?.toString(),
+                       #"[["disabled",[]],["refused"],["unchanged"],["unknown"]]"#)
+    }
+
     func testClipboardReadPermissionIsAnsweredInsteadOfRejected() throws {
         // WebKit's permissions API throws for a name it does not know, as it does for clipboardRead.
         let js = try XCTUnwrap(JSContext())

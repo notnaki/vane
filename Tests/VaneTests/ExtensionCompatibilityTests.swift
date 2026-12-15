@@ -97,6 +97,53 @@ import XCTest
         XCTAssertFalse(sidePanel.contains(where: ExtensionDiagnostics.isUnsupported), "\(sidePanel)")
     }
 
+    func testNewTabOpensTheEnabledExtensionsOwnPage() async throws {
+        let manifestURL = folder.appendingPathComponent("manifest.json")
+        let bytes = try Data(contentsOf: manifestURL)
+        var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        manifest["chrome_url_overrides"] = ["newtab": "options.html?mode=newtab"]
+        manifest["permissions"] = ["storage", "system.cpu"]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: manifestURL)
+        let context = try await load()
+        let host = ExtensionHost.host(for: profile)
+        let path = try XCTUnwrap(host.path(of: context))
+        defer { try? host.remove(folder: path) }
+        let target = try XCTUnwrap(host.newTabOverride?.url)
+        XCTAssertEqual(target.host, context.baseURL.host)
+        XCTAssertEqual(target.path, "/options.html")
+        XCTAssertEqual(target.query, "mode=newtab")
+
+        let store = TabStore(profileID: profile, session: [])
+        defer { TabStore.all.removeAll { $0 === store } }
+        store.newTab(nil)
+        XCTAssertNil(store.palette)
+        let tab = try XCTUnwrap(store.active)
+        defer { tab.tearDown() }
+        let deadline = ContinuousClock.now + .seconds(8)
+        while tab.web.title != "Extension fixture", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(tab.web.title, "Extension fixture")
+        XCTAssertEqual(tab.web.url, target)
+        let version = try await tab.web.evaluateJavaScript("globalThis.browser?.runtime?.getManifest().version")
+        XCTAssertEqual(version as? String, "1.0")
+        let bridge = try await tab.web.evaluateJavaScript("typeof chrome.system?.cpu?.getInfo")
+        XCTAssertEqual(bridge as? String, "function")
+
+        let extensionWeb = tab.web
+        let ordinaryURL = URL(string: "about:blank?ordinary-tab")!
+        tab.go(ordinaryURL)
+        XCTAssertFalse(tab.web === extensionWeb)
+        XCTAssertNil(tab.extensionPageContext)
+
+        store.newTab(nil)
+        let replacement = try XCTUnwrap(store.active)
+        try host.disable(path)
+        XCTAssertNil(host.newTabOverride?.url)
+        XCTAssertFalse(store.tabs.contains { $0 === replacement })
+        XCTAssertTrue(store.tabs.contains { $0 === tab })
+    }
+
     func testApprovedContentScriptExecutesOnlyInItsProfileAndMatchingOrigin() async throws {
         _ = try await load()
         let tab = Tab(profileID: profile)
@@ -127,6 +174,82 @@ import XCTest
         }
         let unmatched = try await tab.web.evaluateJavaScript("document.documentElement.dataset.vaneExtension ?? 'missing'")
         XCTAssertEqual(unmatched as? String, "missing")
+    }
+
+    func testWorkerExtensionLoadsDotPrefixedContentResourcesInBothWorlds() async throws {
+        let manifest = Data("""
+            {
+                "manifest_version": 3,
+                "name": "Relative content paths",
+                "version": "1.0",
+                "permissions": ["storage"],
+                "background": {"service_worker": "worker.js"},
+                "content_scripts": [
+                    {"matches": ["https://example.test/*"], "world": "MAIN", "js": ["./main.js"]},
+                    {"matches": ["https://example.test/*"], "js": ["././content.js"], "css": ["./content.css"]}
+                ]
+            }
+            """.utf8)
+        try manifest.write(to: folder.appendingPathComponent("manifest.json"))
+        try Data("""
+            const resourceURL = chrome.runtime.getURL;
+            if (!resourceURL('content.js')?.endsWith('/content.js')) throw new Error('Unbound getURL');
+            """.utf8).write(to: folder.appendingPathComponent("worker.js"))
+        try Data("window.vaneMainFixture = navigator.userAgent;".utf8).write(to: folder.appendingPathComponent("main.js"))
+        try Data(":root { --vane-fixture: applied; }".utf8).write(to: folder.appendingPathComponent("content.css"))
+        try Data("""
+            document.documentElement.dataset.vaneIsolatedAgent = navigator.userAgent;
+            chrome.storage.managed.get().then(policy => {
+                document.documentElement.dataset.vaneExtension = JSON.stringify(policy);
+            });
+            """.utf8).write(to: folder.appendingPathComponent("content.js"))
+
+        _ = try await load()
+        let tab = Tab(profileID: profile)
+        defer { tab.tearDown() }
+        tab.web.customUserAgent = safariUA
+        tab.web.loadHTMLString("<title>Relative content fixture</title>", baseURL: URL(string: "https://example.test/page"))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while tab.web.isLoading || tab.web.title != "Relative content fixture" {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Relative content fixture did not load")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let applied = try await tab.web.evaluateJavaScript("""
+            window.vaneMainFixture === navigator.userAgent &&
+            /Safari/.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent) &&
+            /Chrom/.test(document.documentElement.dataset.vaneIsolatedAgent) &&
+            document.documentElement.dataset.vaneExtension === '{}' &&
+            getComputedStyle(document.documentElement).getPropertyValue('--vane-fixture').trim() === 'applied'
+            """)
+        XCTAssertEqual(applied as? Bool, true)
+
+        let codeStore = ExtensionCodeStore(profileID: profile)
+        let path = folder.resolvingSymlinksInPath().path
+        let record = try XCTUnwrap(codeStore.records()[path])
+        let acceptedManifest = codeStore.resources(for: record).appendingPathComponent("manifest.json")
+        XCTAssertEqual(try Data(contentsOf: acceptedManifest), manifest)
+    }
+
+    func testWorkerAdaptationPreservesPublicResourceScopeAndEmptyAction() async throws {
+        let externalExtension = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/*"
+        let manifest: [String: Any] = [
+            "manifest_version": 3, "name": "Manifest fixture", "version": "1",
+            "background": ["service_worker": "worker.js"], "action": ["default_popup": "options.html"],
+            "commands": ["_execute_action": [String: String]()],
+            "web_accessible_resources": [
+                ["resources": ["worker.js"], "matches": [externalExtension]],
+                ["resources": ["options.html"], "matches": [externalExtension, "https://example.test/*"]]
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
+        try Data("self.started = true;".utf8).write(to: folder.appendingPathComponent("worker.js"))
+        let context = try await load()
+        let groups = try XCTUnwrap(context.webExtension.manifest["web_accessible_resources"] as? [[String: [String]]])
+        XCTAssertEqual(groups, [["resources": ["options.html"], "matches": ["https://example.test/*"]]])
+        XCTAssertTrue(context.commands.contains { $0.id == "_execute_action" })
     }
 
 }

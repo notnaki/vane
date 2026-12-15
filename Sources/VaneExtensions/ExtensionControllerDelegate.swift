@@ -73,9 +73,12 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         }
         let store = (configuration.window as? ExtWindow)?.store ?? myFocusedStore ?? myStores.last
             ?? Windows.open(profile: ProfileManager.shared.profiles.first { $0.id == profileID })
-        let tab = store.newBlankTab()
-        if let url = configuration.url { tab.navigate(to: url) }
-        if !configuration.shouldBeActive, let first = store.tabs.first { store.current = first.id }
+        let replacement = !store.isPrivate && configuration.url == nil ? newTabOverride : nil
+        let url = configuration.url ?? replacement?.url
+        let owner = replacement?.context ?? (url.flatMap { Self.ownsPage($0, context: context) ? context : nil })
+        let tab = store.newBlankTab(focus: configuration.shouldBeActive, loading: url,
+                                    parent: (configuration.parentTab as? ExtTab)?.tab,
+                                    extensionContext: store.isPrivate ? nil : owner)
         sync()
         return adapter(for: tab, in: store)
     }
@@ -173,10 +176,9 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         let key = ActionKey(context, tab)
         let anchor = anchors.removeValue(forKey: key)?.view
         let name = context.webExtension.displayName ?? "An extension"
-        guard let web = action.popupWebView else {
+        guard let web = popupWebView(for: action) else {
             throw Failure("“\(name)” has no popup to show.")
         }
-        userAgent.track(web)
         let parent = tab.flatMap { store(holding: $0) }
             ?? myStores.first { $0.window === anchor?.window } ?? frontmostStore
         guard let parent else {
@@ -408,7 +410,6 @@ extension ExtensionHost {
                          requiredAccess: record?.required ?? ExtensionConsent.saved(for: URL(fileURLWithPath: path), profileID: profileID),
                          optionalAccess: record?.optional ?? legacyMetadata[path]?.optional,
                          compatibility: (record?.compatibility ?? limitations[path] ?? [])
-                            + (userAgent.limitation.map { [$0] } ?? [])
                             + (context.flatMap { filterStatus(of: $0) }.map { [$0] } ?? []),
                          runtimeDiagnostics: runtimeErrors.isEmpty ? nil : ExtensionDiagnostics.describe(runtimeErrors),
                          nativeMessagingErrorCompatibilityAvailable: !invalidated && metadataFailure == nil && profileID != Profile.incognito.id

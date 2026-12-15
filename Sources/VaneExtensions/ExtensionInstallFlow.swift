@@ -424,6 +424,7 @@ extension ExtensionHost {
                 required: requested,
                 optional: ExtensionAccess(permissions: Set(ext.optionalPermissions.map(\.rawValue)), sites: Set(ext.optionalPermissionMatchPatterns.map(\.string))),
                 compatibility: issues, integratedCapabilities: requested.permissions.intersection(Self.integratedCapabilities), store: storeSource)
+            record.installedAt = oldRecord == nil ? Date() : oldRecord?.installedAt
             record.iCloudIdentity = oldRecord?.iCloudIdentity
             record.iCloudStoreID = oldRecord?.iCloudStoreID
             record.nativeMessagingErrorCompatibilityVersion = ExtensionNativeMessagingErrors.retainedVersion(from: oldRecord,

@@ -77,8 +77,23 @@ extension ExtensionDiagnostics {
             issues.append("privacy: Vane exposes explicit unsupported-setting errors so uBlock’s Chromium adapter can finish starting. Its privacy switches cannot change Vane’s browser settings.")
             issues.append("webNavigation.onCreatedNavigationTarget: Vane derives tab-level target events from known openers. Source frame and process identifiers are unavailable.")
         }
+        if ExtensionWorkerIdentity.identity(of: ext) != nil,
+           let resources = manifest["web_accessible_resources"] as? [[String: Any]],
+           resources.contains(where: { ($0["matches"] as? [String])?.contains(where: ExtensionWorkerIdentity.chromeExtensionMatch) == true }) {
+            issues.append("web_accessible_resources: WebKit cannot share resources with the listed Chrome extension origins. File access from supported website patterns is unchanged.")
+        }
+        if mv3, manifest["declarative_net_request"] != nil {
+            issues.append("declarativeNetRequest: WebKit can toggle entire static rulesets. Changing individual static rules is unavailable. Dynamic and session rules targeting only object, CSP report, WebTransport or WebBundle requests are skipped.")
+        }
+        if let overrides = manifest["chrome_url_overrides"] as? [String: Any] {
+            if overrides["newtab"] is String {
+                issues.append("chrome_url_overrides: This extension supplies the page shown by New Tab in regular windows.")
+            }
+            if overrides.keys.contains(where: { $0 != "newtab" }) {
+                issues.append("chrome_url_overrides: " + notProvided + "replacement history or bookmark pages.")
+            }
+        }
         for (key, detail) in [
-            ("chrome_url_overrides", "replacement browser pages"),
             ("omnibox", "extension search keywords"),
             ("oauth2", "Chrome identity integration")
         ] where manifest[key] != nil && !(key == "omnibox" && ExtensionOmniboxAPI.keyword(manifest) != nil) {

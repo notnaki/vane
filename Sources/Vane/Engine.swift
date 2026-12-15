@@ -473,10 +473,26 @@ package struct TitleReveal: Equatable, Sendable {
         preparedFirstPage = nil
     }
 
+    /// Only app-owned New Tab and tabs.create for the owning extension set this.
+    fileprivate(set) weak var extensionPageContext: WKWebExtensionContext?
+
+    @discardableResult
+    func leaveExtensionPage(for url: URL) -> Bool {
+        guard let context = extensionPageContext, !ExtensionHost.ownsPage(url, context: context) else { return false }
+        extensionPageContext = nil
+        release()
+        return true
+    }
+
     package var web: WKWebView {
         if let existingWeb { return existingWeb }
         let fresh: WKWebView
-        if !isPrivate, let prepared = Self.preparedFirstPage, prepared.profileID == profileID {
+        if let context = extensionPageContext, context.isLoaded, let config = context.webViewConfiguration {
+            let controller = Tab.contentController(profileID: profileID)
+            for script in config.userContentController.userScripts { controller.addUserScript(script) }
+            config.userContentController = controller
+            fresh = LinkContextWebView(frame: .zero, configuration: config)
+        } else if !isPrivate, let prepared = Self.preparedFirstPage, prepared.profileID == profileID {
             Self.preparedFirstPage = nil
             fresh = prepared.web
             // The blocker may have finished compiling since this unloaded view was made.
@@ -2739,6 +2755,14 @@ package struct TitleReveal: Equatable, Sendable {
         switch HTTPSOnly.decide(navigationAction, profileID: profileID, portal: portalChain && CaptivePortal.active) {
         case .allow:
             if navigationAction.targetFrame?.isMainFrame == true {
+                let request = navigationAction.request
+                if let url = request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                   request.httpMethod == nil || request.httpMethod == "GET",
+                   let context = extensionPageContext, !ExtensionHost.ownsPage(url, context: context) {
+                    decisionHandler(.cancel)
+                    if leaveExtensionPage(for: url) { expectNavigation(web.load(request)) }
+                    return
+                }
                 if navigationAction.request.url != httpsOnlyContinuation?.target { httpsOnlyContinuation = nil }
                 #if compiler(>=6.4)
                 if #available(macOS 27.0, *) { expectNavigation(navigationAction.mainFrameNavigation) }
@@ -2761,7 +2785,9 @@ package struct TitleReveal: Equatable, Sendable {
                 return
             }
             let downloads = autoDownloads   // the page's own navigation, re-issued
-            expectNavigation(w.load(request))          // a shorter leash than the 60s default
+            let destination = navigationAction.targetFrame?.isMainFrame == true
+                && request.httpMethod == "GET" && leaveExtensionPage(for: to) ? web : w
+            expectNavigation(destination.load(request))  // a shorter leash than the 60s default
             autoDownloads = downloads
         case .block(let at):
             decisionHandler(.cancel)
@@ -4248,7 +4274,7 @@ package struct Stash {
     /// A new tab with nowhere to go loads *nothing* and opens the command bar instead. Arc's
     /// bet, and the right one: the homepage is a page nobody asked for, and about:blank at
     /// least stays out of the way while the user types where they actually meant to go.
-    /// There is no new-tab page. ⌘T opens the search bar over whatever is showing, and the
+    /// Without an extension's New Tab page, ⌘T opens the search bar over whatever is showing, and the
     /// tab only comes into being when the user searches or opens something from it — a
     /// dismissed bar leaves nothing behind.
     /// `newTab` for a url Vane itself saved (the Archive, the Library): an internal page
@@ -4274,6 +4300,9 @@ package struct Stash {
         if isLittle { LittleArc.open(url, isPrivate: isPrivate, profileID: profileID); return }
         if let url {
             newBlankTab(loading: url)
+        } else if !isPrivate, let page = extensions.newTabOverride {
+            palette = nil
+            newBlankTab(loading: page.url, extensionContext: page.context)
         } else {
             openPalette(.newTab)
         }
@@ -4333,9 +4362,11 @@ package struct Stash {
     /// Deliberately after `kind`: its didSet reads `currentURL` to decide a row's home, and
     /// a load in flight is exactly the thing that would change the answer.
     package func newBlankTab(focus: Bool = true, as kind: TabKind = .today,
-                     id: UUID = UUID(), loading url: URL? = nil, parent: Tab? = nil) -> Tab {
+                     id: UUID = UUID(), loading url: URL? = nil, parent: Tab? = nil,
+                     extensionContext: WKWebExtensionContext? = nil) -> Tab {
         if sharingReady { SharedTabs.flush() }
         let t = makeBlankTab(as: kind, id: id)
+        t.extensionPageContext = extensionContext
         if parent?.profileID == profileID, parent?.isPrivate == isPrivate { t.extensionParent = parent }
         if let url { t.go(url) }
         // Into its own section, not onto the end of the strip: the sections are contiguous

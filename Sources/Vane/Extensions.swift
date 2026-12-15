@@ -199,6 +199,32 @@ import VaneCore
 
     package var installed: [WKWebExtensionContext] { loaded.map(\.context) }
 
+    /// Chrome uses the latest enabled replacement in the current regular profile.
+    package static func ownsPage(_ url: URL, context: WKWebExtensionContext) -> Bool {
+        let base = context.baseURL
+        return url.scheme == base.scheme && url.host == base.host && url.port == base.port
+            && url.user == nil && url.password == nil
+    }
+
+    package var newTabOverride: (url: URL, context: WKWebExtensionContext)? {
+        guard profileID != Profile.incognito.id else { return nil }
+        return loaded.sorted { lhs, rhs in
+            let left = records[lhs.path]?.installedAt ?? .distantPast
+            let right = records[rhs.path]?.installedAt ?? .distantPast
+            return left == right ? lhs.path < rhs.path : left > right
+        }.lazy.compactMap { entry -> (URL, WKWebExtensionContext)? in
+            let context = entry.context
+            guard !self.invalidated, context.isLoaded,
+                  let record = self.records[entry.path], record.safari == nil,
+                  let path = (context.webExtension.manifest["chrome_url_overrides"] as? [String: String])?["newtab"],
+                  let components = URLComponents(string: path), !components.path.isEmpty,
+                  components.host == nil, components.scheme == nil,
+                  let url = URL(string: path, relativeTo: context.baseURL)?.absoluteURL,
+                  Self.ownsPage(url, context: context) else { return nil }
+            return (url, context)
+        }.first
+    }
+
     /// An installed extension that is not running: turned off, or waiting on a fix.
     package struct Inactive: Identifiable {
         package let path: String
@@ -689,10 +715,14 @@ import VaneCore
         if let view, context.action(for: shim)?.presentsPopup == true {
             anchors[ActionKey(context, tab)] = WeakView(view: view)
         }
+        if let action = context.action(for: shim), action.isEnabled { _ = popupWebView(for: action) }
         context.performAction(for: shim)
-        if let action = context.action(for: shim), action.isEnabled, action.presentsPopup, let web = action.popupWebView {
-            userAgent.track(web)
-        }
+    }
+
+    package func popupWebView(for action: WKWebExtension.Action) -> WKWebView? {
+        guard action.presentsPopup, let web = action.popupWebView else { return nil }
+        userAgent.track(web)
+        return web
     }
 
     /// Presentation ownership is separate from the SDK action's view ownership.
@@ -1268,6 +1298,15 @@ import VaneCore
     }
 
     package func closePages(for context: WKWebExtensionContext) {
+        for store in TabStore.all where store.profileID == profileID {
+            for tab in store.everyTab where tab.extensionPageContext === context {
+                if tab.kind == .today && store.tabs.contains(where: { $0 === tab }) {
+                    store.close(tab.id, byScript: true)
+                } else {
+                    tab.navigate(to: URL(string: "about:blank")!)
+                }
+            }
+        }
         for key in Array(pageUI.keys) where pageUI[key]?.context === context {
             pageUI.removeValue(forKey: key)?.invalidate()
         }

@@ -21,6 +21,7 @@ package struct ExtensionCodeStore: Sendable {
         package var integratedCapabilities: Set<String>? = nil
         package var safari: SafariExtensionSource? = nil
         package var store: ChromeWebStore? = nil
+        package var installedAt: Date? = nil
         // Approval of error callbacks only; never native-host authorization.
         package var nativeMessagingErrorCompatibilityVersion: Int? = nil
         // Cloud entity identity is distinct from an existing local runtime/storage identity.
