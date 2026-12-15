@@ -16,9 +16,9 @@ package struct IntegrationTokens: Sendable {
         }
     }
 
-    struct Access: Sendable {
-        var read: @Sendable (UUID) -> Passwords.CredentialRead = { IntegrationTokens(profileID: $0).read() }
-        var delete: @Sendable (String, UUID) -> Bool = { IntegrationTokens(profileID: $1).delete(account: $0) }
+    package struct Access: Sendable {
+        package var read: @Sendable (UUID) -> Passwords.CredentialRead = { IntegrationTokens(profileID: $0).read() }
+        package var delete: @Sendable (String, UUID) -> Bool = { IntegrationTokens(profileID: $1).delete(account: $0) }
     }
 
     static let legacyOrigin = PasswordOrigin(host: "api.github.com")
@@ -28,7 +28,7 @@ package struct IntegrationTokens: Sendable {
     private let keychain: Keychain
     private let lastUsed: [String: Date]
 
-    init(profileID: UUID, dataDir: String? = Store.overrideDirectory,
+    package init(profileID: UUID, dataDir: String? = Store.overrideDirectory,
          keychain: Keychain = .system, lastUsed: [String: Date]? = nil) {
         self.profileID = profileID
         self.dataDir = dataDir
@@ -127,7 +127,7 @@ package struct IntegrationTokens: Sendable {
         } catch { NSLog("[vane] GitHub legacy credential cleanup failed") }
     }
 
-    func read() -> Passwords.CredentialRead {
+    package func read() -> Passwords.CredentialRead {
         return Passwords.serialized {
             do {
                 if let item = try nativeItem() {
@@ -183,7 +183,7 @@ package struct IntegrationTokens: Sendable {
     /// one: SecItemUpdate keeps that item's access list, and matching public attributes do
     /// not prove Vane created it. The added item trusts this app alone, and is added before
     /// the previous one is removed (see `KeychainReplace`).
-    func save(account: String, password: String) -> Bool {
+    package func save(account: String, password: String) -> Bool {
         return Passwords.serialized {
             guard !account.isEmpty, !password.isEmpty else { return false }
             do {
@@ -232,7 +232,7 @@ package struct IntegrationTokens: Sendable {
         }
     }
 
-    func delete(account: String) -> Bool {
+    package func delete(account: String) -> Bool {
         return Passwords.serialized {
             do {
                 if let item = try nativeItem(), try credential(item).account != account { return false }
@@ -265,4 +265,9 @@ package struct IntegrationTokens: Sendable {
             } catch { return false }
         }
     }
+}
+
+extension IntegrationTokens.Access {
+    /// The real Keychain, for VaneLiveFolders (the memberwise initializer is internal).
+    package static var system: Self { Self() }
 }

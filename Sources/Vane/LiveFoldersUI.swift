@@ -80,7 +80,7 @@ struct GitHubMark: Shape {
 /// without being unfolded. Orange when the last refresh failed — the folder is showing what
 /// it had, not what there is.
 struct LiveBadge: View {
-    @ObservedObject var live: LiveFolders
+    @ObservedObject var live: LiveFoldersState
     let folder: UUID
     var showsArrivals = false
 
@@ -151,11 +151,11 @@ struct LiveFolderActions: ViewModifier {
         } else {
             content
                 .accessibilityAction(named: "Refresh Now") {
-                    LiveFolders.shared(for: store.profileID).refreshNow(folder.id)
+                    LiveFoldersHooks.refreshNow(store.profileID, folder.id)
                 }
                 .accessibilityAction(named: "Edit Live Folder") { editing = true }
                 .accessibilityAction(named: "Stop Keeping Filled") {
-                    LiveFolders.shared(for: store.profileID).stopKeepingFilled(folder.id)
+                    LiveFoldersHooks.stopKeepingFilled(store.profileID, folder.id, true)
                 }
         }
     }

@@ -3,6 +3,7 @@ import WebKit
 import XCTest
 @testable import vane
 @testable import VaneImport
+@testable import VaneLiveFolders
 
 @MainActor final class SecurityPolicyTests: XCTestCase {
     func testHTTPLoginRequiresTheMainDocumentOriginForBasicAndDigest() {

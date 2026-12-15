@@ -208,7 +208,7 @@ package enum QuitAsk {
         bootstrapTask = nil
         if !persistenceExitInProgress { bootstrapIngress.complete() }
     }
-    private(set) var persistenceExitInProgress = false
+    package private(set) var persistenceExitInProgress = false
     private var exitEventMonitor: Any?
     private var exitProgress: NSPanel?
 

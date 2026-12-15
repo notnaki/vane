@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneLiveFolders
 
 /// Only the Keychain boundary is replaced. The real response handler, credential cache
 /// and connection routing run without accessing the user's credentials or GitHub.

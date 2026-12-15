@@ -196,7 +196,7 @@ struct ArcSidebar: Equatable, Sendable {
     /// Arc writes `data.list.automaticLiveFolderData.dataSource.github` and leaves the object
     /// under `github` empty — it has no query and no repository to carry, because Arc's live
     /// folder asks nothing: it is the pull requests you and your team have between you. That
-    /// is `LiveFolders.defaultQuery` exactly (`involves:@me`, every repository the account can
+    /// is `LiveFoldersState.defaultQuery` exactly (`involves:@me`, every repository the account can
     /// see), so the mapping is one for one. A `repository` Arc may start writing is the one
     /// field Vane's query has a place for and is taken when it is there; a data source that is
     /// not `github` is one Vane cannot fill, and that folder comes across as the ordinary
@@ -206,7 +206,7 @@ struct ArcSidebar: Equatable, Sendable {
               let auto = list["automaticLiveFolderData"] as? [String: Any],
               let source = auto["dataSource"] as? [String: Any],
               let github = source["github"] as? [String: Any] else { return nil }
-        var query = LiveFolders.defaultQuery
+        var query = LiveFoldersState.defaultQuery
         if let repo = github["repository"] as? String, !repo.isEmpty { query.repo = repo }
         return .github(query)
     }
@@ -1349,7 +1349,7 @@ extension ArcImport {
                })
         assert("arc sidebar: Arc's own live folder is kept, empty, with Vane's source on it",
                sidebar.spaces[0].pinned.last == .folder(name: "Pull Requests", rows: [],
-                                                        live: .github(LiveFolders.defaultQuery)))
+                                                        live: .github(LiveFoldersState.defaultQuery)))
         assert("arc sidebar: a folder with no automatic data source is an ordinary one",
                ArcSidebar.liveSource(["customInfo": [:]]) == nil
                    && ArcSidebar.liveSource(nil) == nil)
@@ -1378,7 +1378,7 @@ extension ArcImport {
         assert("arc shape: a live folder arrives with its source on it, as newLiveFolder leaves one",
                shaped.pins.entries.compactMap(\.folder).first { $0.live != nil }
                    .map { ($0.name, $0.live) }.map { $0 == "Pull Requests"
-                       && $1 == .github(LiveFolders.defaultQuery) } == true)
+                       && $1 == .github(LiveFoldersState.defaultQuery) } == true)
         assert("arc shape: Today's folders are written down like Pinned's rather than flattened",
                shape(sidebar.spaces[0].today).pins
                    .folder(holding: "https://example.com/later")?.name == "Later")

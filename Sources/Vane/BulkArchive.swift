@@ -80,7 +80,7 @@ extension TabStore {
                     item.tab.tearDown()
                     if item.stashed == nil {
                         MediaState.shared.forget(item.tab.id)
-                        LiveFolders.existing(for: profileID)?.forget(authTab: item.tab.id)
+                        LiveFoldersHooks.forgetAuthTab(profileID, item.tab.id)
                     }
                 }
             }

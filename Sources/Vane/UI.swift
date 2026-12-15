@@ -629,7 +629,7 @@ private struct BrowserWindowContent: View {
         .externalAppPrompt(store)
         .modifier(PageTranslationHost(store: store))
         .sheet(isPresented: $store.liveFolderSheet.presented(when: store.profileVisible)) {
-            LiveFoldersHooks.sheet(store, nil, LiveFolders.shared(for: store.profileID))
+            LiveFoldersHooks.sheet(store, nil)
         }
         .sheet(item: $store.tidyPreview.presented(when: store.profileVisible)) { preview in
             TidyHooks.previewSheet(store, preview)
@@ -3041,7 +3041,7 @@ private struct FavoriteTile: View {
             // The secondary line belongs to the same VoiceOver element: a row reads as one
             // element, so what it means belongs here rather than as a second thing to find.
             if folder.live != nil, let url = store.rowURL(tab.id.uuidString),
-               let pr = LiveFolders.shared(for: store.profileID).row(of: url, in: folder) {
+               let pr = LiveFoldersState.shared(for: store.profileID).row(of: url, in: folder) {
                 if !pr.author.isEmpty { bits.append("by " + pr.author) }
                 bits.append(pr.state.says.lowercased())
             }
@@ -3484,7 +3484,7 @@ struct PaneStrip: View {
         if let previewPRs { return previewPRs[tab.id] }
         guard let folder = store.pins.folder(holding: tab.id.uuidString),
               folder.live != nil, let url = store.rowURL(tab.id.uuidString) else { return nil }
-        return LiveFolders.existing(for: store.profileID)?.row(of: url, in: folder)
+        return LiveFoldersState.existing(for: store.profileID)?.row(of: url, in: folder)
     }
 
     /// The container wears the row's own states, exactly as `SidebarRow` does.
@@ -3892,7 +3892,7 @@ private struct SpaceRow: View {
             .popover(isPresented: $icons.presented(when: shown(space))) { SpaceIcons(store: store, space: space) }
             .popover(isPresented: $theme.presented(when: shown(space))) { ThemeEditor(store: store, space: space) }
             .sheet(isPresented: $live.presented(when: shown(space))) {
-                LiveFoldersHooks.sheet(store, nil, LiveFolders.shared(for: store.profileID))
+                LiveFoldersHooks.sheet(store, nil)
             }
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Rename Space") { renameSpace(space, in: store) }
@@ -4343,7 +4343,7 @@ struct NativeSpaceDotShell: View {
                 // In the Space the window is showing, like "New Folder" beside it in the same menu:
                 // a folder belongs to a Pinned section, and this window draws exactly one.
                 .sheet(isPresented: showLive.presented(when: inputs.profileVisible)) {
-                    LiveFoldersHooks.sheet(store, nil, LiveFolders.shared(for: store.profileID))
+                    LiveFoldersHooks.sheet(store, nil)
                 }
                 .accessibilityHidden(true)
                 .nativeFooterEnvironment(inputs.environment, store: store)
@@ -4713,7 +4713,7 @@ private struct PinnedTabs: View {
     /// glyphs all come out of the same object, and a hundred pinned rows each watching it
     /// is a hundred redraws for one refresh.
     var body: some View {
-        PinnedSection(store: store, live: LiveFolders.shared(for: store.profileID),
+        PinnedSection(store: store, live: LiveFoldersState.shared(for: store.profileID),
                       snapshot: rowsCache.resolve(in: store, shape: store.pins))
     }
 }
@@ -4721,7 +4721,7 @@ private struct PinnedTabs: View {
 private struct PinnedSection: View {
     /// Folding reaches it as a new `snapshot`.
     @SidebarMembershipObserved var store: TabStore
-    @ObservedObject var live: LiveFolders
+    @ObservedObject var live: LiveFoldersState
     let snapshot: Feel02SidebarRowsCache.Snapshot
     @State private var sheet = false
 
@@ -4749,7 +4749,7 @@ private struct PinnedSection: View {
                     Button("New Live Folder…") { store.askForLiveFolder { open($sheet) } }
                 }
                 .sheet(isPresented: $sheet.presented(when: store.profileVisible)) {
-                    LiveFoldersHooks.sheet(store, nil, LiveFolders.shared(for: store.profileID))
+                    LiveFoldersHooks.sheet(store, nil)
                 }
                 .accessibilityHidden(store.pinnedSectionCollapsed)
                 .accessibilityElement(children: .contain)
@@ -4879,7 +4879,7 @@ private struct FolderRow: View {
                 .environment(\.bufferedSidebarFocus, nil)
         }
         .sheet(isPresented: $editing.presented(when: store.profileVisible)) {
-            LiveFoldersHooks.sheet(store, folder, LiveFolders.shared(for: store.profileID))
+            LiveFoldersHooks.sheet(store, folder)
                 .environment(\.nativeSidebarNavigationRow, nil)
                 .environment(\.bufferedSidebarFocus, nil)
         }
@@ -4959,7 +4959,7 @@ private struct FolderRow: View {
         SidebarRow(selected: false, held: held,
                    keyboardEnabled: store.renamingFolder != folder.id, action: { store.toggleFolder(folder.id, in: shape) }) {
             // A drag preview is drawn to an image, which native decorations can't be.
-            FolderGlyph(folder: folder, live: LiveFolders.shared(for: store.profileID), dropOpen: receiving,
+            FolderGlyph(folder: folder, live: LiveFoldersState.shared(for: store.profileID), dropOpen: receiving,
                         allowsHoverPreview: !held && !locked, showsArrivals: showsArrivals, native: !held)
         } label: {
             if !held && store.renamingFolder == folder.id {
@@ -4976,7 +4976,7 @@ private struct FolderRow: View {
     /// more concatenation in it stops the file compiling.
     private var state: String {
         let failed = folder.live != nil
-            && LiveFolders.shared(for: store.profileID).failing.contains(folder.id)
+            && LiveFoldersState.shared(for: store.profileID).failing.contains(folder.id)
         return (folder.live == nil ? "Folder, " : "Live folder, ")
             + "\(store[keyPath: shape].tabs(in: folder.id).count) tabs, "
             + (locked ? "locked" : (folder.collapsed ? "collapsed" : "expanded"))
@@ -5071,7 +5071,7 @@ struct FolderGlyph: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     /// nil where the badge would be noise rather than news — the drag preview.
-    var live: LiveFolders? = nil
+    var live: LiveFoldersState? = nil
     var dropOpen = false
     var allowsHoverPreview = true
     var showsArrivals = false
@@ -5175,14 +5175,14 @@ private struct FolderMenu: View {
         if folder.live != nil {
             Divider()
             Button("Refresh Now") {
-                LiveFolders.shared(for: store.profileID).refreshNow(folder.id)
+                LiveFoldersHooks.refreshNow(store.profileID, folder.id)
             }
             Button("Edit Live Folder…") { open($editing) }
                 .disabled(store.isFolderLocked(folder.id))
             // Nothing is closed: the folder keeps exactly the rows it has and simply stops
             // being told what to hold.
             Button("Stop Keeping Filled") {
-                LiveFolders.shared(for: store.profileID).stopKeepingFilled(folder.id)
+                LiveFoldersHooks.stopKeepingFilled(store.profileID, folder.id, true)
             }
         }
         Divider()

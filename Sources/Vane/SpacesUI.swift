@@ -732,7 +732,7 @@ package struct SpacePreviewList: View, Equatable {
     private let pointer: SidebarPointer?
     private let splits: [Split]
     private let unlocked: Set<UUID>
-    private let live: LiveFolders?
+    private let live: LiveFoldersState?
     private let favoriteItems: [(url: URL?, tab: Tab?)]
     private let pinnedAvailable: Bool
     package let favorites: [URL]
@@ -751,7 +751,7 @@ package struct SpacePreviewList: View, Equatable {
     /// folders in body would repeat disk work on every frame of a populated Space swipe.
     package init(space requested: Space, liveTabs: [Tab]?, state: Stash? = nil,
          favorites: [URL] = [], includingFavorites: Bool = false, pinnedCollapsed: Bool = false,
-         live: LiveFolders? = nil, renderStore: TabStore? = nil,
+         live: LiveFoldersState? = nil, renderStore: TabStore? = nil,
          favoriteTabs: [Tab] = [], unlocked: Set<UUID> = [], newProfile: Bool = false,
          selection: Set<UUID> = [], scrollOffset: CGFloat = 0, preservesSelection: Bool = false,
          pointer: SidebarPointer? = nil) {
@@ -816,7 +816,7 @@ package struct SpacePreviewList: View, Equatable {
             let name = Self.savedName(url: item.url, kind: item.kind, profile: space.profileID, saved: capturedSaved)
             return ("\(item.kind)-\(item.url.absoluteString)", name)
         }, uniquingKeysWith: { first, _ in first })
-        let live = live ?? LiveFolders.existing(for: space.profileID)
+        let live = live ?? LiveFoldersState.existing(for: space.profileID)
         self.live = live
         capturedPRs = Dictionary((self.liveTabs ?? []).compactMap { tab in
             guard let folder = state?.pins.folder(holding: tab.id.uuidString), folder.live != nil,
@@ -952,7 +952,7 @@ package struct SpacePreviewList: View, Equatable {
     /// Disk shapes name URLs; live shapes name Tab IDs, so restore the former with the
     /// same counted URL mapping as the real section (duplicates remain distinct).
     private static func section(space: Space, kind: TabKind, tabs: [Tab]?,
-                                liveShape: Pins?, splits: [Split], live: LiveFolders?, unlocked: Set<UUID>)
+                                liveShape: Pins?, splits: [Split], live: LiveFoldersState?, unlocked: Set<UUID>)
         -> (rows: [Row], folderCount: Int) {
         let urls = kind == .pinned ? space.pinnedTabURLs ?? [] : space.tabURLs
         let loaded = tabs?.filter { $0.kind == kind }

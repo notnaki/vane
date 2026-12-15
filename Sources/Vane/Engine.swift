@@ -2668,7 +2668,7 @@ package struct TitleReveal: Equatable, Sendable {
         // a closing tab that there was one.
         if let url = navigationAction.request.url, ExternalApps.isOwn(url.scheme) {
             decisionHandler(.cancel)
-            LiveFoldersHooks.finish(LiveFolders.shared(for: profileID), url, self,
+            LiveFoldersHooks.finish(profileID, url, self,
                                     navigationAction.targetFrame?.isMainFrame == true)
             return
         }
@@ -3664,7 +3664,7 @@ package struct Stash {
     /// Uptime when the last fold/unfold's list spring has settled. A live-folder refresh
     /// that lands before then waits: rows removed or reordered mid-disclosure retarget the
     /// spring and the rows jump. See `LiveFolders.receive`.
-    var folderDisclosureSettles: TimeInterval = 0
+    package var folderDisclosureSettles: TimeInterval = 0
     /// The live folder whose "Live Folder Created" callout is up. Per window, like the
     /// command bar: the folder was made by a click in this one, and a second window showing
     /// the same Space is not where anybody is looking. See `LiveFolderCallout`.
@@ -4803,7 +4803,7 @@ package struct Stash {
             // gone. A no-op for every other tab, which is nearly all of them — and
             // `existing`, not `shared`: a closing tab is no reason to make a live folders
             // instance for a profile that never signed in.
-            LiveFolders.existing(for: profileID)?.forget(authTab: id)
+            LiveFoldersHooks.forgetAuthTab(profileID, id)
         }
         if renamingTab == id { renamingTab = nil }
         // A selection may only ever name tabs that exist: one closed under it — by ⌘W, by a
@@ -5195,7 +5195,7 @@ package struct Stash {
         savePins()
     }
 
-    func savePins() {
+    package func savePins() {
         // A Little Arc holds no favourites and no pinned rows; writing its empty lists down
         // would erase the profile's.
         guard !isPrivate, !isLittle else { return }

@@ -1,6 +1,7 @@
 import Darwin
 import CryptoKit
 import Foundation
+import vane
 
 /// One Keychain value holds the rotating pair, so a relaunch cannot combine tokens from
 /// different grants. Old raw OAuth tokens and personal access tokens remain readable.
@@ -101,7 +102,7 @@ final class GitHubRefreshLock {
         self.commit = commit
         self.readAsync = readAsync
         self.secret = secret
-        self.send = send ?? LiveFoldersHooks.renewGitHubToken
+        self.send = send ?? GitHubTokenRenewal.request
     }
 
     func token(after token: String, force: Bool = false) async -> Result<GitHubSignedIn, GitHub.Trouble> {

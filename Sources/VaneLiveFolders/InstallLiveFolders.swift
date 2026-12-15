@@ -3,16 +3,21 @@ import vane
 
 extension LiveFoldersHooks {
     package static func install() {
-        sheet = { store, editing, live in AnyView(LiveFolderSheet(store: store, editing: editing, live: live)) }
-        connect = { live, store, thenCreate in live.connect(in: store, thenCreate: thenCreate) }
-        finish = { live, url, tab, isMainFrame in live.finish(redirect: url, in: tab, isMainFrame: isMainFrame) }
-        fetchPullRequests = { await LiveFolders.fetch($0, token: $1) }
-        fetchDetail = { url, token in
-            guard case .success(let values) = await LiveFolders.ask(url, token: token, shape: {
-                GitHub.detail($0).map { [$0] }
-            }) else { return nil }
-            return values.first
+        sheet = { store, editing in
+            AnyView(LiveFolderSheet(store: store, editing: editing, live: LiveFolders.shared(for: store.profileID)))
         }
-        renewGitHubToken = GitHubTokenRenewal.request
+        askForLiveFolder = { store, sheet in LiveFolders.shared(for: store.profileID).ask(in: store, orShow: sheet) }
+        finish = { profileID, url, tab, isMainFrame in
+            LiveFolders.shared(for: profileID).finish(redirect: url, in: tab, isMainFrame: isMainFrame)
+        }
+        // `existing`, not `shared`: a closing tab is no reason to make a live folders
+        // instance for a profile that never signed in.
+        forgetAuthTab = { profileID, id in LiveFolders.existing(for: profileID)?.forget(authTab: id) }
+        begin = { LiveFolders.shared(for: $0).begin() }
+        forgetProfile = { LiveFolders.forget($0) }
+        expanded = { LiveFolders.shared(for: $0).expanded($1) }
+        refreshNow = { LiveFolders.shared(for: $0).refreshNow($1) }
+        stopKeepingFilled = { LiveFolders.shared(for: $0).stopKeepingFilled($1, saying: $2) }
+        forgetFolder = { LiveFolders.shared(for: $0).forget(folder: $1) }
     }
 }

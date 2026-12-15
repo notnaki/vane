@@ -1595,7 +1595,7 @@ import WebKit
             _ = Windows.switchTo(profile: first)
             guard let liveOwner = spaceMenuTarget(secondSpace, from: firstStore),
                   let foreignLive = liveOwner.newLiveFolder(named: "Smoke live folder",
-                                                              source: .github(LiveFolders.defaultQuery)) else {
+                                                              source: .github(LiveFoldersState.defaultQuery)) else {
                 throw Failure("foreign Space dot did not make its live folder in the target Space")
             }
             try require(liveOwner === secondStore && secondStore.currentSpaceID == secondSpace.id

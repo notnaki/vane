@@ -1471,7 +1471,7 @@ extension TabStore {
         // Unfolding a live folder refreshes it: what you are about to look at is the one
         // thing worth being up to date. Folding it does not — nobody is looking.
         if self[keyPath: shape].folder(id)?.collapsed == false {
-            LiveFolders.shared(for: profileID).expanded(id)
+            LiveFoldersHooks.expanded(profileID, id)
         }
     }
 
@@ -1511,7 +1511,7 @@ extension TabStore {
         // The one event that means a live folder is not coming back. Its rows stay, as
         // ordinary pinned tabs; what goes is the glyphs, so the map does not grow by one
         // entry per live folder ever made.
-        if wasLive { LiveFolders.shared(for: profileID).forget(folder: id) }
+        if wasLive { LiveFoldersHooks.forgetFolder(profileID, id) }
         axAnnounce("Dissolved \(name). \(kept) tab\(kept == 1 ? "" : "s") kept in "
                    + TabMenu.name(kind(of: shape)) + ".")
     }
@@ -1528,7 +1528,7 @@ extension TabStore {
         // — which is not something "Archive All Tabs in Folder" can be made to mean. The
         // folder stays, with its name and its place; it simply stops being told what to hold.
         if self[keyPath: shape].folder(id)?.live != nil {
-            LiveFolders.shared(for: profileID).stopKeepingFilled(id, saying: false)
+            LiveFoldersHooks.stopKeepingFilled(profileID, id, false)
         }
         // Only what is still open: the shape is synced on every change, but a tab named here
         // and gone by the time the menu item is clicked must not be counted or announced.

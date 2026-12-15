@@ -1082,7 +1082,7 @@ final class TrafficLightRest: NSView {
         // Live folders keep themselves filled for as long as a window is open. A private
         // window holds none — it has no Pinned section — so it does not start the clock.
         if !isPrivate {
-            LiveFolders.shared(for: profile.id).begin()
+            LiveFoldersHooks.begin(profile.id)
             FavouritePreviewWarmup.shared.begin()
         }
         let window = VaneWindow(
@@ -1260,7 +1260,7 @@ final class TrafficLightRest: NSView {
         arriving.profileVisible = true
         ProfileManager.shared.active = profile
         // Live folders keep themselves filled for as long as a window is showing the profile.
-        LiveFolders.shared(for: profile.id).begin()
+        LiveFoldersHooks.begin(profile.id)
         // A Space deleted while this store was parked leaves it pointing at one that is not
         // on disk, and an ordinary window always shows a real Space.
         arriving.resolveStaleSpace()
@@ -1376,7 +1376,7 @@ final class TrafficLightRest: NSView {
                     // After the removal, so it can see whether this was the profile's last
                     // window: the live folders' timer must not outlive the sidebar drawing
                     // them.
-                    LiveFolders.forget(one.profileID)
+                    LiveFoldersHooks.forgetProfile(one.profileID)
                 }
                 SharedTabs.refreshPresentation()
                 delegates.removeAll { $0 === self }
