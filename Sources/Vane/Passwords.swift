@@ -227,7 +227,7 @@ package enum Passwords {
         }
     }
 
-    enum CredentialRead: Sendable {
+    package enum CredentialRead: Sendable {
         case found(account: String, password: String)
         case missing
         case unavailable(OSStatus)

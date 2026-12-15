@@ -23,7 +23,7 @@ import WebKit
     /// pages, its redirects and the links out of its popup all carry one, and cancelling
     /// those put "No app can open webkit-extension links" over the page an extension was
     /// trying to show.
-    nonisolated static let webSchemes: Set<String> = [
+    package nonisolated static let webSchemes: Set<String> = [
         "http", "https", "file", "about", "data", "blob", "javascript", "ws", "wss",
         "webkit-extension", "safari-web-extension",
     ]
@@ -37,11 +37,11 @@ import WebKit
     /// nothing. And deliberately not declared in the bundle's Info.plist either, so it stays
     /// a url this browser recognises inside its own page rather than a system-wide handler
     /// any process could aim a url at. `URLHandling.normalize` refuses it for that reason.
-    nonisolated static let ownScheme = "vane"
+    package nonisolated static let ownScheme = "vane"
 
     /// Whether a url is one Vane answers itself. `decidePolicyFor` cancels every one of
     /// these, ours or not: a page that redirects to `vane://anything` gets nothing at all.
-    nonisolated static func isOwn(_ scheme: String?) -> Bool {
+    package nonisolated static func isOwn(_ scheme: String?) -> Bool {
         scheme?.lowercased() == ownScheme
     }
 
@@ -49,14 +49,14 @@ import WebKit
     /// it against the page and it never reaches here as a bare string anyway. Neither is one
     /// of ours — nothing is handed to macOS for a scheme this app answers itself, and that
     /// includes the https-only interstitial's "continue" link, which `HTTPSOnly.decide` reads.
-    nonisolated static func isExternal(_ scheme: String?) -> Bool {
+    package nonisolated static func isExternal(_ scheme: String?) -> Bool {
         guard let scheme = scheme?.lowercased(), !scheme.isEmpty else { return false }
         return !isOwn(scheme) && !webSchemes.contains(scheme) && scheme != HTTPSOnly.insecureScheme
     }
 
     /// What to do about one. Pure, so the table is proved without a window server, a
     /// LaunchServices lookup or a page.
-    enum Decision: Equatable, Sendable {
+    package enum Decision: Equatable, Sendable {
         /// Put the card up.
         case ask
         /// This site said "always" for this scheme: hand it over without asking.
@@ -74,7 +74,7 @@ import WebKit
     /// link is still real; it simply cannot be *remembered*, since there is nothing to
     /// remember it against. That is why the emptiness is tested here rather than left to
     /// the key, which would otherwise happily store an answer under "".
-    nonisolated static func decision(remembered: Bool, host: String, scheme: String) -> Decision {
+    package nonisolated static func decision(remembered: Bool, host: String, scheme: String) -> Decision {
         guard isExternal(scheme) else { return .refuse }
         return remembered && !host.isEmpty ? .open : .ask
     }
