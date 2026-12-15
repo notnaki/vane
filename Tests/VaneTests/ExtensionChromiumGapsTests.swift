@@ -282,6 +282,24 @@ import XCTest
                        #"[["callback",false],["native","Unsupported permission name"],["privacy",false],["promise",false]]"#)
     }
 
+    func testMissingRuleIDsNeverReturnUnrelatedRules() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            const all = async () => [{id:1}, {id:2}];
+            const dnr = {getDynamicRules:all, getSessionRules:all};
+            globalThis.chrome = {runtime:{getManifest:()=>({manifest_version:3})}, declarativeNetRequest:dnr};
+            const found = {};
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        js.evaluateScript("""
+            dnr.getDynamicRules({ruleIds:[999]}, value => found.missing=value.length);
+            dnr.getSessionRules({ruleIds:[2]}).then(value => found.ids=value.map(rule=>rule.id));
+            dnr.getDynamicRules().then(value => found.total=value.length);
+            """)
+        XCTAssertTrue(js.evaluateScript("found.missing === 0 && found.total === 2 && String(found.ids) === '2'")?.toBool() == true)
+    }
+
     func testDNRRewriteRetainsEndOfPathSemanticsForBothRuleStores() throws {
         let js = try XCTUnwrap(JSContext())
         js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }

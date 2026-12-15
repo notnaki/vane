@@ -377,8 +377,8 @@ The extension's tabs sit next to Elements and Console.
   **`chrome.sidePanel`** forgets its options when the extension reloads.
   **`chrome.downloads`** never fires `onDeterminingFilename`, treats a `prompt` name clash
   as "add a number", marks nothing as dangerous, and renumbers downloads after a relaunch.
-  **`chrome.bookmarks`** keeps one level of folders, bookmarks each web address once, keeps
-  bookmarks in the order they were added (`index` is ignored), and never fires
+  **`chrome.bookmarks`** supports nested folders and ordering locally for extensions. The native
+  manager still lists folders flat. Each web address is saved once. Vane never fires
   `onChildrenReordered`. **`chrome.history`** reports every visit as a link. History removed
   through `history` or `browsingData` stays in local recovery points. **`chrome.browsingData`**
   never clears saved passwords or form data or extensions' own data, an origin clears its

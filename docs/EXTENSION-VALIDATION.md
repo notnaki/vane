@@ -4,6 +4,20 @@
 
 This record separates implementation, automated regressions, metadata parsing, and assembled-app observations. A successful manifest parse does not establish that background code, website injection, blocking, autofill, or every declared API works. No Chrome Web Store installation or full Chromium compatibility is claimed.
 
+## Chrome comparison and additional store probes — 2026-12-15
+
+Chrome for Testing 159.0.8154.59 passed 21/21 and the signed debug Vane app passed 16/21 Chromium API scenarios from [addon-stack/browser](https://github.com/addon-stack/browser/tree/21852659ba035e23cae0923bf4bcb6ecda002ab6/tests/browser). Both used fresh profiles and the same scenario assertions. A temporary launcher used extensioncheck for Vane. Both test manifests used `http://127.0.0.1/*` instead of a port-specific loopback pattern that WebKit did not honor. This changes the fixture, not production permissions.
+
+Bookmarks, native compatibility, identity (including interactive sign-in), side-panel checks, top sites and permission-denial scenarios passed. Five scenarios stopped at these checks:
+
+- Dynamic blocking passed, but the redirect did not reach its target.
+- WebKit did not support `declarativeNetRequest.testMatchOutcome`; the later debug-event check is unverified.
+- The current-tab search navigation observation timed out.
+- Moving a group to the end did not preserve the expected tab order.
+- Moving a group between windows was rejected, preventing the event check.
+
+Separate store probes verified startup and popup display for Redux DevTools 3.2.12, Return YouTube Dislike 4.1.7, RSS Feed Reader 8.2.12 and LanguageTool 11.5.0. LanguageTool's initial language-detection error was absent after the fix (six verified checks). SingleFile 1.47.1 and Refined GitHub 26.12.12 started without an action popup to test. Ghostery 10.6.17 opened its popup but the ad script reached the server on first navigation and subsequent probes. ClearURLs did not download. These are not end-to-end feature certifications.
+
 ## Store audit — 2026-12-15
 
 22 downloads attempted; 21 packages activated in separate sandboxed debug profiles. Bitwarden was deliberately excluded. These are individual observations, not a pass rate. Startup means the package activated and the background was checked for reported errors; it does not establish that the main feature works. The first sweep preceded the compatibility changes. Focused checks followed for Stylus, Grammarly, the cookie banner, Wappalyzer and uBlock Origin Lite.

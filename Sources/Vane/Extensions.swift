@@ -4,6 +4,7 @@ import Combine
 import Darwin
 import SwiftUI
 import WebKit
+import NaturalLanguage
 import VaneCore
 
 // MARK: - Wiring (read this before touching Engine.swift)
@@ -1047,7 +1048,7 @@ import VaneCore
                 }
                 tabPositions[tab.id] = position
                 let state = tab.title + "\u{0}" + (tab.currentURL?.absoluteString ?? "")
-                    + "\u{0}" + (tab.loading ? "L" : "")
+                    + "\u{0}" + (tab.extensionLoading ? "L" : "")
                 let previous = tabState.updateValue(state, forKey: tab.id)
                 if let previous, previous != state {
                     controller.didChangeTabProperties([.title, .URL, .loading], for: shim)
@@ -1496,6 +1497,12 @@ extension View {
 // edit), so these wrap them. Both hold their subject weakly: the tables in ExtensionHost
 // own the adapters, and a dead subject just makes every accessor return its default.
 
+private extension Tab {
+    // WKWebView starts loading before didStartProvisionalNavigation updates
+    // the row. A just-created tab must not advertise an injectable document yet.
+    var extensionLoading: Bool { loading || existingWeb?.isLoading == true }
+}
+
 /// A Vane `Tab`, as an extension sees it.
 @MainActor package final class ExtTab: NSObject, WKWebExtensionTab {
     package private(set) weak var tab: Tab?
@@ -1573,7 +1580,29 @@ extension View {
 
     package func title(for context: WKWebExtensionContext) -> String? { accessible ? tab?.title : nil }
 
-    package func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { accessible && !(tab?.loading ?? false) }
+    /// Return only a language, never page text. Work in an isolated world,
+    /// without waking a discarded tab or consulting frames or form controls.
+    package func detectWebpageLocale(for context: WKWebExtensionContext) async throws -> Locale? {
+        guard let web = webView(for: context), !web.isLoading, let url = web.url,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              [.grantedExplicitly, .grantedImplicitly].contains(context.permissionStatus(for: url, in: self)),
+              let tab, !tab.isPrivate || context.hasAccessToPrivateData else { return nil }
+        let generation = tab.readingDocumentGeneration
+        let sample = try await web.callAsyncJavaScript("""
+            if (location.href !== expectedURL) return null;
+            const lang = document.documentElement?.lang?.trim() || '';
+            if (/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(lang)) return [lang.split('-')[0], ''];
+            return ['', (document.body?.innerText || '').slice(0, 4096)];
+            """, arguments: ["expectedURL": url.absoluteString], in: nil, contentWorld: .defaultClient) as? [String]
+        guard webView(for: context) === web, web.url == url, generation == tab.readingDocumentGeneration,
+              [.grantedExplicitly, .grantedImplicitly].contains(context.permissionStatus(for: url, in: self)),
+              let sample, sample.count == 2 else { return nil }
+        if !sample[0].isEmpty { return Locale(identifier: sample[0]) }
+        guard let language = NLLanguageRecognizer.dominantLanguage(for: sample[1]) else { return nil }
+        return Locale(identifier: language.rawValue)
+    }
+
+    package func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { accessible && !(tab?.extensionLoading ?? false) }
 
     package func isSelected(for context: WKWebExtensionContext) -> Bool {
         guard accessible, let tab, let store else { return false }

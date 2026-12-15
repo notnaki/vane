@@ -417,7 +417,8 @@ import vane
               if (typeof api.tabs?.getCurrent === 'function') {
                 const getCurrent = api.tabs.getCurrent.bind(api.tabs);
                 Object.defineProperty(api.tabs, 'getCurrent', {configurable: true, value: callback =>
-                  answer(Promise.resolve(getCurrent()).then(tab => tab ?? undefined), callback)});
+                  answer(typeof ServiceWorkerGlobalScope !== 'undefined' && globalThis instanceof ServiceWorkerGlobalScope
+                    ? Promise.resolve(undefined) : Promise.resolve(getCurrent()).then(tab => tab ?? undefined), callback)});
               }
               // WebKit's alarms.create returns nothing; Chrome's returns a promise, which
               // extensions chain on (`create(…).catch(…)`). Keep the native write.
@@ -846,6 +847,19 @@ import vane
                     condition?.excludedResourceTypes !== undefined ||
                     !Array.isArray(types) || !types.length || !types.every(type => unmatchedResourceTypes.has(type));
                 };
+                // WebKit can return every rule when none of the requested IDs
+                // exist. Never report unrelated rules as matches in either store.
+                for (const key of ['getDynamicRules', 'getSessionRules']) {
+                  if (typeof rules?.[key] !== 'function') continue;
+                  const get = rules[key].bind(rules);
+                  Object.defineProperty(rules, key, {configurable: true, value: (...args) => {
+                    const [filter, callback] = args;
+                    if (args.length > 2 || !Array.isArray(filter?.ruleIds) || !filter.ruleIds.length ||
+                        (callback !== undefined && typeof callback !== 'function')) return get(...args);
+                    const ids = new Set(filter.ruleIds);
+                    return answer(get(filter).then(list => list.filter(rule => ids.has(rule.id))), callback);
+                  }});
+                }
                 for (const key of ['updateDynamicRules', 'updateSessionRules']) {
                   if (typeof rules?.[key] !== 'function') continue;
                   const update = rules[key].bind(rules);

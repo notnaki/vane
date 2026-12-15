@@ -39,6 +39,11 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
            url.path.hasPrefix("/__vane_"), !ExtensionHooks.isWebKitRepair(url, context.baseURL) {
             throw Failure("Vane does not answer this for Safari app extensions.")
         }
+        if let url = configuration.url, url.scheme == context.baseURL.scheme, url.host == context.baseURL.host,
+           url.path == "/__vane_callback_error__" {
+            let message = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "message" }?.value
+            throw Failure(message ?? "Extension call failed.")
+        }
         if let request = try ExtensionIdentityAPI.Request(configuration.url, base: context.baseURL) {
             throw Failure(ExtensionIdentityAPI.marker + (await authenticate(request, for: context)))
         }
@@ -569,7 +574,12 @@ extension ExtensionHost {
         flow.preparePopup = { [weak self] in self?.userAgent.track($0) }
         let key = ObjectIdentifier(flow)
         authFlows[key] = (context, { flow.cancel() })
-        defer { authFlows[key] = nil }
+        let popup = flow.window.map { _ in ExtensionAuthWindow(owner: context, flow: flow) }
+        if let popup { context.didOpenWindow(popup) }
+        defer {
+            authFlows[key] = nil
+            if let popup, context.isLoaded { context.didCloseWindow(popup) }
+        }
         // WebKit ends the message with a period unless it has one; this one is the URL's end.
         do { return "resolve " + (try await flow.run(over: frontmostStore?.window)) + "." }
         catch { return "reject " + error.localizedDescription }

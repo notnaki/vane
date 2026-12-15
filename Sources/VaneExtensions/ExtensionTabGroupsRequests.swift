@@ -102,6 +102,7 @@ extension ExtensionTabGroups {
             shape.move(key, into: target)
         }
         try commit(shape, to: store, check: false)
+        if value == nil { groupWindows[target] = store.windowID }
         return number(for: target)
     }
 
@@ -148,8 +149,15 @@ extension ExtensionTabGroups {
             throw Failure(values["message"] ?? "")
         case "group":
             let named = try named(values["tabs"], for: context)
-            let store = named[0].store
-            guard named.allSatisfy({ $0.store === store }) else { throw Failure("Vane cannot group tabs across windows.") }
+            let store: TabStore
+            if values["targetWindow"] == "true" {
+                guard let target = window?.store, stores.contains(where: { $0 === target }),
+                      visible(target, to: context) else { throw Failure("No window with that id.") }
+                store = target
+            } else { store = named[0].store }
+            guard named.allSatisfy({ item in store.tabs.contains { $0 === item.tab } }) else {
+                throw Failure("Vane cannot group tabs across windows.")
+            }
             let number = try group(named.map(\.tab), in: store, into: values["groupId"], for: context)
             sync(contexts: contexts)
             return reply(["groupId": number])

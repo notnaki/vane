@@ -125,7 +125,7 @@ import vane
 /// The host's side, for one profile. `tab`: the tab WebKit resolved for the call, if any.
 @MainActor final class ExtensionBrowsing {
     let profileID: UUID
-    private lazy var bookmarks = ExtensionBookmarks(store: Store.store(for: profileID))
+    private lazy var bookmarks = ExtensionBookmarks(store: Store.store(for: profileID), profileID: profileID)
     private lazy var history = ExtensionHistory(store: Store.store(for: profileID))
     private lazy var sessions = ExtensionSessions(profileID: profileID)
 
