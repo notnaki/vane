@@ -258,7 +258,16 @@ struct NativeFooterEnvironment: Equatable {
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             strip.animator().frame = frame
             dockGlass?.animator().frame = glass
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated { self?.landDock() }
         }
+    }
+
+    /// A resize during a slide moved the dock elsewhere, but the slide ran on.
+    private func landDock() {
+        guard let frame = dockFrame, strip.frame != frame else { return }
+        strip.frame = frame
+        dockGlass?.frame = frame.insetBy(dx: -Look.macCapsuleInset, dy: 0)
     }
 
     // The row's bare ground drags the window, as the SwiftUI row's empty stack let it.
@@ -409,6 +418,13 @@ extension View {
     /// The slots' total width changed, so the dock around them must.
     var fitChanged: ((_ animated: Bool) -> Void)?
     private(set) var fittedWidth: CGFloat = 0
+    /// The room the dock was last laid out for.
+    private var laidOutRoom: CGFloat?
+    /// Where a resize wanted the dock scrolled while a glide was still running.
+    private var missedScroll: NSPoint?
+    /// The width the dock settles at around `slots`, which it may still be sliding to.
+    private func dockedWidth(_ slots: CGFloat) -> CGFloat { min(availableWidth ?? bounds.width, slots) }
+    private var visibleWidth: CGFloat { docked ? dockedWidth(fittedWidth) : scroll.contentView.bounds.width }
     let bubble = MacSpaceBubbleView()
 
     override var isFlipped: Bool { true }
@@ -566,8 +582,11 @@ extension View {
                                       availableWidth: docked ? availableWidth ?? bounds.width : bounds.width,
                                       showIcons: showIcons, iconScale: iconScale)
         // `.animation(value:)` on the layout, the pull's dot and a drag's order; not as the
-        // strip is first put up.
-        let animated = window != nil && environment.animates && laidOutWidth > 0 && !dots.isEmpty
+        // strip is first put up. A dock given more or less room follows it at once, so it
+        // keeps up with the sidebar's edge as that is dragged.
+        let resized = docked && availableWidth != laidOutRoom
+        laidOutRoom = availableWidth
+        let animated = window != nil && environment.animates && laidOutWidth > 0 && !dots.isEmpty && !resized
             && (layout != self.layout || creating != self.creating || order != shownOrder)
         laidOutWidth = bounds.width
         let layoutChanged = layout != self.layout
@@ -620,9 +639,9 @@ extension View {
             // `.defaultScrollAnchor(.center)`, then the Space on screen.
             scrolledInitially = true
             scrollToCurrent(animated: false)
-        } else if layoutChanged || creatingChanged {
-            if creating { scrollToNewDot(animated: environment.animates) }
-            else { scrollToCurrent(animated: environment.animates) }
+        } else if layoutChanged || creatingChanged || resized {
+            let glides = environment.animates && !resized
+            if creating { scrollToNewDot(animated: glides) } else { scrollToCurrent(animated: glides) }
         }
         refreshTooltips()
         reportTargets()
@@ -647,8 +666,7 @@ extension View {
         let count = dots.count + (creating ? 1 : 0)
         // An overflowing HStack sits centred in a scroll content of whole pixels.
         // Docked, the strip is sliding to its Spaces' width: lay them out for where it stops.
-        let visible = docked ? min(availableWidth ?? bounds.width, item * CGFloat(count)) : bounds.width
-        let width = max(visible, (item * CGFloat(count) * scale).rounded(.up) / scale)
+        let width = max(docked ? dockedWidth(item * CGFloat(count)) : bounds.width, (item * CGFloat(count) * scale).rounded(.up) / scale)
         let start = (width - item * CGFloat(count)) / 2
         let contentFrame = NSRect(x: 0, y: 0, width: width, height: Look.footer)
         if content.frame != contentFrame { content.frame = contentFrame }
@@ -696,17 +714,17 @@ extension View {
 
     private func scrollToCurrent(animated: Bool) {
         guard let dot = dots.first(where: { $0.space.id == currentSpaceID }) else { return }
-        scroll(to: dot.slot.midX - scroll.contentView.bounds.width / 2, animated: animated)
+        scroll(to: dot.slot.midX - visibleWidth / 2, animated: animated)
     }
 
     private func scrollToNewDot(animated: Bool) {
-        scroll(to: newDot.slot.maxX - scroll.contentView.bounds.width, animated: animated)
+        scroll(to: newDot.slot.maxX - visibleWidth, animated: animated)
     }
 
     /// `ScrollViewReader.scrollTo`, which stops at the strip's ends.
     private func scroll(to x: CGFloat, animated: Bool) {
         let clip = scroll.contentView
-        let limit = docked && !layout.scrolls ? 0 : max(0, content.frame.width - clip.bounds.width)
+        let limit = docked && !layout.scrolls ? 0 : max(0, content.frame.width - visibleWidth)
         let target = NSPoint(x: min(limit, max(0, x)), y: 0)
         guard abs(clip.bounds.origin.x - target.x) > 0.01 else { return }
         if animated && window != nil {
@@ -715,11 +733,23 @@ extension View {
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 context.allowsImplicitAnimation = true
                 clip.animator().setBoundsOrigin(target)
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated { self?.landMissedScroll() }
             }
+            missedScroll = nil
         } else {
             clip.setBoundsOrigin(target)
+            if docked, abs(clip.bounds.origin.x - target.x) > 0.01 { missedScroll = target }
         }
         scroll.reflectScrolledClipView(clip)
+    }
+
+    /// The clip ignores a resize's scroll while it glides, so it is made once the glide ends.
+    private func landMissedScroll() {
+        guard let missed = missedScroll else { return }
+        missedScroll = nil
+        scroll.contentView.setBoundsOrigin(missed)
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     // MARK: Shared state
