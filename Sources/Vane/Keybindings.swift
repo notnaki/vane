@@ -739,13 +739,21 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         return closedAgo >= 0 && closedAgo < Look.undoClose && !typing && !canUndo
     }
     private static func reopensJustClosed(in window: NSWindow?) -> Bool {
-        guard let window, TabStore.all.contains(where: { $0.window === window }),
-              let reopen = actions[.reopenClosedTab] else { return false }
+        // The window's own sidebar store only: Little Vane and a Peek have no Reopen of their
+        // own and would hand the tab to some other window.
+        guard let store = Windows.main, let window, store.window === window else { return false }
+        let profileID = store.isPrivate ? nil : store.profileID
+        // The tab Reopen Closed Tab will actually pop: a close in Work is not undone in Personal.
+        let last = ClosedTabs.stack.last { profileID == nil || $0.profileID == profileID }
         let responder = window.firstResponder
-        guard undoesClose(closedAgo: ClosedTabs.stack.last.map { Date.now.timeIntervalSince($0.closed) },
-                          typing: responder is NSText || focusedTab(in: window)?.editableFocused == true,
-                          canUndo: responder?.undoManager?.canUndo == true) else { return false }
-        reopen()
+        let tab = focusedTab(in: window)
+        // Zap mode keeps the page focused and spends ⌘Z on the last Zap in page script.
+        let zapping = tab.flatMap { SiteBoostEditor.sessions[$0.id]?.zapping } == true
+        guard undoesClose(closedAgo: last.map { Date.now.timeIntervalSince($0.closed) },
+                          typing: responder is NSText || tab?.editableFocused == true || zapping,
+                          canUndo: responder?.undoManager?.canUndo == true),
+              let closed = ClosedTabs.pop(profileID: profileID) else { return false }
+        closed.reopen(in: store)
         return true
     }
 
