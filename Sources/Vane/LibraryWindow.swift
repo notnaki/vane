@@ -765,7 +765,7 @@ extension Look {
     static let cardRow: CGFloat = 28
     /// How far a folder's contents step in on a card. Half the sidebar's `folderIndent`:
     /// the card is two thirds the sidebar's width and the same nesting has to fit.
-    static let cardIndent: CGFloat = folderIndent / 2
+    static var cardIndent: CGFloat { folderIndent / 2 }
     /// The media masonry: two columns of pictures at their own heights, an `inset` apart and
     /// an `inset` in from each edge of the list column.
     static let mediaColumns = 2

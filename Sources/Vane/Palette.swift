@@ -765,6 +765,13 @@ package struct CommandField: NSViewRepresentable {
     }
 }
 
+private enum CommandInk {
+    static let selected = Color.primary.opacity(0.11)
+    static let hovered = Color.primary.opacity(0.06)
+    static let text = Color.primary.opacity(0.86)
+    static let secondary = Color.primary.opacity(0.64)
+}
+
 /// A result slot owns its pointer state. Hovering must not invalidate the field,
 /// tab snapshots, or neighboring results while the user scrolls through search.
 @MainActor package struct PaletteResultRow: View {
@@ -777,7 +784,6 @@ package struct CommandField: NSViewRepresentable {
     let animations: Bool
     let activate: () -> Void
     let forget: () -> Void
-    @Environment(\.spaceChromeTheme) private var chromeTheme
     // Slots keep their identity while queries replace the result occupying them.
     @State private var hovering = false
     @State private var nativeHover = PaletteNativeHoverExperiment.enabled
@@ -807,31 +813,29 @@ package struct CommandField: NSViewRepresentable {
                     } else {
                         SpaceIcon(row.icon)
                             .font(Look.symbol)
-                            .foregroundStyle(Look.barGlyph)
+                            .foregroundStyle(CommandInk.secondary)
                             .frame(width: Look.rowIcon, height: Look.rowIcon)
                     }
                 }
             } else if row.chip {
                 SpaceIcon(row.icon)
                     .font(Look.chipGlyph)
-                    .foregroundStyle(Look.barGlyph)
+                    .foregroundStyle(CommandInk.secondary)
                     .frame(width: Look.chip, height: Look.chip)
-                    .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                    .background(CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
                     // The chip is wider than the icon column, and centred on it, so the
                     // titles down the bar stay on one line whether or not a row wears one.
                     .frame(width: Look.rowIcon)
             } else {
                 SpaceIcon(row.icon)
                     .font(Look.symbol)
-                    .foregroundStyle(Look.barGlyph)
+                    .foregroundStyle(CommandInk.secondary)
                     .frame(width: Look.rowIcon, height: Look.rowIcon)
             }
-            // Arc's title is a light grey until the row is the one Return will press,
-            // when it goes to full white — the fill alone is not the whole selection here.
             Text(row.title).font(Look.rowText).lineLimit(1)
-                .foregroundStyle(on ? Look.barSelectedText : Look.barText)
+                .foregroundStyle(on ? Color.primary : CommandInk.text)
             if !row.subtitle.isEmpty {
-                Text(row.subtitle).font(Look.text).foregroundStyle(Look.barTrailing).lineLimit(1)
+                Text(row.subtitle).font(Look.text).foregroundStyle(CommandInk.secondary).lineLimit(1)
                     .truncationMode(.head).layoutPriority(1)
             }
             Spacer(minLength: Look.inset)
@@ -843,9 +847,9 @@ package struct CommandField: NSViewRepresentable {
                 Button(action: forget) {
                     Image(systemName: "xmark")
                         .font(Look.chipGlyph)
-                        .foregroundStyle(Look.barGlyph)
+                        .foregroundStyle(CommandInk.secondary)
                         .frame(width: Look.chip, height: Look.chip)
-                        .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                        .background(CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
                 }
                 .buttonStyle(.plain)
                 // Mouse-only, like every button in the bar: the field keeps the keyboard.
@@ -861,25 +865,25 @@ package struct CommandField: NSViewRepresentable {
             // selected row's are the bright pair, because that is the one Return presses.
             if !row.shortcut.isEmpty {
                 Text(row.shortcut).font(Look.rowText)
-                    .foregroundStyle(on ? Look.barSelectedText : Look.barTrailing)
+                    .foregroundStyle(on ? Color.primary : CommandInk.secondary)
                     .lineLimit(1).layoutPriority(1)
             }
             if !row.trailing.isEmpty {
                 Text(row.trailing).font(Look.rowText)
-                    .foregroundStyle(on ? Look.barSelectedText : Look.barTrailing)
+                    .foregroundStyle(on ? Color.primary : CommandInk.secondary)
                     .lineLimit(1).layoutPriority(1)
                 // Arc's selected chip turns solid white, its arrow in the row's brand or Space colour.
                 Image(systemName: "arrow.right")
                     .font(Look.chipGlyph)
-                    .foregroundStyle(on ? selectionColor : Look.barGlyph)
+                    .foregroundStyle(on ? selectionColor : CommandInk.secondary)
                     .frame(width: Look.chip, height: Look.chip)
-                    .background(on ? Look.barSelectedText : Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                    .background(on ? Look.barSelectedText : CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
             }
         }
         .padding(.horizontal, Look.barRowInset)
         .frame(height: Look.barRowHeight)
         .background(on ? selectionColor
-                    : (lit ? chromeTheme.barHovered : .clear),
+                    : (lit ? CommandInk.hovered : .clear),
                     in: .rect(cornerRadius: Look.pillRadius))
         .animation(animations ? Look.quick : nil, value: on)
         .animation(animations ? Look.quick : nil, value: lit)
@@ -1017,6 +1021,19 @@ private struct PaletteSuggestionWatch: View, Equatable {
     private let profileManager = ProfileManager.shared
     @StateObject private var spaceCatalog = PaletteSpaceCatalog()
     @Environment(\.spaceChromeTheme) private var chromeTheme
+    @Environment(\.colorScheme) private var scheme
+
+    private var commandFill: Color {
+        let dark = scheme == .dark
+        let custom = ThemeColor(hex: BrowserThemes.shared[dark].command)
+        guard let tint = custom ?? chromeTheme.sidebar else { return Color(nsColor: Look.pageGround) }
+        let hsl = tint.hsl
+        // Preserve the difference between black, gray and white while keeping text legible.
+        let range = custom == nil ? 0.08 : 0.20
+        let lightness = (dark ? 0.04 : 0.98 - range) + hsl.l * range
+        return ThemeColor.hsl(h: hsl.h, s: hsl.s * 0.65, l: lightness).color
+    }
+
     @EnvironmentObject var store: TabStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var sidebar = SidebarWidth.shared
@@ -1310,7 +1327,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                     } else {
                         Image(systemName: actionsOnly ? "command" : "magnifyingglass")
                             .font(Look.fieldIcon)
-                            .foregroundStyle(Look.barPlaceholder)
+                            .foregroundStyle(CommandInk.secondary)
                     }
                 }
                 .frame(width: Look.rowIcon, height: Look.rowIcon)
@@ -1322,10 +1339,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
                             }
                             Text(keyword.name).font(Look.rowText)
                         }
-                        .foregroundStyle(Look.barSelectedText)
+                        .foregroundStyle(Color.primary)
                         .padding(.horizontal, Look.barRowInset)
                         .padding(.vertical, Look.barRowGap)
-                        .background(chromeTheme.barSelected, in: .capsule)
+                        .background(CommandInk.selected, in: .capsule)
                     }
                     .buttonStyle(.plain).focusable(false)
                     .fixedSize()
@@ -1369,9 +1386,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
                             Text("Tab")
                                 .padding(.horizontal, Look.barRowGap * 2)
                                 .padding(.vertical, Look.barRowGap)
-                                .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                                .background(CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
                         }
-                        .font(Look.rowText).foregroundStyle(Look.barTrailing)
+                        .font(Look.rowText).foregroundStyle(CommandInk.secondary)
                     }
                     .buttonStyle(.plain).focusable(false).fixedSize()
                     .accessibilityLabel("Search \(candidate.engine.name), press Tab to activate")
@@ -1382,10 +1399,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // sideways the moment ⇥ was pressed, and the caret is where the eye is.
                 if actionsOnly {
                     Text("Actions").font(Look.rowText)
-                        .foregroundStyle(Look.barSelectedText)
+                        .foregroundStyle(Color.primary)
                         .padding(.horizontal, Look.barRowGap * 2)
                         .padding(.vertical, Look.barRowGap / 2)
-                        .background(chromeTheme.barSelected, in: .rect(cornerRadius: Look.chipRadius))
+                        .background(CommandInk.selected, in: .rect(cornerRadius: Look.chipRadius))
                         .fixedSize()
                         .accessibilityLabel("Searching actions")
                         .transition(.opacity)
@@ -1395,7 +1412,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                         fieldFocusRequest += 1
                     } label: {
                         Text("⇥ Actions").font(Look.rowText)
-                            .foregroundStyle(Look.barTrailing)
+                            .foregroundStyle(CommandInk.secondary)
                     }
                     .buttonStyle(.plain).focusable(false).fixedSize()
                     .accessibilityLabel("Search actions, press Tab to activate")
@@ -1429,12 +1446,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
             }
         }
         // Arc's bar is one flat surface, not glass: a blur of whatever is behind it,
-        // darkened almost to opaque, and a single hairline. No specular edge, no
+        // tinted to match the window, and a single hairline. No specular edge, no
         // refraction — the shadow is what lifts it off the page.
         .background {
             RoundedRectangle(cornerRadius: Look.barRadius)
-                .fill(chromeTheme.barFill)
-                .transaction(value: chromeTheme) {
+                .fill(commandFill)
+                .transaction(value: commandFill) {
                     // Search sits above the native handoff, so its colour must not
                     // inherit that covered content's animation suppression.
                     $0.disablesAnimations = motionDisabled
@@ -1442,11 +1459,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 }
         }
         .background(Look.barMaterial, in: .rect(cornerRadius: Look.barRadius))
-        .hairline(radius: Look.barRadius, Look.barStroke)
+        .hairline(radius: Look.barRadius, Color.primary.opacity(0.18))
         .shadow(color: Look.barShadow, radius: Look.barShadowRadius, y: Look.barShadowY)
-        // The bar is dark over anything, including a white page, so the semantic colours
-        // inside it have to resolve dark too — otherwise light mode paints black on black.
-        .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(mode.title)
         // The bar owns the window while it is up, so everything behind it is noise.

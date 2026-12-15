@@ -23,7 +23,8 @@ struct AppearancePane: View {
                         Text("Default").tag("default")
                         Text("Streamlined").tag("streamlined")
                     }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                        .help("Streamlined tightens the sidebar and command bar. Applies the next time Vane opens.")
+                        .onChange(of: interfaceStyle) { Look.interfaceStyle.update(interfaceStyle) }
+                        .help("Streamlined uses smaller sidebar text and tighter spacing in the sidebar and command bar.")
                 }
                 SettingsRow("Window Border", icon: "rectangle.inset.filled", tint: .blue) {
                     WindowBorderSettings(scheme: palette)
