@@ -4,6 +4,7 @@ import Observation
 import WebKit
 import Security
 import ExtensionResourceBridge
+import VaneCore
 
 /// Safari's UA string. WKWebView's own UA gets Netflix/Disney+ bounced on sight, and
 /// FairPlay is only offered to clients that look like Safari. Keep its version current
@@ -522,6 +523,9 @@ package struct TitleReveal: Equatable, Sendable {
     private var certificateDestinationURL: URL?
     private var certificateNavigation: WKNavigation?
     private var httpsOnlyContinuation: (target: URL, sentinel: URL)?
+    /// Following the captive-portal check to the network's login page: the check and its
+    /// redirects may use http. Anything else this tab loads ends it.
+    private var portalChain = false
     @Published package var canGoBack = false
     @Published var canGoForward = false
     /// A password the page just submitted, waiting on the user to approve saving it.
@@ -1245,6 +1249,8 @@ package struct TitleReveal: Equatable, Sendable {
         generatedSubmission = nil
         guard !tornDown, !suspended, let url else { return }
         httpsOnlyContinuation = nil
+        // Anything you load yourself ends the way to a Wi-Fi login page; the check's own load doesn't.
+        if url.host != CaptivePortal.probe.host { portalChain = false }
         if committedURL == nil {
             initialRequestedURL = url
             if !editing { address = url.absoluteString }
@@ -2346,7 +2352,18 @@ package struct TitleReveal: Equatable, Sendable {
         // An https attempt we made ourselves that never connected. The honest page is the
         // https-only interstitial, which offers a way through; "the secure connection
         // failed" offers none.
-        if let http = HTTPSOnly.downgradeOffer(after: error, url: failed, profileID: profileID) {
+        let http = HTTPSOnly.downgradeOffer(after: error, url: failed, profileID: profileID)
+        // A Wi-Fi network that wants a login first: this tab opens its login page. The check
+        // takes up to 5 s; if by then you've gone elsewhere (another site), the tab is left alone.
+        let shown = (http ?? failed).host
+        CaptivePortal.check(after: error) { [weak self, weak w] portal in
+            guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended,
+                  w.url?.host == shown else { return false }
+            self.portalChain = true
+            w.load(URLRequest(url: portal))
+            return true
+        }
+        if let http {
             let sentinel = HTTPSOnly.sentinel(for: http)!
             navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: http),
                                    responseHTML: HTTPSOnly.interstitial(for: http, sentinel: sentinel))
@@ -2481,6 +2498,7 @@ package struct TitleReveal: Equatable, Sendable {
         progress = 1
         loading = false
         PageResizeStyle.warm(w)
+        CaptivePortal.recheck()
         updatePageTitle(from: w)
         Trace.end(id)
         Trace.note("favicon")
@@ -2716,7 +2734,9 @@ package struct TitleReveal: Equatable, Sendable {
             }
             return
         }
-        switch HTTPSOnly.decide(navigationAction, profileID: profileID) {
+        // The login page's own forms, links and script redirects stay on http until the network lets Apple answer.
+        if !CaptivePortal.active { portalChain = false }
+        switch HTTPSOnly.decide(navigationAction, profileID: profileID, portal: portalChain && CaptivePortal.active) {
         case .allow:
             if navigationAction.targetFrame?.isMainFrame == true {
                 if navigationAction.request.url != httpsOnlyContinuation?.target { httpsOnlyContinuation = nil }

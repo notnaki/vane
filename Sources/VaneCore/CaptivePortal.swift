@@ -42,9 +42,9 @@ import Foundation
     }
 
     /// After a page failed with `error`: if a portal is in the way, `open` gets the address
-    /// to load so the network shows its login page; otherwise `otherwise` runs. At most one
-    /// check at a time.
-    public static func check(after error: Error, open: @escaping @MainActor (URL) -> Void,
+    /// to load so the network shows its login page, and says whether it did (a tab you've moved
+    /// on from doesn't); otherwise `otherwise` runs. At most one check at a time.
+    public static func check(after error: Error, open: @escaping @MainActor (URL) -> Bool,
                       otherwise: @escaping @MainActor () -> Void = {}) {
         // Checks again while a portal is up, so a login page you closed comes back on the next failure,
         // but not right after opening it: a login page that itself fails on https would loop.
@@ -59,8 +59,8 @@ import Foundation
             checking = false
             guard portal == true else { return otherwise() }
             active = true
-            opened = ProcessInfo.processInfo.systemUptime
-            open(probe)
+            // The 90 s only start once a login page is really up: a dropped answer mustn't hide the next one.
+            if open(probe) { opened = ProcessInfo.processInfo.systemUptime }
         }
     }
 

@@ -255,9 +255,10 @@ enum SitePrefs {
         }
         // Wi-Fi that wants a login first fails every https load: open its login page instead.
         CaptivePortal.check(after: error, open: { [weak self] portal in
-            guard let self, let webView = still() else { return }
+            guard let self, let webView = still() else { return false }
             self.portalChain = true
             webView.load(URLRequest(url: portal))
+            return true
         }, otherwise: { [weak self] in
             guard let self, guessed, let webView = still() else { return }
             self.offerHTTP(after: error, in: webView)
