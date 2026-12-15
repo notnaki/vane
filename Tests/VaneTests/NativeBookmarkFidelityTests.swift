@@ -1,6 +1,7 @@
 import XCTest
 import SQLite3
 @testable import vane
+@testable import VaneImport
 
 @MainActor final class NativeBookmarkFidelityTests: XCTestCase {
     private func directory() throws -> URL {

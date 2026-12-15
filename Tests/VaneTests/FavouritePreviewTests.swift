@@ -1,6 +1,7 @@
 import XCTest
 import WebKit
 @testable import vane
+@testable import VaneMedia
 
 @MainActor final class FavouritePreviewTests: XCTestCase {
     func testServiceRoutesAreExactAndPreserveGoogleAccount() throws {

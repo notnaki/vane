@@ -1,5 +1,7 @@
 import XCTest
 @testable import vane
+@testable import VaneCommands
+@testable import VaneChecks
 
 /// Intercept the real resolver request without contacting a search provider.
 private final class InstantResultProtocol: URLProtocol, @unchecked Sendable {

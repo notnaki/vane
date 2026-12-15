@@ -148,8 +148,8 @@ with tempfile.TemporaryDirectory(prefix='.vane-updater-native-', dir=pathlib.Pat
         'CFBundleIdentifier': identifier, 'CFBundleExecutable': 'Driver',
         'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.0.0',
         'CFBundleVersion': '1', 'CFBundleName': 'Updater Native Fixture'}))
-    subprocess.run(['xcrun', 'swiftc', str(ROOT / 'Sources/Vane/BundleReplacement.swift'),
-                    str(ROOT / 'Sources/Vane/UpdateInstaller.swift'), str(ROOT / 'Sources/Vane/UpdateRelaunch.swift'), str(ROOT / 'Tests/UpdaterNative/main.swift'), '-o', str(helper)], check=True)
+    subprocess.run(['xcrun', 'swiftc', '-package-name', 'vane', str(ROOT / 'Sources/VaneUpdater/BundleReplacement.swift'),
+                    str(ROOT / 'Sources/VaneUpdater/UpdateInstaller.swift'), str(ROOT / 'Sources/VaneUpdater/UpdateRelaunch.swift'), str(ROOT / 'Tests/UpdaterNative/main.swift'), '-o', str(helper)], check=True)
     shutil.copy2(helper, sandboxed_helper)
     # Installation runs outside the sandbox, as XPC does. Only restart inherits
     # the browser sandbox, including its shell and signed helper descendants. The
@@ -168,10 +168,10 @@ with tempfile.TemporaryDirectory(prefix='.vane-updater-native-', dir=pathlib.Pat
     service_source = work / 'FixtureService.swift'
     service_source.write_text((ROOT / 'Sources/UpdateInstaller/InstallerService.swift').read_text().replace(
         'try worker.run()', 'if let directory = isolatedDirectory { let logURL = URL(fileURLWithPath: directory).appendingPathComponent("worker.log"); FileManager.default.createFile(atPath: logURL.path, contents: nil); worker.standardError = try FileHandle(forWritingTo: logURL) }; try worker.run()'))
-    sources = ['Sources/Vane/BundleReplacement.swift' , 'Sources/Vane/UpdateVersion.swift', 'Sources/Vane/UpdateInstaller.swift',
-               'Sources/Vane/UpdateRelaunch.swift', 'Sources/UpdateInstaller/UpdateInstallation.swift',
+    sources = ['Sources/VaneUpdater/BundleReplacement.swift' , 'Sources/VaneUpdater/UpdateVersion.swift', 'Sources/VaneUpdater/UpdateInstaller.swift',
+               'Sources/VaneUpdater/UpdateRelaunch.swift', 'Sources/UpdateInstaller/UpdateInstallation.swift',
                'Sources/UpdateInstaller/InstallerRelaunch.swift']
-    subprocess.run(['xcrun', 'swiftc', '-O'] + [str(ROOT / name) for name in sources]
+    subprocess.run(['xcrun', 'swiftc', '-O', '-package-name', 'vane'] + [str(ROOT / name) for name in sources]
                    + [str(service_source), str(service_main), '-o', str(service / 'Contents/MacOS/VaneUpdateInstaller')], check=True)
     subprocess.run(['codesign', '--force', '--options', 'runtime', '--sign', os.environ.get('SIGN_ID', '-'), str(service)], check=True)
     subprocess.run(['codesign', '--force', '--options', 'runtime', '--sign', os.environ.get('SIGN_ID', '-'),

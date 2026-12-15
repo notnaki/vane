@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import vane
+@testable import VaneUpdater
 
 @MainActor final class UpdaterChannelTests: XCTestCase {
     private func defaults() throws -> UserDefaults {

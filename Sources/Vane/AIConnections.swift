@@ -1,9 +1,9 @@
 import Foundation
 import CryptoKit
 
-enum AIFeature: String, CaseIterable, Codable, Sendable {
+package enum AIFeature: String, CaseIterable, Codable, Sendable {
     case tabTitles, tabGroups, downloads, summaries, askOnPage
-    var title: String {
+    package var title: String {
         switch self {
         case .tabTitles: "Tab titles"
         case .tabGroups: "Tab grouping"
@@ -14,32 +14,33 @@ enum AIFeature: String, CaseIterable, Codable, Sendable {
     }
 }
 
-struct ChatGPTRegistration: Codable, Equatable, Sendable {
-    var clientID: String
-    var subject: String
-    var email: String?
+package struct ChatGPTRegistration: Codable, Equatable, Sendable {
+    package var clientID: String
+    package var subject: String
+    package var email: String?
+    package init(clientID: String, subject: String, email: String?) { self.clientID = clientID; self.subject = subject; self.email = email }
 }
 
 /// Preferences contain connection metadata only. Credentials live in Keychain.
-struct AIConnection: Identifiable, Codable, Equatable, Sendable {
-    var id: UUID = UUID()
-    var name: String
-    var provider: AIProvider
-    var baseURL: String
-    var model: String
-    var registration: ChatGPTRegistration?
-    var legacyCredentialAccount: String?
+package struct AIConnection: Identifiable, Codable, Equatable, Sendable {
+    package var id: UUID = UUID()
+    package var name: String
+    package var provider: AIProvider
+    package var baseURL: String
+    package var model: String
+    package var registration: ChatGPTRegistration?
+    package var legacyCredentialAccount: String?
     /// A device-local storage choice. Synced definitions cannot select a legacy
     /// credential saved for another destination, even when API-key sync is off.
-    var credentialUsesEndpointScope: Bool?
+    package var credentialUsesEndpointScope: Bool?
 
-    init(provider: AIProvider) {
+    package init(provider: AIProvider) {
         self.provider = provider
         name = provider.title
         baseURL = provider.baseURL
         model = provider.defaultModel
     }
-    var credentialEndpointScope: String {
+    package var credentialEndpointScope: String {
         let base = provider == .custom ? baseURL : provider.baseURL
         return provider.rawValue + "|" + (CloudAI.endpoint(base)?.absoluteString ?? "")
     }
@@ -47,18 +48,19 @@ struct AIConnection: Identifiable, Codable, Equatable, Sendable {
         let digest = SHA256.hash(data: Data(credentialEndpointScope.utf8)).map { String(format: "%02x", $0) }.joined()
         return "connection:" + id.uuidString + ":" + digest
     }
-    var credentialAccount: String {
+    package var credentialAccount: String {
         credentialUsesEndpointScope == true ? endpointCredentialAccount : legacyCredentialAccount ?? "connection:" + id.uuidString
     }
-    var configuration: CloudAI.Configuration { .init(provider: provider, baseURL: baseURL, model: model) }
+    package var configuration: CloudAI.Configuration { .init(provider: provider, baseURL: baseURL, model: model) }
 }
 
-struct AIConnections: Codable, Equatable, Sendable {
-    var connections: [AIConnection] = []
+package struct AIConnections: Codable, Equatable, Sendable {
+    package var connections: [AIConnection] = []
     private var routes: [String: UUID] = [:]
-    static let preferenceKey = "aiConnections.v1"
+    package static let preferenceKey = "aiConnections.v1"
+    package init() {}
 
-    static func load(_ defaults: UserDefaults) -> Self {
+    package static func load(_ defaults: UserDefaults) -> Self {
         if let data = defaults.data(forKey: preferenceKey) {
             return (try? JSONDecoder().decode(Self.self, from: data)) ?? Self()
         }
@@ -76,22 +78,22 @@ struct AIConnections: Codable, Equatable, Sendable {
         state.save(defaults)
         return state
     }
-    func save(_ defaults: UserDefaults) {
+    package func save(_ defaults: UserDefaults) {
         guard let data = try? JSONEncoder().encode(self) else { return }
         defaults.set(data, forKey: Self.preferenceKey)
     }
-    func connection(for feature: AIFeature) -> AIConnection? {
+    package func connection(for feature: AIFeature) -> AIConnection? {
         guard let id = routes[feature.rawValue] else { return nil }
         return connections.first { $0.id == id }
     }
-    mutating func route(_ feature: AIFeature, to id: UUID?) {
+    package mutating func route(_ feature: AIFeature, to id: UUID?) {
         routes[feature.rawValue] = id
     }
-    mutating func remove(_ id: UUID) {
+    package mutating func remove(_ id: UUID) {
         connections.removeAll { $0.id == id }
         routes = routes.filter { $0.value != id }
     }
-    mutating func update(_ connection: AIConnection) {
+    package mutating func update(_ connection: AIConnection) {
         guard let index = connections.firstIndex(where: { $0.id == connection.id }) else { return }
         connections[index] = connection
     }

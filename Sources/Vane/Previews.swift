@@ -5,8 +5,8 @@ import WebKit
 /// and cancellation when the source pointer or document leaves. The hover script
 /// filters discovery links before native work begins. Metadata and optional AI
 /// summaries arrive independently; the card receives one settled page image.
-@MainActor final class Previews: ObservableObject {
-    static let shared = Previews()
+@MainActor package final class Previews: ObservableObject {
+    package static let shared = Previews()
 
     /// Everything a preview card can draw. Published as one value so a view redraws once
     /// per change instead of once per field.
@@ -14,8 +14,8 @@ import WebKit
     /// `image` is the live mini render — the whole point. `imageURL` is `og:image`, for a
     /// card that would rather show the page's own hero art than a shrunken screenshot;
     /// nothing here fetches it, that is the drawing code's call.
-    struct Preview {
-        var url: URL
+    package struct Preview {
+        package var url: URL
         var title = ""
         /// `og:description` where the page has one. Present within milliseconds of the DOM.
         var description = ""
@@ -34,7 +34,7 @@ import WebKit
         var imageURL: URL?
     }
 
-    @Published private(set) var current: Preview?
+    @Published package private(set) var current: Preview?
     /// Native points within the source WebView, not window or screen coordinates.
     @Published private(set) var linkRect = CGRect.zero
 
@@ -60,7 +60,7 @@ import WebKit
 
     /// A real desktop viewport. Smaller and the destination lays itself out as a phone,
     /// which is not what the user is about to click on.
-    static let viewport = NSSize(width: 1000, height: 700)
+    package static let viewport = NSSize(width: 1000, height: 700)
     /// Point width of the snapshot handed to the UI. 360pt at 2x is ~1.1MB of bitmap; the
     /// cache cap below is chosen against that number.
     static let snapshotWidth = 360.0
@@ -178,7 +178,7 @@ import WebKit
         let sameSite: String?
         let version: Int
         let ports: [Int]?
-        init(_ cookie: HTTPCookie) {
+        package init(_ cookie: HTTPCookie) {
             domain = cookie.domain; path = cookie.path; name = cookie.name; value = cookie.value
             expires = cookie.expiresDate; secure = cookie.isSecure
             httpOnly = cookie.isHTTPOnly; sessionOnly = cookie.isSessionOnly
@@ -274,7 +274,7 @@ import WebKit
 
     /// Start (or instantly re-show) a preview of `url`. Safe to call on every hover event —
     /// the same link twice in a row costs nothing.
-    func request(_ url: URL, from tab: Tab, rect: CGRect = .zero, shift: Bool = true) {
+    package func request(_ url: URL, from tab: Tab, rect: CGRect = .zero, shift: Bool = true) {
         guard Previews.enabled, !BatterySaver.shared.isActive else { cancel(); return }
         guard Previews.eligible(url, onPage: tab.currentURL, shift: shift) else { cancel(); return }
         let revision = UserDefaults.vane.integer(forKey: "aiSettingsRevision")
@@ -381,19 +381,19 @@ import WebKit
     }
 
     /// The pointer left. Everything stops: the load, the snapshots, the inference.
-    func cancel() {
+    package func cancel() {
         stop()
         current = nil
         unload()
     }
 
     /// A page release must not dismiss a preview requested by another tab.
-    func cancel(from tab: Tab) {
+    package func cancel(from tab: Tab) {
         guard source === tab else { return }
         cancel()
     }
 
-    func cancel(from tabID: Tab.ID) {
+    package func cancel(from tabID: Tab.ID) {
         guard source?.id == tabID else { return }
         cancel()
     }
@@ -618,7 +618,7 @@ import WebKit
     /// Runs once both gates are open: the pointer settled, and the DOM parsed. Whichever
     /// arrives second starts it.
     private func startSummary(id: Int) {
-        guard settled, domReady, summaryTask == nil, BrowserAI.ready(for: .summaries),
+        guard settled, domReady, summaryTask == nil, AIHooks.ready(.summaries),
               summaryTries < Previews.summaryTryLimit,
               !Previews.stale(request: id, latest: latest), let web else { return }
         summaryTries += 1
@@ -630,7 +630,7 @@ import WebKit
         // Reader's extraction, not innerText: it is the one piece of code in this app that
         // already knows how to find the article and leave the navigation behind, and a
         // summary of a nav bar is worse than no summary.
-        guard let e = await Reader.extract(from: web), latest == id else {
+        guard let e = await ReaderHooks.extract(web), latest == id else {
             edit(id) { $0.summarizing = false }
             if latest == id { summaryTask = nil }      // let didFinish have the retry
             return
@@ -639,11 +639,11 @@ import WebKit
             .trimmingCharacters(in: .whitespacesAndNewlines)
         // AppleAI.truncate cuts at a sentence end where it can, so the model is never handed
         // half a clause. See `summaryBudget` for why this is cut at all.
-        let text = AppleAI.truncate(whole, limit: Previews.summaryBudget)
+        let text = AIHooks.truncate(whole, Previews.summaryBudget)
 
         // Two sentences, not three: this is a hover card, and two is ~30% less generation.
         var fold = Fold()
-        for await element in BrowserAI.summarizeStream(text, sentences: 2, isPrivate: builtFor?.isPrivate ?? true) {
+        for await element in AIHooks.summarizeStream(text, 2, builtFor?.isPrivate ?? true) {
             guard latest == id else { return }        // pointer left; publish nothing more
             let carryOn = fold.take(element)
             edit(id) { $0.summary = fold.text }
@@ -693,7 +693,7 @@ import WebKit
     @MainActor struct Cache {
         private struct Entry {
             var preview: Preview
-            var at: Date
+            package var at: Date
             var seq: Int
         }
         private var entries: [String: Entry] = [:]
@@ -893,199 +893,24 @@ import WebKit
     // a real page's real head. The web's og tags are written by hand, by templates, and by
     // plugins, so the parser assumes nothing: any quoting, any attribute order, any casing.
 
-    struct Meta: Equatable, Sendable {
-        var title = ""
-        var description = ""
-        var image = ""
+    package struct Meta: Equatable, Sendable {
+        package var title = ""
+        package var description = ""
+        package var image = ""
+
+        package init(title: String = "", description: String = "", image: String = "") {
+            self.title = title; self.description = description; self.image = image
+        }
     }
 
     nonisolated static let maxMetadataBytes = 65_536
 
-    nonisolated static func acceptsMetadata(_ html: String) -> Bool {
+    package nonisolated static func acceptsMetadata(_ html: String) -> Bool {
         html.utf8.prefix(maxMetadataBytes + 1).count <= maxMetadataBytes
     }
 
-    nonisolated static func meta(from html: String) -> Meta {
-        guard acceptsMetadata(html), !Task.isCancelled else { return Meta() }
-        let s = Array(html)
-        var docTitle = ""
-        var og = Meta(), twitter = Meta()
-        var nameDescription = ""
-        var i = 0
-        while i < s.count {
-            guard s[i] == "<" else { i += 1; continue }
-            var j = i + 1
-            if j < s.count, s[j] == "/" { j += 1 }
-            var name = ""
-            while j < s.count, s[j].isLetter || s[j].isNumber { name.append(s[j]); j += 1 }
-            let tag = name.lowercased()
-
-            if tag == "script" || tag == "style" {
-                // A page's inline scripts are full of strings that look exactly like meta
-                // tags — GitHub's head ships 5KB of them. Skip the element's contents whole,
-                // and land *past* the closing tag: landing on it would re-enter this branch
-                // and swallow the rest of the head.
-                let (_, end) = attributes(s, from: j)
-                let close = find("</" + tag, in: s, from: end)
-                (_, i) = attributes(s, from: min(close + tag.count + 2, s.count))
-                continue
-            }
-            if tag == "title" {
-                let (_, end) = attributes(s, from: j)
-                var k = end, text = ""
-                while k < s.count, s[k] != "<" { text.append(s[k]); k += 1 }
-                if docTitle.isEmpty { docTitle = clean(text) }
-                i = k
-                continue
-            }
-            if tag == "meta" {
-                let (a, end) = attributes(s, from: j)
-                let key = (a["property"] ?? a["name"] ?? "")
-                    .trimmingCharacters(in: .whitespaces).lowercased()
-                let content = clean(a["content"] ?? "")
-                if !content.isEmpty {
-                    // Exact keys only: `og:image:alt` is a description of the picture, not a
-                    // picture, and matching it by prefix is how a card ends up showing the
-                    // word "Screenshot of the app" where the art should be.
-                    switch key {
-                    case "og:title":            if og.title.isEmpty { og.title = content }
-                    case "og:description":      if og.description.isEmpty { og.description = content }
-                    case "og:image", "og:image:url", "og:image:secure_url":
-                                                if og.image.isEmpty { og.image = content }
-                    case "twitter:title":       if twitter.title.isEmpty { twitter.title = content }
-                    case "twitter:description": if twitter.description.isEmpty { twitter.description = content }
-                    case "twitter:image":       if twitter.image.isEmpty { twitter.image = content }
-                    case "description":         if nameDescription.isEmpty { nameDescription = content }
-                    default: break
-                    }
-                }
-                i = end
-                continue
-            }
-            i = max(j, i + 1)
-        }
-        // og first, always. It is the line the publisher wrote to be quoted elsewhere, which
-        // is exactly what a preview card is; `<title>` is the line they wrote for a tab and
-        // is usually carrying a site name it does not need here.
-        func first(_ options: String...) -> String { options.first { !$0.isEmpty } ?? "" }
-        return Meta(title: first(og.title, twitter.title, docTitle),
-                    description: first(og.description, twitter.description, nameDescription),
-                    image: first(og.image, twitter.image))
-    }
-
-    /// Reads `name=value` pairs from `i` up to the tag's unquoted `>`. Handles double
-    /// quotes, single quotes and no quotes, tolerates a valueless attribute, and stops at
-    /// the end of the input rather than running off it — a truncated head is a normal thing
-    /// to be handed, not an error.
-    ///
-    /// Returns the attributes with lowercased names, and the index just past the `>`.
-    nonisolated static func attributes(_ s: [Character], from i: Int) -> ([String: String], Int) {
-        var attrs: [String: String] = [:]
-        var j = i
-        while j < s.count {
-            while j < s.count, s[j].isWhitespace { j += 1 }
-            guard j < s.count else { break }
-            if s[j] == ">" { j += 1; break }
-            if s[j] == "/" { j += 1; continue }
-
-            var name = ""
-            while j < s.count, !s[j].isWhitespace, s[j] != "=", s[j] != ">" {
-                name.append(s[j]); j += 1
-            }
-            var after = j
-            while after < s.count, s[after].isWhitespace { after += 1 }
-            guard after < s.count, s[after] == "=" else {
-                if !name.isEmpty { attrs[name.lowercased()] = "" }   // a bare attribute
-                continue
-            }
-            j = after + 1
-            while j < s.count, s[j].isWhitespace { j += 1 }
-            var value = ""
-            if j < s.count, s[j] == "\"" || s[j] == "'" {
-                let quote = s[j]
-                j += 1
-                while j < s.count, s[j] != quote { value.append(s[j]); j += 1 }
-                if j < s.count { j += 1 }
-            } else {
-                while j < s.count, !s[j].isWhitespace, s[j] != ">" { value.append(s[j]); j += 1 }
-            }
-            if !name.isEmpty { attrs[name.lowercased()] = value }
-        }
-        return (attrs, j)
-    }
-
-    /// Index of `needle` (case-insensitively) at or after `from`, or the end of the input.
-    private nonisolated static func find(_ needle: String, in s: [Character], from: Int) -> Int {
-        let n = Array(needle.lowercased())
-        guard !n.isEmpty, s.count >= n.count else { return s.count }
-        var i = max(0, from)
-        // Compare as Strings, not Characters: `Character.lowercased()` can return more than
-        // one character (İ), and `Character(_: String)` traps when handed those.
-        let lowered = n.map(String.init)
-        while i + n.count <= s.count {
-            var k = 0
-            while k < n.count, s[i + k].lowercased() == lowered[k] { k += 1 }
-            if k == n.count { return i }
-            i += 1
-        }
-        return s.count
-    }
-
-    /// Attribute values arrive escaped and often wrapped across source lines. A card wants
-    /// one tidy line of prose.
-    nonisolated static func clean(_ s: String) -> String {
-        var out = ""
-        var space = false
-        for ch in unescape(s) {
-            if ch.isWhitespace { space = !out.isEmpty; continue }
-            if space { out.append(" "); space = false }
-            out.append(ch)
-        }
-        return out
-    }
-
-    /// ponytail: the five named entities that actually turn up in an og:description, plus
-    /// numeric references. Not an entity table — `&hellip;` survives as `&hellip;`, which is
-    /// a cosmetic wart on a hover card and not worth 250 lines of HTML5 named references.
-    nonisolated static func unescape(_ s: String) -> String {
-        guard s.contains("&") else { return s }
-        var out = ""
-        var i = s.startIndex
-        while i < s.endIndex {
-            // Look at at most ten characters, even when no semicolon exists. Searching
-            // the entire suffix once per ampersand makes malformed input quadratic.
-            let end = s.index(i, offsetBy: 11, limitedBy: s.endIndex) ?? s.endIndex
-            guard s[i] == "&", let semi = s[i..<end].firstIndex(of: ";") else {
-                out.append(s[i]); i = s.index(after: i); continue
-            }
-            let body = String(s[s.index(after: i)..<semi])
-            let replacement: String?
-            switch body.lowercased() {
-            case "amp": replacement = "&"
-            case "lt": replacement = "<"
-            case "gt": replacement = ">"
-            case "quot": replacement = "\""
-            case "apos": replacement = "'"
-            case "nbsp": replacement = " "
-            default:
-                if body.hasPrefix("#") {
-                    let digits = body.dropFirst()
-                    let value = digits.hasPrefix("x") || digits.hasPrefix("X")
-                        ? UInt32(digits.dropFirst(), radix: 16)
-                        : UInt32(digits)
-                    replacement = value.flatMap { Unicode.Scalar($0).map { String(Character($0)) } }
-                } else {
-                    replacement = nil
-                }
-            }
-            guard let replacement else {
-                out.append(s[i]); i = s.index(after: i); continue
-            }
-            out += replacement
-            i = s.index(after: semi)
-        }
-        return out
-    }
+    /// The parser lives in VaneMedia (`PreviewMetadata`); this runs off the main actor.
+    nonisolated static func meta(from html: String) -> Meta { MediaHooks.previewMeta(html) }
 
     // MARK: - Bridge
     //

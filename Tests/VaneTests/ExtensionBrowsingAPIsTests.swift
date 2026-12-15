@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// The pure parts of Vane's bookmarks, history, sessions, browsingData and pageCapture APIs.
 @MainActor final class ExtensionBrowsingAPIsUnitTests: XCTestCase {

@@ -2,6 +2,8 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
+@testable import VaneDevices
 
 /// `navigator.serial` as a real page sees it, in a real tab, against a pty. The chooser is
 /// answered by the fixture; nothing here shows a window or touches hardware.

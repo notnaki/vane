@@ -3,6 +3,7 @@ import AVFoundation
 import JavaScriptCore
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// `contentSettings`, `ChromeSetting`s (privacy, proxy, fontSettings), system information,
 /// `idle`, `i18n.detectLanguage` and `tts`: the host's rules, and what the injected script

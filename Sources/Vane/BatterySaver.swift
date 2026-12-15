@@ -2,16 +2,16 @@ import AppKit
 import Combine
 import IOKit.ps
 
-@MainActor final class BatterySaver: ObservableObject {
+@MainActor package final class BatterySaver: ObservableObject {
     static let key = "batterySaverMode"
-    static let shared = BatterySaver(defaults: .vane, onNotice: { axAnnounce($0.text) }, onActivation: {
+    package static let shared = BatterySaver(defaults: .vane, onNotice: { axAnnounce($0.text) }, onActivation: {
         Previews.shared.cancel()
         Suspension.sweep()
     })
 
-    enum Mode: String, CaseIterable {
+    package enum Mode: String, CaseIterable {
         case off, automatic, alwaysOn
-        var title: String {
+        package var title: String {
             switch self {
             case .off: "Off"
             case .automatic: "Automatic"
@@ -52,8 +52,8 @@ import IOKit.ps
         }
     }
 
-    @Published private(set) var mode: Mode
-    @Published private(set) var isActive: Bool
+    @Published package private(set) var mode: Mode
+    @Published package private(set) var isActive: Bool
     struct Notice: Identifiable {
         let id = UUID()
         let isActive: Bool
@@ -87,7 +87,7 @@ import IOKit.ps
 
     deinit { noticeTimer?.cancel() }
 
-    func setMode(_ mode: Mode) {
+    package func setMode(_ mode: Mode) {
         guard self.mode != mode else { return }
         defaults.set(mode.rawValue, forKey: Self.key)
         self.mode = mode
@@ -156,13 +156,13 @@ import IOKit.ps
     }
 
     /// Saving must not lengthen an already shorter user-selected idle timeout.
-    nonisolated static func idleLimit(normal: TimeInterval, saving: Bool) -> TimeInterval {
+    package nonisolated static func idleLimit(normal: TimeInterval, saving: Bool) -> TimeInterval {
         saving ? min(normal, 5 * 60) : normal
     }
 
     /// Battery/charger notifications arrive on the main run loop; no extra polling timer.
     /// The ordinary suspension sweep also refreshes if notification registration fails.
-    func begin() {
+    package func begin() {
         guard !started else { return }
         started = true
         if let source = IOPSNotificationCreateRunLoopSource({ _ in

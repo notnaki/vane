@@ -2,6 +2,7 @@ import Foundation
 import Network
 import XCTest
 @testable import vane
+@testable import VaneReader
 
 @MainActor private final class ReadingImageServer {
     let listener: NWListener

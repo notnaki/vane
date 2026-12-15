@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// Key on the test's word: an accessory test host cannot count on real focus.
 @MainActor private final class DebuggerFixtureWindow: NSWindow {

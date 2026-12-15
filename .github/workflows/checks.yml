@@ -37,6 +37,9 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/ci-change-scope.py --base "$BASE_SHA" --head "$HEAD_SHA"
 
+      - name: Module rules (layers, size budgets, source paths)
+        run: python3 scripts/check-modules.py
+
       - name: Verify identical PR native results
         id: reuse
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.app_required == 'true'

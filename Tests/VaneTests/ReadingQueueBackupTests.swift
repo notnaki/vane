@@ -1,5 +1,9 @@
 import XCTest
 @testable import vane
+@testable import VaneExtensions
+@testable import VaneReader
+@testable import VaneSync
+import VaneCore
 
 @MainActor final class ReadingQueueBackupTests: XCTestCase {
     private func fixture() throws -> BackupFixture {

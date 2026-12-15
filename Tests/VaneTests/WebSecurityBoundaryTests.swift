@@ -3,6 +3,8 @@ import JavaScriptCore
 import XCTest
 import WebKit
 @testable import vane
+@testable import VaneSpaceTools
+@testable import VaneReader
 
 @MainActor final class WebSecurityBoundaryTests: XCTestCase {
     func testDeveloperModeRequiresAParsedLoopbackAddress() {

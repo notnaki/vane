@@ -3,6 +3,7 @@ import Combine
 import QuartzCore
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 
 @MainActor final class SidebarHousekeepingTests: XCTestCase {
     private func fixture(count: Int = 12, isPrivate: Bool = false, spaceID: UUID? = nil) -> (TabStore, [Tab]) {

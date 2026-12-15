@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneEasel
 
 @MainActor final class PageCaptureTests: XCTestCase {
     func testSelectionWorksInEveryDragDirectionAndClipsToPage() {

@@ -7,11 +7,11 @@ import UniformTypeIdentifiers
 /// Space switch costs. Each sample is a fixed metric name, a duration, the app version and the
 /// day. Nothing names a page, tab, Space or person, and nothing leaves the Mac: the user sees
 /// the numbers in Settings › Advanced › Performance › Diagnostics and can export them as a file.
-@MainActor final class PerformanceLog: ObservableObject {
-    enum Metric: String, Codable, CaseIterable {
+@MainActor package final class PerformanceLog: ObservableObject {
+    package enum Metric: String, Codable, CaseIterable {
         case launch, hang, spaceSwitch
 
-        var title: String {
+        package var title: String {
             switch self {
             case .launch: "Launch"
             case .hang: "Main-thread hangs"
@@ -27,24 +27,24 @@ import UniformTypeIdentifiers
         let version: String
     }
 
-    struct Summary: Codable, Equatable {
-        let count: Int
-        let medianMs: Int
-        let p95Ms: Int
-        let maxMs: Int
+    package struct Summary: Codable, Equatable {
+        package let count: Int
+        package let medianMs: Int
+        package let p95Ms: Int
+        package let maxMs: Int
     }
 
-    static let shared = PerformanceLog(directory: Store.directory)
+    package static let shared = PerformanceLog(directory: Store.directory)
     /// Per metric. A hang-heavy week cannot crowd out the launches.
     static let maximumSamples = 500
     /// Apple's own line for a hang. Shorter stalls are dropped frames, which the signposts in
     /// `Trace` are for.
     static let hangThresholdMs = 250
-    static let includeMacKey = "diagnosticsIncludeMac"
+    package static let includeMacKey = "diagnosticsIncludeMac"
 
     let directory: URL
     @Published private(set) var samples: [Sample]
-    @Published private(set) var reportCount = 0
+    @Published package private(set) var reportCount = 0
     private var saveScheduled = false
 
     var file: URL { directory.appendingPathComponent("performance.json") }
@@ -69,14 +69,14 @@ import UniformTypeIdentifiers
         scheduleSave()
     }
 
-    func summary(_ metric: Metric) -> Summary? {
+    package func summary(_ metric: Metric) -> Summary? {
         let values = samples.filter { $0.metric == metric }.map(\.ms).sorted()
         guard !values.isEmpty else { return nil }
         func at(_ q: Double) -> Int { values[min(values.count - 1, Int(Double(values.count - 1) * q + 0.5))] }
         return Summary(count: values.count, medianMs: at(0.5), p95Ms: at(0.95), maxMs: values.last!)
     }
 
-    func clear() {
+    package func clear() {
         samples = []
         reportCount = 0
         saveScheduled = false
@@ -112,7 +112,7 @@ import UniformTypeIdentifiers
             .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
-    func export(includeMac: Bool, now: Date = .now) throws -> Data {
+    package func export(includeMac: Bool, now: Date = .now) throws -> Data {
         var totals: [String: Any] = [:]
         for metric in Metric.allCases {
             guard let s = summary(metric) else { continue }
@@ -173,7 +173,7 @@ import UniformTypeIdentifiers
     }
 
     /// Also awaited on quit, so the last half-minute is not lost.
-    func saveNow() async {
+    package func saveNow() async {
         saveScheduled = false
         guard let data = try? JSONEncoder().encode(samples) else { return }
         let file = file
@@ -185,7 +185,7 @@ import UniformTypeIdentifiers
         }
     }
 
-    nonisolated static func day(_ date: Date) -> String { String(date.ISO8601Format().prefix(10)) }
+    package nonisolated static func day(_ date: Date) -> String { String(date.ISO8601Format().prefix(10)) }
 
     static var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "source build"
@@ -198,7 +198,7 @@ import UniformTypeIdentifiers
     private static var started = false
 
     /// Call first thing in launch. Installs the hang watch and MetricKit, once.
-    static func start() {
+    package static func start() {
         guard !started else { return }
         started = true
         // MetricKit hands each report over once, per app, not per data directory: a test copy
@@ -231,7 +231,7 @@ import UniformTypeIdentifiers
     }
 
     /// Process start to the first windows being open, dyld included.
-    static func recordLaunch(now: Date = .now) {
+    package static func recordLaunch(now: Date = .now) {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
@@ -282,61 +282,6 @@ final class MetricKitInbox: NSObject, MXMetricManagerSubscriber, Sendable {
                 .sorted { $0.lastPathComponent < $1.lastPathComponent }
             for old in mine.dropLast(Self.keep) { try? fm.removeItem(at: old) }
             Task { @MainActor in PerformanceLog.shared.refreshReports() }
-        }
-    }
-}
-
-/// Settings › Advanced › Performance › Diagnostics: the numbers, an export, and a way to throw them away.
-struct PerformanceSettingsCard: View {
-    @ObservedObject private var log = PerformanceLog.shared
-    @AppStorage(PerformanceLog.includeMacKey) private var includeMac = false
-    @State private var status = ""
-
-    var body: some View {
-        SettingsCard {
-            ForEach(PerformanceLog.Metric.allCases, id: \.self) { metric in
-                SettingsRow(metric.title) {
-                    Text(Self.describe(log.summary(metric)))
-                        .foregroundStyle(.secondary).monospacedDigit()
-                }
-            }
-            SettingsRow("Apple reports") {
-                Text(log.reportCount == 0 ? "None yet" : "\(log.reportCount) saved")
-                    .foregroundStyle(.secondary)
-            }
-            SettingsRow("Include Mac details in exports") {
-                Toggle("Include Mac details in exports", isOn: $includeMac).labelsHidden()
-            }
-            SettingsRow("Performance data") {
-                Button("Clear") { log.clear(); status = "" }
-                Button("Export…") { export() }
-            }
-            Footnote("Measured on this Mac and never sent. Exports contain timings, counts, the Vane version and Apple’s crash and hang reports with their messages and file paths removed — not sites, tabs, Spaces or names. Mac details add the model, macOS version, memory, core count and binary identifiers."
-                     + (status.isEmpty ? "" : " " + status))
-        }
-    }
-
-    static func describe(_ s: PerformanceLog.Summary?) -> String {
-        guard let s else { return "No data yet" }
-        return "\(s.count) · median \(ms(s.medianMs)) · slowest \(ms(s.maxMs))"
-    }
-
-    static func ms(_ value: Int) -> String {
-        value < 1000 ? "\(value) ms" : String(format: "%.1f s", Double(value) / 1000)
-    }
-
-    private func export() {
-        let panel = NSSavePanel()
-        panel.title = "Export Performance Data"
-        panel.nameFieldStringValue = "Vane-performance-\(PerformanceLog.day(.now)).json"
-        panel.allowedContentTypes = [.json]
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try log.export(includeMac: includeMac).write(to: url, options: .atomic)
-            status = "Exported."
-        } catch {
-            status = "Could not export: \(error.localizedDescription)"
         }
     }
 }

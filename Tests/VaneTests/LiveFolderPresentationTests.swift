@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneLiveFolders
 
 final class LiveFolderPresentationTests: XCTestCase {
     private let url = "https://github.com/notnaki/vane/pull/195"

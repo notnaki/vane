@@ -5,7 +5,7 @@ import SwiftUI
 
 /// A website-owned dialog. It owns its page, never a sidebar, Space or saved session.
 /// Retain the controller until native or scripted close tears down only this web view.
-@MainActor final class WebsitePopupWindow: NSWindowController, NSWindowDelegate {
+@MainActor package final class WebsitePopupWindow: NSWindowController, NSWindowDelegate {
     private static var live: [WebsitePopupWindow] = []
     let tab: Tab
     private weak var origin: TabStore?
@@ -18,7 +18,7 @@ import SwiftUI
         return tab(in: window) != nil
     }
 
-    static func tab(in window: NSWindow?) -> Tab? {
+    package static func tab(in window: NSWindow?) -> Tab? {
         guard let window else { return nil }
         return live.first { $0.window === window }?.tab
     }
@@ -112,7 +112,7 @@ import SwiftUI
         content.layoutSubtreeIfNeeded()
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    package required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func showLocation(_ url: URL?) {
         let address = url.flatMap(SiteBoosts.origin) ?? "about:blank"
@@ -131,7 +131,7 @@ import SwiftUI
                       height: dimension(height, fallback: 600, maximum: available.height))
     }
 
-    func windowWillClose(_ notification: Notification) {
+    package func windowWillClose(_ notification: Notification) {
         observation = nil
         tab.onPopup = nil
         tab.onClose = nil

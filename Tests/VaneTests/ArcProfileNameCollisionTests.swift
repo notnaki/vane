@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneImport
 
 /// An Arc profile whose name matches Vane's default profile ("Personal") must not be merged
 /// into that default profile. Arc's `Default` owns it by identity; any other Arc profile must

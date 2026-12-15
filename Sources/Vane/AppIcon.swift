@@ -3,7 +3,7 @@ import AppKit
 /// The standardized app-icon picker. Layered sources and compiled assets live in AppIcons.
 /// Normal and Dark use explicit catalogue renders, independent of Finder stamps.
 /// macOS has no UIKit alternate-icon API, so choices use applicationIconImage.
-@MainActor enum AppIcon {
+@MainActor package enum AppIcon {
     /// Where the choice lives. `UserDefaults.vane`, so a test instance on its own data dir
     /// does not repaint the real app's Dock tile.
     static let key = "appIcon"
@@ -45,7 +45,7 @@ import AppKit
     ///
     /// A dev build is the bare binary out of `.build`: no bundle, so no catalogue and no
     /// choice. Dark alone then, and nothing crashes.
-    static var variants: [(name: String, image: NSImage)] {
+    package static var variants: [(name: String, image: NSImage)] {
         catalogue.compactMap { row in
             if let asset = row.asset, let image = NSImage(named: asset) { return (row.name, image) }
             return row.name == `default` ? (row.name, composed) : nil
@@ -54,7 +54,7 @@ import AppKit
 
     /// The chosen icon's name — the default whenever nothing is chosen, or the chosen one is
     /// no longer in the bundle (an older release, a dev build).
-    static var current: String {
+    package static var current: String {
         let saved = canonicalName(UserDefaults.vane.string(forKey: key) ?? `default`)
         return variants.contains { $0.name == saved } ? saved : `default`
     }
@@ -64,7 +64,7 @@ import AppKit
     /// a persistence request was queued; the first two always happen immediately.
     /// `flushPersistence` reports the helper result at quit or another durability boundary.
     @discardableResult
-    static func apply(_ name: String) -> Bool {
+    package static func apply(_ name: String) -> Bool {
         let name = canonicalName(name)
         guard let v = variants.first(where: { $0.name == name }) else { return false }
         // Only a resource-free dev build hands the tile back to AppKit. Every bundled
@@ -96,13 +96,13 @@ import AppKit
         persistence.enqueue(stamp)
     }
 
-    static func flushPersistence() async -> Bool { await persistence.flush() }
+    package static func flushPersistence() async -> Bool { await persistence.flush() }
 
     /// Called once at launch, before the first window. The Dock tile belongs to the running
     /// process, so a chosen icon has to be put back every time — and `Updater` replaces the
     /// whole bundle on an in-place update, which takes any stamped Finder icon with it.
     /// Restore the explicit artwork even when the bundle still carries a previous stamp.
-    static func restoreAtLaunch() {
+    package static func restoreAtLaunch() {
         MinimizedWindowIcon.start()
         let name = current
         if let saved = UserDefaults.vane.string(forKey: key), saved != canonicalName(saved) {
@@ -127,7 +127,7 @@ import AppKit
 
     // MARK: Offline checks
 
-    nonisolated static func check() -> [(String, Bool)] {
+    package nonisolated static func check() -> [(String, Bool)] {
         [("an installed bundle can retain the icon through the sandbox's helper",
           shouldPersist(bundlePath: "/Applications/Vane.app")),
          ("a translocated copy is never stamped either — its mount is read-only and temporary",

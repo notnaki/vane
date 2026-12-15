@@ -3,6 +3,7 @@ import JavaScriptCore
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// Signed fixture tests are opt-in because CI has no signing identity. No native code
 /// from the fixture is executed: WebKit reads only its bundled web resources.

@@ -32,12 +32,12 @@ import SwiftUI
     }
 }
 
-enum LibraryHoverCategory: String, CaseIterable, Identifiable {
+package enum LibraryHoverCategory: String, CaseIterable, Identifiable {
     case downloads, media, easels, spaces, archived, history, off
-    static let key = "libraryHoverCategory"
-    var id: String { rawValue }
+    package static let key = "libraryHoverCategory"
+    package var id: String { rawValue }
     var section: LibrarySection? { LibrarySection(rawValue: rawValue) }
-    var title: String { section?.title ?? "Off" }
+    package var title: String { section?.title ?? "Off" }
     static func resolve(_ value: String) -> Self { Self(rawValue: value) ?? .downloads }
     func available(isPrivate: Bool) -> Bool {
         !isPrivate || self == .downloads || self == .media || self == .archived || self == .off

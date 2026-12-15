@@ -25,7 +25,7 @@ import WebKit
 /// nowhere in it to drop a file. Open With, ⌘O and a drop on the window it came out of all
 /// still work. Upgrade path is `_WKUIDelegatePrivate`'s drag-destination action mask, which
 /// is how Safari asks the page first.
-@MainActor enum Files {
+@MainActor package enum Files {
 
     /// What Vane will open from disk. The same list make-app.sh declares as
     /// `CFBundleDocumentTypes`, and the reason it is short: every one of these is something
@@ -45,7 +45,7 @@ import WebKit
     /// package dropped without one would pass it; `isDirectoryKey` is the file system's own
     /// answer and is asked second, only for a url that got that far. A url with no file
     /// behind it answers nothing, and is kept — the extension test already vouched for it.
-    nonisolated static func opens(_ urls: [URL]) -> [URL] {
+    package nonisolated static func opens(_ urls: [URL]) -> [URL] {
         urls.filter { url in
             guard url.isFileURL, !url.hasDirectoryPath,
                   let type = UTType(filenameExtension: url.pathExtension),
@@ -98,7 +98,7 @@ import WebKit
 
     /// A titleless document keeps a useful name without displaying query parameters.
     /// The committed PDF response can supply a filename for extensionless download URLs.
-    nonisolated static func title(page: String?, url: URL?, suggestedFilename: String? = nil) -> String {
+    package nonisolated static func title(page: String?, url: URL?, suggestedFilename: String? = nil) -> String {
         if let page, !page.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return page }
         if let url, url.isFileURL { return url.lastPathComponent }
         guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return "New Tab" }
@@ -113,7 +113,7 @@ import WebKit
     /// session restoration can prove its placeholder lifecycle without creating a web view.
     /// WebKit may publish the host as a provisional title before the document title arrives;
     /// that loading label is no more final than an empty title.
-    nonisolated static func restoredTitle(cached: String, placeholderURL: URL?,
+    package nonisolated static func restoredTitle(cached: String, placeholderURL: URL?,
                                           page: String?, url: URL?, suggestedFilename: String? = nil)
         -> (title: String, placeholderURL: URL?) {
         if suggestedFilename == nil, let placeholderURL,
@@ -127,11 +127,11 @@ import WebKit
     }
 
     /// Starts the title placeholder lifecycle shared by restored and live-suspended tabs.
-    nonisolated static func restorationPlaceholder(for url: URL) -> URL? { url }
+    package nonisolated static func restorationPlaceholder(for url: URL) -> URL? { url }
 
     /// Resolve a retained restoration placeholder once WebKit says the reconstructed page
     /// is no longer loading and has had a short turn to publish its final title.
-    nonisolated static func settledRestoredTitle(cached: String, placeholderURL: URL?,
+    package nonisolated static func settledRestoredTitle(cached: String, placeholderURL: URL?,
                                                  page: String?, url: URL?, suggestedFilename: String? = nil)
         -> (title: String, placeholderURL: URL?) {
         let update = restoredTitle(cached: cached, placeholderURL: placeholderURL,
@@ -143,88 +143,11 @@ import WebKit
     /// What the address pill says: a local file's own name, or the host with `www.` dropped
     /// the way Arc shows it — the scheme is noise the user has never needed to read. Nil
     /// when there is no page, which is the pill's "Search or Enter URL".
-    nonisolated static func pillLabel(_ url: URL?) -> String? {
+    package nonisolated static func pillLabel(_ url: URL?) -> String? {
         guard let url else { return nil }
         if url.isFileURL { return url.lastPathComponent }
         guard let host = url.host() else { return nil }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-    }
-
-    // MARK: - check
-
-    nonisolated static func check() -> [(String, Bool)] {
-        let pdf = URL(fileURLWithPath: "/tmp/report.pdf")
-        let folder = URL(fileURLWithPath: "/tmp/papers", isDirectory: true)
-        let zip = URL(fileURLWithPath: "/tmp/archive.zip")
-        let page = URL(fileURLWithPath: "/tmp/index.html")
-        let shot = URL(fileURLWithPath: "/tmp/shot.PNG")
-        let remote = URL(string: "https://example.com/a.pdf")!
-        let wwwRemote = URL(string: "https://www.example.com/a.pdf")!
-        return [
-            ("a pdf is opened", opens([pdf]) == [pdf]),
-            ("html, png, jpeg, gif, svg and webp are opened",
-             opens(["a.html", "b.png", "c.jpeg", "d.gif", "e.svg", "f.webp"]
-                .map { URL(fileURLWithPath: "/tmp/\($0)") }).count == 6),
-            ("a folder is refused", opens([folder]).isEmpty),
-            ("an unsupported type is refused", opens([zip]).isEmpty),
-            ("an extensionless file is refused", opens([URL(fileURLWithPath: "/tmp/README")]).isEmpty),
-            ("an http url is refused — this is the *file* filter", opens([remote]).isEmpty),
-            ("the extension is matched case-insensitively", opens([shot]) == [shot]),
-            ("a mixed drop keeps only the openable files, in order",
-             opens([zip, pdf, folder, page]) == [pdf, page]),
-            ("an empty drop opens nothing", opens([]).isEmpty),
-
-            ("a page's own title wins", title(page: "Hello", url: pdf) == "Hello"),
-            ("a file with no page title falls back to its name",
-             title(page: "", url: pdf) == "report.pdf"),
-            ("a titleless remote document falls back to its URL filename",
-             title(page: nil, url: remote) == "a.pdf"),
-            ("no page at all is New Tab", title(page: nil, url: nil) == "New Tab"),
-            ("a waking pinned tab keeps its cached title before WebKit reloads",
-             restoredTitle(cached: "Readable title", placeholderURL: remote,
-                           page: nil, url: remote).title == "Readable title"),
-            ("live suspension starts the cached-title placeholder lifecycle",
-             restoredTitle(cached: "Readable title",
-                           placeholderURL: restorationPlaceholder(for: remote),
-                           page: nil, url: remote).title == "Readable title"),
-            ("a waking pinned tab keeps its cached title before WebKit restores its URL",
-             restoredTitle(cached: "Readable title", placeholderURL: remote,
-                           page: nil, url: nil).title == "Readable title"),
-            ("a waking pinned tab keeps its cached title through WebKit's provisional host title",
-             restoredTitle(cached: "Readable title", placeholderURL: remote,
-                           page: "example.com", url: remote)
-                == (title: "Readable title", placeholderURL: remote)),
-            ("a settled raw-host title replaces stale cached text",
-             settledRestoredTitle(cached: "Readable title", placeholderURL: remote,
-                                  page: "example.com", url: remote)
-                == (title: "example.com", placeholderURL: nil)),
-            ("a settled stripped-www title replaces stale cached text",
-             settledRestoredTitle(cached: "Readable title", placeholderURL: wwwRemote,
-                                  page: "example.com", url: wwwRemote)
-                == (title: "example.com", placeholderURL: nil)),
-            ("a settled titleless page keeps cached text without keeping the placeholder",
-             settledRestoredTitle(cached: "Readable title", placeholderURL: remote,
-                                  page: nil, url: remote)
-                == (title: "Readable title", placeholderURL: nil)),
-            ("a live page title replaces the cached pinned title",
-             restoredTitle(cached: "Readable title", placeholderURL: remote,
-                           page: "Live title", url: remote)
-                == (title: "Live title", placeholderURL: nil)),
-            ("navigation drops a pinned title placeholder",
-             restoredTitle(cached: "Readable title", placeholderURL: remote,
-                           page: nil, url: URL(string: "https://example.org")!)
-                == (title: "example.org", placeholderURL: nil)),
-
-            ("the pill shows a file by name", pillLabel(pdf) == "report.pdf"),
-            ("the pill shows a site by host", pillLabel(remote) == "example.com"),
-            ("the pill drops www.",
-             pillLabel(URL(string: "https://www.example.com/a")!) == "example.com"),
-            ("the pill keeps a host that merely starts with www",
-             pillLabel(URL(string: "https://wwwx.example.com")!) == "wwwx.example.com"),
-            ("the pill has nothing to say about about:blank",
-             pillLabel(URL(string: "about:blank")!) == nil),
-            ("the pill has nothing to say with no page", pillLabel(nil) == nil),
-        ]
     }
 }
 
@@ -247,7 +170,7 @@ extension Tab {
         go(url)
     }
 
-    func go(_ url: URL) {
+    package func go(_ url: URL) {
         // WebKit can execute these without asking the navigation delegate. Guard before
         // recovery, page-state changes, or creating/loading the web view.
         guard !Search.isJavaScriptURL(url.absoluteString) else { return }

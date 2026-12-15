@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 /// Settings → Passwords at the default Settings window size, light and dark, with a names-only
 /// fixture list (no Keychain) and a stubbed lock (no Touch ID). Set

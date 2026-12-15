@@ -1,13 +1,14 @@
 import Foundation
 import Darwin
+import VaneCore
 
-enum BackupPaths {
-    static func names(for id: UUID) -> Set<String> {
+package enum BackupPaths {
+    package static func names(for id: UUID) -> Set<String> {
         let suffix = ProfileManager.suffix(id)
         return Set(["spaces\(suffix).json", "session\(suffix).json", "spacestate\(suffix).json",
                     "vane\(suffix).db", "easels-\(id.uuidString).json", "space-templates\(suffix).json"])
     }
-    static func isOwned(_ name: String) -> Bool {
+    package static func isOwned(_ name: String) -> Bool {
         if ReadingQueueFiles.parseOwnedName(name) != nil { return true }
         if name == "profiles.json" { return true }
         if name.hasPrefix("FilterLists/") {
@@ -31,7 +32,7 @@ enum BackupPaths {
         }
         return false
     }
-    static func isOriginal(_ name: String) -> Bool {
+    package static func isOriginal(_ name: String) -> Bool {
         if isOwned(name) { return true }
         // Operational fallback generations participate in exact restore rollback,
         // but are never accepted as extra files in a healthy exported backup.
@@ -48,24 +49,24 @@ enum BackupPaths {
 }
 
 extension BackupCodec {
-    static func validate(_ archive: BackupArchive) throws {
+    package static func validate(_ archive: BackupArchive) throws {
         try validate(archive, allowed: archive.damage != nil && archive.reason == .beforeRestore
             ? BackupPaths.isOriginal : BackupPaths.isOwned)
     }
-    static func encode(_ archive: BackupArchive, password: String? = nil) throws -> Data {
+    package static func encode(_ archive: BackupArchive, password: String? = nil) throws -> Data {
         try validate(archive)
         let encoder = PropertyListEncoder(); encoder.outputFormat = .binary
         let data = try encoder.encode(archive)
         guard data.count <= limit else { throw BackupError.tooLarge }
         return try password.map { try BackupEncryption.seal(data, password: $0) } ?? data
     }
-    static func decode(_ data: Data, password: String? = nil) throws -> BackupArchive {
+    package static func decode(_ data: Data, password: String? = nil) throws -> BackupArchive {
         let archive = try unseal(data, password: password)
         try validate(archive)
         return archive
     }
-    static func read(_ url: URL, password: String? = nil) throws -> BackupArchive { try decode(BackupIO.read(url), password: password) }
-    static func write(_ archive: BackupArchive, to url: URL, password: String? = nil,
+    package static func read(_ url: URL, password: String? = nil) throws -> BackupArchive { try decode(BackupIO.read(url), password: password) }
+    package static func write(_ archive: BackupArchive, to url: URL, password: String? = nil,
                       writer: (Data, URL) throws -> Void = BackupIO.write) throws {
         try BackupIO.checkFile(url, mayBeMissing: true)
         try writer(encode(archive, password: password), url)
@@ -74,8 +75,8 @@ extension BackupCodec {
 
 /// Private, durable replacement writes. The temp inode starts at 0600; fsync the
 /// payload and its directory so a journal never promises bytes that only lived in RAM.
-enum BackupIO {
-    static func checkFile(_ url: URL, mayBeMissing: Bool = false) throws {
+package enum BackupIO: ICloudRemovalStorage {
+    package static func checkFile(_ url: URL, mayBeMissing: Bool = false) throws {
         var info = stat()
         if lstat(url.path, &info) != 0 {
             if mayBeMissing && errno == ENOENT { return }
@@ -83,7 +84,7 @@ enum BackupIO {
         }
         guard (info.st_mode & S_IFMT) == S_IFREG else { throw BackupError.storage("Choose a regular file; symbolic links are not supported.") }
     }
-    static func directory(_ url: URL) throws {
+    package static func directory(_ url: URL) throws {
         if FileManager.default.fileExists(atPath: url.path) {
             let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard values.isDirectory == true, values.isSymbolicLink != true else { throw BackupError.storage("The recovery folder is not a regular directory.") }
@@ -93,7 +94,7 @@ enum BackupIO {
             try syncDirectory(url.deletingLastPathComponent())
         }
     }
-    static func read(_ url: URL) throws -> Data {
+    package static func read(_ url: URL) throws -> Data {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw posixError() }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -105,7 +106,7 @@ enum BackupIO {
         guard data.count <= BackupCodec.limit else { throw BackupError.tooLarge }
         return data
     }
-    static func write(_ data: Data, _ url: URL) throws {
+    package static func write(_ data: Data, _ url: URL) throws {
         try checkFile(url, mayBeMissing: true)
         let temp = url.deletingLastPathComponent().appendingPathComponent(".backup-\(UUID().uuidString)")
         let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -120,7 +121,7 @@ enum BackupIO {
     }
     /// A save-panel URL: the sandbox grants that file only, so the sibling temp
     /// file `write` uses gets EPERM. Write in place; a failed new file is removed.
-    static func writeSelected(_ data: Data, _ url: URL) throws {
+    package static func writeSelected(_ data: Data, _ url: URL) throws {
         try checkFile(url, mayBeMissing: true)
         let existed = FileManager.default.fileExists(atPath: url.path)
         let fd = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -138,16 +139,16 @@ enum BackupIO {
             throw error
         }
     }
-    static func remove(_ url: URL) throws {
+    package static func remove(_ url: URL) throws {
         try checkFile(url)
         try FileManager.default.removeItem(at: url)
         try syncDirectory(url.deletingLastPathComponent())
     }
-    static func syncDirectory(_ url: URL) throws {
+    package static func syncDirectory(_ url: URL) throws {
         let fd = open(url.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { throw posixError() }
         defer { close(fd) }
         guard fsync(fd) == 0 else { throw posixError() }
     }
-    static func posixError() -> Error { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    package static func posixError() -> Error { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
 }

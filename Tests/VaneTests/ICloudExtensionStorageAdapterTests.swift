@@ -1,6 +1,8 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneSync
+import VaneCore
 
 @MainActor final class ICloudExtensionStorageAdapterTests: XCTestCase {
     @MainActor private final class Gate {

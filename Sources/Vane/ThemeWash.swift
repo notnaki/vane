@@ -415,3 +415,30 @@ private final class ThemeGrainSurface: NSView {
         dirtyRect.fill()
     }
 }
+
+/// A Space's wash, for VaneWindows' welcome preview. `ThemeWashView` stays internal: its
+/// animatable data is `ThemeWash`'s vector arithmetic, which nothing outside vane animates.
+package struct SpaceWashView: View {
+    let space: Space?
+    let fallback: Profile
+    let profiles: [Profile]
+    let systemDark: Bool
+
+    package init(space: Space?, fallback: Profile, profiles: [Profile], systemDark: Bool) {
+        self.space = space; self.fallback = fallback; self.profiles = profiles; self.systemDark = systemDark
+    }
+
+    package var body: some View {
+        ThemeWashView(wash: ThemeWash.space(space, fallback: fallback, profiles: profiles, systemDark: systemDark))
+    }
+}
+
+/// A theme preset's swatch, for the theme editor in VaneSpaceTools: the wash at full
+/// strength. A wrapper, so the per-frame `ThemeWash` and `ThemeWashView` stay internal.
+package struct ThemeSwatchWash: View {
+    let colors: [ThemeColor]
+    package init(colors: [ThemeColor]) { self.colors = colors }
+    package var body: some View {
+        ThemeWashView(wash: ThemeWash(colors: colors, strength: 1, opacity: 1, grain: 0))
+    }
+}

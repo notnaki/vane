@@ -10,7 +10,7 @@ import WebKit
 /// ponytail: SPI, so every hop is respondsToSelector-guarded and returns quietly. If Apple
 /// drops it the menu item goes inert and right-click → Inspect Element still works; the
 /// upgrade path is deleting this enum the day a public equivalent ships.
-@MainActor enum Inspector {
+@MainActor package enum Inspector {
     private static func object(for web: WKWebView) -> AnyObject? {
         guard web.isInspectable, web.responds(to: Selector(("_inspector"))) else { return nil }
         return web.perform(Selector(("_inspector")))?.takeUnretainedValue()
@@ -36,7 +36,7 @@ import WebKit
     /// `.standard` and not `UserDefaults.vane`: WebKit reads this key out of the host app's
     /// own domain itself, so registering it anywhere else registers it where nobody looks.
     /// It is a default, never a write, so a test instance leaves nothing behind either way.
-    static func configure() {
+    package static func configure() {
         UserDefaults.standard.register(defaults: [
             "__WebInspectorPageGroupLevel1__.WebKit2InspectorAttachmentSide": 1,
             "__WebInspectorPageGroupLevel1__.WebKit2InspectorAttachedWidth": 500,
@@ -62,8 +62,8 @@ import WebKit
         _ = inspector.perform(NSSelectorFromString("hide"))
     }
 
-    static func show(_ web: WKWebView?)        { web.map { call($0, "show") } }
-    static func showConsole(_ web: WKWebView?) { web.map { call($0, "showConsole") } }
+    package static func show(_ web: WKWebView?)        { web.map { call($0, "show") } }
+    package static func showConsole(_ web: WKWebView?) { web.map { call($0, "showConsole") } }
 
     /// True when the SPI is actually there, so the menu can disable itself rather than
     /// silently doing nothing.
@@ -71,13 +71,13 @@ import WebKit
     /// A `let`, not a computed property: answering it costs a whole WKWebView, and the
     /// command bar now asks on every keystroke while it builds its actions catalogue. The
     /// answer is a property of the OS this process is running on and cannot change under us.
-    static let available: Bool = WKWebView().responds(to: Selector(("_inspector")))
+    package static let available: Bool = WKWebView().responds(to: Selector(("_inspector")))
 }
 
 /// The handful of preferences that exist so far. ponytail: UserDefaults directly, no
 /// settings window and no observable settings object until there is a screen to put it on.
-@MainActor enum Settings {
-    static let userAgents: [(name: String, value: String)] = [
+@MainActor package enum Settings {
+    package static let userAgents: [(name: String, value: String)] = [
         ("Safari (default)", safariUA),
         ("Chrome", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"),
@@ -86,7 +86,7 @@ import WebKit
             + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"),
     ]
 
-    static var userAgent: String {
+    package static var userAgent: String {
         get { BrowserIdentity.resolve(UserDefaults.vane.string(forKey: "userAgent")) }
         set {
             // Persist the choice of default, rather than pinning a Safari version.
@@ -96,12 +96,12 @@ import WebKit
     }
 
     /// Defaults on: this is a browser, and Chrome does not hide its dev tools either.
-    static var inspectorEnabled: Bool {
+    package static var inspectorEnabled: Bool {
         get { UserDefaults.vane.object(forKey: "inspector") as? Bool ?? true }
         set { UserDefaults.vane.set(newValue, forKey: "inspector"); apply() }
     }
 
-    static func apply() {
+    package static func apply() {
         ExtensionHost.applyUserAgent()
         for store in TabStore.all {
             // `everyTab`: the Spaces a window is keeping alive hold real web views too.

@@ -1,6 +1,7 @@
 import Security
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 /// In-memory SecItem operations exercise the production queries, migration and cleanup.
 /// No test invokes the user's Keychain or holds a real token.

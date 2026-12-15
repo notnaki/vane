@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import VaneCore
 
 struct ReadingQueueDamage: Identifiable, Sendable { var id: UUID; var message: String }
 struct ReadingQueueUsage: Sendable { var articleCount = 0; var publishedBytes: Int64 = 0; var pendingCleanupBytes: Int64 = 0 }
@@ -11,23 +12,23 @@ private struct ReadingQueueScan: Sendable {
     var cleanupError: String?
 }
 
-@MainActor final class ReadingQueueStore: ObservableObject {
+@MainActor package final class ReadingQueueStore: ObservableObject {
     private static var stores: [URL: ReadingQueueStore] = [:]
-    static func shared(profileID: UUID, directory: URL) throws -> ReadingQueueStore {
+    package static func shared(profileID: UUID, directory: URL) throws -> ReadingQueueStore {
         guard profileID != Profile.incognito.id else { throw ReadingQueueFailure.privateBrowsing }
         let key = ReadingQueueFiles.profileURL(profileID, in: directory).standardizedFileURL
         if let store = stores[key] { return store }
         let store = try ReadingQueueStore(profileID: profileID, directory: directory)
         stores[key] = store; return store
     }
-    static func forget(profileID: UUID, directory: URL,
+    package static func forget(profileID: UUID, directory: URL,
                        cleanup: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws {
         guard profileID != Profile.incognito.id else { return }
         let key = ReadingQueueFiles.profileURL(profileID, in: directory).standardizedFileURL
         if let store = stores.removeValue(forKey: key) {
             store.invalidated = true; store.loadTask?.cancel(); store.articles = []; store.damaged = []
         }
-        SavedReaderWindow.forget(profileID: profileID)
+        ReaderHooks.forgetSavedCopies(profileID)
         try ReadingQueueFiles.checkRoot(directory)
         let stagingRoot = ReadingQueueFiles.root(in: directory).appendingPathComponent(".staging")
         try ReadingQueueFiles.check(stagingRoot, directory: true, mayBeMissing: true)
@@ -62,16 +63,16 @@ private struct ReadingQueueScan: Sendable {
         for task in pending { _ = await task.value }
     }
 
-    let profileID: UUID
+    package let profileID: UUID
     let directory: URL
-    @Published private(set) var articles: [ReadingArticle] = []
+    @Published package private(set) var articles: [ReadingArticle] = []
     @Published private(set) var damaged: [ReadingQueueDamage] = []
     @Published private(set) var usage = ReadingQueueUsage()
     @Published private(set) var error: String?
-    @Published private(set) var revision = 0
+    @Published package private(set) var revision = 0
     @Published private(set) var loading = false
     @Published private(set) var busy = false
-    private(set) var invalidated = false
+    package private(set) var invalidated = false
     private let checkpoint: (String) throws -> Void
     private let scanCheckpoint: @Sendable () throws -> Void
     private var loadTask: Task<Void, Never>?
@@ -79,7 +80,7 @@ private struct ReadingQueueScan: Sendable {
     private var sizes: [UUID: Int64] = [:]
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var needsReload = false
-    init(profileID: UUID, directory: URL, checkpoint: @escaping (String) throws -> Void = { _ in },
+    package init(profileID: UUID, directory: URL, checkpoint: @escaping (String) throws -> Void = { _ in },
          scanCheckpoint: @escaping @Sendable () throws -> Void = {}) throws {
         guard profileID != Profile.incognito.id else { throw ReadingQueueFailure.privateBrowsing }
         self.profileID = profileID; self.directory = directory; self.checkpoint = checkpoint; self.scanCheckpoint = scanCheckpoint
@@ -96,7 +97,7 @@ private struct ReadingQueueScan: Sendable {
         try ReadingQueueFiles.ensureDirectory(staging.deletingLastPathComponent())
         try ReadingQueueFiles.ensureDirectory(staging)
     }
-    func waitUntilReady() async {
+    package func waitUntilReady() async {
         while let task = loadTask { await task.value }
     }
     private func acquire(allowError: Bool = false) async throws {
@@ -191,7 +192,7 @@ private struct ReadingQueueScan: Sendable {
     private nonisolated static func sorted(_ articles: [ReadingArticle]) -> [ReadingArticle] {
         articles.sorted { $0.capturedAt == $1.capturedAt ? $0.id.uuidString < $1.id.uuidString : $0.capturedAt > $1.capturedAt }
     }
-    @discardableResult func publish(_ candidate: ReadingQueueCandidate, validity: () throws -> Void = {}) async throws -> ReadingArticle {
+    @discardableResult package func publish(_ candidate: ReadingQueueCandidate, validity: () throws -> Void = {}) async throws -> ReadingArticle {
         try await acquire(); defer { release() }
         try validity()
         guard candidate.article.profileID == profileID else { throw ReadingQueueFailure.invalid("The article belongs to another profile.") }
@@ -235,7 +236,7 @@ private struct ReadingQueueScan: Sendable {
         }
         return candidate.article
     }
-    func setRead(_ read: Bool, id: UUID) async throws {
+    package func setRead(_ read: Bool, id: UUID) async throws {
         try await acquire(allowError: true); defer { release() }
         guard articles.contains(where: { $0.id == id }) else { throw ReadingQueueFailure.missing }
         let folder = ReadingQueueFiles.articleURL(profileID: profileID, articleID: id, in: directory), profile = profileID
@@ -258,7 +259,7 @@ private struct ReadingQueueScan: Sendable {
             revision &+= 1
         }
     }
-    func remove(_ id: UUID) async throws {
+    package func remove(_ id: UUID) async throws {
         let admission = ICloudApplyContext.admission
         try admission?.check()
         try await acquire(allowError: true); defer { release() }
@@ -274,7 +275,7 @@ private struct ReadingQueueScan: Sendable {
         let trash = staging.appendingPathComponent(UUID().uuidString.lowercased())
         try FileManager.default.moveItem(at: folder, to: trash)
         let removedBytes = sizes[id] ?? 0
-        SavedReaderWindow.close(articleID: id, profileID: profileID)
+        ReaderHooks.closeSavedCopy(id, profileID)
         Motion.list {
             articles.removeAll { $0.id == id }; damaged.removeAll { $0.id == id }; sizes[id] = nil
             usage.articleCount -= 1; usage.publishedBytes -= removedBytes
@@ -288,7 +289,7 @@ private struct ReadingQueueScan: Sendable {
         usage.pendingCleanupBytes += remaining - removedBytes
         if let failure { error = "Some removed files could not be cleaned up. Choose Retry. \(failure)" }
     }
-    func candidate(_ id: UUID) async throws -> ReadingQueueCandidate {
+    package func candidate(_ id: UUID) async throws -> ReadingQueueCandidate {
         try await acquire(allowError: true); defer { release() }
         guard articles.contains(where: { $0.id == id }) else { throw ReadingQueueFailure.missing }
         try ReadingQueueFiles.checkRoot(directory); try ReadingQueueFiles.check(profileURL, directory: true)
@@ -300,7 +301,7 @@ private struct ReadingQueueScan: Sendable {
     }
     /// Capture an entire admitted inventory while holding the queue's publication gate.
     /// Damaged entries make the category fail rather than appear deleted remotely.
-    func iCloudSnapshot(includeOffline: Bool = true) async throws -> [ReadingQueueCandidate] {
+    package func iCloudSnapshot(includeOffline: Bool = true) async throws -> [ReadingQueueCandidate] {
         try await acquire(); defer { release() }
         guard damaged.isEmpty else { throw ReadingQueueFailure.storage("Repair damaged saved articles before syncing this category.") }
         let saved = articles, directory = directory, profile = profileID
@@ -325,7 +326,7 @@ private struct ReadingQueueScan: Sendable {
 
     /// Atomically install a single validated article, preserving unrelated inventory.
     /// The same acquisition/retirement barrier protects local capture and sync imports.
-    func mergeICloudArticle(_ id: UUID,
+    package func mergeICloudArticle(_ id: UUID,
                            update: @escaping @Sendable (ReadingQueueCandidate?) throws -> ReadingQueueCandidate?) async throws {
         let admission = ICloudApplyContext.admission
         try admission?.check()

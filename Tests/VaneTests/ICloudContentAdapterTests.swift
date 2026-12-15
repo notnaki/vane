@@ -1,5 +1,9 @@
 import XCTest
 @testable import vane
+@testable import VaneBlocker
+@testable import VaneReader
+@testable import VaneSync
+import VaneCore
 
 @MainActor final class ICloudContentAdapterTests: XCTestCase {
     private struct Fixture {

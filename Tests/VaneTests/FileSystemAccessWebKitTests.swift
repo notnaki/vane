@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneDevices
 
 /// `showOpenFilePicker`, `showSaveFilePicker` and `showDirectoryPicker` as a real page sees
 /// them, in a real tab, on a temporary folder. The fixtures answer the panel and the

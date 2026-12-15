@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneLiveFolders
 
 @MainActor private final class RenewalFixture {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vane-renewal-\(UUID())")

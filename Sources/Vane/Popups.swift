@@ -17,9 +17,9 @@ import WebKit
 /// "Sign in with Google" completed in a window that had nobody to hand the credential back
 /// to — left a popup opened as `about:blank` and written into afterwards showing a blank
 /// page, and made `window.close()` a no-op. See `Tab.init(popup:isPrivate:profileID:)`.
-enum Popup {
+package enum Popup {
     /// The two shapes a popup can take.
-    enum Placement: Equatable, Sendable {
+    package enum Placement: Equatable, Sendable {
         /// A tab beside the opener. `focus` false leaves the user where they were.
         case tab(focus: Bool)
         /// A temporary website dialog, outside the sidebar and session.
@@ -44,7 +44,7 @@ enum Popup {
     /// you is the one thing a ⌘-click is a request *not* to do. `decidePolicyFor` catches
     /// the ordinary ⌘-click before WebKit ever asks for a window, so this is the belt to
     /// that brace.
-    nonisolated static func placement(width: Double?, height: Double?, toolbars: Bool?,
+    package nonisolated static func placement(width: Double?, height: Double?, toolbars: Bool?,
                                       userInitiated: Bool, background: Bool = false) -> Placement {
         guard userInitiated, !background else { return .tab(focus: false) }
         if toolbars == false { return .window }
@@ -69,7 +69,7 @@ enum Popup {
     ///
     /// ponytail: if the accessor is ever renamed this is false, and WebKit goes back to
     /// refusing gesture-less popups itself, silently — Vane as it was, never unblocked.
-    nonisolated static let readsGesture =
+    package nonisolated static let readsGesture =
         WKNavigationAction.instancesRespond(to: NSSelectorFromString("_isUserInitiated"))
 
     /// Whether something the user did is behind this popup.
@@ -99,7 +99,7 @@ enum Popup {
         return true
     }
 
-    nonisolated static func userInitiated(_ action: NSObject) -> Bool {
+    package nonisolated static func userInitiated(_ action: NSObject) -> Bool {
         typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
         let sel = NSSelectorFromString("_isUserInitiated")
         guard action.responds(to: sel), let imp = action.method(for: sel) else { return true }
@@ -115,92 +115,12 @@ enum Popup {
     @MainActor static var linkClick = false
 
     /// Keep the placement's focus intent when a floating opener has no tab strip.
-    nonisolated static func takesFocus(_ placement: Placement) -> Bool {
+    package nonisolated static func takesFocus(_ placement: Placement) -> Bool {
         switch placement {
         case .window: true
         case .tab(let focus): focus
         }
     }
-
-    // MARK: - Checks
-
-    nonisolated static func check() -> [(String, Bool)] {
-        func p(_ w: Double?, _ h: Double?, _ toolbars: Bool?, _ gesture: Bool,
-               background: Bool = false) -> Placement {
-            placement(width: w, height: h, toolbars: toolbars,
-                      userInitiated: gesture, background: background)
-        }
-
-        return [
-            ("a popup that asked for no size is a tab, and the user is taken to it",
-             p(nil, nil, nil, true) == .tab(focus: true)),
-            ("Google's 451×600 sign-in popup is a website window",
-             p(451, 600, nil, true) == .window),
-            ("a page that asks for no toolbars is a website window whatever size it named",
-             p(nil, nil, false, true) == .window),
-            ("…and toolbars it does want are no reason not to float a small one",
-             p(451, 600, true, true) == .window),
-            ("a popup nothing the user did asked for opens behind, not in front",
-             p(nil, nil, nil, false) == .tab(focus: false)),
-            ("…and never as a window, however small it asked to be",
-             p(451, 600, false, false) == .tab(focus: false)),
-            ("a window.open the size of a browser window is another page, so it is a tab",
-             p(1400, 900, nil, true) == .tab(focus: true)),
-            ("half a size is not a size", p(451, nil, nil, true) == .tab(focus: true)),
-            ("the threshold is inclusive on both edges",
-             p(Double(Look.popupWidth), Double(Look.popupHeight), nil, true) == .window),
-            ("…and one pixel over it either way is a page",
-             p(Double(Look.popupWidth) + 1, 600, nil, true) == .tab(focus: true)
-                && p(451, Double(Look.popupHeight) + 1, nil, true) == .tab(focus: true)),
-            ("a ⌘-clicked target=_blank stays behind the page it was clicked on",
-             p(nil, nil, nil, true, background: true) == .tab(focus: false)),
-            ("…and does not float, however much the page wanted a window",
-             p(451, 600, false, true, background: true) == .tab(focus: false)),
-
-            // The gesture flag itself. Both branches, on real objects: one that does not
-            // answer to the SPI at all — the day WebKit renames it — and one that does and
-            // says no. The version of this that asked KVC for the flag raised
-            // NSUnknownKeyException on every popup there was, and no row could have caught
-            // it, because an Objective-C exception is not something Swift can hold.
-            ("with no gesture accessor to read, a popup is taken at its word",
-             userInitiated(NSObject())),
-            ("…and where there is one, its answer is the answer",
-             userInitiated(GestureStub(answer: false)) == false
-                && userInitiated(GestureStub(answer: true))),
-            // A rename would quietly turn the popup blocker's toast back off. See `readsGesture`.
-            ("this WebKit still answers the gesture accessor", readsGesture),
-
-            // Where a floated popup lands in the stack, for the Little Vane / Peek case in
-            // `TabStore.popup` — the one place a `.tab` placement is floated anyway.
-            ("a website dialog comes to the front", takesFocus(.window)),
-            ("a popup that asked for a tab in front floats in front",
-             takesFocus(.tab(focus: true))),
-            ("…and one that asked to stay behind stays behind, floating or not",
-             takesFocus(.tab(focus: false)) == false),
-
-            // ⇧⌘T. A sign-in window nobody chose to open is not a page anyone wants back.
-            ("an ordinary tab closed with ⌘W is remembered for Reopen Closed Tab",
-             TabStore.remembersClosed(keep: false, byScript: false, isPrivate: false)),
-            ("a popup that closed itself is not",
-             TabStore.remembersClosed(keep: false, byScript: true, isPrivate: false) == false),
-            ("a favourite is not closed at all, so nothing is remembered for it",
-             TabStore.remembersClosed(keep: true, byScript: false, isPrivate: false) == false),
-            ("and a private tab is never written down anywhere",
-             TabStore.remembersClosed(keep: false, byScript: false, isPrivate: true) == false),
-            ("a tab moved to another Space was not closed, so nothing is remembered for it",
-             TabStore.remembersClosed(keep: false, byScript: false, isPrivate: false, moving: true) == false),
-        ]
-    }
-}
-
-/// An object that answers to WebKit's gesture accessor, so `Popup.check` can drive the
-/// branch that reads it as well as the branch that finds nothing to read. The name is the
-/// SPI's, spelled out in `@objc` rather than in Swift, because that is the only part that
-/// has to match.
-private final class GestureStub: NSObject {
-    let answer: Bool
-    init(answer: Bool) { self.answer = answer }
-    @objc(_isUserInitiated) func gesture() -> Bool { answer }
 }
 
 // MARK: - Where the popup lands

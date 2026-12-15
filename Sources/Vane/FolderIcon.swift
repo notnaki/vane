@@ -2,11 +2,16 @@ import SwiftUI
 import Synchronization
 
 /// A rounded, upright folder whose front panel leans forward when unfolded.
-struct FolderIcon: View {
+package struct FolderIcon: View {
     var open: Bool
     var previewing = false
 
-    var body: some View {
+    package init(open: Bool, previewing: Bool = false) {
+        self.open = open
+        self.previewing = previewing
+    }
+
+    package var body: some View {
         let opened = open || previewing
         FolderArtwork(openness: opened ? 1 : 0)
             .fill()

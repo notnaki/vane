@@ -4,7 +4,7 @@ import Foundation
 /// it does not repeat the UUID-string conversion and strip search used to filter it.
 /// This is a local snapshot, rebuilt after changes to the strip, folders or splits.
 @MainActor struct SidebarRows {
-    struct Row: Identifiable {
+    package struct Row: Identifiable {
         let visible: Pins.Visible
         let tab: Tab?
         var id: String { visible.id }

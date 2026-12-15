@@ -1,6 +1,7 @@
 import Combine
 import XCTest
 @testable import vane
+@testable import VaneEasel
 
 final class EaselWorkerGate: @unchecked Sendable {
     private let lock = NSLock()

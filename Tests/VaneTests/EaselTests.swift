@@ -3,6 +3,7 @@ import AppKit
 import WebKit
 import SwiftUI
 @testable import vane
+@testable import VaneEasel
 
 @MainActor final class EaselTests: XCTestCase {
     func testCaptureImportPreservesNativePixelsRatherThanCanvasThumbnail() throws {

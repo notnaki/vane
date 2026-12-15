@@ -2,88 +2,97 @@ import AppKit
 import Foundation
 import Darwin
 import SQLite3
+import VaneCore
 
 private let TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-struct Suggestion: Identifiable, Equatable, Sendable {
-    var id: String { url }
-    let url: String
-    let title: String
-    let bookmarked: Bool
+package struct Suggestion: Identifiable, Equatable, Sendable {
+    package var id: String { url }
+    package let url: String
+    package let title: String
+    package let bookmarked: Bool
     /// True for a phrase the search engine completed, false for the user's own history and
     /// bookmarks. Only the command bar cares: a completion draws a magnifying glass and no
     /// url, because it is a search that has not happened yet rather than a place. This is
     /// the field `SearchSuggestions.merge` said to add when a list wanted to tell them apart.
     var completion = false
+    package init(url: String, title: String, bookmarked: Bool, completion: Bool = false) {
+        self.url = url; self.title = title; self.bookmarked = bookmarked; self.completion = completion
+    }
 }
 
 /// One visit, as the History window lists it: every row, with its own time, rather than the
 /// one-row-per-url roll-up the address bar wants. Its id is the visits row, so deleting a
 /// line deletes that visit and leaves the other times you went there alone.
-struct Visit: Identifiable, Hashable, Sendable {
-    let id: Int64
-    let url: String
-    let title: String
-    let at: Date
+package struct Visit: Identifiable, Hashable, Sendable {
+    package let id: Int64
+    package let url: String
+    package let title: String
+    package let at: Date
 
     /// What the row shows when the page never reported a title.
-    var display: String { title.isEmpty ? url : title }
+    package var display: String { title.isEmpty ? url : title }
 }
 
 /// One page in history, as `chrome.history` reports it.
-struct HistoryPage: Sendable {
-    let id: Int64
-    let url: String
-    let title: String
-    let last: Date
-    let count: Int
+package struct HistoryPage: Sendable {
+    package let id: Int64
+    package let url: String
+    package let title: String
+    package let last: Date
+    package let count: Int
 }
 
 /// A saved page as shown in the bookmark manager. Folder ids are strings because folders
 /// are portable UUIDs; bookmark ids stay SQLite row ids so edits survive title/url changes.
-struct Bookmark: Identifiable, Hashable, Sendable {
-    let id: Int64
-    let url: String
-    let title: String
-    let at: Date
-    let folderID: String?
+package struct Bookmark: Identifiable, Hashable, Sendable {
+    package let id: Int64
+    package let url: String
+    package let title: String
+    package let at: Date
+    package let folderID: String?
 
-    var display: String { title.isEmpty ? url : title }
+    package var display: String { title.isEmpty ? url : title }
 }
 
-struct BookmarkFolder: Identifiable, Hashable, Sendable {
-    let id: String
-    let name: String
-    let position: Int
+package struct BookmarkFolder: Identifiable, Hashable, Sendable {
+    package let id: String
+    package let name: String
+    package let position: Int
+
+    package init(id: String, name: String, position: Int) {
+        self.id = id; self.name = name; self.position = position
+    }
 }
 
-struct BookmarkImportItem: Sendable {
-    let url: URL
-    let title: String
-    let folder: String?
-    let at: Date?
+package struct BookmarkImportItem: Sendable {
+    package let url: URL
+    package let title: String
+    package let folder: String?
+    package let at: Date?
 
-    init(url: URL, title: String, folder: String?, at: Date? = nil) {
+    package init(url: URL, title: String, folder: String?, at: Date? = nil) {
         self.url = url; self.title = title; self.folder = folder; self.at = at
     }
 }
 
-struct BookmarkImportResult: Equatable, Sendable {
-    let imported: Int
-    let folders: Int
+package struct BookmarkImportResult: Equatable, Sendable {
+    package let imported: Int
+    package let folders: Int
+    package init(imported: Int, folders: Int) { self.imported = imported; self.folders = folders }
 }
 
 /// History and bookmarks in one SQLite file.
 /// ponytail: sqlite3 ships in the OS, so no wrapper dependency and no Core Data. One
 /// interactive connection on the main actor, independent background readers, and one
 /// serial worker for atomic imports plus their deferred interactive mutation log.
-@MainActor final class Store {
-    static let historyChanged = Notification.Name("vane.historyChanged")
-    static let historySaveStateChanged = Notification.Name("vane.historySaveStateChanged")
+@MainActor package final class Store {
+    package static let historyChanged = Notification.Name("vane.historyChanged")
+    package static let historySaveStateChanged = Notification.Name("vane.historySaveStateChanged")
     /// Any write to this store landed (history or bookmarks): what `chrome.bookmarks` watches.
-    static let wrote = Notification.Name("vane.storeWrote")
+    package static let wrote = Notification.Name("vane.storeWrote")
     /// Pages whose last visit went: `urls`, or `all` when history was cleared outright.
-    static let visitsRemoved = Notification.Name("vane.visitsRemoved")
+    package static let visitsRemoved = Notification.Name("vane.visitsRemoved")
 
     /// One open connection per profile, kept for the life of the process.
     private static var cache: [UUID: Store] = [:]
@@ -93,7 +102,7 @@ struct BookmarkImportResult: Equatable, Sendable {
     /// Quit/restore stop new user imports, while late accepted navigation/title changes
     /// enter the replay log. The lifecycle owner drains and checks this log before exit.
     private(set) static var admissionPaused = false
-    static var hasUnflushedWrites: Bool { ImportOperations.hasPendingOperations || !retirements.isEmpty || cache.values.contains { $0.hasPendingWrites } }
+    package static var hasUnflushedWrites: Bool { ImportOperations.hasPendingOperations || !retirements.isEmpty || cache.values.contains { $0.hasPendingWrites } }
 
     static func setAdmissionPaused(_ paused: Bool) {
         admissionPaused = paused
@@ -104,7 +113,7 @@ struct BookmarkImportResult: Equatable, Sendable {
         }
     }
 
-    static func store(for profileID: UUID) -> Store {
+    package static func store(for profileID: UUID) -> Store {
         if let hit = cache[profileID] { return hit }
         let fresh = Store(path: profileID == Profile.incognito.id ? ":memory:"
                           : ProfileManager.dbURL(for: profileID, in: directory).path, profileID: profileID)
@@ -121,7 +130,7 @@ struct BookmarkImportResult: Equatable, Sendable {
     }
 
     /// Drop the connection and the files.
-    static func forget(_ profileID: UUID) {
+    package static func forget(_ profileID: UUID) {
         if retirements[profileID] != nil { return }
         guard let old = cache.removeValue(forKey: profileID) else { removeFiles(profileID); return }
         let waiting = old.hasPendingWrites
@@ -164,14 +173,14 @@ struct BookmarkImportResult: Equatable, Sendable {
 
     /// The data dir a second instance was pointed at, if any. A debug build running beside
     /// the real app gets its own everything: files here and preferences in `UserDefaults.vane`.
-    nonisolated static var overrideDirectory: String? {
+    nonisolated package static var overrideDirectory: String? {
         // getenv, not ProcessInfo.environment: that copies the whole environment per call.
         getenv("VANE_DATA_DIR").map { String(cString: $0) }
     }
 
     /// nonisolated: a path and a mkdir, with nothing of the store in it. The blocker reads
     /// its filter lists off the main actor and needs to know where they are.
-    nonisolated static var directory: URL {
+    package nonisolated static var directory: URL {
         // VANE_DATA_DIR: a second instance — a debug build running beside the real app —
         // gets its own history, session and spaces instead of racing the other over one
         // set of files (and tripping its crash marker). Unset in normal use.
@@ -200,7 +209,7 @@ struct BookmarkImportResult: Equatable, Sendable {
     private var iCloudApplies = 0
     private var discarding = false
     private nonisolated let lifetime = StoreImportCancellation()
-    nonisolated var isRetired: Bool { lifetime.isCancelled }
+    package nonisolated var isRetired: Bool { lifetime.isCancelled }
     private var activeImports: [UUID: StoreImportCancellation] = [:]
     private var pending: [StorePendingWrite] = []
     private var replaying = false
@@ -216,7 +225,7 @@ struct BookmarkImportResult: Equatable, Sendable {
     private var nextProjectedID: Int64 = -1
     private var projectedFolders: [String: BookmarkFolder] = [:]
     private var deletedFolderIDs: Set<String> = []
-    private(set) var lastHistoryError: String?
+    package private(set) var lastHistoryError: String?
     private var navigationSaveNoticeShown = false
     private var historyFeedbackOwner: TabStore? {
         guard NSApp != nil, let profileID, let owner = Windows.current,
@@ -224,7 +233,7 @@ struct BookmarkImportResult: Equatable, Sendable {
         return owner
     }
 
-    init(path: String? = nil, profileID: UUID? = nil) {
+    package init(path: String? = nil, profileID: UUID? = nil) {
         self.profileID = profileID
         let retired = profileID.map { Self.retiredProfileIDs.contains($0) } ?? false
         let requested = retired ? ":memory:" : (path ?? Self.directory.appendingPathComponent("vane.db").path)
@@ -270,7 +279,7 @@ struct BookmarkImportResult: Equatable, Sendable {
 
     /// All queued writes retain their source order. Failed writes and their suffix remain
     /// available for retry; no navigation is discarded after a rollback or disk-full error.
-    @discardableResult func flushPendingWrites() async -> Bool {
+    @discardableResult package func flushPendingWrites() async -> Bool {
         while replaying { await withCheckedContinuation { replayWaiters.append($0) } }
         let hadSaveState = !pending.isEmpty || lastHistoryError != nil
         replaying = true
@@ -324,7 +333,7 @@ struct BookmarkImportResult: Equatable, Sendable {
         return true
     }
 
-    var hasPendingWrites: Bool { imports > 0 || replaying || !pending.isEmpty }
+    package var hasPendingWrites: Bool { imports > 0 || replaying || !pending.isEmpty }
 
     private func waitForImports() async {
         while imports > 0 { await withCheckedContinuation { importWaiters.append($0) } }
@@ -332,7 +341,7 @@ struct BookmarkImportResult: Equatable, Sendable {
 
     /// Quit and backup must await the import plus the replay log, then refuse to proceed
     /// when a queued write still cannot be committed. Successful enqueue is not durability.
-    static func flushAllPendingWrites() async throws {
+    package static func flushAllPendingWrites() async throws {
         while true {
             await ImportOperations.drain()
             for retirement in Array(retirements.values) { await retirement.value }
@@ -349,7 +358,7 @@ struct BookmarkImportResult: Equatable, Sendable {
 
     /// This connection belongs to the worker for its entire transaction. MainActor never
     /// waits for its SQLite lock; mutations arriving during the import enter the replay log.
-    func importBrowserDataAsync(visits: [(url: URL, title: String, at: Date)],
+    package func importBrowserDataAsync(visits: [(url: URL, title: String, at: Date)],
                                 bookmarks: [BookmarkImportItem],
                                 admission: ImportOperations.Admission? = nil) async throws
         -> (history: Int, bookmarks: BookmarkImportResult) {
@@ -383,11 +392,11 @@ struct BookmarkImportResult: Equatable, Sendable {
         throw BrowserImport.Failure(result.error ?? "Could not save the imported browsing data.")
     }
 
-    func importBookmarksAsync(_ items: [BookmarkImportItem], admission: ImportOperations.Admission? = nil) async throws -> BookmarkImportResult {
+    package func importBookmarksAsync(_ items: [BookmarkImportItem], admission: ImportOperations.Admission? = nil) async throws -> BookmarkImportResult {
         try await importBrowserDataAsync(visits: [], bookmarks: items, admission: admission).bookmarks
     }
 
-    @discardableResult func record(_ url: URL, title: String) -> Bool {
+    @discardableResult package func record(_ url: URL, title: String) -> Bool {
         guard url.scheme == "http" || url.scheme == "https" else { return true }
         // Capture the visit time at navigation, rather than after a long import finishes.
         let at = Date.now
@@ -419,25 +428,25 @@ struct BookmarkImportResult: Equatable, Sendable {
         }
         return false
     }
-    @discardableResult func retitle(_ url: URL, title: String) -> Bool {
+    @discardableResult package func retitle(_ url: URL, title: String) -> Bool {
         mutate(true, rejected: false, operation: { $0.retitle(url, title: title) }, immediate: { $0.retitle(url, title: title) })
     }
-    @discardableResult func record(_ visits: [(url: URL, title: String, at: Date)]) -> Int? {
+    @discardableResult package func record(_ visits: [(url: URL, title: String, at: Date)]) -> Int? {
         mutate(visits.count, rejected: nil, operation: { $0.record(visits) != nil }, immediate: { $0.record(visits) })
     }
-    @discardableResult func deleteVisit(_ id: Int64) -> Bool {
+    @discardableResult package func deleteVisit(_ id: Int64) -> Bool {
         removing(connection.urlsLeaving("v.id = ?1", [id]),
                  mutate(true, rejected: false, operation: { $0.deleteVisit(id) }, immediate: { $0.deleteVisit(id) }))
     }
-    @discardableResult func forget(url: String) -> Bool {
+    @discardableResult package func forget(url: String) -> Bool {
         removing([url], mutate(true, rejected: false, operation: { $0.forget(url: url) }, immediate: { $0.forget(url: url) }))
     }
-    @discardableResult func clearHistory(since: Date? = nil) -> Bool {
+    @discardableResult package func clearHistory(since: Date? = nil) -> Bool {
         let urls = since.map { connection.urlsLeaving("v.at >= ?1", [$0.timeIntervalSince1970]) }
         return removing(urls, mutate(true, rejected: false, operation: { $0.clearHistory(since: since) }, immediate: { $0.clearHistory(since: since) }))
     }
     /// `chrome.history.deleteRange`: visits from `start` up to, not including, `end`.
-    @discardableResult func deleteVisits(from start: Date, to end: Date) -> Bool {
+    @discardableResult package func deleteVisits(from start: Date, to end: Date) -> Bool {
         let (from, to) = (start.timeIntervalSince1970, end.timeIntervalSince1970)
         return removing(connection.urlsLeaving("v.at >= ?1 AND v.at < ?2", [from, to]),
                         mutate(true, rejected: false, operation: { $0.deleteVisits([from, to]) }, immediate: { $0.deleteVisits([from, to]) }))
@@ -527,7 +536,7 @@ struct BookmarkImportResult: Equatable, Sendable {
         return result
     }
 
-    @discardableResult func toggleBookmark(_ url: URL, title: String) -> Bool {
+    @discardableResult package func toggleBookmark(_ url: URL, title: String) -> Bool {
         guard !discarding else { return false }
         guard gated else { let result = connection.toggleBookmark(url, title: title); publish(); return result }
         if let id = projectedBookmarkID(url: url.absoluteString) {
@@ -538,9 +547,9 @@ struct BookmarkImportResult: Equatable, Sendable {
         project(added)
         return mutate(true, rejected: false, operation: { $0.addProjectedBookmarks([added]) }, immediate: { _ in true })
     }
-    func isBookmarked(_ url: URL) -> Bool { projectedBookmarkID(url: url.absoluteString) != nil }
-    @discardableResult func addBookmarks(_ marks: [(url: URL, title: String)]) -> Int { addBookmarks(marks, to: nil) }
-    @discardableResult func addBookmarks(_ marks: [(url: URL, title: String)], to folderID: String?) -> Int {
+    package func isBookmarked(_ url: URL) -> Bool { projectedBookmarkID(url: url.absoluteString) != nil }
+    @discardableResult package func addBookmarks(_ marks: [(url: URL, title: String)]) -> Int { addBookmarks(marks, to: nil) }
+    @discardableResult package func addBookmarks(_ marks: [(url: URL, title: String)], to folderID: String?) -> Int {
         guard !discarding else { return 0 }
         guard gated else { defer { publish() }; return connection.addBookmarks(marks, to: folderID) }
         var additions: [Bookmark] = []
@@ -552,16 +561,16 @@ struct BookmarkImportResult: Equatable, Sendable {
         let accepted = additions
         return mutate(0, rejected: 0, operation: { $0.addProjectedBookmarks(accepted) }, immediate: { _ in 0 })
     }
-    func importBookmarks(_ source: [BookmarkImportItem]) -> BookmarkImportResult? {
+    package func importBookmarks(_ source: [BookmarkImportItem]) -> BookmarkImportResult? {
         guard !gated else { lastHistoryError = "An import is already in progress."; return nil }
         let result = connection.importBookmarks(source); publish(); return result
     }
-    func importBrowserData(visits: [(url: URL, title: String, at: Date)], bookmarks: [BookmarkImportItem])
+    package func importBrowserData(visits: [(url: URL, title: String, at: Date)], bookmarks: [BookmarkImportItem])
         -> (history: Int, bookmarks: BookmarkImportResult)? {
         guard !gated else { lastHistoryError = "An import is already in progress."; return nil }
         let result = connection.importBrowserData(visits: visits, bookmarks: bookmarks); publish(); return result
     }
-    func bookmarkFolders() -> [BookmarkFolder] {
+    package func bookmarkFolders() -> [BookmarkFolder] {
         let saved = connection.bookmarkFolders()
         guard !projectedFolders.isEmpty || !deletedFolderIDs.isEmpty else { return saved }
         var out = saved.filter { !deletedFolderIDs.contains($0.id) }
@@ -570,7 +579,7 @@ struct BookmarkImportResult: Equatable, Sendable {
         out += projectedFolders.values.filter { !savedIDs.contains($0.id) && !deletedFolderIDs.contains($0.id) }
         return out.sorted { $0.position < $1.position }
     }
-    @discardableResult func createBookmarkFolder(named rawName: String) -> BookmarkFolder? {
+    @discardableResult package func createBookmarkFolder(named rawName: String) -> BookmarkFolder? {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !discarding, !name.isEmpty, !bookmarkFolders().contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return nil }
         let folder = BookmarkFolder(id: UUID().uuidString, name: name, position: (bookmarkFolders().map(\.position).max() ?? -1) + 1)
@@ -578,7 +587,7 @@ struct BookmarkImportResult: Equatable, Sendable {
         return mutate(folder, rejected: nil, operation: { $0.ensureBookmarkFolder(named: name, id: folder.id) },
                       immediate: { $0.createBookmarkFolder(named: name, id: folder.id) })
     }
-    @discardableResult func renameBookmarkFolder(_ id: String, to rawName: String) -> Bool {
+    @discardableResult package func renameBookmarkFolder(_ id: String, to rawName: String) -> Bool {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let folders = bookmarkFolders()
         guard !discarding, !name.isEmpty, let folder = folders.first(where: { $0.id == id }),
@@ -586,11 +595,11 @@ struct BookmarkImportResult: Equatable, Sendable {
         if gated { projectedFolders[id] = BookmarkFolder(id: id, name: name, position: folder.position) }
         return mutate(true, rejected: false, operation: { $0.renameBookmarkFolder(id, to: name) }, immediate: { $0.renameBookmarkFolder(id, to: name) })
     }
-    @discardableResult func deleteBookmarkFolder(_ id: String) -> Bool {
+    @discardableResult package func deleteBookmarkFolder(_ id: String) -> Bool {
         if gated { projectedFolders[id] = nil; deletedFolderIDs.insert(id) }
         return mutate(true, rejected: false, operation: { $0.deleteBookmarkFolder(id) }, immediate: { $0.deleteBookmarkFolder(id) })
     }
-    @discardableResult func updateBookmark(_ sourceID: Int64, url: URL, title: String, folderID: String?) -> Bool {
+    @discardableResult package func updateBookmark(_ sourceID: Int64, url: URL, title: String, folderID: String?) -> Bool {
         let id = canonicalBookmarkID(sourceID)
         guard !discarding, url.scheme == "http" || url.scheme == "https",
               let saved = projectedBookmark(id: id),
@@ -615,7 +624,7 @@ struct BookmarkImportResult: Equatable, Sendable {
         return mutate(true, rejected: false, operation: { $0.updateBookmark(id, url: url, title: title, folderID: folderID) },
                       immediate: { $0.updateBookmark(id, url: url, title: title, folderID: folderID) })
     }
-    @discardableResult func moveBookmarks(_ sourceIDs: Set<Int64>, to folderID: String?) -> Bool {
+    @discardableResult package func moveBookmarks(_ sourceIDs: Set<Int64>, to folderID: String?) -> Bool {
         let ids = Set(sourceIDs.map(canonicalBookmarkID))
         if gated {
             let untouched = ids.subtracting(Set(bookmarkOverrides.keys)).subtracting(deletedBookmarkIDs)
@@ -626,22 +635,22 @@ struct BookmarkImportResult: Equatable, Sendable {
         }
         return mutate(true, rejected: false, operation: { $0.moveBookmarks(ids, to: folderID) }, immediate: { $0.moveBookmarks(ids, to: folderID) })
     }
-    @discardableResult func deleteBookmarks(_ sourceIDs: Set<Int64>) -> Bool {
+    @discardableResult package func deleteBookmarks(_ sourceIDs: Set<Int64>) -> Bool {
         let ids = Set(sourceIDs.map(canonicalBookmarkID))
         if gated { for id in ids { projectDeletion(id) } }
         return mutate(true, rejected: false, operation: { $0.deleteBookmarks(ids) }, immediate: { $0.deleteBookmarks(ids) })
     }
-    func title(for url: URL) -> String? { connection.title(for: url) }
+    package func title(for url: URL) -> String? { connection.title(for: url) }
     func lastVisit(to url: URL) -> Date? { connection.lastVisit(to: url) }
-    func recent(limit: Int = 100) -> [Suggestion] { connection.recent(limit: limit) }
-    func history(matching query: String = "", limit: Int = 500, interval: DateInterval? = nil) -> [Visit] {
+    package func recent(limit: Int = 100) -> [Suggestion] { connection.recent(limit: limit) }
+    package func history(matching query: String = "", limit: Int = 500, interval: DateInterval? = nil) -> [Visit] {
         connection.history(matching: query, limit: limit, interval: interval)
     }
-    func historyAsync(matching query: String = "", limit: Int = 500, interval: DateInterval? = nil) async -> [Visit] {
+    package func historyAsync(matching query: String = "", limit: Int = 500, interval: DateInterval? = nil) async -> [Visit] {
         await historyReader.history(query, limit: limit, interval: interval)
     }
-    func bookmarks(limit: Int = 500) -> [Suggestion] { connection.bookmarks(limit: limit) }
-    func managedBookmarks(matching query: String = "", folderID: String? = nil, unfiledOnly: Bool = false, limit: Int = .max) -> [Bookmark] {
+    package func bookmarks(limit: Int = 500) -> [Suggestion] { connection.bookmarks(limit: limit) }
+    package func managedBookmarks(matching query: String = "", folderID: String? = nil, unfiledOnly: Bool = false, limit: Int = .max) -> [Bookmark] {
         let extra = bookmarkOverrides.count + deletedBookmarkIDs.count
         let readLimit = limit == .max ? Int.max : limit.addingReportingOverflow(extra).overflow ? Int.max : limit + extra
         var saved = connection.managedBookmarks(matching: query, folderID: folderID, unfiledOnly: unfiledOnly, limit: readLimit)
@@ -652,7 +661,7 @@ struct BookmarkImportResult: Equatable, Sendable {
         }
         return projectBookmarks(saved, query: query, folderID: folderID, unfiledOnly: unfiledOnly, limit: limit)
     }
-    func managedBookmarksAsync(matching query: String = "", folderID: String? = nil, unfiledOnly: Bool = false, limit: Int = .max) async -> [Bookmark] {
+    package func managedBookmarksAsync(matching query: String = "", folderID: String? = nil, unfiledOnly: Bool = false, limit: Int = .max) async -> [Bookmark] {
         guard let bookmarkReader else { return managedBookmarks(matching: query, folderID: folderID, unfiledOnly: unfiledOnly, limit: limit) }
         let saved = await bookmarkReader.bookmarks(query, folderID: folderID, unfiledOnly: unfiledOnly, limit: limit)
         return projectBookmarks(saved, query: query, folderID: folderID, unfiledOnly: unfiledOnly, limit: limit)
@@ -692,16 +701,16 @@ struct BookmarkImportResult: Equatable, Sendable {
         let maximum: Int = max(0, limit)
         return Array(ordered.prefix(maximum))
     }
-    func suggest(_ query: String, limit: Int = 8) -> [Suggestion] { connection.suggest(query, limit: limit) }
+    package func suggest(_ query: String, limit: Int = 8) -> [Suggestion] { connection.suggest(query, limit: limit) }
     // `chrome.history` and `chrome.topSites`; see ExtensionHistory.swift.
-    func historyPages(_ words: [String], from start: Date, to end: Date, limit: Int) -> [HistoryPage] {
+    package func historyPages(_ words: [String], from start: Date, to end: Date, limit: Int) -> [HistoryPage] {
         connection.historyPages(words, from: start, to: end, limit: limit)
     }
-    func historyPage(_ url: String) -> HistoryPage? { connection.historyPage(url) }
-    func visits(to url: String) -> [Visit] { connection.visits("url = ?1 ORDER BY at, id", [url]) }
-    func visits(after id: Int64) -> [Visit] { connection.visits("id > ?1 ORDER BY id LIMIT 500", [id]) }
-    func mostVisited(limit: Int) -> [Suggestion] { connection.mostVisited(limit: limit) }
-    func lastVisitID() -> Int64 { connection.visits("1 ORDER BY id DESC LIMIT 1", []).first?.id ?? 0 }
+    package func historyPage(_ url: String) -> HistoryPage? { connection.historyPage(url) }
+    package func visits(to url: String) -> [Visit] { connection.visits("url = ?1 ORDER BY at, id", [url]) }
+    package func visits(after id: Int64) -> [Visit] { connection.visits("id > ?1 ORDER BY id LIMIT 500", [id]) }
+    package func mostVisited(limit: Int) -> [Suggestion] { connection.mostVisited(limit: limit) }
+    package func lastVisitID() -> Int64 { connection.visits("1 ORDER BY id DESC LIMIT 1", []).first?.id ?? 0 }
     func suggestAsync(_ query: String, limit: Int = 8, scopedTo engine: SearchEngine? = nil) async -> [Suggestion] {
         await suggestionReader.suggest(query, limit: limit, scopedTo: engine)
     }
@@ -709,14 +718,14 @@ struct BookmarkImportResult: Equatable, Sendable {
 
 /// A synchronous connection confined to its owner: Store on MainActor, or StoreBulkWriter
 /// on its serial executor. No pointer is passed between those owners.
-private final class StoreConnection {
-    private var db: OpaquePointer?
-    var historyDidChange = false
-    var folderAliases: [String: String] = [:]
+package final class StoreConnection {
+    package private(set) var db: OpaquePointer?
+    package var historyDidChange = false
+    package var folderAliases: [String: String] = [:]
     var bookmarkAliases: [Int64: Int64] = [:]
     var semanticRejection: String?
 
-    init(path: String, initialize: Bool = true) {
+    package init(path: String, initialize: Bool = true) {
         sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_URI, nil)
         exec("PRAGMA secure_delete=ON")
         // Per connection. Under WAL, NORMAL skips an fsync per commit and stays consistent;
@@ -748,12 +757,12 @@ private final class StoreConnection {
 
     func close() { sqlite3_close_v2(db); db = nil }
 
-    @discardableResult private func exec(_ sql: String) -> Bool {
+    @discardableResult package func exec(_ sql: String) -> Bool {
         sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK
     }
 
     @discardableResult
-    private func run(_ sql: String, _ binds: [Any], _ row: ((OpaquePointer) -> Void)? = nil) -> Bool {
+    package func run(_ sql: String, _ binds: [Any], _ row: ((OpaquePointer) -> Void)? = nil) -> Bool {
         var st: OpaquePointer?
         let prepared = sqlite3_prepare_v2(db, sql, -1, &st, nil)
         guard prepared == SQLITE_OK, let st else { return false }
@@ -767,7 +776,7 @@ private final class StoreConnection {
         return code == SQLITE_DONE
     }
 
-    private func bind(_ values: [Any], to statement: OpaquePointer) -> Bool {
+    package func bind(_ values: [Any], to statement: OpaquePointer) -> Bool {
         for (i, value) in values.enumerated() {
             let n = Int32(i + 1)
             let code: Int32
@@ -808,7 +817,7 @@ private final class StoreConnection {
         return count
     }
 
-    private func transaction(_ body: () -> Bool) -> Bool {
+    package func transaction(_ body: () -> Bool) -> Bool {
         guard exec("BEGIN IMMEDIATE") else { return false }
         var committed = false
         defer { if !committed && sqlite3_get_autocommit(db) == 0 { exec("ROLLBACK") } }
@@ -817,20 +826,20 @@ private final class StoreConnection {
         return true
     }
 
-    private func variableChunkSize(reserving reserved: Int = 0) -> Int {
+    package func variableChunkSize(reserving reserved: Int = 0) -> Int {
         max(1, min(900, Int(sqlite3_limit(db, SQLITE_LIMIT_VARIABLE_NUMBER, -1)) - reserved))
     }
 
-    private func text(_ st: OpaquePointer, _ col: Int32) -> String {
+    package func text(_ st: OpaquePointer, _ col: Int32) -> String {
         sqlite3_column_text(st, col).map { String(cString: $0) } ?? ""
     }
 
     // MARK: History
 
-    var lastHistoryError: String?
+    package var lastHistoryError: String?
 
     /// Capture the original error before rollback can replace SQLite's diagnostic.
-    @discardableResult private func historyFailure(rollingBack: Bool = false) -> Bool {
+    @discardableResult package func historyFailure(rollingBack: Bool = false) -> Bool {
         var details = db.map { String(cString: sqlite3_errmsg($0)) }
             ?? lastHistoryError ?? "The history database is unavailable. Restart Vane before trying again."
         if rollingBack, let db, sqlite3_get_autocommit(db) == 0, !exec("ROLLBACK") {
@@ -1072,96 +1081,12 @@ private final class StoreConnection {
     }
 
     /// A browser profile import has one destination transaction across both categories.
-    /// Only imported history is deduplicated: URL + exact timestamp identifies a visit;
-    /// ordinary browsing still records every navigation via record().
+    /// The transaction itself is in VaneImport (`StoreImport`), reached through
+    /// `StorageHooks` on the bulk writer's executor. Import only, never per frame.
     func importBrowserData(visits: [(url: URL, title: String, at: Date)],
                            bookmarks: [BookmarkImportItem], cancelled: () -> Bool = { false })
         -> (history: Int, bookmarks: BookmarkImportResult)? {
-        guard !cancelled() else { lastHistoryError = "Import cancelled."; return nil }
-        guard exec("BEGIN IMMEDIATE") else { historyFailure(); return nil }
-        var committed = false
-        defer {
-            if !committed {
-                if cancelled() {
-                    lastHistoryError = "Import cancelled."
-                    if sqlite3_get_autocommit(db) == 0, !exec("ROLLBACK") { historyFailure(rollingBack: true) }
-                } else { historyFailure(rollingBack: true) }
-            }
-        }
-        // Imports deduplicate exact visits. Normal initialization supplies this index;
-        // keep the worker fallback for connections opened without schema initialization.
-        if !visits.isEmpty, !exec("CREATE INDEX IF NOT EXISTS visits_url_at ON visits(url, at)") { return nil }
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, """
-            INSERT INTO visits (url, title, at) SELECT ?, ?, ?
-            WHERE NOT EXISTS (SELECT 1 FROM visits WHERE url = ? AND at = ?)
-            """, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
-        defer { sqlite3_finalize(statement) }
-        var count = 0
-        for visit in visits {
-            guard !cancelled() else { lastHistoryError = "Import cancelled."; return nil }
-            let at = visit.at.timeIntervalSince1970
-            guard at.isFinite,
-                  bind([visit.url.absoluteString, visit.title, at, visit.url.absoluteString, at], to: statement),
-                  sqlite3_step(statement) == SQLITE_DONE else { return nil }
-            count += Int(sqlite3_changes(db))
-            guard sqlite3_reset(statement) == SQLITE_OK, sqlite3_clear_bindings(statement) == SQLITE_OK else { return nil }
-        }
-        guard let marks = insertBookmarks(bookmarks, cancelled: cancelled), !cancelled(), exec("COMMIT") else { return nil }
-        committed = true
-        lastHistoryError = nil
-        if count > 0 { historyDidChange = true }
-        return (count, marks)
-    }
-
-    private func insertBookmarks(_ source: [BookmarkImportItem], cancelled: () -> Bool = { false }) -> BookmarkImportResult? {
-        var seen = Set<String>()
-        let rows = source.filter {
-            ["http", "https"].contains($0.url.scheme?.lowercased() ?? "")
-                && $0.url.host?.isEmpty == false
-                && seen.insert($0.url.absoluteString).inserted
-        }
-        var existing = Set<String>()
-        let urls = rows.map { $0.url.absoluteString }
-        for chunk in urls.chunked(max: variableChunkSize()) {
-            let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
-            guard run("SELECT url FROM bookmarks WHERE url IN (\(placeholders))", chunk, {
-                existing.insert(self.text($0, 0))
-            }) else { return nil }
-        }
-        let fresh = rows.filter { !existing.contains($0.url.absoluteString) }
-        let fallbackDate = Date.now
-        var folders: [String: BookmarkFolder] = [:]
-        guard run("SELECT id, name, position FROM bookmark_folders ORDER BY position", [], { st in
-            let folder = BookmarkFolder(id: self.text(st, 0), name: self.text(st, 1),
-                                        position: Int(sqlite3_column_int64(st, 2)))
-            folders[folder.name.lowercased()] = folder
-        }) else { return nil }
-        var imported = 0, made = 0
-        var nextPosition = (folders.values.map(\.position).max() ?? -1) + 1
-        for (index, item) in fresh.enumerated() {
-            guard !cancelled() else { lastHistoryError = "Import cancelled."; return nil }
-            let name = item.folder?.trimmingCharacters(in: .whitespacesAndNewlines)
-            var folderID: String?
-            if let name, !name.isEmpty {
-                let key = name.lowercased()
-                if let folder = folders[key] { folderID = folder.id }
-                else {
-                    let folder = BookmarkFolder(id: UUID().uuidString, name: name, position: nextPosition)
-                    guard run("INSERT INTO bookmark_folders (id, name, position, created_at) VALUES (?, ?, ?, ?)",
-                              [folder.id, folder.name, folder.position, Date.now.timeIntervalSince1970]) else { return nil }
-                    nextPosition += 1
-                    folders[key] = folder; folderID = folder.id; made += 1
-                }
-            }
-            let folder: Any = folderID.map { (folderAliases[$0] ?? $0) as Any } ?? NSNull()
-            let date = item.at ?? fallbackDate.addingTimeInterval(-Double(index))
-            guard run("INSERT INTO bookmarks (url, title, at, folder_id) VALUES (?, ?, ?, ?)",
-                      [item.url.absoluteString, item.title, date.timeIntervalSince1970, folder]),
-                  sqlite3_changes(db) == 1 else { return nil }
-            imported += 1
-        }
-        return BookmarkImportResult(imported: imported, folders: made)
+        StorageHooks.importBrowserData(self, visits, bookmarks, cancelled)
     }
 
     func bookmarks(limit: Int = 500) -> [Suggestion] {
@@ -1213,7 +1138,7 @@ private final class StoreConnection {
     /// folder already has. Both Macs keep the smaller identity, so the two records settle
     /// on one folder instead of each Mac filing the other's bookmarks back under its own.
     /// Runs inside the caller's transaction.
-    func mergeICloudBookmarkFolder(named name: String, id: String) -> Bool {
+    package func mergeICloudBookmarkFolder(named name: String, id: String) -> Bool {
         guard let existing = bookmarkFolders().first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
             return createBookmarkFolder(named: name, id: id) != nil
         }
@@ -1353,18 +1278,19 @@ private struct StorePendingWrite: Sendable {
     let operation: @Sendable (StoreConnection) -> Bool
 }
 
-final class StoreImportCancellation: @unchecked Sendable {
+package final class StoreImportCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
-    func cancel() { lock.withLock { cancelled = true } }
-    var isCancelled: Bool { lock.withLock { cancelled } }
+    package init() {}
+    package func cancel() { lock.withLock { cancelled = true } }
+    package var isCancelled: Bool { lock.withLock { cancelled } }
 }
 
 private actor StoreBulkWriter {
     private let path: String
     private var folderAliases: [String: String] = [:]
     private var bookmarkAliases: [Int64: Int64] = [:]
-    init(path: String) { self.path = path }
+    package init(path: String) { self.path = path }
 
     struct ImportResult: Sendable {
         let value: (history: Int, bookmarks: BookmarkImportResult)?
@@ -1442,7 +1368,7 @@ private extension Array {
 extension UserDefaults {
     // `nonisolated(unsafe)` for the same reason the standard defaults are: the object is
     // made once and `UserDefaults` is thread-safe by contract — it simply predates Sendable.
-    nonisolated(unsafe) static let vane: UserDefaults = {
+    package nonisolated(unsafe) static let vane: UserDefaults = {
         guard let dir = Store.overrideDirectory else { return .standard }
         return UserDefaults(suiteName: suiteName(forDataDir: dir)) ?? .standard
     }()
@@ -1461,7 +1387,7 @@ extension UserDefaults {
     /// preferences apart and one dir keeps its own across launches. djb2 rather than
     /// `hashValue`: Swift's string hashing is seeded per process and would hand the same
     /// directory a different suite on every launch.
-    nonisolated static func suiteName(forDataDir dir: String) -> String {
+    package nonisolated static func suiteName(forDataDir dir: String) -> String {
         var h: UInt64 = 5381
         for byte in dir.utf8 { h = h &* 33 &+ UInt64(byte) }
         return "vane.datadir." + String(h, radix: 36)
@@ -1469,7 +1395,7 @@ extension UserDefaults {
 
     /// The file `UserDefaults` keeps a suite in. Pure, so `selfcheck --pure` can prove the
     /// arithmetic without deleting anything.
-    nonisolated static func suitePlist(_ suite: String, home: String) -> String {
+    package nonisolated static func suitePlist(_ suite: String, home: String) -> String {
         home + "/Library/Preferences/" + suite + ".plist"
     }
 
@@ -1481,7 +1407,7 @@ extension UserDefaults {
     /// Unlinking it here is worth the one line, but it is not the end of the story: see
     /// `sweepScratchSuites`. Only ever call this on a scratch suite — a suite somebody's real
     /// preferences are in is not this function's business.
-    nonisolated static func dropScratchSuite(_ suite: String) {
+    package nonisolated static func dropScratchSuite(_ suite: String) {
         UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
         droppedSuites.append(suite)
         unlinkSuitePlist(suite)
@@ -1505,8 +1431,8 @@ extension UserDefaults {
     ///
     /// ponytail: a shell that deletes for half a minute, rather than anything that tries to
     /// make cfprefsd forget a domain. These files are a check's litter; nobody reads them.
-    nonisolated static func sweepScratchSuites() {
-        let homes = Set([NSHomeDirectory(), Updater.realHome])
+    package nonisolated static func sweepScratchSuites() {
+        let homes = Set([NSHomeDirectory(), UpdaterHooks.realHome])
         let paths = droppedSuites.flatMap { s in homes.map { suitePlist(s, home: $0) } }
         guard !paths.isEmpty else { return }
         let quoted = paths.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
@@ -1527,7 +1453,7 @@ extension UserDefaults {
     }
 
     nonisolated private static func unlinkSuitePlist(_ suite: String) {
-        for home in Set([NSHomeDirectory(), Updater.realHome]) {
+        for home in Set([NSHomeDirectory(), UpdaterHooks.realHome]) {
             try? FileManager.default.removeItem(atPath: suitePlist(suite, home: home))
         }
     }
@@ -1536,7 +1462,7 @@ extension UserDefaults {
 extension Store {
     /// `identitiesOnly` reads just the sync identities rows already have, with no fields,
     /// and writes nothing (`ICloudApplyContext.identitiesOnly`).
-    func captureICloud(_ enabled: Set<ICloudCategory>, profile: UUID, namespace: String = "",
+    package func captureICloud(_ enabled: Set<ICloudCategory>, profile: UUID, namespace: String = "",
                        identitiesOnly: Bool = false) async throws -> [ICloudItem] {
         await waitForImports()
         guard await flushPendingWrites(), !discarding else { throw CocoaError(.fileWriteUnknown) }
@@ -1552,7 +1478,7 @@ extension Store {
         }
     }
 
-    func applyICloud(_ item: ICloudItem, deleting: Bool, namespace: String = "") async throws {
+    package func applyICloud(_ item: ICloudItem, deleting: Bool, namespace: String = "") async throws {
         let admission = ICloudApplyContext.admission
         let baseline = ICloudApplyContext.baseline
         try ICloudApplyContext.check()
@@ -1583,67 +1509,14 @@ extension Store {
 }
 
 private extension StoreConnection {
-    func iCloudTimestamp(_ row: OpaquePointer, _ column: Int32) throws -> Double {
-        let value = sqlite3_column_double(row, column)
-        guard [SQLITE_INTEGER, SQLITE_FLOAT].contains(sqlite3_column_type(row, column)), value.isFinite else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        return value
-    }
+    // Capturing and applying iCloud records is sync work: it lives in VaneSync
+    // (`StoreICloud`), reached through `StorageHooks`. Background sync only, never a frame.
     func prepareICloudIdentities(namespace: String) -> Bool {
-        guard namespace.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return false }
-        let aliasTable = "icloud_bookmark_aliases" + namespace
-        guard exec("CREATE TABLE IF NOT EXISTS \(aliasTable)(alias TEXT PRIMARY KEY, canonical TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)") else { return false }
-        for table in ["bookmarks", "visits"] {
-            var exists = false
-            guard run("PRAGMA table_info(\(table))", [], { if self.text($0, 1) == "sync_id" { exists = true } }) else { return false }
-            if !exists && !exec("ALTER TABLE \(table) ADD COLUMN sync_id TEXT") { return false }
-        }
-        return true
+        StorageHooks.prepareICloudIdentities(self, namespace)
     }
 
     func captureICloud(_ enabled: Set<ICloudCategory>, profile: UUID, namespace: String = "", identitiesOnly: Bool = false) throws -> [ICloudItem] {
-        if !identitiesOnly { guard prepareICloudIdentities(namespace: namespace) else { throw CocoaError(.fileReadCorruptFile) } }
-        var result: [ICloudItem] = []
-        var serializationError: Error?
-        guard transaction({
-            for (category, table) in [(ICloudCategory.bookmarks, "bookmarks"), (.history, "visits")] where enabled.contains(category) {
-                if identitiesOnly {
-                    // A library that never synced has no identities to read.
-                    var exists = false
-                    guard self.run("PRAGMA table_info(\(table))", [], { if self.text($0, 1) == "sync_id" { exists = true } }) else { return false }
-                    if !exists { continue }
-                    guard self.run("SELECT sync_id FROM \(table) WHERE sync_id IS NOT NULL", [], { row in
-                        result.append(ICloudItem(category: category, id: self.text(row, 0), profileID: profile, parentID: nil, fields: [:]))
-                    }) else { return false }
-                } else {
-                    var missing: [Int64] = []
-                    guard self.run("SELECT id FROM \(table) WHERE sync_id IS NULL", [], { missing.append(sqlite3_column_int64($0, 0)) }) else { return false }
-                    for row in missing {
-                        guard self.run("UPDATE \(table) SET sync_id = ? WHERE id = ?", [UUID().uuidString, row]) else { return false }
-                    }
-                    let folder = category == .bookmarks ? "folder_id" : "NULL"
-                    guard self.run("SELECT sync_id,url,title,at,\(folder) FROM \(table)", [], { row in
-                        do {
-                            let fields: [String: Any] = ["url": self.text(row, 1), "title": self.text(row, 2), "at": try self.iCloudTimestamp(row, 3), "kind": "page", "folderID": sqlite3_column_type(row, 4) == SQLITE_NULL ? NSNull() : self.text(row, 4)]
-                            let encoded = try fields.mapValues { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }
-                            result.append(ICloudItem(category: category, id: self.text(row, 0), profileID: profile, parentID: nil, fields: encoded))
-                        } catch { serializationError = error }
-                    }), serializationError == nil else { return false }
-                }
-                if category == .bookmarks {
-                    guard self.run("SELECT id,name,position FROM bookmark_folders", [], { row in
-                        let fields: [String: Any] = ["name": self.text(row, 1), "position": Int(sqlite3_column_int64(row, 2)), "kind": "folder"]
-                        do {
-                            let encoded = try fields.mapValues { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed]) }
-                            result.append(ICloudItem(category: .bookmarks, id: "folder:" + self.text(row, 0), profileID: profile, parentID: nil, fields: encoded))
-                        } catch { serializationError = error }
-                    }), serializationError == nil else { return false }
-                }
-            }
-            return true
-        }) else { throw serializationError ?? CocoaError(.fileWriteUnknown) }
-        return result
+        try StorageHooks.captureICloud(self, enabled, profile, namespace, identitiesOnly)
     }
 
     func applyICloud(_ source: ICloudItem, deleting: Bool, namespace: String,
@@ -1668,139 +1541,20 @@ private extension StoreConnection {
     }
 
     func applyICloudBody(_ source: ICloudItem, deleting: Bool, namespace: String) throws {
-        var item = source
-        let aliasTable = "icloud_bookmark_aliases" + namespace
-        guard prepareICloudIdentities(namespace: namespace) else { throw CocoaError(.fileWriteUnknown) }
-        if item.category == .bookmarks, !item.id.hasPrefix("folder:") {
-            var canonical: String?, retired = false
-            guard run("SELECT canonical,deleted FROM \(aliasTable) WHERE alias = ?", [item.id], { row in
-                canonical = self.text(row, 0); retired = sqlite3_column_int64(row, 1) != 0
-            }) else { throw CocoaError(.fileReadCorruptFile) }
-            if retired && !deleting { return }
-            if let canonical, deleting, canonical != item.id {
-                // A journal retires losing duplicate identities separately. Their
-                // tombstones must never delete the deterministic surviving bookmark.
-                guard run("UPDATE \(aliasTable) SET deleted=1 WHERE alias=?", [item.id]) else { throw CocoaError(.fileWriteUnknown) }
-                return
-            }
-            if let canonical { item.id = canonical }
-        }
-        if !deleting, !item.id.hasPrefix("folder:") {
-            let table = item.category == .bookmarks ? "bookmarks" : "visits"
-            let folder = item.category == .bookmarks ? "folder_id" : "NULL"
-            var previous: [String: Data] = [:]
-            var serializationError: Error?
-            guard run("SELECT url,title,at,\(folder) FROM \(table) WHERE sync_id = ?", [item.id], { row in
-                do {
-                    let object: [String: Any] = ["url": self.text(row, 0), "title": self.text(row, 1), "at": try self.iCloudTimestamp(row, 2), "folderID": sqlite3_column_type(row, 3) == SQLITE_NULL ? NSNull() : self.text(row, 3)]
-                    previous = try object.mapValues { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed]) }
-                } catch { serializationError = error }
-            }) else { throw CocoaError(.fileReadCorruptFile) }
-            if let serializationError { throw serializationError }
-            if previous.isEmpty, ICloudApplyContext.baseline[source.key] != nil { return }
-            let patch = ICloudApplyContext.reconcile(source, current: previous)
-            item.fields = previous.merging(patch.fields) { _, incoming in incoming }
-        }
-        func value<T: Decodable>(_ key: String, _ type: T.Type) throws -> T {
-            guard let bytes = item.fields[key] else { throw CocoaError(.fileReadCorruptFile) }
-            return try JSONDecoder().decode(type, from: bytes)
-        }
-        if item.id.hasPrefix("folder:") {
-            let id = String(item.id.dropFirst(7))
-            let ok: Bool
-            if deleting {
-                if let ownedID = folderAliases[id], ownedID != id {
-                    // The identity that lost a same-name merge retires; the folder stays.
-                    folderAliases[id] = nil
-                    ok = true
-                } else {
-                    ok = run("UPDATE bookmarks SET folder_id = NULL WHERE folder_id = ?", [id])
-                        && run("DELETE FROM bookmark_folders WHERE id = ?", [id])
-                }
-            } else {
-                var current: [String: Data] = [:]
-                var serializationError: Error?
-                guard run("SELECT name,position FROM bookmark_folders WHERE id = ?", [folderAliases[id] ?? id], { row in
-                    do {
-                        current = ["name": try JSONEncoder().encode(self.text(row, 0)), "position": try JSONEncoder().encode(Int(sqlite3_column_int64(row, 1))), "kind": try JSONEncoder().encode("folder")]
-                    } catch { serializationError = error }
-                }) else { throw CocoaError(.fileReadCorruptFile) }
-                if let serializationError { throw serializationError }
-                if current.isEmpty, ICloudApplyContext.baseline[source.key] != nil { return }
-                item.fields = current.merging(ICloudApplyContext.reconcile(source, current: current).fields) { _, incoming in incoming }
-                let name = try value("name", String.self)
-                let position = try value("position", Int.self)
-                // Existing same-name folders retain the deterministic surviving identity.
-                ok = run("INSERT INTO bookmark_folders(id,name,position,created_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,position=excluded.position", [id, name, position, Date.now.timeIntervalSince1970])
-                    || mergeICloudBookmarkFolder(named: name, id: id)
-            }
-            guard ok else { throw CocoaError(.fileWriteUnknown) }; return
-        }
-        let table = item.category == .bookmarks ? "bookmarks" : "visits"
-        if deleting {
-            let removed: Bool = {
-                if item.category == .bookmarks {
-                    guard self.run("INSERT INTO \(aliasTable)(alias,canonical,deleted) VALUES(?,?,1) ON CONFLICT(alias) DO UPDATE SET deleted=1", [item.id,item.id]),
-                          self.run("UPDATE \(aliasTable) SET deleted=1 WHERE canonical = ?", [item.id]) else { return false }
-                }
-                return self.run("DELETE FROM \(table) WHERE sync_id = ?", [item.id])
-            }()
-            guard removed else { throw CocoaError(.fileWriteUnknown) }
-            if item.category == .history { historyDidChange = true }
-            return
-        }
-        let url = try value("url", String.self), title = try value("title", String.self), at = try value("at", Double.self)
-        guard let parsed = URL(string: url), ["http", "https"].contains(parsed.scheme?.lowercased() ?? ""), at.isFinite else { throw CocoaError(.fileReadCorruptFile) }
-        let folder = try item.fields["folderID"].flatMap { try JSONDecoder().decode(String?.self, from: $0) }
-        let written: Bool = {
-            if item.category == .bookmarks {
-                var collision: String?
-                guard self.run("SELECT sync_id FROM bookmarks WHERE url = ?", [url], { collision = self.text($0, 0) }) else { return false }
-                if let collision, !collision.isEmpty {
-                    let surviving = min(collision, item.id)
-                    for alias in Set([collision, item.id, source.id]) {
-                        guard self.run("INSERT INTO \(aliasTable)(alias,canonical,deleted) VALUES(?,?,0) ON CONFLICT(alias) DO UPDATE SET canonical=excluded.canonical", [alias,surviving]) else { return false }
-                    }
-                    guard self.run("UPDATE \(aliasTable) SET canonical=? WHERE canonical IN (?,?)", [surviving,collision,item.id]) else { return false }
-                    return self.run("UPDATE bookmarks SET title=?,at=?,folder_id=?,sync_id=? WHERE url=?", [title, at, folder.map { (self.folderAliases[$0] ?? $0) as Any } ?? NSNull(), min(collision, item.id), url])
-                }
-            }
-            var rowID: Int64?
-            guard self.run("SELECT id FROM \(table) WHERE sync_id = ?", [item.id], { rowID = sqlite3_column_int64($0, 0) }) else { return false }
-            if let rowID {
-                if item.category == .bookmarks { return self.run("UPDATE bookmarks SET url=?,title=?,at=?,folder_id=? WHERE id=?", [url,title,at,folder.map { (self.folderAliases[$0] ?? $0) as Any } ?? NSNull(),rowID]) }
-                return self.run("UPDATE visits SET url=?,title=?,at=? WHERE id=?", [url,title,at,rowID])
-            }
-            if item.category == .bookmarks { return self.run("INSERT INTO bookmarks(url,title,at,folder_id,sync_id) VALUES(?,?,?,?,?)", [url,title,at,folder.map { (self.folderAliases[$0] ?? $0) as Any } ?? NSNull(),item.id]) }
-            // The same visit under another identity, as when a backup restore brought back
-            // a visit that had no identity yet and capture gave it a new one: one row, and
-            // every Mac settles on the lower identity. The journal retires the other
-            // (`ICloudJournal.markApplied`), so no visit shows twice anywhere.
-            var twin: (row: Int64, id: String?)?
-            guard self.run("SELECT id,sync_id FROM visits WHERE url = ? AND at = ? ORDER BY id LIMIT 1", [url, at], { row in
-                twin = (sqlite3_column_int64(row, 0), sqlite3_column_type(row, 1) == SQLITE_NULL ? nil : self.text(row, 1))
-            }) else { return false }
-            if let twin {
-                guard twin.id.map({ item.id < $0 }) ?? true else { return true }
-                return self.run("UPDATE visits SET sync_id=? WHERE id=?", [item.id, twin.row])
-            }
-            return self.run("INSERT INTO visits(url,title,at,sync_id) VALUES(?,?,?,?)", [url,title,at,item.id])
-        }()
-        guard written else { throw CocoaError(.fileWriteUnknown) }
-        if item.category == .history { historyDidChange = true }
+        try StorageHooks.applyICloudBody(self, source, deleting, namespace)
     }
 }
 
 extension Store {
     /// Two Macs' same-name bookmark folders settle on one identity. Scratch database only.
-    static func iCloudFolderCheck() -> [(String, Bool)] { StoreConnection.iCloudFolderCheck() }
+    package static func iCloudFolderCheck() -> [(String, Bool)] { StoreConnection.iCloudFolderCheck() }
     /// One visit under two sync identities settles on one row and one identity, and a
     /// read-only capture assigns none. Scratch database only.
-    static func iCloudVisitCheck() -> [(String, Bool)] { StoreConnection.iCloudVisitCheck() }
+    package static func iCloudVisitCheck() -> [(String, Bool)] { StoreConnection.iCloudVisitCheck() }
 }
 
 private extension StoreConnection {
-    static func iCloudVisitCheck() -> [(String, Bool)] {
+    package static func iCloudVisitCheck() -> [(String, Bool)] {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("vane-visit-check-\(UUID().uuidString).db").path
         defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
         let db = StoreConnection(path: path), profile = UUID(), url = "https://visited.example/", at = 1_700_000_000.25
@@ -1830,7 +1584,7 @@ private extension StoreConnection {
         ]
     }
 
-    static func iCloudFolderCheck() -> [(String, Bool)] {
+    package static func iCloudFolderCheck() -> [(String, Bool)] {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("vane-folder-check-\(UUID().uuidString).db").path
         defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
         let db = StoreConnection(path: path), profile = UUID()

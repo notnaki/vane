@@ -4,20 +4,6 @@ import CryptoKit
 import ImageIO
 import WebKit
 
-final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(Favicons.redirect(from: response.url, to: request))
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust {
-            completionHandler(.performDefaultHandling, nil)
-        } else { completionHandler(.cancelAuthenticationChallenge, nil) }
-    }
-}
-
 /// Owned by mounted leaves, weakly indexed by one profile cache. No artwork or
 /// view is retained here; a host arrival invalidates only its matching consumers.
 @MainActor final class FaviconHostArrival: @MainActor ObservableObject {
@@ -76,7 +62,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
 /// to a third party — that is a browsing-history feed, and it is not worth a rounder icon.
 /// Ceiling: no ETag/Cache-Control handling, so an icon only changes when the LRU sweep
 /// evicts it; the upgrade path is writing the response headers next to the bytes.
-@MainActor final class Favicons: ObservableObject {
+@MainActor package final class Favicons: ObservableObject {
 
     private static var caches: [UUID: Favicons] = [:]
     private static var retirements: [UUID: Task<Void, Never>] = [:]
@@ -94,7 +80,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     }
 
     @discardableResult
-    static func forget(_ profileID: UUID, retiring: Bool = false, keeping: Set<String> = []) -> Task<Void, Never> {
+    package static func forget(_ profileID: UUID, retiring: Bool = false, keeping: Set<String> = []) -> Task<Void, Never> {
         if retiring { retiredProfiles.insert(profileID) }
         let directory = ProfileManager.faviconDir(for: profileID, in: Store.directory)
         if let running = retirements[profileID] {
@@ -133,18 +119,18 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     /// The file names a profile's pinned and favourite rows keep their icons under.
     /// ponytail: open windows only (their stores and stashed Spaces); a Space no window has
     /// loaded this session loses its rows' files and refetches them on the next visit.
-    static func kept(for profileID: UUID) -> Set<String> {
+    package static func kept(for profileID: UUID) -> Set<String> {
         let homes = TabStore.all.filter { $0.profileID == profileID }.flatMap(\.everyTab)
             .filter { $0.stays && !$0.isPrivate }.compactMap(\.homeURL)
         return Set(homes.flatMap { [pageKey(for: $0), key(for: $0)].compactMap { $0 } })
     }
 
     let profileID: UUID
-    let session: URLSession
+    package let session: URLSession
 
     private let fetchImageData: @Sendable (URL) async -> Data?
 
-    init(profileID: UUID = ProfileManager.defaultID,
+    package init(profileID: UUID = ProfileManager.defaultID,
          fetch: (@Sendable (URL) async -> Data?)? = nil) {
         self.profileID = profileID
         let configuration = URLSessionConfiguration.ephemeral
@@ -277,15 +263,15 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
            let oldest = misses.min(by: { $0.value < $1.value })?.key { misses[oldest] = nil }
     }
 
-    nonisolated static let maxBytes = 512_000     // an icon that big is a mistake, not an icon
-    nonisolated private static let maxFiles = 300
-    nonisolated static let maxPixelDimension = 64
+    package nonisolated static let maxBytes = 512_000     // an icon that big is a mistake, not an icon
+    package nonisolated static let maxFiles = 300
+    package nonisolated static let maxPixelDimension = 64
 
     // MARK: Public
 
     /// Cached icon if there is one, otherwise nil and a fetch starts; `generation` bumps
     /// when it lands.
-    func icon(for url: URL) -> NSImage? {
+    package func icon(for url: URL) -> NSImage? {
         guard !retired, let key = Favicons.key(for: url) else { return nil }
         if let page = Favicons.pageKey(for: url) {
             if let own = memory[page] { return own }
@@ -506,56 +492,17 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
         }
     }
 
-    nonisolated static func fetch(_ url: URL, session: URLSession) async -> Data? {
-        guard !Task.isCancelled, var req = cleanRequest(URLRequest(url: url)) else { return nil }
-        req.timeoutInterval = 8
-        // An icon is small and already compressed, so asking for it uncompressed costs
-        // nothing — and it sidesteps a class of misconfigured server that answers a
-        // gzip-accepting request for /favicon.ico with its cached, gzipped index page.
-        // Seen on a school portal: the same url gave curl the icon and URLSession the html,
-        // and the html decoded to no image, so the host was filed as a miss.
-        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        req.setValue("image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
-        do {
-            let (bytes, response) = try await session.bytes(for: req, delegate: FaviconRequestPolicy())
-            // Stop the underlying transfer on every early return, including unknown-length
-            // and chunked responses. The old data(for:) buffered everything before checking.
-            defer { bytes.task.cancel() }
-            guard (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-                  response.expectedContentLength <= Int64(maxBytes) else { return nil }
-            var data = Data()
-            if response.expectedContentLength > 0 {
-                data.reserveCapacity(Int(response.expectedContentLength))
-            }
-            for try await byte in bytes {
-                guard data.count < maxBytes, !Task.isCancelled else { return nil }
-                data.append(byte)
-            }
-            return data.isEmpty ? nil : data
-        } catch { return nil }
-    }
+    /// Network work lives in VaneMedia (`FaviconWork`): cookieless, size-capped, https-sticky.
+    nonisolated static func fetch(_ url: URL, session: URLSession) async -> Data? { await MediaHooks.faviconFetch(url, session) }
 
     /// A favicon never follows an HTTPS response down to plain HTTP.
     nonisolated static func redirect(from source: URL?, to request: URLRequest) -> URLRequest? {
-        if source?.scheme?.lowercased() == "https", request.url?.scheme?.lowercased() != "https" { return nil }
-        if HTTPSOnly.reachesLocal(request.url, from: source?.host()) { return nil }
-        return cleanRequest(request)
-    }
-
-    nonisolated static func cleanRequest(_ request: URLRequest) -> URLRequest? {
-        guard let scheme = request.url?.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
-        var clean = request
-        clean.httpShouldHandleCookies = false
-        clean.cachePolicy = .reloadIgnoringLocalCacheData
-        for header in ["Cookie", "Authorization", "Proxy-Authorization"] {
-            clean.setValue(nil, forHTTPHeaderField: header)
-        }
-        return clean
+        MediaHooks.faviconRedirect(source, request)
     }
 
     /// The page's own declarations, including touch icons preloaded as images (ManageBac).
     /// Rel and sizes are retained: the URL's filename is not its declaration type.
-    static let linkJS = """
+    package static let linkJS = """
     (function(){var o=[];document.querySelectorAll(\
     "link[rel~='icon' i],link[rel~='apple-touch-icon' i],link[rel~='apple-touch-icon-precomposed' i],link[rel~='preload' i][as='image' i]")\
     .forEach(function(l){if(o.length>=32||!l.href)return;\
@@ -564,7 +511,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     """
 
     struct Declaration {
-        let url: URL
+        package let url: URL
         var rel = "icon"
         var sizes = ""
         var type = ""
@@ -593,7 +540,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
         }
     }
 
-    static func declared(_ value: Any?) -> [URL] {
+    package static func declared(_ value: Any?) -> [URL] {
         guard let entries = value as? NSArray else { return [] }
         let declarations = entries.prefix(32).compactMap { raw -> Declaration? in
             guard let native = raw as? NSDictionary, native.count <= 4 else { return nil }
@@ -654,97 +601,8 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
 
     // MARK: Disk
 
-    /// A dark mark on transparency (such as GitHub's favicon) is an alpha mask, so let
-    /// AppKit/SwiftUI draw it with the surrounding ink in both light and dark chrome.
-    /// Colored artwork, light details, and opaque tiles keep their original pixels.
-    /// Applied on decode so old disk entries benefit without changing the cached bytes.
-    nonisolated static func image(from data: Data) -> NSImage? {
-        guard !data.isEmpty, data.count <= maxBytes else { return nil }
-        guard let bitmap = thumbnail(from: data) ?? vectorBitmap(from: data),
-              bitmap.width > 0, bitmap.height > 0,
-              bitmap.width <= maxPixelDimension, bitmap.height <= maxPixelDimension else { return nil }
-        return displayImage(bitmap)
-    }
-
-    private nonisolated static func thumbnail(from data: Data) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData,
-            [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
-        guard let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelDimension,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true
-        ] as CFDictionary), bitmap.width > 0, bitmap.height > 0,
-              bitmap.width <= maxPixelDimension, bitmap.height <= maxPixelDimension else { return nil }
-        return bitmap
-    }
-
-    private nonisolated static func displayImage(_ bitmap: CGImage) -> NSImage {
-        let image = NSImage(cgImage: bitmap, size: NSSize(width: 16, height: 16))
-        image.isTemplate = isDarkMark(image)
-        // Pin the point size regardless of the site's bitmap resolution.
-        image.size = NSSize(width: 16, height: 16)
-        return image
-    }
-
-    /// ImageIO does not decode SVG. AppKit's SVG representation is a vector; draw it
-    /// into our own small bitmap rather than asking it to create an intrinsic-size image.
-    /// Production callers use a worker for this path, including pre-existing disk entries.
-    private nonisolated static func vectorBitmap(from data: Data) -> CGImage? {
-        guard let vector = NSImage(data: data),
-              vector.size.width.isFinite, vector.size.height.isFinite,
-              vector.size.width > 0, vector.size.height > 0,
-              vector.size.width <= 16_384, vector.size.height <= 16_384,
-              !vector.representations.isEmpty,
-              vector.representations.allSatisfy({ $0.pixelsWide == 0 && $0.pixelsHigh == 0 }),
-              let context = CGContext(data: nil, width: maxPixelDimension, height: maxPixelDimension,
-                bitsPerComponent: 8, bytesPerRow: maxPixelDimension * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        vector.draw(in: NSRect(x: 0, y: 0, width: maxPixelDimension, height: maxPixelDimension),
-                    from: .zero, operation: .copy, fraction: 1)
-        return context.makeImage()
-    }
-
-    private nonisolated static func isDarkMark(_ image: NSImage) -> Bool {
-        guard let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              let context = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8,
-                bytesPerRow: 32 * 4, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                    | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
-        context.draw(source, in: CGRect(x: 0, y: 0, width: 32, height: 32))
-        guard let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
-        var visible = 0
-        var transparent = 0
-        var solid = 0
-        var lowerInk = 0.0
-        var upperInk = 1.0
-        for pixel in 0..<(32 * 32) {
-            let offset = pixel * 4
-            let alpha = Double(bytes[offset + 3])
-            if alpha < 16 { transparent += 1; continue }
-            visible += 1
-            let red = Double(bytes[offset])
-            let green = Double(bytes[offset + 1])
-            let blue = Double(bytes[offset + 2])
-            let high = max(red, green, blue)
-            let low = min(red, green, blue)
-            // Components are premultiplied: compare against alpha, not 255, so a
-            // translucent colored logo is never mistaken for a dark gray mark.
-            guard high <= alpha * 0.35, high - low <= alpha * 0.025 + 1 else { return false }
-            // Require one flat ink, not merely a collection of dark gray tones.
-            // Allow one byte of rounding at antialiased edges after unpremultiplying.
-            let ink = (red + green + blue) / (3 * alpha)
-            lowerInk = max(lowerInk, ink - 1 / alpha)
-            upperInk = min(upperInk, ink + 1 / alpha)
-            guard lowerInk - upperInk <= 0.025 else { return false }
-            if alpha >= 127 { solid += 1 }
-        }
-        return visible >= 32 && transparent >= 32 && solid >= 32
-    }
+    /// Decoding lives in VaneMedia (`FaviconWork.image(from:)`); callers run it off the main actor.
+    nonisolated static func image(from data: Data) -> NSImage? { MediaHooks.faviconImage(data) }
 
     /// Resolve once per profile, never recreate directories from a row's body.
     private lazy var dir = ProfileManager.faviconDir(for: profileID, in: Store.directory)
@@ -803,27 +661,14 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     private struct Icon: @unchecked Sendable {
         let image: NSImage?
         let artwork: Data?
-        nonisolated init(image: NSImage?) {
+        package nonisolated init(image: NSImage?) {
             self.image = image
             artwork = image.flatMap(Favicons.canonicalArtwork)
         }
     }
 
-    /// Decode workers compare rendered artwork, so URL/encoding changes do not restart
-    /// every mounted image transition. The bounded bytes share the image's LRU lifetime.
-    private nonisolated static func canonicalArtwork(_ image: NSImage) -> Data? {
-        let side = maxPixelDimension
-        guard let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
-                bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
-              let bytes = context.data else { return nil }
-        context.clear(CGRect(x: 0, y: 0, width: side, height: side))
-        context.draw(bitmap, in: CGRect(x: 0, y: 0, width: side, height: side))
-        var artwork = Data(bytes: bytes, count: side * side * 4)
-        artwork.append(image.isTemplate ? 1 : 0)
-        return Data(SHA256.hash(data: artwork))
-    }
+    /// Decode workers compare rendered artwork (VaneMedia's `FaviconWork.canonicalArtwork`).
+    private nonisolated static func canonicalArtwork(_ image: NSImage) -> Data? { MediaHooks.faviconArtwork(image) }
 
     private nonisolated static func readData(_ file: URL) -> Data? {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
@@ -852,22 +697,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
         await Task.detached(priority: .utility) {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             for key in keys { try? data.write(to: directory.appendingPathComponent(key)) }
-            Self.prune(in: directory)
+            MediaHooks.faviconPrune(directory)
         }.value
-    }
-
-    /// Oldest-first eviction once the directory gets silly. Modification date is the only
-    /// access record kept, which makes this LRU-by-write rather than true LRU.
-    private nonisolated static func prune(in directory: URL) {
-        let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: directory,
-                                                      includingPropertiesForKeys: [.contentModificationDateKey]),
-              files.count > Favicons.maxFiles else { return }
-        let byAge = files.sorted {
-            let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return a < b
-        }
-        for url in byAge.prefix(files.count - Favicons.maxFiles / 2) { try? fm.removeItem(at: url) }
     }
 }

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import vane
+@testable import VaneSettings
 
 @MainActor final class AppearanceSettingsTests: XCTestCase {
     func testAppearanceReplacesIconAndReadsTheInterfaceStylePreference() async throws {

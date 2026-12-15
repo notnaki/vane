@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 @MainActor final class PasswordManagerLifetimeTests: XCTestCase {
     override func setUp() { TestEnvironment.prepare() }

@@ -4,6 +4,7 @@ import SwiftUI
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneEasel
 
 /// A live card follows redirects (sign-in bounces), so it names the site it ended up on.
 /// Set `VANE_EASEL_SNAPSHOTS=<dir>` to write the captured card for visual sign-off.

@@ -2,8 +2,8 @@ import Foundation
 
 /// Session and sidecar jobs share submission order. Workers never call MainActor, so
 /// legacy synchronous transaction boundaries can drain safely; UI autosave uses flush().
-final class SessionPersistence: @unchecked Sendable {
-    static let shared = SessionPersistence()
+package final class SessionPersistence: @unchecked Sendable {
+    package static let shared = SessionPersistence()
     private let queue = DispatchQueue(label: "Vane.session-persistence", qos: .utility)
     struct Retry: Sendable {
         fileprivate let version: UInt64
@@ -69,7 +69,7 @@ final class SessionPersistence: @unchecked Sendable {
         }
     }
 
-    func perform(file: URL, requiresPendingWrite: Bool = false, _ operation: @escaping @Sendable () -> Bool) async -> Bool {
+    package func perform(file: URL, requiresPendingWrite: Bool = false, _ operation: @escaping @Sendable () -> Bool) async -> Bool {
         guard !isRetired(file) else { return false }
         return await perform { [self] in
             guard !isRetired(file) else { return false }
@@ -128,7 +128,7 @@ final class SessionPersistence: @unchecked Sendable {
         }
     }
 
-    func perform<T: Sendable>(_ operation: @escaping @Sendable () -> T) async -> T {
+    package func perform<T: Sendable>(_ operation: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume(returning: operation()) }
         }
@@ -145,7 +145,7 @@ final class SessionPersistence: @unchecked Sendable {
         return false
     }
 
-    func flush() async -> Bool {
+    package func flush() async -> Bool {
         await perform { [self] in
             // One retry per boundary avoids spinning on persistent storage failure.
             for file in Array(failures.keys) {
@@ -160,18 +160,18 @@ final class SessionPersistence: @unchecked Sendable {
 
 /// Operations which must finish their target write before releasing source tabs.
 /// Quit/restore closes UI admission first, then waits for these accepted intents.
-@MainActor enum PendingSessionTransactions {
+@MainActor package enum PendingSessionTransactions {
     private static var count = 0
     private static var waiters: [CheckedContinuation<Void, Never>] = []
-    static func begin() { count += 1 }
-    static func end() {
+    package static func begin() { count += 1 }
+    package static func end() {
         count -= 1
         if count == 0 {
             let pending = waiters; waiters.removeAll()
             for waiter in pending { waiter.resume() }
         }
     }
-    static func drain() async {
+    package static func drain() async {
         guard count > 0 else { return }
         await withCheckedContinuation { waiters.append($0) }
     }

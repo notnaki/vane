@@ -1,6 +1,7 @@
 import JavaScriptCore
 import XCTest
 @testable import vane
+@testable import VaneReader
 
 @MainActor final class SiteBoostTrustedInputTests: XCTestCase {
     func testZapRejectsSyntheticClicksHoverAndEscapeBeforeAnySideEffect() throws {

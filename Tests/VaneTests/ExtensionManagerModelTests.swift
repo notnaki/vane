@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 @testable import vane
+@testable import VaneExtensions
 
 final class ExtensionManagerModelTests: XCTestCase {
     private let items: [ExtensionManagerModel.Item] = [

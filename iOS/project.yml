@@ -17,23 +17,11 @@ targets:
     sources:
       - Vane
       - Shared
-      # The Mac app's own sync engine, compiled unchanged, so both apps speak the same format.
-      - path: ../Sources/Vane/ICloudModel.swift
-      - path: ../Sources/Vane/ICloudJournal.swift
-      - path: ../Sources/Vane/ICloudTransport.swift
-      - path: ../Sources/Vane/ICloudRemoval.swift
-      - path: ../Sources/Vane/ICloudApplyContext.swift
-      # Finding a Wi-Fi login page when https fails (PageActions.swift).
-      - path: ../Sources/Vane/CaptivePortal.swift
-      # The backup format, to import a Mac backup (MacBackup.swift).
-      - path: ../Sources/Vane/BackupArchive.swift
-      - path: ../Sources/Vane/BackupEncryption.swift
-      # The Mac's ad and tracker blocker: its EasyList converter and built-in list (ContentBlocker.swift).
-      - path: ../Sources/Vane/BlockerRules.swift
-      - path: ../Sources/Vane/BlockerReport.swift
-      - path: ../Sources/Vane/Scriptlets.swift
-      # Translate Page's page scripts, language guesses and batching (Translate.swift).
-      - path: ../Sources/Vane/PageTranslationScripts.swift
+      # The Mac app's shared core (Sources/VaneCore), compiled unchanged: the sync engine and
+      # format, the backup archive (MacBackup.swift), the ad and tracker blocker's EasyList
+      # converter and built-in list (ContentBlocker.swift), and Translate Page's scripts
+      # (Translate.swift). Everything in that folder must build for iOS too.
+      - path: ../Sources/VaneCore
       - path: ../AppIcons/AppIcon.icon
         buildPhase: resources
       - path: ../AppIcons/AppIcon-Candy.icon
