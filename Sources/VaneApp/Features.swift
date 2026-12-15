@@ -16,6 +16,7 @@ import VaneBlocker
 import VaneLockedFolders
 import VaneTranslation
 import VaneDownloads
+import VaneProfiles
 
 /// Connects every feature module to the hooks `vane` declares for it. Called before launch,
 /// and by the test bundle before its first test. See docs/agents/modules.md.
@@ -39,4 +40,5 @@ import VaneDownloads
     LockedFoldersHooks.install()
     TranslationHooks.install()
     DownloadsHooks.install()
+    ProfilesHooks.install()
 }

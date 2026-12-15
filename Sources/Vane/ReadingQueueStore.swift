@@ -21,7 +21,7 @@ private struct ReadingQueueScan: Sendable {
         let store = try ReadingQueueStore(profileID: profileID, directory: directory)
         stores[key] = store; return store
     }
-    static func forget(profileID: UUID, directory: URL,
+    package static func forget(profileID: UUID, directory: URL,
                        cleanup: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws {
         guard profileID != Profile.incognito.id else { return }
         let key = ReadingQueueFiles.profileURL(profileID, in: directory).standardizedFileURL

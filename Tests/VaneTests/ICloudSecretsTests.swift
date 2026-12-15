@@ -3,6 +3,7 @@ import Security
 import CloudKit
 @testable import vane
 @testable import VaneSync
+@testable import VanePasswords
 import VaneCore
 
 @MainActor final class ICloudSecretsTests: XCTestCase {

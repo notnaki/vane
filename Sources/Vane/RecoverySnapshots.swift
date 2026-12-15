@@ -2,7 +2,7 @@ import Foundation
 
 /// Session generations are published atomically. Damaged or unsupported originals are
 /// evidence, never an empty session: preserve them before publishing replacement bytes.
-enum RecoverySnapshots {
+package enum RecoverySnapshots {
     struct Generations: Equatable, Sendable {
         let current: Data?
         let previous: Data?
@@ -57,7 +57,7 @@ enum RecoverySnapshots {
 
     /// Explicit profile deletion also removes its local recovery generations. Other
     /// profiles and user-created/exported library backups remain independent.
-    static func forget(profileID: UUID, in directory: URL) {
+    package static func forget(profileID: UUID, in directory: URL) {
         let fm = FileManager.default
         let names = [ProfileManager.sessionURL(for: profileID, in: directory).lastPathComponent,
                      ProfileManager.spacesURL(for: profileID, in: directory).lastPathComponent,

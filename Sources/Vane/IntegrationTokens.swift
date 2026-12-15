@@ -21,7 +21,7 @@ package struct IntegrationTokens: Sendable {
         package var delete: @Sendable (String, UUID) -> Bool = { IntegrationTokens(profileID: $1).delete(account: $0) }
     }
 
-    static let legacyOrigin = PasswordOrigin(host: "api.github.com")
+    package static let legacyOrigin = PasswordOrigin(host: "api.github.com")
     private static let creator: NSNumber = 0x5661_6E65
     private let profileID: UUID
     private let dataDir: String?

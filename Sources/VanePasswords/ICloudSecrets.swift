@@ -3,6 +3,7 @@ import CryptoKit
 import Security
 import LocalAuthentication
 import VaneCore
+import vane
 
 /// The only boundary permitted to handle the synchronizable secret payloads. Tests inject
 /// an in-memory implementation; neither the journal nor CloudKit sees these values.
@@ -18,38 +19,10 @@ package protocol ICloudSecretsKeychain: Sendable {
     func apply(_ identity: ICloudSecrets.Identity, value: Data?, expected: Data?, admission: @escaping @Sendable () throws -> Void) async throws -> Bool
 }
 
-extension Notification.Name {
-    static let vaneSecretsChanged = Notification.Name("VaneSecretsChanged")
-}
-
 @MainActor package final class ICloudSecrets {
-    package enum Kind: String, Codable, Sendable { case passwords, aiKeys
-        var category: ICloudCategory { self == .passwords ? .passwords : .aiKeys }
-    }
-
-    package struct Identity: Hashable, Codable, Sendable {
-        var kind: Kind
-        var profileID: UUID?
-        package var origin: String?
-        package var account: String
-        static func password(profileID: UUID, origin: String, account: String) -> Self {
-            .init(kind: .passwords, profileID: profileID, origin: origin, account: account)
-        }
-        static func aiKey(account: String) -> Self { .init(kind: .aiKeys, account: account) }
-        func validate() throws {
-            guard account.utf8.count <= 4096 else { throw Failure.invalidData }
-            switch kind {
-            case .passwords:
-                guard let profileID, profileID != Profile.incognito.id,
-                      let origin, let url = URL(string: origin), let parsed = PasswordOrigin(url: url),
-                      parsed.url.absoluteString == origin, parsed != IntegrationTokens.legacyOrigin else {
-                    throw Failure.invalidData
-                }
-            case .aiKeys:
-                guard profileID == nil, origin == nil, !account.isEmpty else { throw Failure.invalidData }
-            }
-        }
-    }
+    package typealias Kind = ICloudSecretTypes.Kind
+    package typealias Identity = ICloudSecretTypes.Identity
+    package typealias Failure = ICloudSecretTypes.Failure
 
     package struct Configuration: Sendable {
         var accessGroup: String
@@ -72,25 +45,6 @@ extension Notification.Name {
         }
     }
 
-    package enum Failure: LocalizedError, Equatable {
-        case unavailable, accountRequired, revoked, keychain(OSStatus), verification, invalidData, resetRequired(ICloudCategory), staleReview, authenticationDenied
-        case revisionLimit(ICloudCategory)
-        package var errorDescription: String? {
-            switch self {
-            case .unavailable: "iCloud Keychain sync needs a signed Vane build with its provisioned Keychain access group."
-            case .accountRequired: "Confirm the Apple Account and review the local merge before syncing secrets."
-            case .revoked: "Secret sync paused because its account or category changed."
-            case .keychain: "Keychain could not complete secret sync. Unlock this Mac's Keychain and check iCloud Passwords & Keychain in System Settings, then try again."
-            case .verification: "The iCloud Keychain copy could not be verified. Your local original was kept. Try syncing again."
-            case .invalidData: "An iCloud Keychain item is unsupported or damaged. Your local credentials were kept."
-            case .resetRequired(let category): "\(category.title) were removed from iCloud Keychain on another Mac. Sync is paused; deliberately enable this category again to merge local copies."
-            case .staleReview: "This credential changed after it was reviewed. Sync again and review the current versions before choosing one."
-            case .authenticationDenied: "Authentication was not completed. Try again and use your Mac login password if Touch ID is unavailable."
-            // Remove-and-re-enable starts a fresh namespace holding one revision per credential.
-            case .revisionLimit(let category): "\(category.title) have too many saved versions in iCloud Keychain to sync. Your local copies were kept. Remove \(category.title) in Settings → iCloud → Remove iCloud Data…, then turn it back on to start a compact copy."
-            }
-        }
-    }
     package struct CloudVersion: Identifiable, Equatable, Sendable {
         package var id: UUID
         package var isDeletion: Bool

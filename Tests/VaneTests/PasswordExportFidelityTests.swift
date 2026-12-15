@@ -1,6 +1,7 @@
 import XCTest
 import Security
 @testable import vane
+@testable import VanePasswords
 @testable import VaneTools
 
 @MainActor final class PasswordExportFidelityTests: XCTestCase {

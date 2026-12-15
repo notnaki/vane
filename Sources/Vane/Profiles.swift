@@ -594,51 +594,10 @@ package struct Space: Identifiable, Codable, Equatable {
         forgetLibraryPreferences(for: id)
         Tab.discardPreparedFirstPage(for: id)
         FavouritePreviews.shared.forget(profileID: id)
-
-        if !sandboxed {
-            // Close the sqlite connection and drop the cached objects before the files go.
-            Favicons.forget(id, retiring: true)
-            Task { await ExtensionHost.removePersistentData(for: id) }
-            ExtensionHost.forget(id)
-            do { try ExtensionCodeStore.removeProfile(id, directory: directory) }
-            catch { NSLog("[vane] Could not remove deleted profile extension code: %@", error.localizedDescription) }
-            Passwords.deleteAll(profileID: id)
-            SitePermissions.resetAll(profileID: id)
-            Self.removeArchivedPreferences(for: id)
-            for key in Self.deletedProfileKeys {
-                UserDefaults.vane.removeObject(forKey: Self.defaultsKey(key, id))
-            }
-            _ = ScopedPaths.replace(nil, at: DownloadLocation.directoryKey(id))
-            UserDefaults.vane.removeObject(forKey: DownloadLocation.pendingDirectoryKey(id))
-            UserDefaults.vane.removeObject(forKey: DownloadLocation.askKey(id))
-            Self.eraseWebsiteData(for: id)
-        }
-
-        let fm = FileManager.default
-        let db = Self.dbURL(for: id, in: directory).path
-        for path in [db, db + "-wal", db + "-shm"] { try? fm.removeItem(atPath: path) }
-        RecoverySnapshots.forget(profileID: id, in: directory)
-        Downloads.forget(id, in: directory)
-        EaselStore.forget(id, directory: directory)
-        do { try ReadingQueueStore.forget(profileID: id, directory: directory) }
-        catch { Toasts.show("Could not remove offline articles: \(error.localizedDescription)") }
-        if !sandboxed {
-            EaselWindow.forget(id)
-            // Every recovery point holds this profile's history and Easels too.
-            Task { await SyncHooks.forgetRecoveryPoints() }
-        }
-        TidyTitles.forget(id)
-        ClosedTabs.forget(profileID: id)
-        Zoom.forget(profile: id)
-        SiteBoosts.forget(profile: id, deleting: true)
-        CertificateTrust.forget(profile: id)
-        ExternalApps.forgetAll(profileID: id)
-        DevicesHooks.forgetAll(id)
-        try? fm.removeItem(at: WorkspaceTemplates.url(profile: id, directory: directory))
-        try? fm.removeItem(at: Self.spacesURL(for: id, in: directory))
-        SnapshotPersistence.removeUnreadableCopies(of: Self.spacesURL(for: id, in: directory))
+        // The profile's data goes in VaneProfiles (`ProfileDataRemoval.remove`).
+        ProfilesHooks.removeData(self, id)
         clearSaveFailure(.spaces(id)); clearSaveFailure(.unreadableSpaces(id))
-        if sandboxed { try? fm.removeItem(at: Self.faviconDir(for: id, in: directory)) }
+        if sandboxed { try? FileManager.default.removeItem(at: Self.faviconDir(for: id, in: directory)) }
         return true
     }
 
@@ -673,48 +632,9 @@ package struct Space: Identifiable, Codable, Equatable {
         Tab.discardPreparedFirstPage(for: id)
         FavouritePreviews.shared.forget(profileID: id)
         await faviconRetirement?.value
-
-        if !sandboxed {
-            // Close the sqlite connection and drop the cached objects before the files go.
-            await Store.forgetAsync(id)
-            await ExtensionHost.removePersistentData(for: id)
-            do { try ExtensionCodeStore.removeProfile(id, directory: directory) }
-            catch { NSLog("[vane] Could not remove deleted profile extension code: %@", error.localizedDescription) }
-            _ = try? await Passwords.perform { Passwords.deleteAll(profileID: id) }
-            SitePermissions.resetAll(profileID: id)
-            Self.removeArchivedPreferences(for: id)
-            for key in Self.deletedProfileKeys {
-                UserDefaults.vane.removeObject(forKey: Self.defaultsKey(key, id))
-            }
-            _ = ScopedPaths.replace(nil, at: DownloadLocation.directoryKey(id))
-            UserDefaults.vane.removeObject(forKey: DownloadLocation.pendingDirectoryKey(id))
-            UserDefaults.vane.removeObject(forKey: DownloadLocation.askKey(id))
-            Self.eraseWebsiteData(for: id)
-        }
-
-        let fm = FileManager.default
-        let db = Self.dbURL(for: id, in: directory).path
-        for path in [db, db + "-wal", db + "-shm"] { try? fm.removeItem(atPath: path) }
-        RecoverySnapshots.forget(profileID: id, in: directory)
-        Downloads.forget(id, in: directory)
-        await EaselStore.waitForRetirement(profileID: id, directory: directory)
-        if !sandboxed {
-            EaselWindow.forget(id)
-            // Every recovery point holds this profile's history and Easels too.
-            Task { await SyncHooks.forgetRecoveryPoints() }
-        }
-        TidyTitles.forget(id)
-        ClosedTabs.forget(profileID: id)
-        Zoom.forget(profile: id)
-        SiteBoosts.forget(profile: id, deleting: true)
-        CertificateTrust.forget(profile: id)
-        ExternalApps.forgetAll(profileID: id)
-        DevicesHooks.forgetAll(id)
-        try? fm.removeItem(at: WorkspaceTemplates.url(profile: id, directory: directory))
-        try? fm.removeItem(at: Self.spacesURL(for: id, in: directory))
-        SnapshotPersistence.removeUnreadableCopies(of: Self.spacesURL(for: id, in: directory))
+        await ProfilesHooks.removeDataAsync(self, id)
         clearSaveFailure(.spaces(id)); clearSaveFailure(.unreadableSpaces(id))
-        if sandboxed { try? fm.removeItem(at: Self.faviconDir(for: id, in: directory)) }
+        if sandboxed { try? FileManager.default.removeItem(at: Self.faviconDir(for: id, in: directory)) }
         return true
     }
 
@@ -723,12 +643,12 @@ package struct Space: Identifiable, Codable, Equatable {
     package static let recoveryNote = " All local recovery points are also deleted, including other profiles’. Exported backups are kept."
 
     /// Per-profile defaults a deleted profile takes with it. Both delete paths use this list.
-    static let deletedProfileKeys = ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions",
+    package static let deletedProfileKeys = ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions",
         ExtensionHost.baseKey, ExtensionHost.identifiersKey, ExtensionHost.namesKey, ExtensionHost.disabledKey, ExtensionHost.bookmarksKey,
         ExtensionConsent.baseKey, HTTPSOnly.exceptionsKey, "actAsChromeHosts", "developerSites", "translateNever", "lastSpace", ExtensionPins.key,
         "extensionSettings", "extensionContentSettings", "extensionMinimumFontSize", ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"]
 
-    static func removeArchivedPreferences(for id: UUID, defaults: UserDefaults = .vane) {
+    package static func removeArchivedPreferences(for id: UUID, defaults: UserDefaults = .vane) {
         defaults.removeObject(forKey: defaultsKey("archivedTabs", id))
         let suffix = suffix(id)
         for base in ["pinShape", "todayShape"] {
@@ -746,67 +666,16 @@ package struct Space: Identifiable, Codable, Equatable {
         Self.removeArchivedPreferences(for: id)
     }
 
-    /// Cookies, localStorage, IndexedDB, caches — everything WebKit keeps for a profile.
-    ///
-    /// Two things the original one-liner got wrong, both found by running the deletion path
-    /// for the first time:
-    ///
-    ///  * `WKWebsiteDataStore.remove(forIdentifier:)` fails while any live instance for that
-    ///    identifier is still around — and one always is, because deleting a profile does
-    ///    not close its windows, and every tab's web view holds the store. The error came
-    ///    back in a completion handler that was spelled `{ _ in }`, so the store, the
-    ///    cookies and the site databases silently stayed on disk.
-    ///  * the default profile was skipped entirely (`if id != defaultID`). It uses
-    ///    `WKWebsiteDataStore.default()`, which has no identifier to remove, so deleting the
-    ///    default profile erased its history and passwords and left every cookie behind.
-    ///
-    /// So: wipe the contents first, which always works and is the part the user actually
-    /// cares about, then try to unregister the store, which only matters for the empty
-    /// directory it leaves behind.
-    ///
-    /// The unregister step reliably fails in the launch that did the deleting —
-    /// `WKWebSiteDataStore Code=1 "Data store is in use (by network process)"` — because
-    /// WebKit's network process still has the store open. Nothing in-process makes it let
-    /// go, so `sweepOrphanedDataStores` finishes the job at the next launch, when nobody
-    /// has opened it yet.
-    ///
-    /// A profile that never opened a page is skipped entirely, because `dataStore(for:)`
-    /// *makes* the store it is asked for: erasing one that has nothing on disk would
-    /// register an empty store on the way to emptying it, and that store is then an orphan
-    /// for the next launch to sweep. Nothing registered is nothing to erase; the cached
-    /// instance, if there is one, is dropped either way.
-    private static func eraseWebsiteData(for id: UUID) {
-        // Only the normal installation's default profile uses `.default()`. A data-dir
-        // instance always has its own named store, including its Personal profile.
-        guard let storeID = dataStoreIdentifier(for: id, dataDirectory: Store.overrideDirectory)
-        else { return erase(for: id) }
-        registeredDataStores { registered in
-            Task { @MainActor in
-                guard registered.contains(storeID) else {
-                    dataStores[id] = nil
-                    return
-                }
-                erase(for: id)
-            }
-        }
+    /// The download-folder choice a deleted profile takes with it. Here because
+    /// `DownloadLocation`'s keys are internal to `vane`; VaneProfiles calls it.
+    package static func forgetDownloadLocation(for id: UUID) {
+        _ = ScopedPaths.replace(nil, at: DownloadLocation.directoryKey(id))
+        UserDefaults.vane.removeObject(forKey: DownloadLocation.pendingDirectoryKey(id))
+        UserDefaults.vane.removeObject(forKey: DownloadLocation.askKey(id))
     }
 
-    /// The erase itself, once the profile is known to have a store worth emptying.
-    private static func erase(for id: UUID) {
-        let store = dataStore(for: id)
-        let storeID = dataStoreIdentifier(for: id, dataDirectory: Store.overrideDirectory)
-        store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
-                         modifiedSince: .distantPast) {
-            MainActor.assumeIsolated {
-                dataStores[id] = nil
-                guard let storeID else { return }
-                WKWebsiteDataStore.remove(forIdentifier: storeID) { error in
-                    // Not fatal — the data is already gone — but never silent again.
-                    if let error { NSLog("Vane: profile store %@ not unregistered: %@", id.uuidString, String(describing: error)) }
-                }
-            }
-        }
-    }
+    /// Closes a deleted profile's database (`Store.forgetAsync`) for VaneProfiles.
+    package static func forgetStoreAsync(_ id: UUID) async { await Store.forgetAsync(id) }
 
     /// Registered stores that no profile owns any more. Pure, so it can be asserted on.
     package nonisolated static func orphanedStores(_ registered: [UUID], keeping live: [UUID]) -> [UUID] {
@@ -874,7 +743,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// 139. Launch after a crash is exactly the cold case — the restore alert spins the
     /// run loop, the deferred sweep
     /// runs, and no window has made a web view yet — so every relaunch crashed again.
-    private static func registeredDataStores(_ done: @escaping @Sendable ([UUID]) -> Void) {
+    package static func registeredDataStores(_ done: @escaping @Sendable ([UUID]) -> Void) {
         WebKitStartup.prepare()
         WKWebsiteDataStore.fetchAllDataStoreIdentifiers(done)
     }

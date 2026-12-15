@@ -37,7 +37,7 @@ package enum Passwords {
     /// that host — your `gh` login, Safari's, a password manager's — and macOS puts up a
     /// "vane wants to use your confidential information" panel for a secret we have no
     /// business reading.
-    private static let creator: NSNumber = 0x5661_6E65
+    package static let creator: NSNumber = 0x5661_6E65
 
     /// The profile *and instance* discriminator. kSecAttrSecurityDomain is a free-text
     /// attribute that is part of an Internet password's primary key, so two profiles can
@@ -51,7 +51,7 @@ package enum Passwords {
     /// directory — the same derivation `UserDefaults.vane`'s suite uses. A test instance
     /// therefore cannot read, overwrite or delete the real app's saved logins, and two test
     /// instances cannot see each other's: the domains never coincide.
-    private static func domain(_ profileID: UUID) -> String? {
+    package static func domain(_ profileID: UUID) -> String? {
         namespace(profileID: profileID, dataDir: Store.overrideDirectory)
     }
 
@@ -87,7 +87,7 @@ package enum Passwords {
     /// every test instance's item for the same host, and the narrowing has to be done by
     /// hand on the results. Getting it wrong fails open — you read, overwrite or delete
     /// somebody else's login — so it lives in one place and is asserted.
-    static func owns(scope: String?, itemDomain: String?) -> Bool {
+    package static func owns(scope: String?, itemDomain: String?) -> Bool {
         scope == nil ? (itemDomain ?? "").isEmpty : itemDomain == scope
     }
 
@@ -147,7 +147,7 @@ package enum Passwords {
         } catch { return false }
     }
 
-    static func saveChecked(origin: PasswordOrigin, account: String, password: String,
+    package static func saveChecked(origin: PasswordOrigin, account: String, password: String,
                             profileID: UUID, replacingExisting: Bool = true, admission: () throws -> Void = {}) throws {
         return try serviceLane.sync {
             defer { invalidate() }
@@ -194,7 +194,7 @@ package enum Passwords {
     /// Like a save, an edit writes a newly added item (see `replace`). A changed identity is
     /// added before the old item is removed, so a primary-key collision is refused with the
     /// original login still in place.
-    static func editChecked(_ login: Login, origin: PasswordOrigin, account: String,
+    package static func editChecked(_ login: Login, origin: PasswordOrigin, account: String,
                             password: String, profileID: UUID) throws {
         return try serviceLane.sync {
             defer { invalidate() }
@@ -260,7 +260,7 @@ package enum Passwords {
         try passwordCheckedForSync(origin: origin, account: account, profileID: profileID, admission: {}, copyMatching: copyMatching)
     }
 
-    static func passwordCheckedForSync(origin: PasswordOrigin, account: String, profileID: UUID,
+    package static func passwordCheckedForSync(origin: PasswordOrigin, account: String, profileID: UUID,
         admission: () throws -> Void,
         copyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching) throws -> String? {
         guard origin != IntegrationTokens.legacyOrigin else { return nil }
@@ -316,52 +316,6 @@ package enum Passwords {
         return fresh
     }
 
-    /// Export bypasses the metadata cache and reads owned persistent references. A failed
-    /// enumeration or secret read must not publish an empty or incomplete password file.
-    package static func exportEntries(profileID: UUID,
-                              copyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching)
-        throws -> [PasswordImport.Entry] {
-        return try serviceLane.sync {
-            var q: [String: Any] = [
-                kSecClass as String: kSecClassInternetPassword,
-                kSecAttrCreator as String: creator,
-                kSecAttrSynchronizable as String: false,
-                kSecReturnAttributes as String: true,
-                kSecReturnPersistentRef as String: true,
-                kSecMatchLimit as String: kSecMatchLimitAll,
-            ]
-            let scope = domain(profileID)
-            if let scope { q[kSecAttrSecurityDomain as String] = scope }
-            var out: CFTypeRef?
-            let status = copyMatching(q as CFDictionary, &out)
-            if status == errSecItemNotFound { return [] }
-            guard status == errSecSuccess, let items = out as? [[String: Any]] else {
-                throw PasswordImport.Failure("Could not read saved passwords from Keychain. No file was exported.")
-            }
-            var entries: [PasswordImport.Entry] = []
-            for item in items where owns(scope: scope, itemDomain: item[kSecAttrSecurityDomain as String] as? String) {
-                if PasswordOrigin(attributes: item) == IntegrationTokens.legacyOrigin { continue }
-                guard let origin = PasswordOrigin(attributes: item),
-                      let ref = item[kSecValuePersistentRef as String] as? Data else {
-                    throw PasswordImport.Failure("A saved login has unsupported attributes. No file was exported.")
-                }
-                var secret: CFTypeRef?
-                let read = copyMatching([
-                    kSecClass as String: kSecClassInternetPassword,
-                    kSecValuePersistentRef as String: ref,
-                    kSecReturnData as String: true,
-                ] as CFDictionary, &secret)
-                guard read == errSecSuccess, let data = secret as? Data,
-                      let password = String(data: data, encoding: .utf8) else {
-                    throw PasswordImport.Failure("Could not read every saved password from Keychain. No file was exported.")
-                }
-                entries.append(PasswordImport.Entry(origin: origin,
-                    account: item[kSecAttrAccount as String] as? String ?? "", password: password))
-            }
-            return entries.sorted { ($0.origin.url.absoluteString, $0.account) < ($1.origin.url.absoluteString, $1.account) }
-        }
-    }
-
     /// `nonisolated(unsafe)` plus an explicit lock, for the same reason `UserDefaults.vane`
     /// is: the keychain is reachable from any thread and this is only a read-through copy.
     private nonisolated(unsafe) static var cached: [UUID: [Login]] = [:]
@@ -408,7 +362,7 @@ package enum Passwords {
         catch { return false }
     }
 
-    static func deleteChecked(origin: PasswordOrigin, account: String, profileID: UUID, admission: () throws -> Void = {}) throws {
+    package static func deleteChecked(origin: PasswordOrigin, account: String, profileID: UUID, admission: () throws -> Void = {}) throws {
         return try serviceLane.sync {
             defer { invalidate() }
             try admission()
@@ -431,7 +385,7 @@ package enum Passwords {
     /// All Vane-owned instance credentials, including opaque profile contexts imported
     /// before the profile category is enabled. The incognito and integration namespaces
     /// never enter this mirror. Read on the existing serial password lane.
-    static func iCloudSnapshot(admission: () throws -> Void = {}) throws -> [ICloudSecrets.Identity: Data] {
+    package static func iCloudSnapshot(admission: () throws -> Void = {}) throws -> [ICloudSecretTypes.Identity: Data] {
         try serialized {
             try admission()
             var output: CFTypeRef?
@@ -448,7 +402,7 @@ package enum Passwords {
             guard let items = output as? [[String: Any]], items.count <= 20_000 else { throw Failure(status: errSecDecode) }
             let dataDir = Store.overrideDirectory
             let base = dataDir.map { namespace(profileID: ProfileManager.defaultID, dataDir: $0)! } ?? "vane"
-            var result: [ICloudSecrets.Identity: Data] = [:]
+            var result: [ICloudSecretTypes.Identity: Data] = [:]
             for item in items {
                 let itemDomain = item[kSecAttrSecurityDomain as String] as? String
                 guard ownsInstance(dataDir: dataDir, itemDomain: itemDomain) else { continue }
@@ -513,7 +467,7 @@ package enum Passwords {
     }
     private static let serviceLane = ServiceLane()
 
-    static func serialized<Value>(_ operation: () throws -> Value) rethrows -> Value {
+    package static func serialized<Value>(_ operation: () throws -> Value) rethrows -> Value {
         try serviceLane.sync(operation)
     }
 
@@ -579,31 +533,6 @@ package enum Passwords {
         if DispatchQueue.getSpecific(key: serviceLane.cancellationKey)?.cancelled == true {
             throw CancellationError()
         }
-    }
-
-    package struct MutationOperations: Sendable {
-        var add: @Sendable (PasswordOrigin, String, String, UUID) throws -> Void = {
-            try saveChecked(origin: $0, account: $1, password: $2, profileID: $3, replacingExisting: false)
-        }
-        var edit: @Sendable (Login, PasswordOrigin, String, String, UUID) throws -> Void = {
-            try editChecked($0, origin: $1, account: $2, password: $3, profileID: $4)
-        }
-        var delete: @Sendable (Login, UUID) throws -> Void = {
-            try deleteChecked(origin: $0.origin, account: $0.account, profileID: $1)
-        }
-        package init() {}
-    }
-    package static func addAsync(origin: PasswordOrigin, account: String, password: String, profileID: UUID,
-                         operations: MutationOperations = .init()) async throws {
-        try await perform { try operations.add(origin, account, password, profileID) }
-    }
-    package static func editAsync(_ login: Login, origin: PasswordOrigin, account: String, password: String,
-                          profileID: UUID, operations: MutationOperations = .init()) async throws {
-        try await perform { try operations.edit(login, origin, account, password, profileID) }
-    }
-    package static func deleteAsync(_ login: Login, profileID: UUID,
-                            operations: MutationOperations = .init()) async throws {
-        try await perform { try operations.delete(login, profileID) }
     }
 
     struct ReviewOperations: Sendable {
@@ -877,7 +806,7 @@ package enum Passwords {
         return true
     }
 
-    static func deleteAll(profileID: UUID, dataDir: String? = Store.overrideDirectory,
+    package static func deleteAll(profileID: UUID, dataDir: String? = Store.overrideDirectory,
                           keychain: IntegrationTokens.Keychain = .system) {
         return serialized {
             defer { invalidate() }

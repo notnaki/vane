@@ -154,7 +154,7 @@ nonisolated enum EaselIntentContext {
             try? FileManager.default.removeItem(at: key)
         }
     }
-    static func waitForRetirement(profileID: UUID, directory: URL) async {
+    package static func waitForRetirement(profileID: UUID, directory: URL) async {
         let key = file(profileID: profileID, directory: directory).standardizedFileURL
         if let pending = retiredTasks[key] { await pending.value }
     }

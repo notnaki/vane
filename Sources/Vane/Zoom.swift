@@ -191,7 +191,7 @@ import WebKit
     }
 
     /// For `ProfileManager.delete`, alongside the other per-profile defaults keys it sweeps.
-    static func forget(profile: UUID) {
+    package static func forget(profile: UUID) {
         defaults.removeObject(forKey: key(profile))
     }
 

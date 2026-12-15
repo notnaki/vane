@@ -89,7 +89,7 @@ package enum AIKeys {
         }
     }
 
-    static func iCloudSnapshot(namespace: String?, accounts: Set<String>, admission: () throws -> Void = {}) throws -> [ICloudSecrets.Identity: Data] {
+    package static func iCloudSnapshot(namespace: String?, accounts: Set<String>, admission: () throws -> Void = {}) throws -> [ICloudSecretTypes.Identity: Data] {
         try lane.withLock {
             try iCloudSnapshot(accounts: accounts, admission: admission) { try readChecked(account: $0, namespace: namespace) }
         }
@@ -98,9 +98,9 @@ package enum AIKeys {
     /// Enumerate only registered API accounts, never the shared service containing
     /// device-local ChatGPT credentials. The reader is the native Keychain boundary.
     static func iCloudSnapshot(accounts: Set<String>, admission: () throws -> Void = {},
-                               read: (String) throws -> String?) throws -> [ICloudSecrets.Identity: Data] {
-        guard accounts.count <= 256 else { throw ICloudSecrets.Failure.invalidData }
-        var result: [ICloudSecrets.Identity: Data] = [:]
+                               read: (String) throws -> String?) throws -> [ICloudSecretTypes.Identity: Data] {
+        guard accounts.count <= 256 else { throw ICloudSecretTypes.Failure.invalidData }
+        var result: [ICloudSecretTypes.Identity: Data] = [:]
         for account in accounts.sorted() {
             try admission()
             if let value = try read(account) { result[.aiKey(account: account)] = Data(value.utf8) }
@@ -108,7 +108,7 @@ package enum AIKeys {
         return result
     }
 
-    static func iCloudApply(account: String, namespace: String?, value: Data?, expected: Data?, admission: () throws -> Void = {}) throws -> Bool {
+    package static func iCloudApply(account: String, namespace: String?, value: Data?, expected: Data?, admission: () throws -> Void = {}) throws -> Bool {
         try lane.withLock {
             try admission()
             guard try readChecked(account: account, namespace: namespace).map({ Data($0.utf8) }) == expected else { return false }

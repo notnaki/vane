@@ -3,6 +3,7 @@ import Security
 import SQLite3
 import UniformTypeIdentifiers
 import vane
+import VanePasswords
 
 /// The half of `Export` that reads a profile, writes files and asks the user (menu items
 /// only). The formats every importer shares (Netscape HTML, escaping) stay in vane's
