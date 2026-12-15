@@ -215,7 +215,7 @@ import WebKit
     /// than asked per tab per render: the page card and the tray both need the answer for
     /// every tab on every pass, and `_isPlayingAudio` is a cross-process property read.
     /// Written only where audibility is already being recomputed, so it cannot drift.
-    private(set) static var playingIDs: Set<UUID> = []
+    package private(set) static var playingIDs: Set<UUID> = []
 
     /// Media running, whether or not the user can hear it. The mini audio player asks this
     /// rather than `isAudible`: muting a tab is not the same as closing its player, and Arc

@@ -377,7 +377,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// (~0.5 MB) outlives its page or the feature.
     var previewSnapshot: NSImage?
     var presentationGeneration = 0
-    var permissionGeneration: UInt = 0
+    package var permissionGeneration: UInt = 0
     let draftProtection = DraftProtection()
     var dialogPolicy = PageDialogPolicy()
     package var readingDocumentGeneration = UUID()

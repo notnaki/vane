@@ -1,4 +1,5 @@
 import Foundation
+import vane
 
 struct FavouritePreviewExtraction: Codable, Sendable {
     package struct Row: Codable, Sendable {

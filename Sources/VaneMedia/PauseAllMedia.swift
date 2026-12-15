@@ -1,4 +1,5 @@
 import WebKit
+import vane
 
 /// Pause All Media: the before-a-meeting button. Pause only — `pauseAll` pauses every
 /// running element in a frame and presses the page's own pause, and never plays, so

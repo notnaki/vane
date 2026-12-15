@@ -2,12 +2,13 @@ import AppKit
 import ImageIO
 import XCTest
 @testable import vane
+@testable import VaneMedia
 
 @MainActor final class NativePageInputBoundsTests: XCTestCase {
     func testPreviewMalformedEntitiesStayLiteralAndValidEntitiesDecode() {
         let malformed = String(repeating: "&", count: 40_000)
-        XCTAssertEqual(Previews.unescape(malformed), malformed)
-        XCTAssertEqual(Previews.unescape("A &amp; B &#x1F642; &#39; &unknown; &abcdefghijk;"),
+        XCTAssertEqual(PreviewMetadata.unescape(malformed), malformed)
+        XCTAssertEqual(PreviewMetadata.unescape("A &amp; B &#x1F642; &#39; &unknown; &abcdefghijk;"),
                        "A & B 🙂 ' &unknown; &abcdefghijk;")
     }
 
