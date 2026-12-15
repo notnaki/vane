@@ -202,7 +202,7 @@ package struct Pins: Codable, Equatable, Sendable {
     /// The tabs sitting *directly* in a folder, in order — not the ones inside a folder
     /// nested in it. What a live folder reconciles against: a sub-folder's rows belong to
     /// the sub-folder, whoever filled it.
-    func children(of folder: UUID) -> [String] {
+    package func children(of folder: UUID) -> [String] {
         entries.filter { $0.parent == folder }.compactMap(\.tab)
     }
 
@@ -398,7 +398,7 @@ package struct Pins: Codable, Equatable, Sendable {
     /// is in. Returns nil when it would be too deep to nest, so the caller can say so
     /// rather than silently making a folder somewhere else.
     @discardableResult
-    mutating func newFolder(named name: String = "New Folder", next to: String? = nil) -> Folder? {
+    package mutating func newFolder(named name: String = "New Folder", next to: String? = nil) -> Folder? {
         let folder = Folder(name: name)
         guard let to, let t = index(of: to) else {
             entries.append(Entry(row: .folder(folder), parent: nil))
@@ -501,7 +501,7 @@ package struct Pins: Codable, Equatable, Sendable {
         relocate(id, to: raw, parent: parent)
     }
 
-    mutating func edit(folder id: UUID, _ change: (inout Folder) -> Void) {
+    package mutating func edit(folder id: UUID, _ change: (inout Folder) -> Void) {
         guard let i = index(of: id), var f = entries[i].folder else { return }
         change(&f)
         if !f.collapsed || f.live == nil {

@@ -17,6 +17,9 @@
 /// flow requires the secret, and there is no way to keep a secret inside an app the user
 /// runs. What it buys is that the redirect cannot be traded for a token by anything but a
 /// real Vane build — which is why the release is the only build that carries it.
-enum OAuthSecret {
+package enum OAuthSecret {
     static let github: String? = nil
+    /// `github`, for VaneLiveFolders. That line stays exactly as it is: the release
+    /// workflow substitutes the secret into it by matching the whole line.
+    package static var gitHub: String? { github }
 }

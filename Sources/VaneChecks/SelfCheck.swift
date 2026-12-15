@@ -4,6 +4,7 @@ import VaneCore
 import VaneDevices
 import VaneEasel
 import VaneImport
+import VaneLiveFolders
 import VanePasswords
 import VaneSync
 import VaneUpdater

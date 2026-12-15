@@ -207,7 +207,7 @@ package enum Look {
     static let iconTile: CGFloat = 24
     static let iconTileRadius: CGFloat = 6
     /// Side margin of a settings pane.
-    static let paneMargin: CGFloat = inset * 4
+    package static let paneMargin: CGFloat = inset * 4
     /// The saved-account list under a login form's username field, for when the field is
     /// narrower than the usernames it holds.
     static let chooserWidth: CGFloat = 280

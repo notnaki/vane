@@ -4,14 +4,14 @@ import Foundation
 
 /// One Keychain value holds the rotating pair, so a relaunch cannot combine tokens from
 /// different grants. Old raw OAuth tokens and personal access tokens remain readable.
-struct GitHubCredential: Codable, Equatable, Sendable {
-    var accessToken: String
+package struct GitHubCredential: Codable, Equatable, Sendable {
+    package var accessToken: String
     var refreshToken: String? = nil
     var expiresAt: Date? = nil
     var refreshExpiresAt: Date? = nil
     private static let prefix = "vane-github-oauth-v1:"
 
-    var stored: String {
+    package var stored: String {
         // These fields are strings and finite dates, all validated when decoding the wire.
         Self.prefix + String(decoding: try! JSONEncoder().encode(self), as: UTF8.self)
     }
@@ -73,8 +73,8 @@ final class GitHubRefreshLock {
     }
 }
 
-@MainActor final class GitHubTokenRenewal {
-    typealias Send = (URLRequest) async -> Result<GitHubCredential, GitHub.Trouble>
+@MainActor package final class GitHubTokenRenewal {
+    package typealias Send = (URLRequest) async -> Result<GitHubCredential, GitHub.Trouble>
     let lockURL: URL
     private let read: () -> Passwords.CredentialRead
     private let write: (String, String) -> Bool
@@ -101,7 +101,7 @@ final class GitHubRefreshLock {
         self.commit = commit
         self.readAsync = readAsync
         self.secret = secret
-        self.send = send ?? Self.request
+        self.send = send ?? LiveFoldersHooks.renewGitHubToken
     }
 
     func token(after token: String, force: Bool = false) async -> Result<GitHubSignedIn, GitHub.Trouble> {
@@ -197,28 +197,5 @@ final class GitHubRefreshLock {
             else { write(next.login, next.credential.stored) }
         if stored { lastCommittedRotation = (previous.fingerprint, next.fingerprint) }
         return stored
-    }
-
-    private static func request(_ request: URLRequest) async -> Result<GitHubCredential, GitHub.Trouble> {
-        let session = URLSession(configuration: .ephemeral, delegate: GitHub.Redirects(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return .failure(.offline) }
-            let error = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String
-            if let error {
-                // GitHub reports OAuth errors with HTTP 200. Only a revoked/expired refresh
-                // token requires reconnecting; server and configuration errors retain it.
-                return .failure(["bad_refresh_token", "expired_refresh_token", "invalid_grant"].contains(error)
-                                ? .unauthorised : .offline)
-            }
-            guard (200..<300).contains(http.statusCode) else {
-                return .failure(GitHub.trouble(status: http.statusCode,
-                                               remaining: http.value(forHTTPHeaderField: "X-RateLimit-Remaining"),
-                                               retryAfter: http.value(forHTTPHeaderField: "Retry-After")) ?? .offline)
-            }
-            guard let grant = GitHubOAuth.refreshedGrant(data) else { return .failure(.offline) }
-            return .success(grant)
-        } catch { return .failure(.offline) }
     }
 }

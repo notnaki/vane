@@ -2668,9 +2668,8 @@ package struct TitleReveal: Equatable, Sendable {
         // a closing tab that there was one.
         if let url = navigationAction.request.url, ExternalApps.isOwn(url.scheme) {
             decisionHandler(.cancel)
-            LiveFolders.shared(for: profileID)
-                .finish(redirect: url, in: self,
-                        isMainFrame: navigationAction.targetFrame?.isMainFrame == true)
+            LiveFoldersHooks.finish(LiveFolders.shared(for: profileID), url, self,
+                                    navigationAction.targetFrame?.isMainFrame == true)
             return
         }
         // A link to another app — zoommtg:, msteams:, mailto:, tel: — is not something
@@ -4873,7 +4872,7 @@ package struct Stash {
     /// result is an index into `others` to insert at.
     /// `nonisolated` for the same reason `pinOrder` is: it is index arithmetic over value
     /// types, and a live folder's rows landing in the wrong section is worth proving offline.
-    nonisolated static func clampedDestination(others: [TabKind], moving: TabKind, to: Int) -> Int {
+    package nonisolated static func clampedDestination(others: [TabKind], moving: TabKind, to: Int) -> Int {
         let low = others.firstIndex { $0 >= moving } ?? others.count
         let high = others.lastIndex { $0 <= moving }.map { $0 + 1 } ?? 0
         return min(max(to, low), max(low, high))

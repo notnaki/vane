@@ -629,7 +629,7 @@ private struct BrowserWindowContent: View {
         .externalAppPrompt(store)
         .modifier(PageTranslationHost(store: store))
         .sheet(isPresented: $store.liveFolderSheet.presented(when: store.profileVisible)) {
-            LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
+            LiveFoldersHooks.sheet(store, nil, LiveFolders.shared(for: store.profileID))
         }
         .sheet(item: $store.tidyPreview.presented(when: store.profileVisible)) { preview in
             TidyPreviewSheet(store: store, preview: preview)
@@ -3892,7 +3892,7 @@ private struct SpaceRow: View {
             .popover(isPresented: $icons.presented(when: shown(space))) { SpaceIcons(store: store, space: space) }
             .popover(isPresented: $theme.presented(when: shown(space))) { ThemeEditor(store: store, space: space) }
             .sheet(isPresented: $live.presented(when: shown(space))) {
-                LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
+                LiveFoldersHooks.sheet(store, nil, LiveFolders.shared(for: store.profileID))
             }
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Rename Space") { renameSpace(space, in: store) }
@@ -4343,7 +4343,7 @@ struct NativeSpaceDotShell: View {
                 // In the Space the window is showing, like "New Folder" beside it in the same menu:
                 // a folder belongs to a Pinned section, and this window draws exactly one.
                 .sheet(isPresented: showLive.presented(when: inputs.profileVisible)) {
-                    LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
+                    LiveFoldersHooks.sheet(store, nil, LiveFolders.shared(for: store.profileID))
                 }
                 .accessibilityHidden(true)
                 .nativeFooterEnvironment(inputs.environment, store: store)
@@ -4749,7 +4749,7 @@ private struct PinnedSection: View {
                     Button("New Live Folder…") { store.askForLiveFolder { open($sheet) } }
                 }
                 .sheet(isPresented: $sheet.presented(when: store.profileVisible)) {
-                    LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
+                    LiveFoldersHooks.sheet(store, nil, LiveFolders.shared(for: store.profileID))
                 }
                 .accessibilityHidden(store.pinnedSectionCollapsed)
                 .accessibilityElement(children: .contain)
@@ -4879,8 +4879,7 @@ private struct FolderRow: View {
                 .environment(\.bufferedSidebarFocus, nil)
         }
         .sheet(isPresented: $editing.presented(when: store.profileVisible)) {
-            LiveFolderSheet(store: store, editing: folder,
-                            live: LiveFolders.shared(for: store.profileID))
+            LiveFoldersHooks.sheet(store, folder, LiveFolders.shared(for: store.profileID))
                 .environment(\.nativeSidebarNavigationRow, nil)
                 .environment(\.bufferedSidebarFocus, nil)
         }

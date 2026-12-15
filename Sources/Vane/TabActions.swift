@@ -5,7 +5,7 @@ import WebKit
 /// The everyday link gestures every browser has and Vane did not: ⌘-click and middle-click
 /// open a link in a new tab *beside* the one it came from, ⇧⌘-click does the same and goes
 /// there, and Escape stops a page that is still loading.
-enum TabActions {
+package enum TabActions {
 
     /// `WKNavigationAction.buttonNumber` is a *mask*, not an index, whatever its name says:
     /// measured against a real mouse it reports 1 for a left click and 4 for a wheel click,
@@ -124,7 +124,7 @@ extension TabActions {
     /// What a typed name means. Trimmed; nothing left means "clear the override and give the
     /// tab its page's own title back", which is the only way out of a rename.
     /// Pure, so the rule is proved rather than trusted to a dialog.
-    static func cleanName(_ input: String) -> String? {
+    package static func cleanName(_ input: String) -> String? {
         let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : name
     }
