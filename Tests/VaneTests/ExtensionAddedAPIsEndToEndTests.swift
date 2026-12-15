@@ -1,0 +1,222 @@
+import AppKit
+import WebKit
+import XCTest
+@testable import vane
+@testable import VaneExtensions
+
+/// The Chromium APIs Vane adds (#881) called by a real installed MV3 extension, in its page
+/// and its service worker: each call must reach the host and come back with Chrome's answer,
+/// not just exist. Windowless: the store's window is never ordered in.
+@MainActor final class ExtensionAddedAPIsEndToEndTests: XCTestCase {
+    private var profile = UUID()
+    private var folder: URL!
+    private var store: TabStore?
+    private var window: NSWindow?
+    private var server: NavigationHTTPFixture!
+
+    /// One probe per namespace; each answers a short string, or `ERR: message`.
+    private static let probe = #"""
+        globalThis.probe = async () => {
+          const out = {};
+          const run = async (name, body) => {
+            try { out[name] = String(await body()); } catch (error) { out[name] = 'ERR: ' + (error?.message ?? error); }
+          };
+          const within = (promise, ms = 8000) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), ms))]);
+          const tab = (await chrome.tabs.query({})).find(tab => /^http/.test(tab.url ?? ''));
+          await run('tabs.query', () => tab ? 'tab' : 'no tab');
+          await run('bookmarks', async () => {
+            const heard = new Promise(resolve => chrome.bookmarks.onCreated.addListener((id, node) => resolve(node.title)));
+            const node = await chrome.bookmarks.create({title: 'Probe ' + location.protocol, url: 'https://probe.example/' + Math.random()});
+            const found = await chrome.bookmarks.search({title: node.title});
+            const tree = await chrome.bookmarks.getTree();
+            const event = await within(heard);
+            await chrome.bookmarks.remove(node.id);
+            return [found.length > 0, tree.length === 1, event === node.title].join();
+          });
+          await run('history', async () => {
+            const url = 'https://history.example/' + Math.random();
+            await chrome.history.addUrl({url});
+            const hits = await chrome.history.search({text: 'history.example', startTime: 0});
+            const visits = await chrome.history.getVisits({url});
+            await chrome.history.deleteUrl({url});
+            const after = await chrome.history.search({text: url, startTime: 0});
+            return [hits.some(item => item.url === url), visits.length > 0, after.length === 0].join();
+          });
+          await run('topSites', async () => Array.isArray(await chrome.topSites.get()));
+          await run('sessions', async () => Array.isArray(await chrome.sessions.getRecentlyClosed()));
+          await run('browsingData', async () => {
+            await chrome.browsingData.removeCache({since: Date.now()});
+            return typeof (await chrome.browsingData.settings()).dataToRemove;
+          });
+          await run('search', () => typeof chrome.search.query);
+          await run('pageCapture', async () => tab ? (await chrome.pageCapture.saveAsMHTML({tabId: tab.id})).size > 0 : 'no tab');
+          await run('management', async () => {
+            const all = await chrome.management.getAll();
+            const self = await chrome.management.getSelf();
+            return [all.some(item => item.id === chrome.runtime.id), self.id === chrome.runtime.id].join();
+          });
+          await run('omnibox', async () => { await chrome.omnibox.setDefaultSuggestion({description: 'Probe'}); return 'set'; });
+          await run('userScripts', async () => {
+            try { await chrome.userScripts.getScripts(); return 'allowed'; }
+            catch (error) { return 'off: ' + error.message; }
+          });
+          await run('contentSettings', async () => {
+            const primaryUrl = 'https://content.example/';
+            await chrome.contentSettings.popups.set({primaryPattern: 'https://content.example/*', setting: 'allow'});
+            const set = (await chrome.contentSettings.popups.get({primaryUrl})).setting;
+            await chrome.contentSettings.popups.clear({});
+            return set;
+          });
+          await run('privacy', async () => typeof (await chrome.privacy.services.searchSuggestEnabled.get({})).value);
+          await run('proxy', async () => (await chrome.proxy.settings.get({})).value.mode);
+          await run('fontSettings', async () => typeof (await chrome.fontSettings.getMinimumFontSize({})).pixelSize);
+          await run('system.cpu', async () => (await chrome.system.cpu.getInfo()).numOfProcessors > 0);
+          await run('system.memory', async () => (await chrome.system.memory.getInfo()).capacity > 0);
+          await run('system.storage', async () => Array.isArray(await chrome.system.storage.getInfo()));
+          await run('system.display', async () => Array.isArray(await chrome.system.display.getInfo()));
+          await run('power', async () => { chrome.power.requestKeepAwake('system'); chrome.power.releaseKeepAwake(); return 'ok'; });
+          await run('idle', async () => ['active', 'idle', 'locked'].includes(await chrome.idle.queryState(60)));
+          await run('tts', async () => (await chrome.tts.getVoices()).length > 0);
+          await run('ttsEngine', () => { chrome.ttsEngine.onSpeak.addListener(() => {}); return 'listening'; });
+          await run('i18n.detectLanguage', async () =>
+            (await chrome.i18n.detectLanguage('Bonjour tout le monde, comment allez-vous aujourd\'hui ?')).languages[0]?.language);
+          await run('storage.managed', async () => JSON.stringify(await chrome.storage.managed.get()));
+          await run('tabs.zoom', async () => tab ? await chrome.tabs.getZoom(tab.id) : 'no tab');
+          await run('tabs.highlight', async () => tab ? typeof (await chrome.tabs.highlight({tabs: [tab.index]})) : 'no tab');
+          await run('badgeTextColor', async () => {
+            await chrome.action.setBadgeTextColor({color: [255, 0, 0, 255]});
+            return (await chrome.action.getBadgeTextColor({})).join();
+          });
+          await run('addHostAccessRequest', async () => {
+            if (!tab) return 'no tab';
+            await chrome.permissions.addHostAccessRequest({tabId: tab.id});
+            return 'requested';
+          });
+          return JSON.stringify(out);
+        };
+        """#
+
+    /// What each probe must answer, in the page and the worker alike.
+    private static let expected: [String: String] = [
+        "tabs.query": "tab",
+        "bookmarks": "true,true,true",
+        "history": "true,true,true",
+        "topSites": "true",
+        "sessions": "true",
+        "browsingData": "object",
+        "search": "function",
+        "pageCapture": "true",
+        "management": "true,true",
+        "omnibox": "set",
+        "contentSettings": "allow",
+        "privacy": "boolean",
+        "proxy": "system",
+        "fontSettings": "number",
+        "system.cpu": "true",
+        "system.memory": "true",
+        "system.storage": "true",
+        "system.display": "true",
+        "power": "ok",
+        "idle": "true",
+        "tts": "true",
+        "ttsEngine": "listening",
+        "i18n.detectLanguage": "fr",
+        "storage.managed": "{}",
+        "tabs.zoom": "1",
+        "tabs.highlight": "object",
+        "badgeTextColor": "255,0,0,255",
+        // Chrome's own refusal: the fixture already has the probed site.
+        "addHostAccessRequest": "ERR: Extension cannot add a host access request for a host it already has access to."
+    ]
+
+    override func setUp() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        profile = UUID()
+        server = try NavigationHTTPFixture()
+        server.pages["/page"] = "<!doctype html><title>Probe page</title><p>Probed.</p>"
+        folder = Store.directory.appendingPathComponent("extension-added-apis-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let permissions = ["tabs", "storage", "bookmarks", "history", "topSites", "sessions", "browsingData", "search", "pageCapture",
+                           "management", "userScripts", "contentSettings", "privacy", "proxy", "fontSettings", "system.cpu",
+                           "system.memory", "system.storage", "system.display", "power", "idle", "tts", "ttsEngine"]
+        let manifest: [String: Any] = [
+            "manifest_version": 3, "name": "Added APIs Fixture", "version": "1.0",
+            "permissions": permissions, "host_permissions": ["http://127.0.0.1/*"],
+            "background": ["service_worker": "worker.js"], "omnibox": ["keyword": "probe"], "action": [:],
+            "tts_engine": ["voices": [["voice_name": "Probe Voice", "lang": "en-US", "event_types": ["end"]]]]
+        ]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
+        try Data(Self.probe.utf8).write(to: folder.appendingPathComponent("probe.js"))
+        try Data("""
+            importScripts('probe.js');
+            chrome.runtime.onMessage.addListener((message, sender, respond) => {
+                if (message !== 'probe') return;
+                probe().then(respond, error => respond('ERR: ' + error.message));
+                return true;
+            });
+            """.utf8).write(to: folder.appendingPathComponent("worker.js"))
+        try Data(#"<title>Fixture page</title><script src="probe.js"></script>"#.utf8).write(to: folder.appendingPathComponent("page.html"))
+    }
+
+    override func tearDown() async throws {
+        ExtensionHost.forget(profile)
+        if let store {
+            store.window = nil
+            store.everyTab.forEach { $0.tearDown() }
+            TabStore.all.removeAll { $0 === store }
+        }
+        window?.close()
+        server.stop()
+        try? FileManager.default.removeItem(at: folder)
+        try await NativeFixtureProfileCleanup.release([profile])
+    }
+
+    private func wait(_ description: String, seconds: Int = 15, until ready: () async throws -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while !(try await ready()) {
+            guard ContinuousClock.now < deadline else { throw ExtensionHost.Failure("Timed out: " + description) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func results(_ script: String, in page: WKWebView) async throws -> [String: String] {
+        let value = try await page.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+        let text = try XCTUnwrap(value as? String)
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String], text)
+    }
+
+    func testEveryAddedAPIAnswersInTheExtensionsPageAndWorker() async throws {
+        let store = TabStore(profileID: profile, session: [])
+        self.store = store
+        let tab = store.newBlankTab()
+        // Never ordered in: the extension sees a window without one on screen.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        self.window = window
+        store.window = window
+        try await wait("loopback server") { server.port != nil }
+        tab.navigate(to: try server.url("/page"))
+        try await wait("probe page") { !tab.web.isLoading && tab.web.title == "Probe page" }
+
+        let host = ExtensionHost.host(for: profile)
+        _ = try await host.load(folder, installing: true) { _ in true }
+        let context = try XCTUnwrap(host.installed.first)
+        host.sync()
+
+        let page = WKWebView(frame: .zero, configuration: try XCTUnwrap(context.webViewConfiguration))
+        page.load(URLRequest(url: context.baseURL.appendingPathComponent("page.html")))
+        try await wait("extension page") { !page.isLoading && page.title == "Fixture page" }
+        defer { page.stopLoading() }
+
+        let inPage = try await results("return await probe();", in: page)
+        let inWorker = try await results("return await chrome.runtime.sendMessage('probe');", in: page)
+        for (name, value) in Self.expected.sorted(by: { $0.key < $1.key }) {
+            XCTAssertEqual(inPage[name], value, "page: \(name)")
+            XCTAssertEqual(inWorker[name], value, "worker: \(name)")
+        }
+        XCTAssertTrue(inPage["userScripts"]?.hasPrefix("off: ") == true, "page: \(inPage["userScripts"] ?? "nil")")
+        XCTAssertEqual(inPage["userScripts"], inWorker["userScripts"])
+        XCTAssertEqual(store.tabs.count, 1, "Bridge requests never become tabs")
+    }
+}
