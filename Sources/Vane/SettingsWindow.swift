@@ -104,55 +104,7 @@ package enum LinkTarget {
     package static let presentationRequest = Notification.Name("VaneSettingsPresentation")
 
     /// Made and shown by VaneSettings (`SettingsHooks.showSettings`).
-    static func show() { SettingsHooks.showSettings(nil) }
-    package static func show() {
-        if let w = window {
-            w.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            NotificationCenter.default.post(name: presentationRequest, object: selection.id)
-            return
-        }
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
-                         styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                         backing: .buffered, defer: false)
-        w.title = SettingsTab.all.first?.title ?? SettingsTab.placeholder.title
-        // Keep both profile columns and all toolbar tabs visible at the minimum width.
-        w.minSize = NSSize(width: 760, height: 520)
-        w.collectionBehavior = [.fullScreenNone]
-        w.isReleasedWhenClosed = false        // closing must not free the instance we keep
-        // Arc's tab bar is a preference-style toolbar: icon over word, the selected one in
-        // a rounded tile, the title centred above, and the whole band a shade lighter than
-        // the content. AppKit draws every part of that; a row of SwiftUI buttons drew none.
-        let toolbar = NSToolbar(identifier: "VaneSettingsTabs")
-        toolbar.delegate = tabs
-        toolbar.displayMode = .iconAndLabel
-        toolbar.allowsUserCustomization = false
-        w.toolbarStyle = .preference
-        w.toolbar = toolbar
-        toolbar.selectedItemIdentifier = NSToolbarItem.Identifier(selection.id)
-        selection.toolbar = toolbar
-        // Before the hosting view: the pane retitles the window as it appears, and it can
-        // only do that once `window` is the one it is inside.
-        window = w
-        // Every `@AppStorage` in this file binds to `UserDefaults.standard` unless told
-        // otherwise, which would leave a test instance's Settings toggles in the user's own
-        // preferences. `UserDefaults.vane` *is* `.standard` in normal use; see Store.swift.
-        let content = NSHostingView(rootView: SettingsView(selection: selection)
-            .font(Look.text)
-            .disclosureGroupStyle(FullHeaderDisclosureStyle())
-            .defaultAppStorage(.vane))
-        // The window owns its bounds and minimum size. SwiftUI's unconstrained
-        // intrinsic measurement can wrap a pane into thousands of points of height
-        // and enlarge this retained window on a section change.
-        content.sizingOptions = []
-        w.contentView = content
-        // Position first, autosave second: setFrameUsingName reports whether there was one.
-        if !w.setFrameUsingName("VaneSettings") { w.center() }
-        w.setFrameAutosaveName("VaneSettings")
-        w.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-        NotificationCenter.default.post(name: presentationRequest, object: selection.id)
-    }
+    package static func show() { SettingsHooks.showSettings(nil) }
 
     /// Open straight at one pane — Help ▸ Keyboard Shortcuts, and anything else that means
     /// "the setting you are after is over there".
@@ -304,7 +256,7 @@ package struct SettingsIcon: View {
 
 /// A title on the left, one control on the right.
 package struct SettingsRow<Trailing: View>: View {
-    let title: String
+    package let title: String
     let icon: String?
     let tint: Color
     @ViewBuilder var trailing: Trailing
@@ -351,7 +303,7 @@ package struct Footnote: View {
 /// A grey title over a card ("Your Data and Settings", "File"), set in from the margin by
 /// the same inset as the rows beneath it, so it lines up with their text.
 package struct SettingsSection<Content: View>: View {
-    let title: String
+    package let title: String
     @ViewBuilder var content: Content
 
     package init(_ title: String, @ViewBuilder content: () -> Content) {
@@ -389,9 +341,9 @@ package struct FullHeaderDisclosureStyle: DisclosureGroupStyle {
 
 /// A compact category whose controls and explanations appear only when requested.
 package struct SettingsDisclosure<Content: View>: View {
-    let title: String
+    package let title: String
     let summary: String
-    let icon: String
+    package let icon: String
     let tint: Color
     @ViewBuilder var content: Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

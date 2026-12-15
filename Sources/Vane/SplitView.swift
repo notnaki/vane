@@ -194,7 +194,7 @@ package struct Split: Equatable, Sendable {
     /// Where a tab dropped on the page card lands: the gap before pane `index`, along the
     /// axis `vertical` names (`index == tabs.count` is after the last pane).
     package struct Slot: Equatable, Sendable {
-        var vertical: Bool
+        package var vertical: Bool
         var index: Int
     }
 
