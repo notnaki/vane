@@ -39,7 +39,7 @@ import VaneCore
 
     /// Inspect existing active, locally approved owners only. Sync never constructs a
     /// host, enables an installation, or copies a runtime permission onto this Mac.
-    static func existingICloudStorageLease(for installation: ICloudExtensionInstallation) throws -> ICloudExtensionStorageLease? {
+    package static func existingICloudStorageLease(for installation: ICloudExtensionInstallation) throws -> ICloudExtensionStorageLease? {
         try ICloudApplyContext.check()
         let ns = installation.namespace
         try ns.validate()
@@ -80,7 +80,7 @@ import VaneCore
             let leases = iCloudStorageLeases.removeValue(forKey: key) ?? []
             for lease in leases { lease.revoke() }
         }
-        ICloudExtensionStorageAdapter.wake()
+        SyncHooks.requestSync()
     }
 
     package struct DataPurgeKey: Hashable {
@@ -640,20 +640,20 @@ import VaneCore
             filterBridges[ObjectIdentifier(context)] = ExtensionFilterBridge(profileID: profileID, context: context,
                 background: backgroundViews.object(forKey: context), changed: { [weak self] in self?.objectWillChange.send() })
         }
-        ICloudExtensionStorageAdapter.wake()
+        SyncHooks.requestSync()
         scheduleWorkerIdentityUpdate()
     }
 
     /// A worker bootstrap is immutable for one native context. Recreate only MV3
     /// workers when the selection changes; see VaneExtensions' `restartStaleWorkers`.
-    func scheduleWorkerIdentityUpdate() { ExtensionHooks.restartStaleWorkers(self) }
+    package func scheduleWorkerIdentityUpdate() { ExtensionHooks.restartStaleWorkers(self) }
 
     private var userScriptHosts: Set<String> = []
     private var userScriptsFlag: WKUserScript?
 
     /// Pages of an extension the user let run user scripts get `chrome.userScripts`; others do not.
     /// The flag goes by host, as `markSafariPages`' does, and runs ahead of the stand-ins.
-    func markUserScriptPages(_ host: String, allowed: Bool) {
+    package func markUserScriptPages(_ host: String, allowed: Bool) {
         guard !host.isEmpty, allowed != userScriptHosts.contains(host) else { return }
         if allowed { userScriptHosts.insert(host) } else { userScriptHosts.remove(host) }
         let others = pageScripts.userScripts.filter { $0 !== userScriptsFlag }
@@ -1416,7 +1416,7 @@ import VaneCore
     }
 
     /// A Safari app extension's context: it gets Safari's APIs, not Vane's Chrome ones.
-    func isSafari(_ context: WKWebExtensionContext) -> Bool { context.baseURL.host.map(safariHosts.contains) ?? false }
+    package func isSafari(_ context: WKWebExtensionContext) -> Bool { context.baseURL.host.map(safariHosts.contains) ?? false }
 
     package func notificationOwner(_ context: WKWebExtensionContext) -> String {
         "\(profileID)/\(context.uniqueIdentifier)"
