@@ -646,9 +646,7 @@ import FoundationModels
         "Host: \(sanitize(url.host() ?? ""))" + (isHomePage(url) ? " (the site's home page)" : "") + "\n"
     }
 
-    nonisolated static func isHomePage(_ url: URL) -> Bool {
-        (url.path.isEmpty || url.path == "/") && url.query == nil
-    }
+    nonisolated static func isHomePage(_ url: URL) -> Bool { TidyTitles.isHomePage(url) }
 
     /// A concise tab name. Short page titles are eligible too.
     static func shortTitle(for title: String, url: URL, vary: Bool = false) async -> String? {
