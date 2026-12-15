@@ -1147,7 +1147,7 @@ struct AdvancedPane: View {
                                icon: "trash.fill", tint: .red) {
                 SettingsCard {
                     SettingsRow("Start over", icon: "trash.fill", tint: .red) {
-                        Button("Erase Everything…") { EraseEverything.ask() }
+                        Button("Erase Everything…") { ToolsHooks.eraseEverything() }
                     }
                     Footnote("Erase all profiles, Spaces, passwords, browsing data, extensions, and settings. Vane asks you to type a confirmation before starting over.")
                 }
@@ -1310,7 +1310,7 @@ struct PrivacyPane: View {
             DispatchQueue.main.async { selection.privacyRequest = nil }
         }
         .sheet(item: $clearing) { captured in
-            ClearDataSheet(profileID: captured.id, profileName: captured.name)
+            ToolsHooks.clearDataSheet(captured.id, captured.name)
         }
         .sheet(item: $managingData) { captured in
             WebsiteDataSheet(profileID: captured.id, profileName: captured.name)
