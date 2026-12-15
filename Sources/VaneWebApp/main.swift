@@ -54,12 +54,18 @@ import WebKit
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        launched = true
         window.makeKeyAndOrderFront(nil)
-        let first = launchURL ?? start, cookies = launchCookies
-        launchCookies = []
-        // The login goes in before the first load, so the page opens signed in.
-        Task { await importCookies(cookies); web.load(URLRequest(url: first)) }
+        // The login goes in before the first load, so the page opens signed in. Opens that
+        // arrive meanwhile still queue (`launched` is false until the first load starts).
+        Task {
+            while !launchCookies.isEmpty {
+                let cookies = launchCookies
+                launchCookies = []
+                await importCookies(cookies)
+            }
+            launched = true
+            web.load(URLRequest(url: launchURL ?? start))
+        }
     }
 
     func importCookies(_ cookies: [HTTPCookie]) async {

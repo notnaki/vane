@@ -87,12 +87,15 @@ public enum WebAppRules {
     }
 
     /// The installed app whose scope matches, longest scope first; between equal scopes
-    /// (the same site from two profiles) the one listed in `prefer`.
-    public static func route(_ url: URL, apps: [(scope: URL, id: String)], prefer: String? = nil) -> String? {
-        apps.filter { inScope(url, scope: $0.scope) }
+    /// (the same site added from two profiles) the one made from `profile`.
+    public static func route(_ url: URL, apps: [(scope: URL, id: String)], profile: String? = nil) -> String? {
+        let mine: ((scope: URL, id: String)) -> Bool = { app in
+            profile.map { app.id == bundleID(scope: app.scope, profile: $0) } ?? false
+        }
+        return apps.filter { inScope(url, scope: $0.scope) }
             .max { a, b in
                 let la = rawPath(a.scope).count, lb = rawPath(b.scope).count
-                return la != lb ? la < lb : (b.id == prefer && a.id != prefer)
+                return la != lb ? la < lb : (mine(b) && !mine(a))
             }?.id
     }
 

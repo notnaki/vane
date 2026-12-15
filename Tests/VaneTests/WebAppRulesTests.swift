@@ -69,9 +69,18 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.route(u("https://example.com/app/x"), apps: apps), "app")
         XCTAssertEqual(WebAppRules.route(u("https://example.com/blog"), apps: apps), "root")
         XCTAssertNil(WebAppRules.route(u("https://other.com/"), apps: apps))
-        let twins = [(scope: u("https://yt.com/"), id: "personal"), (scope: u("https://yt.com/"), id: "work")]
-        XCTAssertEqual(WebAppRules.route(u("https://yt.com/x"), apps: twins, prefer: "work"), "work")
-        XCTAssertEqual(WebAppRules.route(u("https://yt.com/x"), apps: twins, prefer: "personal"), "personal")
+        // The same site from two profiles, nested under a root app: the tab's profile wins
+        // among the longest scopes, whatever order the folder lists them in.
+        let app = u("https://ex.com/app/"), root = u("https://ex.com/")
+        let personal = WebAppRules.bundleID(scope: app, profile: "personal")
+        let work = WebAppRules.bundleID(scope: app, profile: "work")
+        let rootID = WebAppRules.bundleID(scope: root, profile: "personal")
+        for apps in [[(scope: root, id: rootID), (scope: app, id: work), (scope: app, id: personal)],
+                     [(scope: app, id: personal), (scope: app, id: work), (scope: root, id: rootID)]] {
+            XCTAssertEqual(WebAppRules.route(u("https://ex.com/app/x"), apps: apps, profile: "personal"), personal)
+            XCTAssertEqual(WebAppRules.route(u("https://ex.com/app/x"), apps: apps, profile: "work"), work)
+            XCTAssertEqual(WebAppRules.route(u("https://ex.com/blog"), apps: apps, profile: "work"), rootID)
+        }
     }
 
     func testCookiesRoundTripThroughTheHandOffFormat() throws {

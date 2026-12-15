@@ -53,7 +53,11 @@ import WebKit
     /// the next Add to Dock.
     private static func open(_ app: URL, handingOver cookies: [HTTPCookie]) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("WebAppLogins", isDirectory: true)
-        try? FileManager.default.removeItem(at: folder)
+        // Leftovers only: a file younger than a minute may still be on its way to an app.
+        for old in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        where ((try? old.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast) < Date(timeIntervalSinceNow: -60) {
+            try? FileManager.default.removeItem(at: old)
+        }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         let file = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(WebAppRules.cookiesExtension)

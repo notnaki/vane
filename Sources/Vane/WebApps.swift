@@ -50,9 +50,8 @@ import WebKit
     package static func app(for url: URL, profile: UUID? = nil) -> Installed? {
         let all = installed
         guard !all.isEmpty else { return nil }
-        let prefer = profile.flatMap { p in all.first { WebAppRules.inScope(url, scope: $0.scope) }
-            .map { WebAppRules.bundleID(scope: $0.scope, profile: p.uuidString) } }
-        guard let id = WebAppRules.route(url, apps: all.map { ($0.scope, $0.id) }, prefer: prefer) else { return nil }
+        guard let id = WebAppRules.route(url, apps: all.map { ($0.scope, $0.id) }, profile: profile?.uuidString)
+        else { return nil }
         return all.first { $0.id == id }
     }
 
@@ -60,7 +59,12 @@ import WebKit
     /// would is `sender` itself (its "Open in Vane"). If the app has gone (trashed since
     /// the last scan) the url comes back to Vane's own routing.
     package static func open(_ url: URL, from sender: String? = nil, profile: UUID? = nil) -> Bool {
-        guard let app = app(for: url, profile: profile), app.id != sender else { return false }
+        // A web app sending one of its own pages ("Open in Vane") wants Vane, not itself and
+        // not the same site's app from another profile.
+        if let sender, installed.contains(where: { $0.id == sender && WebAppRules.inScope(url, scope: $0.scope) }) {
+            return false
+        }
+        guard let app = app(for: url, profile: profile) else { return false }
         NSWorkspace.shared.open([url], withApplicationAt: app.url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
             guard error != nil else { return }
             Task { @MainActor in
