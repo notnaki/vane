@@ -6506,7 +6506,7 @@ private struct RegenerateTitleItem: View {
 
     var body: some View {
         if aiEnabled && titlesEnabled && TidyTitles.canRegenerate(tab) {
-            Button("Regenerate Title") { Task { await TidyTitles.regenerate(tab) } }
+            Button("Regenerate Title") { Task { await TidyHooks.regenerateTitle(tab) } }
         }
     }
 }

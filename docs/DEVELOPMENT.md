@@ -388,7 +388,7 @@ checks, see [release validation](RELEASING.md#updater-and-distribution-validatio
 | [`Sources/VaneEasel/PageCapture.swift`](../Sources/VaneEasel/PageCapture.swift) | Element and region selection, page snapshots, and capture outputs. |
 | [`Sources/Vane/BatterySaver.swift`](../Sources/Vane/BatterySaver.swift) | Battery-aware suspension and reduced preview/motion policy. |
 | [`Sources/Vane/AppIcon.swift`](../Sources/Vane/AppIcon.swift), [`AppIcons/`](../AppIcons/) | Dock icon selection and bundled Icon Composer assets. |
-| [`Sources/Vane/CloudAI.swift`](../Sources/Vane/CloudAI.swift), [`AIKeys.swift`](../Sources/Vane/AIKeys.swift) | Provider requests, privacy rules, and local API-key storage. |
+| [`Sources/Vane/CloudAI.swift`](../Sources/Vane/CloudAI.swift), [`Sources/VaneAI/CloudAIRequests.swift`](../Sources/VaneAI/CloudAIRequests.swift), [`AIKeys.swift`](../Sources/Vane/AIKeys.swift) | Provider requests, privacy rules, and local API-key storage. |
 | [`Sources/Vane/Passwords.swift`](../Sources/Vane/Passwords.swift) | Keychain integration, autofill, and the selfcheck runner. |
 | [`Sources/VaneUpdater/Updater.swift`](../Sources/VaneUpdater/Updater.swift) | Release checks and authenticated XPC installation; the signed installer checks Gatekeeper and removes update quarantine before the locked, crash-recoverable swap. |
 | [`Tests/VaneTests/`](../Tests/VaneTests/) | XCTest browser and UI regressions. |

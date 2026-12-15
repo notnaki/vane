@@ -21,13 +21,13 @@ import WebKit
 
     /// What is typed in the bar. Survives closing it, so ⌘G can pick the search back up.
     @Published var query = ""
-    @Published private(set) var focusRequest = 0
+    @Published package private(set) var focusRequest = 0
 
     func requestFocus() { focusRequest &+= 1 }
     /// The bar shows Ask on Page instead of find. Reset whenever the bar closes.
     @Published var asking = false
     /// The question Ask opens with: the find query, when the bar's Ask pill was used.
-    var askDraft = ""
+    package var askDraft = ""
     let ask = AskOnPage()
     /// The last query WebKit searched and found nothing for. A count of 0 can also mean "not
     /// searched yet" (a reopened bar, a tab switch), so only this says Ask may be offered.
@@ -284,7 +284,7 @@ private struct FindBarMode: View {
     @ObservedObject var tab: Tab
     var body: some View {
         Group {
-            if session.asking { AskPanel(session: session, ask: session.ask, tab: tab).transition(.opacity) }
+            if session.asking { AIHooks.askPanel(session, session.ask, tab).transition(.opacity) }
             else { FindBarBody(session: session, tab: tab).transition(.opacity) }
         }
         .animation(Motion.reduced ? nil : Look.quick, value: session.asking)

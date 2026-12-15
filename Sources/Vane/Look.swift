@@ -72,7 +72,7 @@ package enum Look {
     /// (`rowTarget`), which is a square around a much smaller glyph: the × now reads a few
     /// points further in than it did, and buying that back by trimming the inset would move
     /// the trailing edge of every row in the app, including the ones with nothing in it.
-    static let rowTrailingInset: CGFloat = 12
+    package static let rowTrailingInset: CGFloat = 12
     /// Tab controls sit near the pill edge while keeping their full press target.
     static let tabRowTrailingInset: CGFloat = 6
     /// A row's trailing glyphs — the speaker and the close × — are pressable squares, not
@@ -171,8 +171,8 @@ package enum Look {
     // Find bar. A strip over the page card rather than a sheet: small type, a field wide
     // enough for a phrase, and a fixed slot for "128 of 250" so stepping through the
     // matches never shuffles the buttons beside it a pixel at a time.
-    static let findFieldWidth: CGFloat = 180
-    static let findCountWidth: CGFloat = 64
+    package static let findFieldWidth: CGFloat = 180
+    package static let findCountWidth: CGFloat = 64
 
     // Split view. Arc's panes are separate sheets inside the one card with a hairline down
     // the gap between them, and the gap is what there is to aim the divider drag at: a 1pt
@@ -338,7 +338,7 @@ package enum Look {
     package static let captionGap: CGFloat = 2
     /// A site row's vertical padding. Derived so a row with one line of title is exactly
     /// `rowHeight` tall with a `control` in it, and a row with a caption grows from there.
-    static let rowPadding: CGFloat = (rowHeight - control) / 2
+    package static let rowPadding: CGFloat = (rowHeight - control) / 2
     /// The zoom stepper: a square −/+ a step inside `control` so it is never taller than
     /// the popup buttons beside it, the gap around the label, and the label's own width,
     /// fixed at "100%" so stepping does not shift the buttons under the pointer.
@@ -353,7 +353,7 @@ package enum Look {
             package let size: CGFloat
             let weight: NSFont.Weight
 
-            var native: NSFont { .systemFont(ofSize: size, weight: weight) }
+            package var native: NSFont { .systemFont(ofSize: size, weight: weight) }
             package var font: Font { Font(native) }
         }
 
