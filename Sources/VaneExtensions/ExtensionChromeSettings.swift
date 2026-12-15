@@ -4,6 +4,7 @@ import JavaScriptCore
 import os
 import Network
 import WebKit
+import vane
 
 /// Chrome's `ChromeSetting` objects for system WebKit, which has none: `privacy`, `proxy.settings`
 /// and `fontSettings`' minimum size, over settings Vane really has. A setting an extension sets

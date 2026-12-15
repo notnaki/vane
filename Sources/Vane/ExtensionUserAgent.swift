@@ -4,7 +4,7 @@ import WebKit
 /// Identity for WebKit-owned extension pages, including pages created after a Develop
 /// change. A controller copies its configuration; its web-view configuration copies
 /// retain these preferences until WebKit snapshots them for an individual page.
-@MainActor final class ExtensionUserAgent {
+@MainActor package final class ExtensionUserAgent {
     private let preferences = WKWebpagePreferences()
     private let views = NSHashTable<WKWebView>.weakObjects()
     private var current = Settings.userAgent
@@ -34,7 +34,7 @@ import WebKit
         for view in views.allObjects { view.customUserAgent = effective }
     }
 
-    func track(_ view: WKWebView) {
+    package func track(_ view: WKWebView) {
         views.add(view)
         view.customUserAgent = effective
     }

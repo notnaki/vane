@@ -31,7 +31,7 @@ package enum Look {
     /// go. Its own number, and a generous one: it is the only corner in the window that is
     /// read *against* the window's own, which macOS 26 rounds hard, and a settings card's
     /// 6pt inside that reads as a pinch rather than as a corner. Arc's is 8–10.
-    static let pageRadius: CGFloat = 10
+    package static let pageRadius: CGFloat = 10
     /// A dark rim stays visible over even the brightest Space wash. The soft outline
     /// shadow belongs to the card shape, so empty and loaded pages have the same edge.
     static let pageRim = Color.black.opacity(0.12)
@@ -391,7 +391,7 @@ package enum Look {
     static let dialogTitle = Typography.dialog.font
     static let shortcut = Typography.shortcut.font
     /// Secondary type: the find field, a download's name, the current space's dot.
-    static let small = Typography.secondary.font
+    package static let small = Typography.secondary.font
     /// The sidebar's symbol buttons: the top row and the footer (16 medium: sidebar.left
     /// 37×29px, arrow.left 30×24, plus 28×28).
     static let icon = Font.system(size: 16, weight: .medium)

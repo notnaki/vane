@@ -702,7 +702,7 @@ import WebKit
         func finish() -> Never {
             permissionTimer?.invalidate()
             if let profileID {
-                ExtensionManagement.close(for: profileID)
+                ExtensionHooks.closeManagement(profileID)
                 ExtensionHost.forget(profileID) // unload; preserve accepted installs for restart
             }
             for window in NSApp.windows where window.isVisible { window.close() }

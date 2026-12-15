@@ -32,29 +32,29 @@ package struct Visit: Identifiable, Hashable, Sendable {
 }
 
 /// One page in history, as `chrome.history` reports it.
-struct HistoryPage: Sendable {
-    let id: Int64
+package struct HistoryPage: Sendable {
+    package let id: Int64
     package let url: String
-    let title: String
-    let last: Date
-    let count: Int
+    package let title: String
+    package let last: Date
+    package let count: Int
 }
 
 /// A saved page as shown in the bookmark manager. Folder ids are strings because folders
 /// are portable UUIDs; bookmark ids stay SQLite row ids so edits survive title/url changes.
-struct Bookmark: Identifiable, Hashable, Sendable {
-    let id: Int64
+package struct Bookmark: Identifiable, Hashable, Sendable {
+    package let id: Int64
     package let url: String
-    let title: String
-    let at: Date
-    let folderID: String?
+    package let title: String
+    package let at: Date
+    package let folderID: String?
 
     var display: String { title.isEmpty ? url : title }
 }
 
-struct BookmarkFolder: Identifiable, Hashable, Sendable {
-    let id: String
-    let name: String
+package struct BookmarkFolder: Identifiable, Hashable, Sendable {
+    package let id: String
+    package let name: String
     let position: Int
 }
 
@@ -79,10 +79,10 @@ package struct BookmarkImportResult: Equatable, Sendable {
 /// interactive connection on the main actor, independent background readers, and one
 /// serial worker for atomic imports plus their deferred interactive mutation log.
 @MainActor package final class Store {
-    static let historyChanged = Notification.Name("vane.historyChanged")
+    package static let historyChanged = Notification.Name("vane.historyChanged")
     static let historySaveStateChanged = Notification.Name("vane.historySaveStateChanged")
     /// Any write to this store landed (history or bookmarks): what `chrome.bookmarks` watches.
-    static let wrote = Notification.Name("vane.storeWrote")
+    package static let wrote = Notification.Name("vane.storeWrote")
     /// Pages whose last visit went: `urls`, or `all` when history was cleared outright.
     package static let visitsRemoved = Notification.Name("vane.visitsRemoved")
 
@@ -438,7 +438,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         return removing(urls, mutate(true, rejected: false, operation: { $0.clearHistory(since: since) }, immediate: { $0.clearHistory(since: since) }))
     }
     /// `chrome.history.deleteRange`: visits from `start` up to, not including, `end`.
-    @discardableResult func deleteVisits(from start: Date, to end: Date) -> Bool {
+    @discardableResult package func deleteVisits(from start: Date, to end: Date) -> Bool {
         let (from, to) = (start.timeIntervalSince1970, end.timeIntervalSince1970)
         return removing(connection.urlsLeaving("v.at >= ?1 AND v.at < ?2", [from, to]),
                         mutate(true, rejected: false, operation: { $0.deleteVisits([from, to]) }, immediate: { $0.deleteVisits([from, to]) }))
@@ -562,7 +562,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         guard !gated else { lastHistoryError = "An import is already in progress."; return nil }
         let result = connection.importBrowserData(visits: visits, bookmarks: bookmarks); publish(); return result
     }
-    func bookmarkFolders() -> [BookmarkFolder] {
+    package func bookmarkFolders() -> [BookmarkFolder] {
         let saved = connection.bookmarkFolders()
         guard !projectedFolders.isEmpty || !deletedFolderIDs.isEmpty else { return saved }
         var out = saved.filter { !deletedFolderIDs.contains($0.id) }
@@ -571,7 +571,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         out += projectedFolders.values.filter { !savedIDs.contains($0.id) && !deletedFolderIDs.contains($0.id) }
         return out.sorted { $0.position < $1.position }
     }
-    @discardableResult func createBookmarkFolder(named rawName: String) -> BookmarkFolder? {
+    @discardableResult package func createBookmarkFolder(named rawName: String) -> BookmarkFolder? {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !discarding, !name.isEmpty, !bookmarkFolders().contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return nil }
         let folder = BookmarkFolder(id: UUID().uuidString, name: name, position: (bookmarkFolders().map(\.position).max() ?? -1) + 1)
@@ -579,7 +579,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         return mutate(folder, rejected: nil, operation: { $0.ensureBookmarkFolder(named: name, id: folder.id) },
                       immediate: { $0.createBookmarkFolder(named: name, id: folder.id) })
     }
-    @discardableResult func renameBookmarkFolder(_ id: String, to rawName: String) -> Bool {
+    @discardableResult package func renameBookmarkFolder(_ id: String, to rawName: String) -> Bool {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         let folders = bookmarkFolders()
         guard !discarding, !name.isEmpty, let folder = folders.first(where: { $0.id == id }),
@@ -587,11 +587,11 @@ package struct BookmarkImportResult: Equatable, Sendable {
         if gated { projectedFolders[id] = BookmarkFolder(id: id, name: name, position: folder.position) }
         return mutate(true, rejected: false, operation: { $0.renameBookmarkFolder(id, to: name) }, immediate: { $0.renameBookmarkFolder(id, to: name) })
     }
-    @discardableResult func deleteBookmarkFolder(_ id: String) -> Bool {
+    @discardableResult package func deleteBookmarkFolder(_ id: String) -> Bool {
         if gated { projectedFolders[id] = nil; deletedFolderIDs.insert(id) }
         return mutate(true, rejected: false, operation: { $0.deleteBookmarkFolder(id) }, immediate: { $0.deleteBookmarkFolder(id) })
     }
-    @discardableResult func updateBookmark(_ sourceID: Int64, url: URL, title: String, folderID: String?) -> Bool {
+    @discardableResult package func updateBookmark(_ sourceID: Int64, url: URL, title: String, folderID: String?) -> Bool {
         let id = canonicalBookmarkID(sourceID)
         guard !discarding, url.scheme == "http" || url.scheme == "https",
               let saved = projectedBookmark(id: id),
@@ -616,7 +616,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         return mutate(true, rejected: false, operation: { $0.updateBookmark(id, url: url, title: title, folderID: folderID) },
                       immediate: { $0.updateBookmark(id, url: url, title: title, folderID: folderID) })
     }
-    @discardableResult func moveBookmarks(_ sourceIDs: Set<Int64>, to folderID: String?) -> Bool {
+    @discardableResult package func moveBookmarks(_ sourceIDs: Set<Int64>, to folderID: String?) -> Bool {
         let ids = Set(sourceIDs.map(canonicalBookmarkID))
         if gated {
             let untouched = ids.subtracting(Set(bookmarkOverrides.keys)).subtracting(deletedBookmarkIDs)
@@ -627,12 +627,12 @@ package struct BookmarkImportResult: Equatable, Sendable {
         }
         return mutate(true, rejected: false, operation: { $0.moveBookmarks(ids, to: folderID) }, immediate: { $0.moveBookmarks(ids, to: folderID) })
     }
-    @discardableResult func deleteBookmarks(_ sourceIDs: Set<Int64>) -> Bool {
+    @discardableResult package func deleteBookmarks(_ sourceIDs: Set<Int64>) -> Bool {
         let ids = Set(sourceIDs.map(canonicalBookmarkID))
         if gated { for id in ids { projectDeletion(id) } }
         return mutate(true, rejected: false, operation: { $0.deleteBookmarks(ids) }, immediate: { $0.deleteBookmarks(ids) })
     }
-    func title(for url: URL) -> String? { connection.title(for: url) }
+    package func title(for url: URL) -> String? { connection.title(for: url) }
     func lastVisit(to url: URL) -> Date? { connection.lastVisit(to: url) }
     package func recent(limit: Int = 100) -> [Suggestion] { connection.recent(limit: limit) }
     package func history(matching query: String = "", limit: Int = 500, interval: DateInterval? = nil) -> [Visit] {
@@ -642,7 +642,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         await historyReader.history(query, limit: limit, interval: interval)
     }
     package func bookmarks(limit: Int = 500) -> [Suggestion] { connection.bookmarks(limit: limit) }
-    func managedBookmarks(matching query: String = "", folderID: String? = nil, unfiledOnly: Bool = false, limit: Int = .max) -> [Bookmark] {
+    package func managedBookmarks(matching query: String = "", folderID: String? = nil, unfiledOnly: Bool = false, limit: Int = .max) -> [Bookmark] {
         let extra = bookmarkOverrides.count + deletedBookmarkIDs.count
         let readLimit = limit == .max ? Int.max : limit.addingReportingOverflow(extra).overflow ? Int.max : limit + extra
         var saved = connection.managedBookmarks(matching: query, folderID: folderID, unfiledOnly: unfiledOnly, limit: readLimit)
@@ -695,14 +695,14 @@ package struct BookmarkImportResult: Equatable, Sendable {
     }
     package func suggest(_ query: String, limit: Int = 8) -> [Suggestion] { connection.suggest(query, limit: limit) }
     // `chrome.history` and `chrome.topSites`; see ExtensionHistory.swift.
-    func historyPages(_ words: [String], from start: Date, to end: Date, limit: Int) -> [HistoryPage] {
+    package func historyPages(_ words: [String], from start: Date, to end: Date, limit: Int) -> [HistoryPage] {
         connection.historyPages(words, from: start, to: end, limit: limit)
     }
-    func historyPage(_ url: String) -> HistoryPage? { connection.historyPage(url) }
-    func visits(to url: String) -> [Visit] { connection.visits("url = ?1 ORDER BY at, id", [url]) }
-    func visits(after id: Int64) -> [Visit] { connection.visits("id > ?1 ORDER BY id LIMIT 500", [id]) }
-    func mostVisited(limit: Int) -> [Suggestion] { connection.mostVisited(limit: limit) }
-    func lastVisitID() -> Int64 { connection.visits("1 ORDER BY id DESC LIMIT 1", []).first?.id ?? 0 }
+    package func historyPage(_ url: String) -> HistoryPage? { connection.historyPage(url) }
+    package func visits(to url: String) -> [Visit] { connection.visits("url = ?1 ORDER BY at, id", [url]) }
+    package func visits(after id: Int64) -> [Visit] { connection.visits("id > ?1 ORDER BY id LIMIT 500", [id]) }
+    package func mostVisited(limit: Int) -> [Suggestion] { connection.mostVisited(limit: limit) }
+    package func lastVisitID() -> Int64 { connection.visits("1 ORDER BY id DESC LIMIT 1", []).first?.id ?? 0 }
     func suggestAsync(_ query: String, limit: Int = 8, scopedTo engine: SearchEngine? = nil) async -> [Suggestion] {
         await suggestionReader.suggest(query, limit: limit, scopedTo: engine)
     }

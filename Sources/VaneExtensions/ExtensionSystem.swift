@@ -1,6 +1,7 @@
 import AppKit
 import IOKit.pwr_mgt
 import NaturalLanguage
+import vane
 
 /// `chrome.system.cpu`, `system.memory`, `system.storage`, `system.display`, `power`, `idle` and
 /// `i18n.detectLanguage` for system WebKit, which has none of them, answered from macOS.

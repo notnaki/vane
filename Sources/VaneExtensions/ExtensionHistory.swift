@@ -1,4 +1,5 @@
 import Foundation
+import vane
 
 /// `chrome.history` and `chrome.topSites` over the profile's history. Vane keeps visits,
 /// not Chrome's URL table: a page's `id` is its first remaining visit's, every visit is a

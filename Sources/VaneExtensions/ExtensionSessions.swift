@@ -1,4 +1,5 @@
 import WebKit
+import vane
 
 /// `chrome.sessions` over ⌘⇧T's list (`ClosedTabs`): the profile's tabs closed in this run
 /// of Vane, newest first. Vane does not reopen closed windows, so every session is a tab.

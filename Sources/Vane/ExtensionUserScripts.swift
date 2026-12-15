@@ -14,7 +14,7 @@ import WebKit
 // runs in the top frame only and does not wait for a returned promise.
 @MainActor package enum ExtensionUserScriptsAPI {
     nonisolated static let permission = "userScripts"
-    nonisolated static let flag = "globalThis[Symbol.for('vane.userScripts')] = true;"
+    package nonisolated static let flag = "globalThis[Symbol.for('vane.userScripts')] = true;"
     private nonisolated static let allowedKey = "extensionUserScriptsAllowed"
     package nonisolated static let storeKey = "extensionUserScripts"
 
@@ -173,7 +173,7 @@ import WebKit
     }
 
     /// Run inside `ExtensionChromiumGaps.script`, with its `api`, `ask`, `answer`, `declared` and `define`.
-    nonisolated static let script = #"""
+    package nonisolated static let script = #"""
         if (globalThis[Symbol.for('vane.userScripts')] === true && declared.has('userScripts')) {
           const call = (op, args = {}, tabId) => ask('userScripts.' + op, args, tabId);
           // A file is read here, from the extension's own package, which the host cannot reach.
@@ -320,7 +320,7 @@ extension ExtensionHost {
         objectWillChange.send()
     }
 
-    func userScriptsAnswer(_ operation: String, _ arguments: [String: Any], for context: WKWebExtensionContext, tab shim: ExtTab?) async throws -> Any {
+    package func userScriptsAnswer(_ operation: String, _ arguments: [String: Any], for context: WKWebExtensionContext, tab shim: ExtTab?) async throws -> Any {
         guard let path = path(of: context), ExtensionUserScriptsAPI.declared(context.webExtension.manifest),
               ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID) else {
             throw Failure("The user has not allowed this extension's user scripts.")
@@ -431,11 +431,12 @@ extension ExtensionHost {
 }
 
 /// Chrome 138's "Allow User Scripts" switch, on the details of an extension that asks for them.
-struct ExtensionUserScriptsOption: View {
+package struct ExtensionUserScriptsOption: View {
     @ObservedObject var host: ExtensionHost
     let entry: ExtensionHost.Entry
+    package init(host: ExtensionHost, entry: ExtensionHost.Entry) { self.host = host; self.entry = entry }
 
-    var body: some View {
+    package var body: some View {
         if host.acceptedManifest(of: entry.path).map(ExtensionUserScriptsAPI.declared) == true {
             VStack(alignment: .leading, spacing: 9) {
                 Text("User Scripts").font(.headline)

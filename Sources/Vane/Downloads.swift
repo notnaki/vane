@@ -19,7 +19,7 @@ import Darwin
     }
 
     /// Drop the list and both on-disk files. Call this when a profile is deleted.
-    static func forget(_ id: UUID, in dir: URL = Store.directory) {
+    package static func forget(_ id: UUID, in dir: URL = Store.directory) {
         if let manager = cache[id] {
             manager.invalidated = true
             manager.destinationRefreshGeneration &+= 1
@@ -147,7 +147,7 @@ import Darwin
     @MainActor package final class Item: ObservableObject, Identifiable {
         package let id: UUID
         /// Retained across launches so downloads from different profiles have one order.
-        let started: Date
+        package let started: Date
         /// Distinct per loaded instance, since a check or another manager can open the
         /// same record ID while this manager still holds its grant.
         fileprivate let scopeOwner = UUID()
@@ -157,12 +157,12 @@ import Darwin
         @Published package var name: String
         /// Destination on disk. Kept spelled `url` because UI.swift and `reveal` read it.
         @Published package var url: URL?
-        @Published var source: URL?
+        @Published package var source: URL?
         /// The last redirect target the transfer followed; resume data replays it.
-        fileprivate(set) var transfer: URL?
+        package fileprivate(set) var transfer: URL?
         /// Which extension asked for this row (`chrome.downloads`), and the URL it named:
         /// not saved, as Chrome's ids are not.
-        fileprivate(set) var byExtension: (id: String, name: String, url: String)?
+        package fileprivate(set) var byExtension: (id: String, name: String, url: String)?
         /// `conflictAction: 'overwrite'`: the name in this folder the finished file takes.
         // ponytail: not saved, so an overwrite a quit interrupts finishes, once resumed,
         // under the stand-in name. Save it in the record if anyone notices.
@@ -183,10 +183,10 @@ import Darwin
         fileprivate var destinationResumeOperation: UUID?
         fileprivate var partialIdentity: FileIdentity?
         @Published var fraction = 0.0
-        @Published var state: State = .running
+        @Published package var state: State = .running
         @Published package var received: Int64 = 0
-        @Published var total: Int64 = 0
-        @Published var completed: Date?
+        @Published package var total: Int64 = 0
+        @Published package var completed: Date?
         @Published package var status: Status = .running
         /// How fast bytes are arriving, smoothed. Zero until two samples are in — an ETA
         /// off the first tick of a transfer is a number made up.
@@ -205,7 +205,7 @@ import Darwin
         /// Save panels grant the selected file, not its containing directory.
         fileprivate var destinationBookmarkIsFile: Bool?
         /// A screenshot listed in Media, not something Vane downloaded.
-        fileprivate(set) var screenshot = false
+        package fileprivate(set) var screenshot = false
         fileprivate var destinationLease: DownloadDestinationLease?
         @Published fileprivate(set) var inspectedDestination: DestinationRequest?
         @Published fileprivate(set) var resumeEligibility = ResumeEligibility.pending
@@ -217,11 +217,11 @@ import Darwin
         private var obs: [NSKeyValueObservation] = []
 
         enum ResumeEligibility: Equatable { case pending, available, unavailable }
-        enum State: Equatable { case running, done, failed(String) }
+        package enum State: Equatable { case running, done, failed(String) }
         package enum Status: Equatable {
             case running, paused, done, missing, failed
             /// Paused and interrupted rows are the ones a resume can be offered for.
-            var isLive: Bool { self == .running || self == .paused }
+            package var isLive: Bool { self == .running || self == .paused }
         }
 
         init(_ download: WKDownload, name: String) {
@@ -597,7 +597,7 @@ import Darwin
     }
 
     /// Returns at the next save (or other change an extension can see), or after `limit`.
-    func nextChange(within limit: Duration) async {
+    package func nextChange(within limit: Duration) async {
         let id = UUID()
         await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
             let timer = Task { [weak self] in
@@ -936,7 +936,7 @@ import Darwin
     /// An extension's download, with the profile's cookies, into this list like any other.
     /// `path` is already checked (`ExtensionDownloadsAPI.relativePath`); the row comes back
     /// once WebKit knows where the file goes.
-    func start(_ request: URLRequest, path: [String]?, overwrite: Bool, saveAs: Bool,
+    package func start(_ request: URLRequest, path: [String]?, overwrite: Bool, saveAs: Bool,
                by: (id: String, name: String, url: String), in window: NSWindow?) async throws -> Item {
         guard !invalidated, profileID != Profile.incognito.id else { throw ExtensionHost.Failure("Downloads are unavailable.") }
         let web = profileResumer()
@@ -1064,7 +1064,7 @@ import Darwin
 
     /// Unicode Bidi_Control characters can disguise a file's extension. Strip them from
     /// new suggestions and history labels, leaving existing destination URLs untouched.
-    nonisolated static func filenameWithoutBidiControls(_ name: String) -> String {
+    package nonisolated static func filenameWithoutBidiControls(_ name: String) -> String {
         let controls = CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}")
         return name.components(separatedBy: controls).joined()
     }
@@ -1701,7 +1701,7 @@ import Darwin
 
     /// Stop a transfer for good and take the half-written file with it. Distinct from
     /// `pause`, which keeps both the partial file and the resume data on purpose.
-    func cancel(_ item: Item) {
+    package func cancel(_ item: Item) {
         guard items.contains(where: { $0 === item }), item.status.isLive || item.retryPending else { return }
         item.operation = UUID()
         if item.destinationResumeOperation != nil {
@@ -1744,11 +1744,11 @@ import Darwin
         save()
     }
 
-    static let cancelledText = "Cancelled"
+    package static let cancelledText = "Cancelled"
 
     /// Takes a row out of the list. The file on disk is left alone: the Library is a list
     /// of what happened, and forgetting an entry is not the same as deleting a download.
-    func forget(_ item: Item) {
+    package func forget(_ item: Item) {
         guard items.contains(where: { $0 === item }) else { return }
         if item.status.isLive || item.retryPending { cancel(item) }
         item.operation = UUID()
@@ -1768,7 +1768,7 @@ import Darwin
     }
 
     /// Clicking a finished download opens it, the way it does in Arc's Library.
-    func open(_ item: Item) {
+    package func open(_ item: Item) {
         if asynchronousDestinationInspection { inspectForFileAction(item, reveal: false); return }
         guard let url = restoredDestination(item),
               FileManager.default.fileExists(atPath: url.path) else {
@@ -1778,7 +1778,7 @@ import Darwin
         NSWorkspace.shared.open(url)
     }
 
-    func reveal(_ item: Item) {
+    package func reveal(_ item: Item) {
         if asynchronousDestinationInspection { inspectForFileAction(item, reveal: true); return }
         // The row may have been finished weeks ago; do not open Finder onto nothing.
         guard let url = restoredDestination(item),
@@ -2732,7 +2732,7 @@ extension Downloads {
 /// and a second before the next one asks. The answer holds for the rest of the page.
 /// A click or key counts for the page on screen in the window that got it, not for every tab.
 @MainActor enum AutoDownloads {
-    struct State { var input: TimeInterval; var document: UUID; var count = 0; var verdict: Bool?; var asking = false }
+    package struct State { var input: TimeInterval; var document: UUID; var count = 0; var verdict: Bool?; var asking = false }
     enum Decision { case allow, ask, refuse }
     /// Stamped on every button press and key-down (see `note`): one stamp per click, shared
     /// by that click's `mousedown`, `mouseup` and `click`, so neither a pop-up nor a download

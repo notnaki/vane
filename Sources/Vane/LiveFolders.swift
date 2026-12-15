@@ -168,7 +168,7 @@ package enum GitHub {
         }
     }
 
-    enum State: String, Sendable {
+    package enum State: String, Sendable {
         case open, draft, merged, closed, unavailable
 
         var badge: String {

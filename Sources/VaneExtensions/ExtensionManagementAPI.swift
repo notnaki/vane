@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import WebKit
+import vane
 
 /// `chrome.management` for system WebKit, which has none, over Vane's own list of
 /// installed extensions: the profile's, as the Extensions page shows them. Turning one on

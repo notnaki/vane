@@ -1,4 +1,5 @@
 import Foundation
+import vane
 
 /// Pure presentation rules: counts belong to this profile, independent of search.
 enum ExtensionManagerModel {

@@ -193,7 +193,7 @@ import WebKit
     static func committed(_ tab: Tab) { push(tab) }
 
     /// A Notifications answer changed (or every answer was reset).
-    static func permissionChanged() {
+    package static func permissionChanged() {
         answers.removeAll()
         for tab in TabStore.all.flatMap(\.everyTab) where tab.existingWeb != nil { push(tab) }
     }
@@ -464,7 +464,7 @@ import WebKit
 // not woken: `loadBackgroundContent` does nothing to a loaded worker, so the event waits for
 // its next poll (any listener added or notification it creates). Chrome dispatches directly.
 // ponytail: no images or templates beyond basic text; list items and progress become text.
-@MainActor enum ExtensionNotifications {
+@MainActor package enum ExtensionNotifications {
     private struct Owner {
         var live: [String: (options: [String: Any], shown: ContinuousClock.Instant)] = [:]
         var events: [[String: Any]] = []
@@ -488,7 +488,7 @@ import WebKit
 
     /// `owner` is the profile and the extension's unique identifier; `name` its display name;
     /// `wake` loads its background.
-    static func answer(_ operation: String, _ arguments: [String: Any], owner: String, name: String,
+    package static func answer(_ operation: String, _ arguments: [String: Any], owner: String, name: String,
                        wake: (@MainActor () -> Void)? = nil) async throws -> Any {
         let id = arguments["id"] as? String ?? ""
         if let wake { owners[owner, default: Owner()].wake = wake }

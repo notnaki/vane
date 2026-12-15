@@ -7,8 +7,8 @@ import WebKit
 /// and calls that answer as Chrome does for an extension outside the store or outside
 /// ChromeOS kiosk mode. Each uses what Vane has: its tab unloading, its sidebar selection,
 /// its per-site zoom, its badge, Site Control's access switch and its store updater.
-@MainActor enum ExtensionExtrasAPI {
-    nonisolated static func handles(_ operation: String) -> Bool {
+@MainActor package enum ExtensionExtrasAPI {
+    package nonisolated static func handles(_ operation: String) -> Bool {
         ["tabs.", "action.", "permissions.", "runtime."].contains { operation.hasPrefix($0) }
     }
 
@@ -17,7 +17,7 @@ import WebKit
     nonisolated static let restartAfterDelayError = "API available only for ChromeOS kiosk mode."
 
     /// Run inside `ExtensionChromiumGaps.script`, with its `api`, `ask`, `answer`, `reply` and `define`.
-    nonisolated static let script = #"""
+    package nonisolated static let script = #"""
         {
           const tabs = api.tabs;
           const current = async tabId => {
@@ -223,7 +223,7 @@ import WebKit
 }
 
 extension ExtensionHost {
-    func extrasAnswer(_ operation: String, _ arguments: [String: Any], for context: WKWebExtensionContext, tab shim: ExtTab?) async throws -> Any {
+    package func extrasAnswer(_ operation: String, _ arguments: [String: Any], for context: WKWebExtensionContext, tab shim: ExtTab?) async throws -> Any {
         // A tab the extension named: WebKit already refused one it does not know or may not see.
         func named() throws -> Tab {
             guard let tab = shim?.tab, shim?.store?.profileID == profileID else { throw Failure("No tab with that id.") }

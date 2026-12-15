@@ -5,7 +5,7 @@ import WebKit
 /// `chrome.sidePanel` for system WebKit, which has no such API. A script defines the
 /// namespace in the extension's worker and pages; the host docks the panel page beside
 /// the browser page. Vendor resources remain unchanged.
-@MainActor enum ExtensionSidePanelAPI {
+@MainActor package enum ExtensionSidePanelAPI {
     /// Never a resource: the host consumes this URL before anything can load it.
     nonisolated static let bridgePath = "/__vane_side_panel__"
     nonisolated static let permission = "sidePanel"
@@ -14,7 +14,7 @@ import WebKit
     // host callback every extension context (workers included) can reach. Reads answer
     // from this context's own mirror; a two-way bridge is the upgrade if an extension
     // needs another context's options, `runtime.getContexts` or `onOpened`/`onClosed`.
-    nonisolated static let script = #"""
+    package nonisolated static let script = #"""
         ;(() => {
           // Chrome's API: Safari app extensions get Safari's (`ExtensionChromiumGaps.safariFlag`).
           if (globalThis[Symbol.for('vane.safari.extension')] === true) return;
@@ -112,7 +112,7 @@ import WebKit
     }
 
     /// The panel page: inside the owning extension, and never the bridge itself.
-    nonisolated static func page(_ path: String, base: URL) -> URL? {
+    package nonisolated static func page(_ path: String, base: URL) -> URL? {
         guard let components = URLComponents(string: path), components.scheme == nil, components.host == nil,
               let url = URL(string: path, relativeTo: base)?.absoluteURL,
               url.scheme == base.scheme, url.host == base.host, url.port == base.port,

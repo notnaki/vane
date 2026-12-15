@@ -32,7 +32,7 @@ import VaneCore
     /// The active profile's host. One host — one controller, one extension set, one set of
     /// background pages — per profile, so an extension in one profile cannot see another
     /// profile's tabs or storage.
-    static var shared: ExtensionHost { host(for: ProfileManager.shared.active.id) }
+    package static var shared: ExtensionHost { host(for: ProfileManager.shared.active.id) }
 
     private static var hosts: [UUID: ExtensionHost] = [:]
     private var iCloudStorageLeases: [String: [ICloudExtensionStorageLease]] = [:]
@@ -116,7 +116,7 @@ import VaneCore
         host.nativeMessagingDenial.cancelAll()
         host.workerIdentityUpdate?.cancel()
         host.storeUpdateTimer?.invalidate()
-        ExtensionManagement.close(for: profileID)
+        ExtensionHooks.closeManagement(profileID)
         for task in host.restoring.values { task.cancel() }
         host.restoring.removeAll()
         host.operations.removeAll()
@@ -168,13 +168,13 @@ import VaneCore
         ProfileManager.dataStoreIdentifier(for: profileID, dataDirectory: dataDirectory)
     }
 
-    let profileID: UUID
+    package let profileID: UUID
     package let controller: WKWebExtensionController
     /// Shared by every extension page (WebKit copies the configuration, not this controller).
     private let pageScripts: WKUserContentController
     private var safariHosts: Set<String> = []
     private var safariFlag: WKUserScript?
-    private let userAgent = ExtensionUserAgent()
+    package let userAgent = ExtensionUserAgent()
     private let backgroundViews = NSMapTable<WKWebExtensionContext, WKWebView>(keyOptions: .weakMemory, valueOptions: .weakMemory)
     private var filterBridges: [ObjectIdentifier: ExtensionFilterBridge] = [:]
 
@@ -251,25 +251,25 @@ import VaneCore
                 && a.nativeMessagingErrorCompatibilityEnabled == b.nativeMessagingErrorCompatibilityEnabled
         }
         package let path: String
-        let name: String
-        let context: WKWebExtensionContext?
-        let status: String
+        package let name: String
+        package let context: WKWebExtensionContext?
+        package let status: String
         package let failure: String?
-        let busy: Bool
-        var version: String = "Unknown"
-        var summary: String = ""
-        var icon: NSImage? = nil
-        var enabled: Bool = false
-        var managed: Bool = false
-        var sourceAvailable: Bool = false
-        var sourcePath: String = ""
-        var safariApp: Bool = false
-        var storeID: String? = nil
-        var requiredAccess: ExtensionAccess? = nil
-        var optionalAccess: ExtensionAccess? = nil
+        package let busy: Bool
+        package var version: String = "Unknown"
+        package var summary: String = ""
+        package var icon: NSImage? = nil
+        package var enabled: Bool = false
+        package var managed: Bool = false
+        package var sourceAvailable: Bool = false
+        package var sourcePath: String = ""
+        package var safariApp: Bool = false
+        package var storeID: String? = nil
+        package var requiredAccess: ExtensionAccess? = nil
+        package var optionalAccess: ExtensionAccess? = nil
         package var compatibility: [String] = []
-        var runtimeDiagnostics: String? = nil
-        var nativeMessagingErrorCompatibilityAvailable: Bool = false
+        package var runtimeDiagnostics: String? = nil
+        package var nativeMessagingErrorCompatibilityAvailable: Bool = false
         package var nativeMessagingErrorCompatibilityEnabled: Bool = false
         package var id: String { path }
     }
@@ -376,7 +376,7 @@ import VaneCore
                 .map(WKWebExtensionController.Configuration.init(identifier:))
                 ?? WKWebExtensionController.Configuration.default()
         configuration.defaultWebsiteDataStore = ProfileManager.dataStore(for: profileID)
-        if profileID != Profile.incognito.id { ExtensionChromeSettings.restore(profileID: profileID) }
+        if profileID != Profile.incognito.id { ExtensionHooks.restoreSettings(profileID) }
         let webConfiguration: WKWebViewConfiguration = configuration.webViewConfiguration
         // Older WebKit keeps the page seed separate from the controller's cookie/API
         // store. Bind both to this profile before WebKit copies the configuration.
@@ -387,7 +387,7 @@ import VaneCore
         ExtensionDebuggerAPI.configure(webConfiguration)
         // Ahead of the stand-ins, which leave a namespace that is already there alone.
         ExtensionTabGroupsAPI.configure(webConfiguration)
-        ExtensionChromiumGaps.configure(webConfiguration)
+        ExtensionHooks.configure(webConfiguration)
         pageScripts = webConfiguration.userContentController
         ExtensionSidePanelAPI.configure(webConfiguration)
         userAgent.configure(webConfiguration)
@@ -496,7 +496,7 @@ import VaneCore
     /// A retained reserved key can locate an authenticated replacement even when the
     /// index is unreadable. It supplies no code or grants; the fresh download is verified
     /// against this ID and the recovered installation goes through explicit review.
-    func storeSource(for path: String) -> ChromeWebStore? {
+    package func storeSource(for path: String) -> ChromeWebStore? {
         if let source = records[path]?.store { return source }
         let prefix = "/chrome-web-store/"
         guard path.hasPrefix(prefix), let source = try? ChromeWebStore(input: String(path.dropFirst(prefix.count))),
@@ -516,7 +516,7 @@ import VaneCore
     // MARK: Install / remove
 
     @discardableResult
-    func setNativeMessagingErrorCompatibility(_ enabled: Bool, for path: String,
+    package func setNativeMessagingErrorCompatibility(_ enabled: Bool, for path: String,
         review: @MainActor (ExtensionConsent.NativeMessagingErrorReview) -> Bool = ExtensionConsent.askNativeMessagingErrors) async throws -> Bool {
         guard !invalidated, profileID != Profile.incognito.id else { throw CancellationError() }
         if let metadataFailure { throw Failure(metadataFailure) }
@@ -605,13 +605,13 @@ import VaneCore
         }
     }
 
-    struct Failure: LocalizedError {
-        let errorDescription: String?
+    package struct Failure: LocalizedError {
+        package let errorDescription: String?
         package init(_ m: String) { errorDescription = m }
     }
 
     /// Nothing is persisted or granted until the user has reviewed WebKit's parsed access.
-    func install(folder: URL) async throws {
+    package func install(folder: URL) async throws {
         let path = folder.resolvingSymlinksInPath().path
         _ = try await load(folder, installing: true, replacing: folders[path] != nil)
     }
@@ -713,21 +713,21 @@ import VaneCore
     }
 
     /// The ID WebKit runs an installation under, `runtime.id`, whether or not it is running now.
-    func runtimeID(of path: String) -> String? {
+    package func runtimeID(of path: String) -> String? {
         loaded.first(where: { $0.path == path })?.context.uniqueIdentifier
             ?? records[path].map { $0.safari?.runtimeID ?? $0.store?.id ?? $0.identity.lowercased() }
             ?? contextIdentifiers[path]?.lowercased()
     }
 
     /// The base URL an installation's pages have, running or not: `makeContext`'s.
-    func baseURL(of path: String) -> URL? {
+    package func baseURL(of path: String) -> URL? {
         if let context = loaded.first(where: { $0.path == path })?.context { return context.baseURL }
         return (records[path]?.identity ?? contextIdentifiers[path]).flatMap { URL(string: "webkit-extension://\($0.lowercased())/") }
     }
 
     /// The accepted manifest of an installation, running or not. A stopped one's is read from
     /// disk once per accepted revision: `management.watch` and settings views ask often.
-    func acceptedManifest(of path: String) -> [String: Any]? {
+    package func acceptedManifest(of path: String) -> [String: Any]? {
         if let context = loaded.first(where: { $0.path == path })?.context { return context.webExtension.manifest }
         if let record = records[path] {
             if let cached = acceptedManifests[path], cached.revision == record.revision { return cached.manifest }
@@ -739,7 +739,7 @@ import VaneCore
     }
 
     /// How Chrome would say it was installed: from the store, a folder, or an app.
-    func installType(of path: String) -> String {
+    package func installType(of path: String) -> String {
         records[path]?.safari != nil || path.hasPrefix("/safari-extension/") ? "other"
             : storeSource(for: path) != nil ? "normal" : "development"
     }
@@ -780,7 +780,7 @@ import VaneCore
         setPins(pins.filter { $0 != path })
         if let runtimeID {
             removePersistentData(runtimeID: runtimeID)
-            ExtensionChromeSettings.removed(owner: runtimeID, profileID: profileID)
+            ExtensionHooks.removed(runtimeID, profileID)
         }
     }
 
@@ -816,21 +816,15 @@ import VaneCore
         try checkLifetime()
         try controller.load(context)
         // Settings it set apply again; an engine's voices are offered (ExtensionChromeSettings, ExtensionSpeech).
-        ExtensionChromeSettings.loaded(owner: context.uniqueIdentifier, profileID: profileID)
-        ExtensionSpeech.shared.loaded(owner: notificationOwner(context), profileID: profileID,
-                                      extensionID: chromeID(of: context, path: path(of: context)).id, manifest: context.webExtension.manifest,
-                                      wake: { [weak context] in context?.loadBackgroundContent { _ in } })
+        ExtensionHooks.loaded(self, context)
     }
 
     private func unloadContext(_ context: WKWebExtensionContext) throws {
         if let path = loaded.first(where: { $0.context === context })?.path { revokeICloudStorageLeases(path) }
         nativeMessagingDenial.cancel(contextID: ObjectIdentifier(context))
-        webSockets.close(owner: ObjectIdentifier(context))
         ExtensionNotifications.forget(owner: notificationOwner(context))
-        // Its settings give way to the user's; its keep-awake and speech end.
-        ExtensionChromeSettings.unloaded(owner: context.uniqueIdentifier, profileID: profileID)
-        ExtensionSystem.release(owner: notificationOwner(context))
-        ExtensionSpeech.shared.unloaded(owner: notificationOwner(context))
+        // Its web sockets close, its settings give way to the user's; its keep-awake and speech end.
+        ExtensionHooks.unloaded(self, context)
         try controller.unload(context)
         filterBridges.removeValue(forKey: ObjectIdentifier(context))?.invalidate()
         backgroundViews.removeObject(forKey: context)
@@ -877,7 +871,7 @@ import VaneCore
                                        replacing: true, enable: !disabled.contains(path), review: review)
     }
 
-    func setEnabled(_ enabled: Bool, for path: String,
+    package func setEnabled(_ enabled: Bool, for path: String,
                     review: @MainActor (ExtensionConsent.Review) -> Bool = ExtensionConsent.ask) async throws {
         guard folders[path] != nil else { throw Failure("This extension has been removed.") }
         if !enabled { try disable(path); return }
@@ -886,13 +880,13 @@ import VaneCore
         else { _ = try await loadCandidate(sourceFolder(for: path), path: path, installing: false, replacing: true, enable: true, review: review) }
     }
 
-    func retry(_ path: String) async throws {
+    package func retry(_ path: String) async throws {
         if records[path] != nil, !loaded.contains(where: { $0.path == path }) {
             try await restoreAccepted(path, enabling: !disabled.contains(path))
         } else { _ = try await refresh(path) }
     }
 
-    func chooseUpdate(for path: String) {
+    package func chooseUpdate(for path: String) {
         guard folders[path] != nil, profileID != Profile.incognito.id else { return }
         if storeSource(for: path) != nil {
             Task {
@@ -1386,8 +1380,8 @@ import VaneCore
     /// Also when the user turned `chrome.userScripts` on or off, which a worker gets in its bootstrap.
     func scheduleWorkerIdentityUpdate() {
         func stale(_ path: String, _ ext: WKWebExtension) -> Bool {
-            ExtensionWorkerIdentity.identity(of: ext).map {
-                $0 != userAgent.effective || ExtensionWorkerIdentity.userScripts(of: ext) != ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID)
+            ExtensionHooks.workerIdentity(ext).map {
+                $0 != userAgent.effective || ExtensionHooks.workerUserScripts(ext) != ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID)
             } ?? false
         }
         guard !invalidated, workerIdentityUpdate == nil,
@@ -1450,17 +1444,8 @@ import VaneCore
         guard original.responds(to: NSSelectorFromString("_hasServiceWorkerBackgroundContent")) else {
             throw Failure("This WebKit version cannot determine the extension background environment.")
         }
-        guard ExtensionWorkerIdentity.usesWorker(original) else { return original }
-        let store = codeStore, bundleURL = appBundle?.bundleURL
-        let resources = try await Task.detached(priority: .utility) {
-            let resources = try store.resources(in: folder)
-            if let bundleURL, let signatureHash {
-                try ExtensionWorkerIdentity.validateSignedResources(resources, bundleURL: bundleURL, signatureHash: signatureHash)
-            }
-            return resources
-        }.value
-        return try ExtensionWorkerIdentity.prepare(original, resources: resources, manifest: manifest, userAgent: userAgent.effective,
-                                                   safari: appBundle != nil, userScripts: userScripts)
+        return try await ExtensionHooks.prepareWorker(original, folder, codeStore, appBundle?.bundleURL, signatureHash, manifest,
+                                                     userAgent.effective, appBundle != nil, userScripts)
     }
 
     private var userScriptHosts: Set<String> = []
@@ -1485,7 +1470,7 @@ import VaneCore
     private func markSafariPages(host: String) {
         guard safariHosts.insert(host).inserted else { return }
         let others = pageScripts.userScripts.filter { $0 !== safariFlag }
-        let flag = WKUserScript(source: ExtensionChromiumGaps.safariPageFlag(hosts: safariHosts), injectionTime: .atDocumentStart,
+        let flag = WKUserScript(source: ExtensionHooks.safariPageFlag(safariHosts), injectionTime: .atDocumentStart,
                                 forMainFrameOnly: true, in: .page)
         pageScripts.removeAllUserScripts()
         pageScripts.addUserScript(flag)
@@ -1895,7 +1880,7 @@ import VaneCore
 
     /// The raw stored list. It can still name an extension that is not here — a folder
     /// deleted or moved between launches — which is why nothing counts or draws from it.
-    var pins: [String] { UserDefaults.vane.stringArray(forKey: pinKey) ?? [] }
+    package var pins: [String] { UserDefaults.vane.stringArray(forKey: pinKey) ?? [] }
 
     /// The pins that have an extension behind them, in order and capped. This is what the
     /// cap is counted against and what the pill draws from: a pin left behind by a folder
@@ -1933,30 +1918,30 @@ import VaneCore
 
     /// True when the pill has room. False is the cap being reached, which the menu item says
     /// out loud rather than quietly dropping somebody else's pin.
-    var canPin: Bool { savedPins.count < ExtensionPins.cap }
+    package var canPin: Bool { savedPins.count < ExtensionPins.cap }
 
     private var savedPins: [String] { ExtensionPins.visible(stored: pins, installed: Array(folders.keys)) }
 
-    func togglePin(_ context: WKWebExtensionContext) {
+    package func togglePin(_ context: WKWebExtensionContext) {
         guard let path = path(of: context) else { return }
         togglePin(path)
     }
 
-    func togglePin(_ path: String) {
+    package func togglePin(_ path: String) {
         guard folders[path] != nil, let next = ExtensionPins.toggled(path, in: savedPins) else { return }
         setPins(next)
     }
 
     /// Every installed extension's page host in this profile, running or not.
-    var extensionHosts: Set<String> { Set(records.values.map { $0.identity.lowercased() }) }
+    package var extensionHosts: Set<String> { Set(records.values.map { $0.identity.lowercased() }) }
 
-    func path(of context: WKWebExtensionContext) -> String? {
+    package func path(of context: WKWebExtensionContext) -> String? {
         loaded.first { $0.context === context }?.path
     }
 
     // MARK: UI
 
-    func chooseStoreInstall() {
+    package func chooseStoreInstall() {
         // After the calling button's action returns: see `StyledAlert.runModal`.
         Task { chooseStoreInstallNow() }
     }
@@ -1988,8 +1973,8 @@ import VaneCore
         } catch { warn("Check the extension link", error.localizedDescription) }
     }
 
-    func chooseAndInstall(updating path: String? = nil) {
-        guard profileID != Profile.incognito.id else { ExtensionManagement.show(for: self); return }
+    package func chooseAndInstall(updating path: String? = nil) {
+        guard profileID != Profile.incognito.id else { ExtensionHooks.showManagement(self); return }
         let generations = installationGenerations()
         let expectedSource = path.flatMap { records[$0]?.safari }
         let operationToken: UUID?
@@ -2171,11 +2156,11 @@ import VaneCore
     /// Tell the controller about anything that changed since last time. Safe to call as
     /// often as you like; it does nothing when nothing moved.
     /// Only this profile's windows exist as far as this host is concerned.
-    private var myStores: [TabStore] {
+    package var myStores: [TabStore] {
         TabStore.all.filter { $0.profileID == profileID && !$0.isParked && $0.window != nil }
     }
 
-    private var myFocusedStore: TabStore? {
+    package var myFocusedStore: TabStore? {
         // An extension's idea of "the active tab" is a tab in the browser window; a Little
         // Arc is a page passing through and has no row for an extension to act on.
         myStores.first { !$0.isLittle && $0.window?.isKeyWindow == true }
@@ -2325,7 +2310,7 @@ import VaneCore
         // Safari app extensions get Safari's APIs: the page flag only hides Vane's Chrome ones,
         // so their bridges refuse here too. The WebKit repairs (`fetch`, `ws.`) still answer.
         if isSafari(context), let url = configuration.url, url.host == context.baseURL.host,
-           url.path.hasPrefix("/__vane_"), !(ExtensionChromiumGaps.Request(url, base: context.baseURL).map(Self.isWebKitRepair) ?? false) {
+           url.path.hasPrefix("/__vane_"), !ExtensionHooks.isWebKitRepair(url, context.baseURL) {
             throw Failure("Vane does not answer this for Safari app extensions.")
         }
         if let request = try ExtensionIdentityAPI.Request(configuration.url, base: context.baseURL) {
@@ -2336,10 +2321,8 @@ import VaneCore
                         store: (configuration.window as? ExtWindow)?.store, for: context)
             return nil
         }
-        if let request = ExtensionChromiumGaps.Request(configuration.url, base: context.baseURL) {
-            let result: Result<Any, any Error>
-            do { result = .success(try await answer(request, tab: configuration.parentTab as? ExtTab, for: context)) } catch { result = .failure(error) }
-            throw Failure(ExtensionChromiumGaps.reply(result))
+        if let reply = await ExtensionHooks.answer(self, configuration.url, configuration.parentTab as? ExtTab, context) {
+            throw Failure(reply)
         }
         if let request = ExtensionDebuggerAPI.Request(configuration.url, base: context.baseURL,
                                                       path: ExtensionTabGroupsAPI.bridgePath) {
@@ -2508,7 +2491,7 @@ import VaneCore
     /// `offscreen`: one hidden extension page per extension, as in Chrome. It shares the
     /// worker's process; WebKit keeps both running (`ExtensionSidePanelTests` holds one open
     /// for seconds and checks the worker's timers never stall).
-    private var offscreenDocuments: [ObjectIdentifier: OffscreenDocument] = [:] {
+    package var offscreenDocuments: [ObjectIdentifier: OffscreenDocument] = [:] {
         // Every way a document goes (closed, silent, failed, crashed, unloaded) takes its host window too.
         didSet { for (key, document) in oldValue where offscreenDocuments[key] !== document { document.host?.close() } }
     }
@@ -2516,136 +2499,7 @@ import VaneCore
     /// A Safari app extension's context: it gets Safari's APIs, not Vane's Chrome ones.
     func isSafari(_ context: WKWebExtensionContext) -> Bool { context.baseURL.host.map(safariHosts.contains) ?? false }
 
-    /// What the stand-ins script still asks for in a Safari app extension.
-    private static func isWebKitRepair(_ request: ExtensionChromiumGaps.Request) -> Bool {
-        request.operation == "fetch" || request.operation.hasPrefix("ws.")
-    }
-
-    /// `tab`: the tab WebKit resolved from the call's `openerTabId`, one the extension may see.
-    private func answer(_ request: ExtensionChromiumGaps.Request, tab: ExtTab?, for context: WKWebExtensionContext) async throws -> Any {
-        let key = ObjectIdentifier(context), arguments = request.arguments
-        // The stand-ins are MV3-only, and so is the review that names their permissions
-        // (`ExtensionAccess.vaneProvided(by:)`): an MV2 page reaching the bridge by URL gets
-        // only the WebKit repairs.
-        guard context.webExtension.manifest["manifest_version"] as? Int == 3
-              || Self.isWebKitRepair(request) || request.operation == "contexts" else {
-            throw Failure("Vane does not answer \(request.operation) for Manifest V2 extensions.")
-        }
-        switch request.operation {
-        case "contexts":
-            return extensionContexts(context)
-        case "offscreenCreate", "offscreenHas", "offscreenClose":
-            guard Set(context.webExtension.manifest["permissions"] as? [String] ?? []).contains("offscreen") else {
-                throw Failure("This extension has not requested the offscreen permission.")
-            }
-            switch request.operation {
-            case "offscreenHas":
-                // A document still loading is not there yet, as in Chrome.
-                return offscreenDocuments[key]?.loaded == true
-            case "offscreenClose":
-                guard let document = offscreenDocuments.removeValue(forKey: key) else { throw Failure("No current offscreen document.") }
-                document.web.stopLoading()
-                return NSNull()
-            default:
-                // A pending document counts: Chrome rejects a second create while one loads.
-                guard offscreenDocuments[key] == nil else { throw Failure("Only a single offscreen document may be created.") }
-                // `page` keeps the document inside the extension; the stand-in sends its path.
-                guard let url = (arguments["url"] as? String).flatMap({ ExtensionSidePanelAPI.page($0, base: context.baseURL) }),
-                      let cfg = context.webViewConfiguration else { throw Failure("Invalid offscreen document URL.") }
-                // WebKit suspends an idle windowless page, and with it the worker in the same
-                // process. It runs as normal instead, as in Chrome: idle, it costs next to
-                // nothing. `cfg` is a copy, its preferences too, so the extension's other
-                // pages keep WebKit's default.
-                cfg.preferences.inactiveSchedulingPolicy = .none
-                let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: cfg)
-                userAgent.track(web)
-                web.isInspectable = Settings.inspectorEnabled
-                let document = OffscreenDocument(web, base: context.baseURL)
-                // A crashed WebContent process takes the document with it; the next create makes a new one.
-                document.terminated = { [weak self, weak document] in
-                    if let self, let document, offscreenDocuments[key] === document { offscreenDocuments[key] = nil }
-                }
-                offscreenDocuments[key] = document
-                // WebKit suspends audio in a page with no window; an invisible ordered host lets it play.
-                if (arguments["reasons"] as? [String] ?? []).contains("AUDIO_PLAYBACK") { document.host = PreviewHostWindow(content: web) }
-                // Chrome closes a document kept only for audio once it has been silent 30 seconds.
-                if Set(arguments["reasons"] as? [String] ?? []) == ["AUDIO_PLAYBACK"] {
-                    document.closeWhenSilent { [weak self, weak document] in
-                        guard let self, let document, offscreenDocuments[key] === document else { return }
-                        offscreenDocuments[key] = nil
-                        document.web.stopLoading()
-                    }
-                }
-                // Chrome resolves once the document has loaded, so its listeners are there for
-                // the extension's next message.
-                let loaded = await document.load(url)
-                guard loaded, offscreenDocuments[key] === document else {
-                    if offscreenDocuments[key] === document { offscreenDocuments[key] = nil }
-                    web.stopLoading()
-                    throw Failure("The offscreen document could not be loaded.")
-                }
-                return NSNull()
-            }
-        case "fetch":
-            return try await credentialedFetch(arguments, for: context)
-        case let operation where operation.hasPrefix("notifications."):
-            guard (context.webExtension.manifest["permissions"] as? [String])?.contains("notifications") == true else {
-                throw Failure("The extension does not declare the notifications permission.")
-            }
-            return try await ExtensionNotifications.answer(operation, arguments, owner: notificationOwner(context),
-                                                           name: context.webExtension.displayName ?? "Extension",
-                                                           wake: { [weak context] in context?.loadBackgroundContent { _ in } })
-        case let operation where operation.hasPrefix("downloads."):
-            guard ExtensionDownloadsAPI.declared(context.webExtension.manifest) else {
-                throw Failure("This extension has not requested the downloads permission.")
-            }
-            return try await downloads.answer(String(operation.dropFirst("downloads.".count)), arguments, for: context,
-                extensionID: chromeID(of: context, path: loaded.first { $0.context === context }?.path).id,
-                window: frontmostStore?.window) { [unowned self] in hasOwnPageGesture(context) }
-        case let operation where ExtensionBrowsing.handles(operation):
-            return try await browsing.answer(operation, arguments, tab: tab, for: context) { [unowned self] in
-                myFocusedStore.flatMap { $0.isPrivate || $0.isLittle ? nil : $0 } ?? myStores.first { !$0.isPrivate && !$0.isLittle }
-                    ?? Windows.open(profile: ProfileManager.shared.profiles.first { $0.id == profileID })
-            }
-        case let operation where operation.hasPrefix("settings.content."):
-            guard ExtensionDownloadsAPI.declared(context.webExtension.manifest, ExtensionContentSettings.permission) else {
-                throw Failure("This extension has not requested the contentSettings permission.")
-            }
-            return try ExtensionContentSettings.answer(String(operation.dropFirst("settings.content.".count)), arguments,
-                                                       owner: context.uniqueIdentifier, profileID: profileID)
-        case let operation where operation.hasPrefix("proxyAuth."):
-            guard ExtensionDownloadsAPI.declared(context.webExtension.manifest, "webRequestAuthProvider") else {
-                throw Failure("This extension has not requested the webRequestAuthProvider permission.")
-            }
-            return await ExtensionChromeSettings.proxyAuth(String(operation.dropFirst("proxyAuth.".count)), arguments,
-                                                           owner: context.uniqueIdentifier, profileID: profileID)
-        case let operation where operation.hasPrefix("settings."):
-            return try await ExtensionChromeSettings.answer(String(operation.dropFirst("settings.".count)), arguments,
-                manifest: context.webExtension.manifest, owner: context.uniqueIdentifier, profileID: profileID)
-        case let operation where ["system.", "power.", "idle.", "i18n."].contains(where: operation.hasPrefix):
-            return try await ExtensionSystem.answer(operation, arguments, manifest: context.webExtension.manifest,
-                                                    owner: notificationOwner(context), name: context.webExtension.displayName ?? "An extension")
-        case let operation where operation.hasPrefix("tts."):
-            return try await ExtensionSpeech.shared.answer(operation, arguments, manifest: context.webExtension.manifest,
-                                                           owner: notificationOwner(context), profileID: profileID)
-        case let operation where operation.hasPrefix("ws."):
-            let origin = "chrome-extension://" + chromeID(of: context, path: loaded.first { $0.context === context }?.path).id
-            if let value = try await webSockets.answer(operation, arguments, origin: origin, owner: ObjectIdentifier(context)) { return value }
-            throw Failure("Vane does not answer \(operation).")
-        case let operation where operation.hasPrefix("management."):
-            return try await managementAnswer(String(operation.dropFirst("management.".count)), arguments, for: context)
-        case let operation where operation.hasPrefix("omnibox."):
-            return try await omnibox.answer(String(operation.dropFirst("omnibox.".count)), arguments, for: context)
-        case let operation where operation.hasPrefix("userScripts."):
-            return try await userScriptsAnswer(String(operation.dropFirst("userScripts.".count)), arguments, for: context, tab: tab)
-        case let operation where ExtensionExtrasAPI.handles(operation):
-            return try await extrasAnswer(operation, arguments, for: context, tab: tab)
-        default:
-            throw Failure("Vane does not answer \(request.operation).")
-        }
-    }
-
-    private func notificationOwner(_ context: WKWebExtensionContext) -> String {
+    package func notificationOwner(_ context: WKWebExtensionContext) -> String {
         "\(profileID)/\(context.uniqueIdentifier)"
     }
 
@@ -2664,7 +2518,7 @@ import VaneCore
     /// site's cookies and a hop to a site the extension may not access fails.
     // ponytail: the whole body arrives at once; stream over the bridge if an extension
     // reads a credentialed event stream.
-    private func credentialedFetch(_ arguments: [String: Any], for context: WKWebExtensionContext) async throws -> Any {
+    package func credentialedFetch(_ arguments: [String: Any], for context: WKWebExtensionContext) async throws -> Any {
         func allowed(_ url: URL) -> Bool {
             ["http", "https"].contains(url.scheme?.lowercased()) && url.host != nil
                 && [.grantedExplicitly, .grantedImplicitly].contains(context.permissionStatus(for: url))
@@ -2788,7 +2642,7 @@ import VaneCore
 
     /// `runtime.getContexts`: what this host shows of the extension. Tab and window IDs are
     /// WebKit's to give and unknown here: -1, as Chrome reports for windowless contexts.
-    private func extensionContexts(_ context: WKWebExtensionContext) -> [[String: Any]] {
+    package func extensionContexts(_ context: WKWebExtensionContext) -> [[String: Any]] {
         let origin = context.baseURL.absoluteString.hasSuffix("/") ? String(context.baseURL.absoluteString.dropLast()) : context.baseURL.absoluteString
         var list: [[String: Any]] = []
         func add(_ type: String, _ url: URL?, _ owner: AnyObject, frameId: Int = 0) {
@@ -2816,14 +2670,12 @@ import VaneCore
 
     // MARK: Web sign-in
 
-    private let webSockets = ExtensionWebSockets()
-
     /// By flow: an extension may run several at once, as in Chrome.
     private var authFlows: [ObjectIdentifier: (context: WKWebExtensionContext, flow: ExtensionAuthFlow)] = [:]
 
     /// The ID Chrome would give a loaded extension: its store's, its `key`'s, else its own.
     /// Never the extension's word, which is only its manifest.
-    private func chromeID(of context: WKWebExtensionContext, path: String?) -> (id: String, fromKey: Bool) {
+    package func chromeID(of context: WKWebExtensionContext, path: String?) -> (id: String, fromKey: Bool) {
         if let id = path.flatMap({ records[$0]?.store?.id }) { return (id.lowercased(), false) }
         if let id = ExtensionIdentityAPI.chromeID(storeID: nil, manifest: context.webExtension.manifest) { return (id, true) }
         return (context.uniqueIdentifier.lowercased(), false)
@@ -2877,12 +2729,10 @@ import VaneCore
             tabGroups.dissolveIdle(used: debugger.used, after: groupIdle, contexts: installed)
         }
     }
-    /// `chrome.downloads` over the profile's list; see ExtensionDownloads.swift.
-    private(set) lazy var downloads = ExtensionDownloads(profileID: profileID)
-    /// Chrome's APIs over bookmarks, history and the rest; see ExtensionBrowsingAPIs.swift.
-    private(set) lazy var browsing = ExtensionBrowsing(profileID: profileID)
+    /// What VaneExtensions keeps per host (`chrome.downloads`, the browsing APIs, web sockets), by type.
+    package var features: [ObjectIdentifier: AnyObject] = [:]
     /// `chrome.omnibox` keywords in the command bar; see ExtensionOmnibox.swift.
-    private(set) lazy var omnibox = ExtensionOmnibox(profileID: profileID)
+    package private(set) lazy var omnibox = ExtensionOmnibox(profileID: profileID)
     /// Badge text colours and host access requests; see ExtensionExtras.swift.
     let extras = ExtensionExtrasState()
     /// `chrome.userScripts`; see ExtensionUserScripts.swift.
@@ -2941,7 +2791,7 @@ import VaneCore
     /// extension's button or shortcut, or a real click or key press a moment ago that went
     /// to one of the extension's own pages. A key typed into a website while an extension
     /// page opens itself is the website's, so it never counts. Never the page's own report.
-    func hasOwnPageGesture(_ context: WKWebExtensionContext) -> Bool {
+    package func hasOwnPageGesture(_ context: WKWebExtensionContext) -> Bool {
         if let last = sidePanelGestures[ObjectIdentifier(context)], .now - last < .seconds(5) { return true }
         return Self.isOwnPageGesture(Self.lastPageGesture, base: context.baseURL)
     }
@@ -3077,7 +2927,7 @@ import VaneCore
     /// Any of this profile's windows that is actually key, Little Vane included — unlike
     /// `myFocusedStore`, which is the browser window an extension is allowed to *act* on and
     /// deliberately skips a Little Vane. A popup only needs somewhere to be drawn.
-    private var frontmostStore: TabStore? {
+    package var frontmostStore: TabStore? {
         myStores.first { $0.window?.isKeyWindow == true } ?? myFocusedStore ?? myStores.first
     }
 
@@ -3231,7 +3081,7 @@ import VaneCore
         }
     }
 
-    func revokeRuntimeAccess(_ context: WKWebExtensionContext) {
+    package func revokeRuntimeAccess(_ context: WKWebExtensionContext) {
         guard installed.contains(where: { $0 === context }) else { return }
         var retained = context.webExtension.requestedPermissions
         // This is installation-scoped compatibility approval, not a temporary
@@ -3253,7 +3103,7 @@ import VaneCore
 
     /// Export only structured, allowlisted metadata. In-app errors/access can contain
     /// URLs, paths and third-party strings; none of those are copied into this report.
-    func diagnostic(for entry: Entry) -> String {
+    package func diagnostic(for entry: Entry) -> String {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         func version(_ value: String?) -> String {
             guard let value, value.count <= 64,
@@ -3550,7 +3400,7 @@ extension View {
 
 /// A Vane `Tab`, as an extension sees it.
 @MainActor package final class ExtTab: NSObject, WKWebExtensionTab {
-    private(set) weak var tab: Tab?
+    package private(set) weak var tab: Tab?
     private weak var originalStore: TabStore?
     package var store: TabStore? {
         guard let tab else { return nil }
@@ -3760,16 +3610,16 @@ extension View {
 /// One extension's offscreen document. It stays the web view's navigation delegate for the
 /// document's life: it keeps the main frame inside the extension and reports a crashed
 /// WebContent process, so `hasDocument` never names a dead page.
-@MainActor final class OffscreenDocument: NSObject, WKNavigationDelegate {
-    let web: WKWebView
+@MainActor package final class OffscreenDocument: NSObject, WKNavigationDelegate {
+    package let web: WKWebView
     private let base: URL
     /// True once the first load finished; Chrome's `hasDocument` waits for that too.
-    private(set) var loaded = false
-    var terminated: (() -> Void)?
-    var host: PreviewHostWindow?
+    package private(set) var loaded = false
+    package var terminated: (() -> Void)?
+    package var host: PreviewHostWindow?
     private var continuation: CheckedContinuation<Bool, Never>?
 
-    init(_ web: WKWebView, base: URL) {
+    package init(_ web: WKWebView, base: URL) {
         self.web = web
         self.base = base
         super.init()
@@ -3777,7 +3627,7 @@ extension View {
     }
 
     /// The first load: finished, failed, or out of time.
-    func load(_ url: URL) async -> Bool {
+    package func load(_ url: URL) async -> Bool {
         await withCheckedContinuation { continuation in
             self.continuation = continuation
             web.load(URLRequest(url: url))
@@ -3795,7 +3645,7 @@ extension View {
         continuation.resume(returning: ok)
     }
 
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+    package func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
         let inside = url?.scheme == base.scheme && url?.host == base.host && url?.port == base.port
@@ -3806,7 +3656,7 @@ extension View {
 
     /// Polls rather than observes: one cheap read every few seconds, only for audio documents.
     /// A WebKit without `_isPlayingAudio` never closes it.
-    func closeWhenSilent(after limit: Duration = .seconds(30), every step: Duration = .seconds(5), _ close: @escaping @MainActor () -> Void) {
+    package func closeWhenSilent(after limit: Duration = .seconds(30), every step: Duration = .seconds(5), _ close: @escaping @MainActor () -> Void) {
         Task { [weak self] in
             var silent = Duration.zero
             while silent < limit {
@@ -3818,10 +3668,10 @@ extension View {
         }
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(true) }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { finish(false) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { finish(false) }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    package func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(true) }
+    package func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { finish(false) }
+    package func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { finish(false) }
+    package func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         finish(false)
         terminated?()
     }

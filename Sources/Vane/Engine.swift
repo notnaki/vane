@@ -398,7 +398,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
 /// A value rather than two properties because the row animates on the pair changing
 /// together, and two `@Published`s would publish twice and start the wipe against the new
 /// name's own leftovers.
-struct TitleReveal: Equatable, Sendable {
+package struct TitleReveal: Equatable, Sendable {
     var count = 0
     /// The name being replaced. Empty on a tab nothing has ever renamed.
     var from = ""
@@ -538,7 +538,7 @@ struct TitleReveal: Equatable, Sendable {
     var easelID: UUID? { easelSession?.selected }
     private var easelObservation: AnyCancellable?
     /// vane://settings, drawn natively. See VanePages.swift.
-    @Published private(set) var vanePage: VanePageSession?
+    @Published package private(set) var vanePage: VanePageSession?
     private var vanePageObservation: AnyCancellable?
     /// The page whose persisted title is standing in while a parked web view wakes. WebKit
     /// briefly reports an empty title during reconstruction; that is not a page title.
@@ -947,7 +947,7 @@ struct TitleReveal: Equatable, Sendable {
                 forMainFrameOnly: true, in: ChromeWebStorePage.world))
         }
         let extensions = ExtensionHost.host(for: profileID).loaded.map { ($0.context.uniqueIdentifier, $0.context.webExtension.manifest) }
-        if let script = ExtensionChromiumGaps.webPageScript(extensions) {
+        if let script = ExtensionHooks.webPageScript(extensions) {
             c.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         }
         // Every frame, page world: it does nothing unless the page's UA already says Chrome.
@@ -1728,7 +1728,7 @@ struct TitleReveal: Equatable, Sendable {
         cfg.mediaTypesRequiringUserActionForPlayback = .audio
         cfg.allowsAirPlayForMediaPlayback = true
         cfg.preferences.isElementFullscreenEnabled = true
-        cfg.preferences.minimumFontSize = CGFloat(ExtensionChromeSettings.minimumFontSize(profileID))
+        cfg.preferences.minimumFontSize = CGFloat(ExtensionHooks.minimumFontSize(profileID))
         // The public configuration PiP switch is iOS-only. This macOS preference
         // enables webkitSetPresentationMode and both manual and automatic PiP.
         // An absent or incompatible setter leaves WebKit's default unchanged.
@@ -3890,7 +3890,7 @@ package struct Stash {
     /// "Cannot Add New Pane": the green top-right notice a fifth pane gets. Per window, and a
     /// fresh id per refusal so a repeat restarts its clock. See `Split.refuseFull`.
     @Published var splitFullNotice: UUID?
-    @Published var findOpen = false {
+    @Published package var findOpen = false {
         didSet {
             if oldValue && !findOpen {
                 let session = Find.session(for: self)

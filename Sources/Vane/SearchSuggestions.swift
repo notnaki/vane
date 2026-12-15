@@ -31,7 +31,7 @@ import Foundation
 
     /// OFF by default — see the privacy note above. `object(forKey:)` is not consulted
     /// because there is no third state: absent means off, which is what `bool` returns.
-    static var enabled: Bool {
+    package static var enabled: Bool {
         get { defaults.bool(forKey: "searchSuggestions") }
         set { defaults.set(newValue, forKey: "searchSuggestions") }
     }

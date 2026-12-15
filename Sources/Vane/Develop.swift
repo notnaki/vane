@@ -96,7 +96,7 @@ import WebKit
     }
 
     /// Defaults on: this is a browser, and Chrome does not hide its dev tools either.
-    static var inspectorEnabled: Bool {
+    package static var inspectorEnabled: Bool {
         get { UserDefaults.vane.object(forKey: "inspector") as? Bool ?? true }
         set { UserDefaults.vane.set(newValue, forKey: "inspector"); apply() }
     }

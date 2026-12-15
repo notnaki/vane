@@ -11,7 +11,7 @@ import WebKit
 /// folders an extension made (`Folder.extensionOwner`). A folder the user made is theirs.
 /// An extension-made folder that loses its last tab goes, as Chrome removes an empty
 /// group; Today removes empty folders anyway (`Pins.removeEmptyFolders`).
-@MainActor enum ExtensionTabGroupsAPI {
+@MainActor package enum ExtensionTabGroupsAPI {
     /// Never a resource: the host consumes this URL before anything can load it.
     nonisolated static let bridgePath = "/__vane_tab_groups__"
     nonisolated static let permission = "tabGroups"
@@ -26,7 +26,7 @@ import WebKit
     // here is answered by a bridge call that fails with the same message: WebKit sets it.
     // ponytail: a group's `windowId` is learned from those per-window calls. A group first
     // heard of in an event costs one call per window to place.
-    nonisolated static let script = #"""
+    package nonisolated static let script = #"""
         ;(() => {
           // Chrome's API: Safari app extensions get Safari's (`ExtensionChromiumGaps.safariFlag`).
           if (globalThis[Symbol.for('vane.safari.extension')] === true) return;
@@ -196,14 +196,14 @@ import WebKit
     }
 
     /// MV3 only, as the stand-in and the review that names the permission.
-    nonisolated static func declared(_ manifest: [String: Any]) -> Bool {
+    package nonisolated static func declared(_ manifest: [String: Any]) -> Bool {
         manifest["manifest_version"] as? Int == 3 && (manifest["permissions"] as? [String])?.contains(permission) == true
     }
 }
 
 /// One profile's tab groups as extensions see them: a stable number per folder for the
 /// session, and the events each extension is owed.
-@MainActor final class ExtensionTabGroups {
+@MainActor package final class ExtensionTabGroups {
     private typealias Failure = ExtensionHost.Failure
     private let profileID: UUID
     private var numbers: [UUID: Int] = [:]
@@ -377,11 +377,11 @@ import WebKit
     nonisolated static let gathersKey = "gatherExtensionGroups"
     /// Whether `gather` runs for the extension `owner`. Off unless the user turns it on, from
     /// one of its folders' menus or its page in Extensions.
-    static func gathers(_ owner: String) -> Bool { UserDefaults.vane.bool(forKey: gathersKey + "." + owner) }
+    package static func gathers(_ owner: String) -> Bool { UserDefaults.vane.bool(forKey: gathersKey + "." + owner) }
 
     /// Turns `gather` on or off for `owner`, and rearranges Today in every window to match
     /// now: its groups into one folder named `name`, or that folder emptied out where it stood.
-    static func setGathers(_ on: Bool, owner: String, name: String) {
+    package static func setGathers(_ on: Bool, owner: String, name: String) {
         UserDefaults.vane.set(on, forKey: gathersKey + "." + owner)
         for store in TabStore.all where !store.isLittle {
             store.syncShapes()
@@ -407,10 +407,10 @@ import WebKit
         }
     }
 
-    nonisolated static let dissolvesKey = "dissolveIdleExtensionGroups"
+    package nonisolated static let dissolvesKey = "dissolveIdleExtensionGroups"
     /// Whether `dissolveIdle` may take `owner`'s finished groups apart. On unless the user
     /// turns it off, from the extension's page in Extensions.
-    static func dissolves(_ owner: String) -> Bool {
+    package static func dissolves(_ owner: String) -> Bool {
         UserDefaults.vane.object(forKey: dissolvesKey + "." + owner) as? Bool ?? true
     }
 

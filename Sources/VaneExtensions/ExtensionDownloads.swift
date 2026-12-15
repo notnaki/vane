@@ -1,6 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 import WebKit
+import vane
 
 /// `chrome.downloads` for system WebKit, which has no such API, over Vane's own download
 /// list: an extension's downloads are rows in the Library like any other, and it sees the

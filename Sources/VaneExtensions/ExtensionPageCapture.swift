@@ -1,4 +1,5 @@
 import WebKit
+import vane
 
 /// `chrome.pageCapture.saveAsMHTML`: the tab's page as WebKit archives it (its current
 /// document, subresources and frames), rewritten as MHTML. Only a page the extension may

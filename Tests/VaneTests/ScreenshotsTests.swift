@@ -1,6 +1,7 @@
 import XCTest
 import Darwin
 @testable import vane
+@testable import VaneExtensions
 @testable import VaneEasel
 
 @MainActor final class ScreenshotsTests: XCTestCase {

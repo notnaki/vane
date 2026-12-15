@@ -235,14 +235,14 @@ package enum LinkTarget {
 /// Which tab is showing. An object rather than SwiftUI state because two worlds write it:
 /// the toolbar's action, and a pane sending the user elsewhere ("Privacy and Security" →
 /// Advanced). Whichever writes, the toolbar's own highlight follows.
-@MainActor final class SettingsSelection: ObservableObject {
+@MainActor package final class SettingsSelection: ObservableObject {
     @Published var id = SettingsTab.all[0].id {
         didSet {
             let tab = SettingsTab.all.first { $0.id == id } ?? SettingsTab.all[0]
             toolbar?.selectedItemIdentifier = NSToolbarItem.Identifier(tab.toolbarID)
         }
     }
-    @Published var profileID: UUID?
+    @Published package var profileID: UUID?
     /// A dialog Privacy and Security opens on arrival (vane://settings/clearBrowserData).
     enum PrivacyRequest: Sendable { case clearData, websiteData }
     @Published var privacyRequest: PrivacyRequest?

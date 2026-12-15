@@ -6,8 +6,8 @@ import WebKit
 /// Exact pattern comparisons deliberately err toward another review rather than silently
 /// treating a wider host or path wildcard as already approved.
 package struct ExtensionAccess: Codable, Equatable, Sendable {
-    let permissions: Set<String>
-    let sites: Set<String>
+    package let permissions: Set<String>
+    package let sites: Set<String>
 
     /// Permissions Vane provides itself. WebKit's `requestedPermissions` never lists them, so the
     /// review, the upgrade of records from before Vane provided one, and diagnostics read this list.
@@ -49,7 +49,7 @@ package struct ExtensionAccess: Codable, Equatable, Sendable {
              sites: sites.subtracting(previous.sites))
     }
 
-    var isEmpty: Bool { permissions.isEmpty && sites.isEmpty }
+    package var isEmpty: Bool { permissions.isEmpty && sites.isEmpty }
 
     /// The access as review rows, one section for capabilities and one for websites.
     func sections(capabilities: String = "Capabilities", websites: String = "Website access") -> [ExtensionReviewSection] {
@@ -115,7 +115,7 @@ package struct ExtensionAccess: Codable, Equatable, Sendable {
         }
     }
 
-    static func phrase(_ permission: String) -> String {
+    package static func phrase(_ permission: String) -> String {
         switch permission {
         case "activeTab": "Access the active page when you use the extension"
         case "alarms": "Schedule extension tasks"
@@ -165,7 +165,7 @@ package struct ExtensionAccess: Codable, Equatable, Sendable {
 @MainActor package enum ExtensionConsent {
     package nonisolated static let baseKey = "extensionConsent.v1"
 
-    struct NativeMessagingErrorReview { let name: String }
+    package struct NativeMessagingErrorReview { let name: String }
 
     static func makeNativeMessagingErrorPrompt(_ review: NativeMessagingErrorReview) -> StyledAlert {
         let alert = StyledAlert()
@@ -293,7 +293,7 @@ package struct ExtensionAccess: Codable, Equatable, Sendable {
         return alert
     }
 
-    static func ask(_ review: Review) -> Bool {
+    package static func ask(_ review: Review) -> Bool {
         makePrompt(review).runModal() == .alertFirstButtonReturn
     }
 }

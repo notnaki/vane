@@ -7,10 +7,10 @@ import SwiftUI
 /// The settings sections a vane://settings tab can show, in Chromium's nav order. Two are
 /// Arc's arc://settings/clearBrowserData and its site-data page: Privacy and Security with
 /// that dialog already open over it.
-enum VaneSettingsSection: String, CaseIterable, Identifiable, Sendable {
+package enum VaneSettingsSection: String, CaseIterable, Identifiable, Sendable {
     case passwords, privacy, search, extensions, clearBrowserData, siteData
 
-    var id: String { rawValue }
+    package var id: String { rawValue }
     /// The sections with a row of their own in the page's left nav.
     static let navigable: [VaneSettingsSection] = [.passwords, .privacy, .search, .extensions]
     /// The pane that draws it.
@@ -54,10 +54,10 @@ enum VaneSettingsSection: String, CaseIterable, Identifiable, Sendable {
 /// section. Like an Easel it is drawn natively and never reaches WebKit or the history
 /// database. Unlike an Easel's, the address carries no profile: which profile's data the
 /// page shows is chosen in the page and lives only as long as the tab does.
-enum VanePage: Equatable, Sendable {
+package enum VanePage: Equatable, Sendable {
     case settings(VaneSettingsSection)
 
-    nonisolated static let extensions = VanePage.settings(.extensions)
+    package nonisolated static let extensions = VanePage.settings(.extensions)
     var section: VaneSettingsSection { switch self { case .settings(let section): section } }
 
     /// Strict, like `EaselAddress`: no credentials, port, query or fragment, and at most one
@@ -124,11 +124,11 @@ enum VanePage: Equatable, Sendable {
 /// What one internal-page tab is showing. `selection` is the Settings window's own model,
 /// so the reused panes navigate exactly as they do there: Privacy's Passwords row sets
 /// `selection.id`, and this tab follows.
-@MainActor final class VanePageSession: ObservableObject {
-    let selection = SettingsSelection()
+@MainActor package final class VanePageSession: ObservableObject {
+    package let selection = SettingsSelection()
     /// The extension a "Manage Extension…" opened this tab to show. The Extensions section
     /// takes it, so it reaches this tab and no other window's.
-    @Published var pendingExtension: String?
+    @Published package var pendingExtension: String?
 
     init(_ page: VanePage, profileID: UUID) {
         selection.profileID = profileID
@@ -142,7 +142,7 @@ enum VanePage: Equatable, Sendable {
         selection.privacyRequest = section.privacyRequest
     }
 
-    var section: VaneSettingsSection { VaneSettingsSection(rawValue: selection.id).map(\.pane) ?? .passwords }
+    package var section: VaneSettingsSection { VaneSettingsSection(rawValue: selection.id).map(\.pane) ?? .passwords }
     var page: VanePage { .settings(section) }
     var url: URL { page.url }
 }
@@ -158,7 +158,7 @@ enum VanePage: Equatable, Sendable {
     /// hold, so from there it opens in the ordinary window behind it. A profile that is
     /// not a saved one (the incognito profile) falls back to that window's own.
     @discardableResult
-    static func open(_ page: VanePage, profileID: UUID? = nil, from source: TabStore? = nil) -> Tab? {
+    package static func open(_ page: VanePage, profileID: UUID? = nil, from source: TabStore? = nil) -> Tab? {
         guard !AppLifecycle.shared.persistenceExitInProgress else { return nil }
         let store = source.flatMap { ordinary($0) ? $0 : nil } ?? frontmost
             ?? Windows.open(profile: ProfileManager.shared.active)
@@ -203,7 +203,7 @@ enum VanePage: Equatable, Sendable {
     }
 
     /// The profile a page should show when the choice is absent or no longer exists.
-    static func profile(_ id: UUID?, fallback: UUID) -> Profile {
+    package static func profile(_ id: UUID?, fallback: UUID) -> Profile {
         let profiles = ProfileManager.shared.profiles
         return profiles.first { $0.id == id } ?? profiles.first { $0.id == fallback } ?? ProfileManager.shared.active
     }
@@ -431,9 +431,8 @@ struct VanePageView: View {
     /// a menu must not do.
     @ViewBuilder private var extensions: some View {
         if let host = ExtensionHost.running(for: profile.id) {
-            ExtensionManagementView(host: host, inTab: true,
-                                    openStore: { store.openBeside(URL(string: "https://chromewebstore.google.com/")!, focus: true) },
-                                    pending: $session.pendingExtension)
+            ExtensionHooks.managementPage(host, { store.openBeside(URL(string: "https://chromewebstore.google.com/")!, focus: true) },
+                                          $session.pendingExtension)
                 .id(profile.id)
         } else {
             VanePageCard {
@@ -494,19 +493,19 @@ struct VanePageView: View {
 
 /// arc://settings and arc://extensions, measured off Arc's own pages (1.4px a point in the
 /// reference shots): a 232pt nav of 34pt rows, the content a little under 60pt beyond it.
-enum VanePageLayout {
+package enum VanePageLayout {
     static let navWidth: CGFloat = 232
     static let navRow: CGFloat = 34
     /// From the page's edge to a nav row's icon.
     static let navLeading: CGFloat = 20
     /// From the nav to the search field and the section's cards, which line up.
-    static let contentInset: CGFloat = 48
+    package static let contentInset: CGFloat = 48
     /// Chromium's 680px main column.
     static let contentWidth: CGFloat = 680
     static let headerHeight: CGFloat = 60
     static let searchHeight: CGFloat = 36
     static let chipHeight: CGFloat = 26
-    static let cardPadding: CGFloat = 14
+    package static let cardPadding: CGFloat = 14
     static let titleFont = Font.system(size: 20, weight: .semibold)
     static let navFont = Font.system(size: 13, weight: .medium)
     static let sectionFont = Font.system(size: 15, weight: .regular)
@@ -514,7 +513,7 @@ enum VanePageLayout {
 
 extension View {
     /// The content column: in from the nav by `contentInset`, no wider than Chromium's.
-    func vanePageColumn() -> some View {
+    package func vanePageColumn() -> some View {
         frame(maxWidth: VanePageLayout.contentWidth, alignment: .leading)
             .padding(.leading, VanePageLayout.contentInset)
             .padding(.trailing, 24)
@@ -560,13 +559,16 @@ struct VanePageShell<Nav: View, Content: View>: View {
 }
 
 /// Chromium's search field: a wide capsule that rings in the accent while it has focus.
-struct VanePageSearchField: View {
+package struct VanePageSearchField: View {
     let prompt: String
     @Binding var text: String
     let focus: FocusState<Bool>.Binding
     var identifier: String?
+    package init(prompt: String, text: Binding<String>, focus: FocusState<Bool>.Binding, identifier: String? = nil) {
+        self.prompt = prompt; self._text = text; self.focus = focus; self.identifier = identifier
+    }
 
-    var body: some View {
+    package var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(Look.inkSecondary).accessibilityHidden(true)
             TextField(prompt, text: $text)
@@ -652,11 +654,11 @@ struct VanePageNavRow: View {
 }
 
 /// A Chromium card: lifted from the page, rounded, with a hairline edge.
-struct VanePageCard<Content: View>: View {
+package struct VanePageCard<Content: View>: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @ViewBuilder let content: Content
-    init(@ViewBuilder content: () -> Content) { self.content = content() }
-    var body: some View {
+    package init(@ViewBuilder content: () -> Content) { self.content = content() }
+    package var body: some View {
         content
             .background(chromeTheme.cardFill, in: .rect(cornerRadius: Look.pageRadius - 2))
             .hairline(radius: Look.pageRadius - 2, Look.cardStroke)
@@ -665,9 +667,10 @@ struct VanePageCard<Content: View>: View {
 
 /// Chromium's outlined button — Details, Remove: a capsule with a hairline edge and the
 /// accent's text.
-struct VanePageOutlineButtonStyle: ButtonStyle {
+package struct VanePageOutlineButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
+    package init() {}
+    package func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Look.small.weight(.medium))
             .foregroundStyle(enabled ? Color.accentColor : Look.inkDisabled)

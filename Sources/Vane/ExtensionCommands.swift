@@ -5,14 +5,14 @@ import WebKit
 /// window, after Vane shortcuts. Editors retain text-insertion chords while modified
 /// extension commands remain available for workflows such as password autofill.
 @MainActor package enum ExtensionCommands {
-    struct Descriptor: Identifiable {
-        let id: String
-        let title: String
-        let shortcut: String
-        let conflict: String?
+    package struct Descriptor: Identifiable {
+        package let id: String
+        package let title: String
+        package let shortcut: String
+        package let conflict: String?
     }
 
-    static func descriptors(for context: WKWebExtensionContext) -> [Descriptor] {
+    package static func descriptors(for context: WKWebExtensionContext) -> [Descriptor] {
         context.commands.map { command in
             let binding = binding(for: command)
             return Descriptor(id: command.id, title: command.title.isEmpty ? command.id : command.title,

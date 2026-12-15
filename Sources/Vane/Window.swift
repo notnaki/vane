@@ -2956,20 +2956,20 @@ extension TabStore {
 
 /// ⌘⇧T. Keep the last 32 closed pages in memory, without retaining their tabs,
 /// web views, website data stores or password UI. Nothing in this stack is persisted.
-@MainActor enum ClosedTabs {
+@MainActor package enum ClosedTabs {
     package struct Entry {
         package let url: URL
-        let profileID: UUID
-        let snapshot: Parked
+        package let profileID: UUID
+        package let snapshot: Parked
         /// `chrome.sessions`' sessionId, and when it closed.
         package var id = 0
-        var closed = Date.now
+        package var closed = Date.now
 
         /// Reopen as a new Today row in the current context, just like opening its URL.
         /// Session state stays inside its originating profile; a different profile or a
         /// private window gets a fresh URL load using that destination's website data.
         @MainActor @discardableResult
-        func reopen(in store: TabStore) -> Tab? {
+        package func reopen(in store: TabStore) -> Tab? {
             guard !AppLifecycle.shared.persistenceExitInProgress else { return nil }
             // Private windows and Little Vane can't hold one; VanePages.open picks a window that can.
             if let page = VanePage(url) { return VanePages.open(page, profileID: profileID, from: store) }
@@ -2984,8 +2984,8 @@ extension TabStore {
     }
 
     /// Posted when the stack changes; `chrome.sessions.onChanged` listens.
-    static let changed = Notification.Name("vane.closedTabsChanged")
-    private(set) static var stack: [Entry] = [] {
+    package static let changed = Notification.Name("vane.closedTabsChanged")
+    package private(set) static var stack: [Entry] = [] {
         didSet { NotificationCenter.default.post(name: changed, object: nil) }
     }
     private static var lastID = 0
@@ -3004,6 +3004,6 @@ extension TabStore {
         guard let profileID else { return stack.popLast() }
         return stack.lastIndex { $0.profileID == profileID }.map { stack.remove(at: $0) }
     }
-    static func take(_ id: Int) -> Entry? { stack.firstIndex { $0.id == id }.map { stack.remove(at: $0) } }
+    package static func take(_ id: Int) -> Entry? { stack.firstIndex { $0.id == id }.map { stack.remove(at: $0) } }
     static func forget(profileID: UUID) { stack.removeAll { $0.profileID == profileID } }
 }

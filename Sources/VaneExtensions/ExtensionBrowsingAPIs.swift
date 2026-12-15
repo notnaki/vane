@@ -1,4 +1,5 @@
 import WebKit
+import vane
 
 /// Chrome's APIs over Vane's own browsing data, for system WebKit, which has none of them:
 /// `bookmarks`, `history`, `topSites`, `sessions`, `browsingData`, `search` and `pageCapture`.

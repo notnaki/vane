@@ -6,10 +6,10 @@ import WebKit
 /// `chrome.debugger` for system WebKit, which has no such API: the part of the Chrome
 /// DevTools Protocol that page-driving extensions use, answered by the host with public
 /// WebKit calls. Also `runtime.getContexts`. Vendor resources remain unchanged.
-@MainActor enum ExtensionDebuggerAPI {
+@MainActor package enum ExtensionDebuggerAPI {
     /// Never a resource: the host consumes this URL before anything can load it.
     nonisolated static let bridgePath = "/__vane_bridge__"
-    nonisolated static let permission = "debugger"
+    package nonisolated static let permission = "debugger"
 
     // A request is a `tabs.create` for a reserved URL in the extension's own origin, as
     // for the side panel. The answer comes back as the "tab" that call resolves to, whose
@@ -19,7 +19,7 @@ import WebKit
     // ponytail: a context fetches events only while it has listeners and has seen the
     // host report an attached tab since. A context that never attached itself hears
     // nothing of another context's session until it sends a command or adds a listener.
-    nonisolated static let script = #"""
+    package nonisolated static let script = #"""
         ;(() => {
           // Chrome's API: Safari app extensions get Safari's (`ExtensionChromiumGaps.safariFlag`).
           if (globalThis[Symbol.for('vane.safari.extension')] === true) return;
@@ -124,7 +124,7 @@ import WebKit
     }
 
     /// Required, not optional: the install review is where the user accepts it.
-    nonisolated static func declared(_ manifest: [String: Any]) -> Bool {
+    package nonisolated static func declared(_ manifest: [String: Any]) -> Bool {
         (manifest["permissions"] as? [String])?.contains(permission) == true
     }
 
@@ -450,10 +450,10 @@ import WebKit
         return (url.scheme ?? "") + "://" + (host.contains(":") ? "[\(host)]" : host) + (url.port.map { ":\($0)" } ?? "")
     }
 
-    nonisolated static let backgroundKey = "debuggerBackgroundTabs"
+    package nonisolated static let backgroundKey = "debuggerBackgroundTabs"
     /// Whether the user lets this extension script tabs that are not on screen, from its
     /// page in Extensions. Off unless they turn it on.
-    static func reachesBackground(_ context: WKWebExtensionContext) -> Bool {
+    package static func reachesBackground(_ context: WKWebExtensionContext) -> Bool {
         UserDefaults.vane.bool(forKey: backgroundKey + "." + (context.baseURL.host ?? ""))
     }
 

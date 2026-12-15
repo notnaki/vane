@@ -762,7 +762,7 @@ struct SiteControlPopover: View {
                 Button("Manage Extensions…") {
                     dismiss()
                     let host = tab.extensions, store = VanePages.store(of: tab)
-                    ExtensionMenu.afterMenu { ExtensionManagement.openPage(for: host, from: store) }
+                    ExtensionMenu.afterMenu { ExtensionHooks.openManagement(host, nil, store) }
                 }
                 if tab.extensions.profileID != Profile.incognito.id {
                     Button("Add Extension…") { addExtension() }
@@ -1054,7 +1054,7 @@ private struct OffExtensionTile: View {
     private func manage() {
         dismiss()
         let host = host, path = entry.path, store = store
-        ExtensionMenu.afterMenu { ExtensionManagement.openPage(for: host, selecting: path, from: store) }
+        ExtensionMenu.afterMenu { ExtensionHooks.openManagement(host, path, store) }
     }
 }
 
@@ -1119,7 +1119,7 @@ struct ExtensionMenu: View {
         Button("Manage Extension…") {
             leave()
             let host = host, path = host.path(of: context), store = tab.flatMap(VanePages.store(of:))
-            ExtensionMenu.afterMenu { ExtensionManagement.openPage(for: host, selecting: path, from: store) }
+            ExtensionMenu.afterMenu { ExtensionHooks.openManagement(host, path, store) }
         }
     }
 

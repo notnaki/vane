@@ -6,7 +6,7 @@ package struct ChromeWebStore: Codable, Equatable, Sendable {
     var checkedAt: Date? = nil
     package var key: String { "/chrome-web-store/" + id }
     var isValid: Bool { Self.validID(id) }
-    var listingURL: URL { URL(string: "https://chromewebstore.google.com/detail/" + id)! }
+    package var listingURL: URL { URL(string: "https://chromewebstore.google.com/detail/" + id)! }
 
     struct Failure: LocalizedError {
         let detail: String

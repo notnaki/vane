@@ -722,7 +722,7 @@ package enum Passwords {
         ProfileManager.defaultsKey("offerToSavePasswords", profileID)
     }
 
-    static func offersSaving(profileID: UUID) -> Bool {
+    package static func offersSaving(profileID: UUID) -> Bool {
         UserDefaults.vane.object(forKey: offerSavingKey(profileID)) as? Bool ?? true
     }
 

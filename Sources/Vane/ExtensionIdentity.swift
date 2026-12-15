@@ -6,7 +6,7 @@ import WebKit
 /// `getRedirectURL()` and `launchWebAuthFlow()`. The flow runs in a Vane window with
 /// its own web view on the profile's data store. Chrome's Google-account calls answer as a
 /// Chrome with nobody signed in does: there is no Google account to ask.
-@MainActor enum ExtensionIdentityAPI {
+@MainActor package enum ExtensionIdentityAPI {
     /// Never a resource: the host consumes this URL before anything can load it.
     nonisolated static let bridgePath = "/__vane_identity__"
     nonisolated static let permission = "identity"
@@ -14,13 +14,39 @@ import WebKit
     /// read. The marker tells it from WebKit's own errors.
     nonisolated static let marker = "[vane-identity] "
 
+    /// JS `withLastError(error, callback)`: a failed callback-style call, as Chrome makes it.
+    /// `runtime.lastError` reads `{message}` while the callback runs, then goes back to what
+    /// it was; an unread one is logged as "Unchecked runtime.lastError". If WebKit ever makes
+    /// its own `lastError` non-configurable, the define fails and the callback still runs,
+    /// with the error only logged. Promise-style calls keep rejecting instead.
+    package nonisolated static let withLastError = #"""
+        const withLastError = (error, callback) => {
+          const message = String(error?.message ?? error ?? 'Unknown error'), lastError = Object.freeze({message});
+          let checked = false;
+          const restore = [];
+          for (const runtime of new Set([globalThis.chrome?.runtime, globalThis.browser?.runtime])) {
+            if (!runtime) continue;
+            try {
+              const previous = Object.getOwnPropertyDescriptor(runtime, 'lastError');
+              Object.defineProperty(runtime, 'lastError', {configurable: true, get: () => { checked = true; return lastError; }});
+              restore.push([runtime, previous]);
+            } catch {}
+          }
+          try { callback(); } finally {
+            for (const [runtime, previous] of restore)
+              try { if (previous) Object.defineProperty(runtime, 'lastError', previous); else delete runtime.lastError; } catch {}
+            if (!checked) console.error('Unchecked runtime.lastError: ' + message);
+          }
+        };
+        """#
+
     // ponytail: like `sidePanel`, a `tabs.create` the host intercepts. A failed callback
-    // sees `runtime.lastError` through `ExtensionChromiumGaps.withLastError`; promises reject.
-    nonisolated static let script = #"""
+    // sees `runtime.lastError` through `withLastError`; promises reject.
+    package nonisolated static let script = #"""
         ;(() => {
           // Chrome's API: Safari app extensions get Safari's (`ExtensionChromiumGaps.safariFlag`).
           if (globalThis[Symbol.for('vane.safari.extension')] === true) return;
-          \#(ExtensionChromiumGaps.withLastError)
+          \#(withLastError)
           for (const api of new Set([globalThis.chrome, globalThis.browser])) {
             try {
               if (!api?.tabs?.create || !api.runtime?.getManifest || api.identity !== undefined) continue;

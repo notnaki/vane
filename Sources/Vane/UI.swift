@@ -1267,7 +1267,7 @@ private struct LoadingPillLayers: NSViewRepresentable {
     }
 
     final class View: NSView {
-        struct State: Equatable { var began: Date?, ended: Date?, still: Bool, hidden: Bool, onPage: Bool, dark: Bool }
+        package struct State: Equatable { var began: Date?, ended: Date?, still: Bool, hidden: Bool, onPage: Bool, dark: Bool }
         private let pill = CALayer(), track = CALayer(), fill = CALayer(), sweep = CALayer()
         private var state: State?
         typealias Pose = LoadingBar.Pose

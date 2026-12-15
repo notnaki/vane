@@ -340,11 +340,12 @@ private struct HostedAccessory: NSViewRepresentable {
 
 /// A vertical scroll view as tall as its content, up to `maxHeight`, for a list or log
 /// in a `StyledAlert` accessory: short content does not leave a gap, long content scrolls.
-struct StyledAlertScroll<Content: View>: View {
+package struct StyledAlertScroll<Content: View>: View {
     let maxHeight: CGFloat
     @ViewBuilder let content: Content
+    package init(maxHeight: CGFloat, @ViewBuilder content: () -> Content) { self.maxHeight = maxHeight; self.content = content() }
 
-    var body: some View {
+    package var body: some View {
         CappedHeight(maxHeight: maxHeight) {
             ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }
         }
@@ -379,7 +380,7 @@ struct StyledAlertHeading: View {
 
 extension View {
     /// A list row's background, as in the device chooser; orange for a warning.
-    func styledAlertRow(warning: Bool = false) -> some View {
+    package func styledAlertRow(warning: Bool = false) -> some View {
         background(warning ? AnyShapeStyle(.orange.opacity(0.1)) : AnyShapeStyle(.primary.opacity(0.04)),
                    in: .rect(cornerRadius: 6))
     }

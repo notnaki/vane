@@ -1,4 +1,5 @@
 import Foundation
+import vane
 
 /// `chrome.contentSettings` for system WebKit, which has none, over Vane's site permissions
 /// (Permissions.swift): camera, microphone, location, notifications and pop-ups. An extension's

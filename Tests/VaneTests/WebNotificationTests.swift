@@ -4,6 +4,7 @@ import UserNotifications
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// Windowless: the Notifications answer store and the page shim, run in a bare JSContext.
 @MainActor final class WebNotificationPermissionTests: XCTestCase {

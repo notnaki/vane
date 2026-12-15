@@ -3,6 +3,7 @@ import CryptoKit
 import ExtensionResourceBridge
 import Security
 import WebKit
+import vane
 
 /// A resource view and synchronous bootstrap for MV3 navigator identity. Apple's system
 /// WebKit still owns execution, HTTP user agents, storage and extension permissions.

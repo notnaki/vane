@@ -15,7 +15,7 @@ import SwiftUI
         return host
     }
 
-    static func apply(to window: NSWindow) {
+    package static func apply(to window: NSWindow) {
         // Draw one surface behind both content and transparent native titlebar chrome.
         let frame = window.frame
         window.styleMask.insert(.fullSizeContentView)

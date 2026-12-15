@@ -9,7 +9,7 @@ import WebKit
 /// one that comes while no call waits loads the worker, whose listeners then ask again.
 // ponytail: a listening worker stays awake, as for downloads. Description styling
 // (`<match>`, `<dim>`, `<url>`) is dropped to plain text.
-@MainActor enum ExtensionOmniboxAPI {
+@MainActor package enum ExtensionOmniboxAPI {
     /// The keyword a manifest asks for, if any.
     nonisolated static func keyword(_ manifest: [String: Any]) -> String? {
         guard manifest["manifest_version"] as? Int == 3,
@@ -33,7 +33,7 @@ import WebKit
     }
 
     /// Run inside `ExtensionChromiumGaps.script`, with its `api`, `ask`, `answer`, `define` and `manifest`.
-    nonisolated static let script = #"""
+    package nonisolated static let script = #"""
         if (typeof manifest.omnibox?.keyword === 'string') {
           const call = (op, args = {}) => ask('omnibox.' + op, args);
           const listeners = {inputStarted: new Set(), inputChanged: new Set(), inputEntered: new Set(), inputCancelled: new Set(), deleteSuggestion: new Set()};
@@ -81,7 +81,7 @@ import WebKit
 
 /// One profile's omnibox keywords, the bar's one session with an extension, and the events
 /// each extension's worker is owed.
-@MainActor final class ExtensionOmnibox: ObservableObject {
+@MainActor package final class ExtensionOmnibox: ObservableObject {
     struct Keyword: Identifiable, Equatable {
         let context: WKWebExtensionContext
         let keyword: String
@@ -177,7 +177,7 @@ import WebKit
         context.loadBackgroundContent { _ in }
     }
 
-    func answer(_ operation: String, _ arguments: [String: Any], for context: WKWebExtensionContext) async throws -> Any {
+    package func answer(_ operation: String, _ arguments: [String: Any], for context: WKWebExtensionContext) async throws -> Any {
         guard ExtensionOmniboxAPI.keyword(context.webExtension.manifest) != nil else {
             throw ExtensionHost.Failure("This extension has no omnibox keyword.")
         }

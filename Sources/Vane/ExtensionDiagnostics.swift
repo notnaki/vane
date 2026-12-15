@@ -62,7 +62,7 @@ import WebKit
             // WebKit cannot grant a permission it does not know, so there is no grant to honour.
             issues.append("identity: " + notProvided + "web sign-in for identity in optional_permissions; only required permissions get it.")
         }
-        if required.contains(ExtensionDownloadsAPI.permission) {
+        if required.contains("downloads") {
             issues.append("downloads: Vane saves into its own download list. onDeterminingFilename never fires, a name clash never asks, and nothing is flagged as dangerous.")
         }
         for (permission, note) in [

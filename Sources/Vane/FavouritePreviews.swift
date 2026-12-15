@@ -10,8 +10,8 @@ import WebKit
 
 /// One request across windows. A hidden page uses WebKit's profile store directly;
 /// cookies, tokens and page application state never cross into another network stack.
-@MainActor final class FavouritePreviews: ObservableObject {
-    static let shared = FavouritePreviews(loader: FavouriteWebLoader(), observeSessions: true)
+@MainActor package final class FavouritePreviews: ObservableObject {
+    package static let shared = FavouritePreviews(loader: FavouriteWebLoader(), observeSessions: true)
     static let enabledKey = "favouritePreviews"
     static func serviceKey(_ service: FavouritePreviewService) -> String { "favouritePreviews.\(service.rawValue)" }
     static func enabled(_ service: FavouritePreviewService) -> Bool {
@@ -231,11 +231,11 @@ import WebKit
             setState(.unavailable)
         }
     }
-    func beginClearing(profileID: UUID) {
+    package func beginClearing(profileID: UUID) {
         blocked[profileID, default: 0] += 1
         invalidate(profileID: profileID)
     }
-    func endClearing(profileID: UUID) {
+    package func endClearing(profileID: UUID) {
         invalidate(profileID: profileID)
         if let count = blocked[profileID], count > 1 { blocked[profileID] = count - 1 }
         else { blocked[profileID] = nil }

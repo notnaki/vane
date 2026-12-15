@@ -1,4 +1,5 @@
 import AVFoundation
+import vane
 
 /// `chrome.tts` and `chrome.ttsEngine` for system WebKit, which has neither. One queue for every
 /// extension, as Chrome has: macOS's voices speak through `AVSpeechSynthesizer`, and an engine

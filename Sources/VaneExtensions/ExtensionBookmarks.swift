@@ -1,4 +1,5 @@
 import Foundation
+import vane
 
 /// `chrome.bookmarks` over the profile's bookmarks. Vane keeps pages unfiled or in one level
 /// of named folders, so Chrome's tree is:

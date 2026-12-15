@@ -263,7 +263,7 @@ import WebKit
         enabled && upgrade(url, profileID: profileID) != nil
     }
 
-    static func downloadRequest(_ url: URL, profileID: UUID) -> URLRequest {
+    package static func downloadRequest(_ url: URL, profileID: UUID) -> URLRequest {
         guard enabled, let secure = upgrade(url, profileID: profileID) else { return URLRequest(url: url) }
         return request(secure)
     }

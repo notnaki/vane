@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
+import vane
 
 @MainActor package enum ExtensionManagement {
     private static var windows: [UUID: NSWindow] = [:]

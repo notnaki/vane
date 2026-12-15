@@ -39,7 +39,7 @@ import WebKit
             catch {
                 result = "error"
                 if let tab, let web, tab.existingWeb === web, web.url == document {
-                    ExtensionManagement.showDetails(error.localizedDescription, title: "Could not install extension")
+                    ExtensionHooks.showDetails(error.localizedDescription, "Could not install extension")
                 }
             }
             guard let tab, let web, tab.existingWeb === web, web.url == document else { return }

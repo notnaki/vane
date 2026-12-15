@@ -126,7 +126,7 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
     /// table of our own, ever", and that decision was correct exactly as long as the
     /// default engine was DuckDuckGo, which resolves thousands of bangs itself. Google does
     /// not, so leaning on the engine stopped working the day the default changed.
-    static func search(_ query: String, using engine: SearchEngine? = nil) -> URL? {
+    package static func search(_ query: String, using engine: SearchEngine? = nil) -> URL? {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return nil }
         let template = (engine ?? current).queryTemplate
