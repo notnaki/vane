@@ -516,7 +516,7 @@ extension Library {
 
     /// Profiles keep separate tabs and website data. A card in another profile is a
     /// navigation destination, but never a destination for moving this profile's tabs.
-    static func canMove(from source: UUID, to target: UUID, profile: UUID,
+    package static func canMove(from source: UUID, to target: UUID, profile: UUID,
                         profiles: ProfileManager = .shared) -> Bool {
         guard source != target else { return false }
         let spaces = profiles.spaces(for: profile)

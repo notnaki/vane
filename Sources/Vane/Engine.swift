@@ -3481,14 +3481,14 @@ package struct Stash {
     /// Space, so it does not so much as blink on a switch.
     ///
     /// Pure, over kinds, so `selfcheck --pure` can prove that without a `Tab`.
-    nonisolated static func leaving<T>(_ strip: [(id: T, kind: TabKind)]) -> [T] {
+    package nonisolated static func leaving<T>(_ strip: [(id: T, kind: TabKind)]) -> [T] {
         strip.filter { $0.kind != .favourite }.map(\.id)
     }
 
     /// And the strip a Space comes back as: the favourites that never left, then the tabs
     /// that did. The sections are contiguous runs in favourite–pinned–Today order (see
     /// `clampedDestination`), so putting the stash back on the end is all it takes.
-    nonisolated static func entering<T>(_ strip: [(id: T, kind: TabKind)], stashed: [T]) -> [T] {
+    package nonisolated static func entering<T>(_ strip: [(id: T, kind: TabKind)], stashed: [T]) -> [T] {
         strip.filter { $0.kind == .favourite }.map(\.id) + stashed
     }
 
@@ -5122,7 +5122,7 @@ package struct Stash {
     /// Pure, so `selfcheck --pure` can drive it with no tab in the room: it is the write
     /// half of the round trip `restore(_:as:parked:)` reads, and the two drifting apart is
     /// a rebuilt Space full of rows named after their host.
-    nonisolated static func sidecarEntry(page: URL?, home: URL?,
+    package nonisolated static func sidecarEntry(page: URL?, home: URL?,
                                          snapshot: Parked) -> (key: String, parked: Parked)? {
         guard let page, TabAddress.restorable(page),
               let key = pinned(home: home, at: page),
@@ -5668,7 +5668,7 @@ package struct Stash {
 
     /// Which row `reveal` ends on. Pure, so `selfcheck --pure` can prove the fallback without
     /// a Space to edit out from under a stash.
-    nonisolated static func revealed<T: Equatable>(_ id: T, strip: [T], landing: T?) -> T? {
+    package nonisolated static func revealed<T: Equatable>(_ id: T, strip: [T], landing: T?) -> T? {
         strip.contains(id) ? id : landing
     }
 
@@ -5700,7 +5700,7 @@ package struct Stash {
     /// Pure, so `selfcheck --pure` can prove the rule with no Space to write.
     /// The values themselves, not a string built from them: taking one copies nothing, and
     /// only a comparison reads the bytes. A Space switch takes two before its slide starts.
-    nonisolated static func fingerprint(tabURLs: [URL], pinnedTabURLs: [URL],
+    package nonisolated static func fingerprint(tabURLs: [URL], pinnedTabURLs: [URL],
                                         shapes: [Data?]) -> SpaceFingerprint {
         SpaceFingerprint(tabURLs: tabURLs, pinnedTabURLs: pinnedTabURLs, shapes: shapes)
     }
@@ -6039,12 +6039,12 @@ package struct Stash {
 }
 
 /// What is on disk for a Space; see `TabStore.fingerprint(tabURLs:pinnedTabURLs:shapes:)`.
-struct SpaceFingerprint: Equatable, Sendable {
+package struct SpaceFingerprint: Equatable, Sendable {
     let tabURLs: [URL]
     let pinnedTabURLs: [URL]
     let shapes: [Data?]
     /// By value (URL strings and shape bytes), as strictly as the joined string it replaced.
-    static func == (lhs: Self, rhs: Self) -> Bool {
+    package static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.shapes == rhs.shapes
             && lhs.tabURLs.map(\.absoluteString) == rhs.tabURLs.map(\.absoluteString)
             && lhs.pinnedTabURLs.map(\.absoluteString) == rhs.pinnedTabURLs.map(\.absoluteString)

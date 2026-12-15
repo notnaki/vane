@@ -22,18 +22,18 @@ extension Prefs {
 /// ponytail: in memory, per launch, never written anywhere. Habits rebuild after a few
 /// switches; persist the log if a cold first hour turns out to matter. Ceiling: one entry
 /// per tab ever left after a real visit, pruned only when that id is visited again.
-@MainActor enum Habits {
+@MainActor package enum Habits {
     nonisolated static let window: TimeInterval = 8 * 3600
     nonisolated static let threshold = 3
     nonisolated static let dwell: TimeInterval = 5
 
     private static var visits: [UUID: [Date]] = [:]
 
-    nonisolated static func isFrequent(_ visits: [Date], now: Date) -> Bool {
+    package nonisolated static func isFrequent(_ visits: [Date], now: Date) -> Bool {
         visits.lazy.filter { now.timeIntervalSince($0) < window }.count >= threshold
     }
 
-    nonisolated static func counts(arrivedAt: Date, leftAt: Date) -> Bool { leftAt.timeIntervalSince(arrivedAt) >= dwell }
+    package nonisolated static func counts(arrivedAt: Date, leftAt: Date) -> Bool { leftAt.timeIntervalSince(arrivedAt) >= dwell }
 
     /// Off with the setting, with Battery Saver, and once open pages are over their memory
     /// budget: holding pages back from the sweep is the opposite of what those ask for.
