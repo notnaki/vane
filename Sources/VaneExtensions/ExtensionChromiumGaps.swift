@@ -752,6 +752,16 @@ import vane
                 // WebKit can reject disabling an already disabled list. Reconcile against
                 // live state, serializing overlapping updates in this extension world.
                 const resources = manifest.declarative_net_request?.rule_resources;
+                // Observe, rather than replace, the native Promise. Chained updates
+                // can start another compile as soon as the previous one resolves.
+                const trackUpdate = result => {
+                  if (!Array.isArray(resources) || typeof result?.then !== 'function') return result;
+                  let started;
+                  try { started = ask('rules.begin').catch(() => false); } catch { return result; }
+                  const finish = () => started.then(active => active && ask('rules.end')).catch(() => {});
+                  result.then(finish, finish);
+                  return result;
+                };
                 if (Array.isArray(resources) && typeof rules?.getEnabledRulesets === 'function' &&
                     typeof rules.updateEnabledRulesets === 'function' && !rules[Symbol.for('vane.rulesets')]) {
                   const ids = new Set(resources.map(resource => resource.id));
@@ -770,7 +780,8 @@ import vane
                       // Chrome applies disables first, then enables.
                       const add = [...enable].filter(id => !active.has(id));
                       const remove = [...disable].filter(id => active.has(id) && !enable.has(id));
-                      if (add.length || remove.length) await update({enableRulesetIds: add, disableRulesetIds: remove});
+                      if (!add.length && !remove.length) return;
+                      await trackUpdate(update({enableRulesetIds: add, disableRulesetIds: remove}));
                     });
                     pending = result.catch(() => {});
                     return answer(result, callback);
@@ -842,7 +853,7 @@ import vane
                     if (Array.isArray(args[0]?.addRules)) {
                       args[0] = {...args[0], addRules: args[0].addRules.filter(canMatch).map(webKitRule)};
                     }
-                    return update(...args);
+                    return trackUpdate(update(...args));
                   }});
                 }
               }

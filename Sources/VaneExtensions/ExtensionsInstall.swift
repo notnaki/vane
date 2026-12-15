@@ -116,6 +116,10 @@ extension ExtensionHost {
             throw Failure("Vane does not answer \(request.operation) for Manifest V2 extensions.")
         }
         switch request.operation {
+        case "rules.begin", "rules.end":
+            guard let count = Self.installingRules[key] else { return false }
+            Self.installingRules[key] = request.operation == "rules.begin" ? count + 1 : max(0, count - 1)
+            return true
         case "contexts":
             return extensionContexts(context)
         case "offscreenCreate", "offscreenHas", "offscreenClose":

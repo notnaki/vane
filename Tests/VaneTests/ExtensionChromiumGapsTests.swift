@@ -354,6 +354,40 @@ import XCTest
         XCTAssertEqual(result, #"[[[2,{"resourceTypes":["object","script"]}],[3,{"excludedResourceTypes":["object"]}],[4,{"resourceTypes":[]}],[5,{"resourceTypes":["invalid_type"]}],[6,{"resourceTypes":["object"]}],[7,{"resourceTypes":["object"],"excludedResourceTypes":["image"]}]],[9],7,true]"#)
     }
 
+    func testStartupObservesChainedRuleUpdatesWithoutReplacingPromises() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            const events = [], original = Promise.resolve(42);
+            globalThis.URLSearchParams = class {
+              constructor({op}) { this.op = op; }
+              toString() { return this.op; }
+            };
+            globalThis.chrome = {
+              runtime: {getURL: path => path, getManifest: () => ({manifest_version: 3,
+                declarative_net_request: {rule_resources: [{id:'base', enabled:true}]}})},
+              tabs: {create: async ({url}) => {
+                events.push(url.split('?')[1]);
+                throw Error('[vane-gaps] {"value":true}');
+              }},
+              declarativeNetRequest: {
+                updateDynamicRules: () => original,
+                updateSessionRules: async () => { throw Error('rejected'); }
+              }
+            };
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        js.evaluateScript("""
+            const dnr = chrome.declarativeNetRequest;
+            const same = dnr.updateDynamicRules({}) === original;
+            original.then(() => dnr.updateSessionRules({})).catch(e => events.push(e.message));
+            """)
+        XCTAssertTrue(js.evaluateScript("same")?.toBool() == true)
+        XCTAssertEqual(js.evaluateScript("events.filter(x => x === 'rules.begin').length")?.toInt32(), 2)
+        XCTAssertEqual(js.evaluateScript("events.filter(x => x === 'rules.end').length")?.toInt32(), 2)
+        XCTAssertTrue(js.evaluateScript("events.includes('rejected')")?.toBool() == true)
+    }
+
     func testRulesetUpdatesReconcileLiveStateAndRecoverFromFailure() throws {
         let js = try XCTUnwrap(JSContext())
         js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }

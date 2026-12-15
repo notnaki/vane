@@ -456,8 +456,24 @@ extension ExtensionHost {
                     }
                 }
                 try checkLifetime()
+                let key = ObjectIdentifier(context)
+                let dnr = manifest["declarative_net_request"] as? [String: Any]
+                let resources = dnr?["rule_resources"] as? [[String: Any]]
+                let preparesRules = fresh && resources?.contains(where: { $0["enabled"] as? Bool == true }) == true
+                    && !requested.permissions.isDisjoint(with: ["declarativeNetRequest", "declarativeNetRequestWithHostAccess"])
+                if preparesRules { Self.installingRules[key] = 0 }
+                defer { Self.installingRules[key] = nil }
                 try await loadContext(context, checkLifetime: checkLifetime)
                 if ext.hasBackgroundContent { try await ExtensionBackgroundStartup.load(context, checkLifetime: checkLifetime) }
+                if preparesRules {
+                    let state = Self.initialRuleState(controller: controller, context: context)
+                    try await Self.waitForInitialRules(state, pending: { Self.installingRules[key] != 0 }) {
+                        try checkLifetime()
+                        guard context.isLoaded else { throw CancellationError() }
+                        let errors = ExtensionDiagnostics.blockingErrors(context.errors, manifest: manifest)
+                        guard errors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(errors)) }
+                    }
+                }
                 try checkLifetime()
                 let errors = ExtensionDiagnostics.blockingErrors(context.errors, manifest: manifest)
                 guard errors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(errors)) }
@@ -1169,5 +1185,56 @@ extension ExtensionHost {
             : "Native messaging: desktop apps are blocked. Error-only mode is disabled.")
         sections.append("Source paths, website targets, error messages, credentials, browsing content and extension storage are excluded.")
         return sections.joined(separator: "\n")
+    }
+}
+
+extension ExtensionHost {
+    // WebKit counts enabled lists before compilation. On a first install its
+    // persistent context writes LastLoadedDeclarativeNetRequestHash on the main
+    // thread immediately before attaching the compiled list. No public completion
+    // callback exists. Only observe a recognized layout; never modify WebKit data.
+    static func initialRuleState(controller: WKWebExtensionController, context: WKWebExtensionContext) -> URL? {
+        let config = controller.configuration
+        guard config.isPersistent else { return nil }
+        let profile = config.identifier?.uuidString ?? "Default"
+        let library = URL.libraryDirectory.appendingPathComponent("WebKit")
+        let app = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        for root in [library, library.appendingPathComponent(app)] {
+            let state = root.appendingPathComponent("WebExtensions").appendingPathComponent(profile)
+                .appendingPathComponent(context.uniqueIdentifier).appendingPathComponent("State.plist")
+            if FileManager.default.fileExists(atPath: state.deletingLastPathComponent().path) { return state }
+        }
+        return nil
+    }
+
+    // Key by context, not store ID: simultaneous installs in different profiles
+    // must not hold one another open. The install's defer retires the counter.
+    static var installingRules: [ObjectIdentifier: Int] = [:]
+
+    static func compiledRuleHash(_ state: URL) -> String? {
+        guard let data = try? Data(contentsOf: state),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let hash = plist["LastLoadedDeclarativeNetRequestHash"] as? String, !hash.isEmpty else { return nil }
+        return hash
+    }
+
+    static func waitForInitialRules(_ state: URL?, timeout: Duration = .seconds(90),
+                                    pending: () -> Bool = { false }, check: () throws -> Void) async throws {
+        let deadline = ContinuousClock.now + timeout
+        var observed: String?
+        while true {
+            try Task.checkCancellation()
+            try check()
+            // An update can immediately schedule another. Require two idle samples
+            // of the same compilation, not a fixed delay after background startup.
+            // On unknown storage layouts we can only observe worker updates.
+            let current = pending() ? nil : (state.map { compiledRuleHash($0) } ?? "unobservable")
+            if let current, observed == current { return }
+            observed = current
+            guard ContinuousClock.now < deadline else {
+                throw Failure("WebKit did not finish preparing the extension’s network rules. Retry the installation.")
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
     }
 }

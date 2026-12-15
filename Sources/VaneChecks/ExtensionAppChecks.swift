@@ -565,6 +565,17 @@ import WebKit
                 let context: WKWebExtensionContext
                 if let source { context = try await installStore(source, label: label) } else { context = try await install(parts[0]) }
                 record(label + " install", .verified, "\(context.webExtension.displayName ?? "?") \(context.webExtension.version ?? "?") MV\(context.webExtension.manifestVersion) activated.")
+                if parts.dropFirst().first == "/ad-check", let server {
+                    let before = server.requests["/88/tag.min.js"] ?? 0
+                    let first = store.newBlankTab(loading: URL(string: base + "/ad-check?first")!)
+                    try await waitJavaScript("first navigation control", in: first.web,
+                                             script: "document.readyState === 'complete' && location.search === '?first' && window.fixtureAllowed === true")
+                    let absent = try await first.web.evaluateJavaScript("window.fixtureBlocked !== true") as? Bool == true
+                    let count = (server.requests["/88/tag.min.js"] ?? 0) - before
+                    let scope = store.extensions.installed.count == 1 ? label : "Combined profile"
+                    record(scope + " first navigation", absent && count == 0 ? .verified : .failed,
+                           "Control ran; ad script absent=\(absent); ad requests=\(count).")
+                }
                 try? await Task.sleep(for: .seconds(4))
                 record(label + " background", context.errors.isEmpty ? .verified : .unavailable,
                        context.errors.isEmpty ? "No context errors after startup." : ExtensionDiagnostics.describe(context.errors))

@@ -75,6 +75,23 @@ import XCTest
         return web
     }
 
+    func testInitialRulesRequireCompilationAndLiveInstall() async throws {
+        let state = folder.appendingPathComponent("State.plist")
+        try PropertyListEncoder().encode(["LastLoadedDeclarativeNetRequestHash": ""]).write(to: state)
+        do {
+            try await ExtensionHost.waitForInitialRules(state, timeout: .zero) {}
+            XCTFail("An empty hash is not a compiled list.")
+        } catch is ExtensionHost.Failure {}
+        try PropertyListEncoder().encode(["LastLoadedDeclarativeNetRequestHash": "compiled"]).write(to: state)
+        var polls = 0
+        try await ExtensionHost.waitForInitialRules(state, pending: { polls == 1 }) { polls += 1 }
+        XCTAssertGreaterThanOrEqual(polls, 3)
+        do {
+            try await ExtensionHost.waitForInitialRules(state) { throw CancellationError() }
+            XCTFail("A removed extension cannot complete installation.")
+        } catch is CancellationError {}
+    }
+
     func testStaticRulesetUpdatesAreIdempotentInWebKit() async throws {
         try write(permissions: ["declarativeNetRequest"])
         let url = folder.appendingPathComponent("manifest.json")
@@ -88,7 +105,9 @@ import XCTest
             let rule = #"[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||\#(id).example.test^","resourceTypes":["script"]}}]"#
             try Data(rule.utf8).write(to: folder.appendingPathComponent(id + ".json"))
         }
-        let (_, context) = try await install()
+        let (host, context) = try await install()
+        let state = try XCTUnwrap(ExtensionHost.initialRuleState(controller: host.controller, context: context))
+        XCTAssertNotNil(ExtensionHost.compiledRuleHash(state))
         let web = try await options(context)
         let result = try await web.callAsyncJavaScript("""
             const dnr = browser.declarativeNetRequest;
