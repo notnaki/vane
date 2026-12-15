@@ -74,7 +74,7 @@ package enum MediaTray {
 
     /// The page's own idea of what is playing. Everything here is read out of the page and
     /// never written back into it.
-    struct Info: Equatable {
+    package struct Info: Equatable {
         var title = ""
         var artist = ""
         var playing = false
@@ -154,7 +154,7 @@ package enum MediaTray {
     /// The three things the tray can ask the page to do. An enum, so the only strings that
     /// ever reach `evaluateJavaScript` are these three literals — nothing from the page and
     /// nothing from a title is ever evaluated.
-    enum Command: String { case playpause, next, prev, pause, pauseAll }
+    package enum Command: String { case playpause, next, prev, pause, pauseAll }
 
     /// How fast one frame is allowed to talk. A gate on the interval was wrong: a page
     /// legitimately reports three or four times in the same millisecond as it loads — one
@@ -204,7 +204,7 @@ package enum MediaTray {
                 || !(d["title"] as? String ?? "").isEmpty || !(d["artist"] as? String ?? "").isEmpty)
     }
 
-    static func command(_ c: Command) -> String {
+    package static func command(_ c: Command) -> String {
         "window.__vaneMedia && window.__vaneMedia('\(c.rawValue)')"
     }
 
@@ -470,7 +470,7 @@ package enum MediaTray {
         }?.key
     }
 
-    func info(for id: UUID) -> MediaTray.Info? {
+    package func info(for id: UUID) -> MediaTray.Info? {
         guard let source = source(for: id) else { return nil }
         return reports[id]?[source]?.info
     }
@@ -664,7 +664,7 @@ package enum MediaTray {
     }
 
     /// `send`'s failure cleanup, for a caller that holds the frame rather than the source.
-    func drop(_ frame: WKFrameInfo, of id: UUID) {
+    package func drop(_ frame: WKFrameInfo, of id: UUID) {
         if let source = reports[id]?.first(where: { $0.value.frame === frame })?.key { drop(source, of: id) }
     }
 }
@@ -908,7 +908,7 @@ extension MediaState {
     /// Every frame whose latest report says it is playing, in every tab that has a live web
     /// view — all windows, Spaces, profiles, Little Vane and private ones alike. A sleeping
     /// tab has no web view and so no report, which is why reading this never wakes one.
-    var playingFrames: [(tab: UUID, frame: WKFrameInfo)] {
+    package var playingFrames: [(tab: UUID, frame: WKFrameInfo)] {
         reports.flatMap { id, rows in rows.values.filter { $0.info.playing }.map { (id, $0.frame) } }
     }
 }

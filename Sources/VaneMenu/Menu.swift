@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import vane
+import VaneMedia
 
 /// A live enabled-state for a closure-backed item: asked every time the menu opens, rather
 /// than frozen into `isEnabled` when the bar was built.

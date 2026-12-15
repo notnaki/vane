@@ -1,6 +1,7 @@
 import AppKit
 import UserNotifications
 import WebKit
+import vane
 
 /// Web notifications on a WebKit that cannot grant them: macOS WKWebView exposes a native
 /// `Notification` but no public permission hook, so it stays at "default" forever. A
@@ -15,8 +16,8 @@ import WebKit
 /// open pages by push. Each web view's shim carries a random key in its closure, so page
 /// code cannot post to the bridge itself and skip the user-gesture check.
 /// Service-worker `showNotification` and Push are absent: they need Apple push delivery.
-@MainActor package final class WebNotifications: NSObject, UNUserNotificationCenterDelegate {
-    static let shared = WebNotifications()
+@MainActor package final class WebNotificationService: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = WebNotificationService()
     nonisolated static let messageName = "vaneNotifications"
     static let world = WKContentWorld.vane
     nonisolated static let attribute = "data-vane-notification-permission"
@@ -271,7 +272,7 @@ import WebKit
                     guard answer() == nil, body["gesture"] as? Bool == true else { replyHandler(state(answer()), nil); return }
                     SitePermissions.handle(origin: message.frameInfo.securityOrigin, frame: message.frameInfo,
                                            type: .notifications, tab: tab, web: web) { decision in
-                        if decision == .grant { WebNotifications.authorize() }
+                        if decision == .grant { WebNotificationService.authorize() }
                         replyHandler(decision == .grant ? "granted" : state(answer()), nil)
                     }
                 case "show":
@@ -284,8 +285,8 @@ import WebKit
                     content.subtitle = scope.scheme == "https" ? String(scope.origin.dropFirst("https://".count)) : scope.origin
                     if body["silent"] as? Bool != true { content.sound = .default }
                     content.userInfo = ["tab": tab.id.uuidString, "page": id, "document": document, "origin": scope.origin]
-                    let identifier = WebNotifications.identifier(scope: scope, tag: body["tag"] as? String ?? "")
-                    let key = WebNotifications.key(document, id), tabID = tab.id, generation = tab.permissionGeneration
+                    let identifier = WebNotificationService.identifier(scope: scope, tag: body["tag"] as? String ?? "")
+                    let key = WebNotificationService.key(document, id), tabID = tab.id, generation = tab.permissionGeneration
                     // ponytail: evicts an arbitrary entry, not the oldest; it loses close(), and its
                     // notification is removed now unless another entry still shares its identifier.
                     if shown[tabID, default: [:]].count >= 100, let first = shown[tabID]?.keys.first,
@@ -314,7 +315,7 @@ import WebKit
                         // (untracked, it could outlive the tab) while the icon loaded.
                         guard shown[tabID]?[key] == identifier, !tab.tornDown, tab.existingWeb === web,
                               tab.permissionGeneration == generation, answer() == true,
-                              await WebNotifications.post(identifier, content) else {
+                              await WebNotificationService.post(identifier, content) else {
                             if shown[tabID]?[key] == identifier { shown[tabID]?[key] = nil }
                             replyHandler(false, nil)
                             return
@@ -323,7 +324,7 @@ import WebKit
                     }
                 case "close":
                     if let id = (body["id"] as? NSNumber)?.intValue, let document = body["document"] as? String,
-                       let identifier = shown[tab.id]?.removeValue(forKey: WebNotifications.key(document, id)) {
+                       let identifier = shown[tab.id]?.removeValue(forKey: WebNotificationService.key(document, id)) {
                         remove([identifier])
                     }
                     replyHandler(nil, nil)
@@ -426,7 +427,7 @@ import WebKit
         let owner = info["extension"] as? String, notificationID = info["id"] as? String
         await MainActor.run {
             if let owner, let notificationID {
-                ExtensionNotifications.responded(owner: owner, id: notificationID, action: action)
+                ExtensionNotificationService.responded(owner: owner, id: notificationID, action: action)
                 return
             }
             guard let tabID, let page else { return }
@@ -464,7 +465,7 @@ import WebKit
 // not woken: `loadBackgroundContent` does nothing to a loaded worker, so the event waits for
 // its next poll (any listener added or notification it creates). Chrome dispatches directly.
 // ponytail: no images or templates beyond basic text; list items and progress become text.
-@MainActor package enum ExtensionNotifications {
+@MainActor package enum ExtensionNotificationService {
     private struct Owner {
         var live: [String: (options: [String: Any], shown: ContinuousClock.Instant)] = [:]
         var events: [[String: Any]] = []
@@ -480,7 +481,7 @@ import WebKit
 
     /// Notification Center's delivered identifiers; nil without one. Replaceable in tests.
     static var delivered: @MainActor () async -> Set<String>? = {
-        guard let center = WebNotifications.center else { return nil }
+        guard let center = WebNotificationService.center else { return nil }
         return Set(await center.deliveredNotifications().map(\.request.identifier))
     }
     /// How long a new notification counts as showing before Notification Center lists it.
@@ -508,21 +509,21 @@ import WebKit
                 .filter { !$0.isEmpty }.joined(separator: "\n").prefix(2048))
             if options["silent"] as? Bool != true { content.sound = .default }
             let buttons = (options["buttons"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
-            content.categoryIdentifier = WebNotifications.category(buttons: buttons)
+            content.categoryIdentifier = WebNotificationService.category(buttons: buttons)
             content.userInfo = ["extension": owner, "id": notificationID]
-            guard await WebNotifications.post(identifier(owner, notificationID), content) else {
+            guard await WebNotificationService.post(identifier(owner, notificationID), content) else {
                 owners[owner]?.live[notificationID] = nil
                 throw ExtensionHost.Failure("Notifications are turned off for Vane in System Settings.")
             }
             return creating ? notificationID : true
         case "notifications.clear":
             guard owners[owner]?.live.removeValue(forKey: id) != nil else { return false }
-            WebNotifications.remove([identifier(owner, id)])
+            WebNotificationService.remove([identifier(owner, id)])
             return true
         case "notifications.getAll":
             return (owners[owner]?.live.keys).map { Dictionary(uniqueKeysWithValues: $0.map { ($0, true) }) } ?? [:]
         case "notifications.getPermissionLevel":
-            return await WebNotifications.permissionLevel()
+            return await WebNotificationService.permissionLevel()
         case "notifications.next":
             let worker = arguments["worker"] as? String ?? ""
             // One poller: a newer one (a restarted worker) releases the older, which stops.
@@ -593,6 +594,6 @@ import WebKit
     static func forget(owner: String) {
         guard let gone = owners.removeValue(forKey: owner) else { return }
         gone.waiter?.resume(returning: true)
-        WebNotifications.remove(gone.live.keys.map { identifier(owner, $0) })
+        WebNotificationService.remove(gone.live.keys.map { identifier(owner, $0) })
     }
 }

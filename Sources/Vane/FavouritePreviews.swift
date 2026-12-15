@@ -3,18 +3,31 @@ import Combine
 import CryptoKit
 import WebKit
 
-@MainActor protocol FavouritePreviewLoading: AnyObject {
+@MainActor package protocol FavouritePreviewLoading: AnyObject {
     func load(_ context: FavouritePreviewContext) async -> FavouritePreviewResult
     func cancel()
+}
+
+/// Background preview warming (VaneMedia's `FavouritePreviewWarmupClock`), started once a
+/// window is up.
+@MainActor final class FavouritePreviewWarmup {
+    static let shared = FavouritePreviewWarmup()
+    func begin() { MediaHooks.favouriteWarmup() }
+}
+
+/// Until VaneMedia installs its loader: nothing to show.
+@MainActor final class NoFavouritePreviewLoader: FavouritePreviewLoading {
+    func load(_ context: FavouritePreviewContext) async -> FavouritePreviewResult { .unavailable }
+    func cancel() {}
 }
 
 /// One request across windows. A hidden page uses WebKit's profile store directly;
 /// cookies, tokens and page application state never cross into another network stack.
 @MainActor package final class FavouritePreviews: ObservableObject {
-    package static let shared = FavouritePreviews(loader: FavouriteWebLoader(), observeSessions: true)
+    package static let shared = FavouritePreviews(loader: MediaHooks.favouriteLoader(), observeSessions: true)
     static let enabledKey = "favouritePreviews"
     static func serviceKey(_ service: FavouritePreviewService) -> String { "favouritePreviews.\(service.rawValue)" }
-    static func enabled(_ service: FavouritePreviewService) -> Bool {
+    package static func enabled(_ service: FavouritePreviewService) -> Bool {
         (UserDefaults.vane.object(forKey: enabledKey) as? Bool ?? true)
         && (UserDefaults.vane.object(forKey: serviceKey(service)) as? Bool ?? true)
     }
@@ -60,7 +73,7 @@ import WebKit
 
     /// Shares the foreground loader and cache. Never interrupts a user intent or
     /// wakes a parked tab; its hidden page is released by the normal load deadline.
-    func warm(_ context: FavouritePreviewContext, source: WKWebView? = nil) async {
+    package func warm(_ context: FavouritePreviewContext, source: WKWebView? = nil) async {
         guard owner == nil, !loading, !backgroundLoad, Self.enabled(context.service),
               !BatterySaver.shared.isActive, source?.isLoading != true else { return }
         start(context, owner: UUID(), source: source, preparation: true, background: true)
@@ -70,7 +83,7 @@ import WebKit
         if generation == ticket, backgroundLoad { stop(); self.context = nil }
     }
 
-    func cancelWarmup() {
+    package func cancelWarmup() {
         guard backgroundLoad else { return }
         stop(); context = nil
     }
@@ -131,7 +144,7 @@ import WebKit
             // Only a matching service/account route can supply it; a wandered favourite cannot.
             if identity == nil, let source, let url = source.url,
                FavouritePreviewContext(profileID: context.profileID, url: url) == context {
-                identity = await FavouriteIdentityProbe.read(source, script: DOMFavouritePreviewAdapter(service: context.service).identityScript)
+                identity = await MediaHooks.favouriteIdentity(source, context.service)
             }
             guard !Task.isCancelled, self.generation == ticket,
                   Self.enabled(context.service), self.blocked[context.profileID] == nil else { return }
@@ -151,7 +164,7 @@ import WebKit
             self.loading = true; self.loadingOwner = self.owner ?? owner
             var result = FavouritePreviewResult.unavailable
             if liveProof, let source, !source.isLoading {
-                result = await FavouriteIdentityProbe.extraction(source, service: context.service)
+                result = await MediaHooks.favouriteExtraction(source, context.service)
                 guard !Task.isCancelled, self.generation == ticket else { return }
             }
             if result == .unavailable { result = await self.loader.load(context) }
@@ -165,7 +178,7 @@ import WebKit
                 // that supplied it before either caching or displaying authenticated data.
                 if liveProof {
                     guard let source else { self.setState(.unavailable); return }
-                    let live = await FavouriteIdentityProbe.read(source, script: DOMFavouritePreviewAdapter(service: context.service).identityScript)
+                    let live = await MediaHooks.favouriteIdentity(source, context.service)
                     guard !Task.isCancelled, self.generation == ticket,
                           Self.enabled(context.service), self.blocked[context.profileID] == nil else { return }
                     guard source.url.flatMap({ FavouritePreviewContext(profileID: context.profileID, url: $0) }) == context,
@@ -295,7 +308,7 @@ import WebKit
             guard !Task.isCancelled, let self, self.generation == ticket else { return }
             let verified: Bool
             if let source, source.url.flatMap({ FavouritePreviewContext(profileID: context.profileID, url: $0) }) == context {
-                let identity = await FavouriteIdentityProbe.read(source, script: DOMFavouritePreviewAdapter(service: context.service).identityScript)
+                let identity = await MediaHooks.favouriteIdentity(source, context.service)
                 verified = source.url.flatMap({ FavouritePreviewContext(profileID: context.profileID, url: $0) }) == context && identity == snapshot.account
             } else if let session = await self.observers[context.profileID]?.synchronize() {
                 verified = self.cache.lookup(context: context, session: session, now: self.now())?.snapshot.account == snapshot.account
@@ -405,181 +418,4 @@ struct FavouriteSessionFingerprint: Equatable {
         return fingerprint
     }
     func detach() { store.remove(self); update?.cancel(); update = nil }
-}
-
-@MainActor private final class FavouriteIdentityProbe {
-    private var continuation: CheckedContinuation<String?, Never>?
-    private var timeout: Task<Void, Never>?
-    private func finish(_ value: String?) {
-        guard let continuation else { return }
-        self.continuation = nil; timeout?.cancel(); timeout = nil
-        continuation.resume(returning: value?.isEmpty == false ? value : nil)
-    }
-    static func extraction(_ web: WKWebView, service: FavouritePreviewService) async -> FavouritePreviewResult {
-        let adapter = DOMFavouritePreviewAdapter(service: service)
-        guard let raw = await read(web, script: "JSON.stringify(\(adapter.script))"),
-              let value = try? JSONDecoder().decode(FavouritePreviewExtraction.self, from: Data(raw.utf8)) else { return .unavailable }
-        return adapter.parse(value)
-    }
-    static func read(_ web: WKWebView, script: String) async -> String? {
-        let probe = FavouriteIdentityProbe()
-        return await withCheckedContinuation { continuation in
-            probe.continuation = continuation
-            probe.timeout = Task { @MainActor in
-                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-                probe.finish(nil)
-            }
-            web.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
-                switch result { case .success(let value): probe.finish(value as? String); case .failure: probe.finish(nil) }
-            }
-        }
-    }
-}
-
-@MainActor final class FavouriteWebLoader: NSObject, FavouritePreviewLoading, WKNavigationDelegate, WKUIDelegate {
-    private var web: WKWebView?
-    private var host: PreviewHostWindow?
-    private var context: FavouritePreviewContext?
-    private var continuation: CheckedContinuation<FavouritePreviewResult, Never>?
-    private var deadline: Task<Void, Never>?
-    private var retry: Task<Void, Never>?
-    private var generation = 0
-    private var reads = 0
-    private var finished = false
-    private var polling = false
-    private var previous: FavouritePreviewResult?
-    /// The hidden page only reads DOM text, so skip images, fonts and media to cut its bandwidth.
-    /// ponytail: compiled once on first use; that first preview loads unblocked rather than waiting.
-    private static var lean: WKContentRuleList?
-    private static let leanRules: Void = {
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "vane.favouritePreview.lean",
-            encodedContentRuleList: #"[{"trigger":{"url-filter":".*","resource-type":["image","media","font"]},"action":{"type":"block"}}]"#
-        ) { list, _ in Task { @MainActor in FavouriteWebLoader.lean = list } }
-    }()
-
-    func load(_ context: FavouritePreviewContext) async -> FavouritePreviewResult {
-        cancel()
-        self.context = context
-        let cfg = Tab.configuration(isPrivate: false, profileID: context.profileID)
-        cfg.webExtensionController = nil
-        cfg.mediaTypesRequiringUserActionForPlayback = .all
-        cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
-        _ = Self.leanRules
-        if let lean = Self.lean { cfg.userContentController.add(lean) }
-        let web = WKWebView(frame: NSRect(origin: .zero, size: Previews.viewport), configuration: cfg)
-        web.customUserAgent = ActAsChrome.userAgent(for: context.entryURL, profileID: context.profileID, isPrivate: false)
-        web.navigationDelegate = self; web.uiDelegate = self
-        self.web = web; host = PreviewHostWindow(content: web)
-        let ticket = generation
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                self.continuation = continuation
-                deadline = Task { @MainActor [weak self] in
-                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
-                    guard let self, self.generation == ticket else { return }
-                    self.finish(.unavailable)
-                }
-                web.load(URLRequest(url: context.entryURL))
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                guard let self, self.generation == ticket else { return }
-                self.cancel()
-            }
-        }
-    }
-    func cancel() { finish(.unavailable) }
-    private func finish(_ result: FavouritePreviewResult) {
-        generation += 1
-        deadline?.cancel(); deadline = nil; retry?.cancel(); retry = nil
-        web?.stopLoading(); web?.navigationDelegate = nil; web?.uiDelegate = nil
-        // Retire the page, including timers/media, instead of leaving a hidden service polling.
-        web?.load(URLRequest(url: URL(string: "about:blank")!))
-        host?.orderOut(nil); host?.contentView = nil; host?.close(); host = nil; web = nil
-        context = nil; reads = 0; finished = false; polling = false; previous = nil
-        let pending = continuation; continuation = nil; pending?.resume(returning: result)
-    }
-    // Read as soon as the document is parsed instead of waiting for every subresource.
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { if webView === web, !polling { extract() } }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView === web else { return }
-        // After the full load, unrecognised pages give up after ~2.4 s rather than the 8 s deadline.
-        finished = true; reads = 0
-        if !polling { extract() }
-    }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { if webView === web { finish(.unavailable) } }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { if webView === web { finish(.unavailable) } }
-    private func extract() {
-        guard let web, let context, continuation != nil, !finished || reads < 48 else { finish(.unavailable); return }
-        reads += 1; polling = true
-        let ticket = generation, adapter = DOMFavouritePreviewAdapter(service: context.service)
-        web.evaluateJavaScript(adapter.script, in: nil, in: .defaultClient) { [weak self] result in
-            guard let self, self.generation == ticket else { return }
-            var parsed = FavouritePreviewResult.unavailable
-            if case .success(let value) = result,
-               let data = try? JSONSerialization.data(withJSONObject: value),
-               let extraction = try? JSONDecoder().decode(FavouritePreviewExtraction.self, from: data) {
-                parsed = adapter.parse(extraction)
-            }
-            // Google's apps render after parsing and may fill lists in batches or draw the account
-            // header late: before the full load, only a list seen twice in a row and never a sign-out counts.
-            if context.service != .github, !self.finished {
-                if parsed == .signedOut || (parsed != .unavailable && parsed != self.previous) {
-                    self.previous = parsed; parsed = .unavailable
-                }
-            }
-            if parsed != .unavailable { self.finish(parsed); return }
-            self.retry = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-                guard let self, self.generation == ticket else { return }
-                self.extract()
-            }
-        }
-    }
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        guard let url = action.request.url, let context else { decisionHandler(.cancel); return }
-        guard url.scheme == "https" else { decisionHandler(.cancel); return }
-        if action.targetFrame?.isMainFrame != false {
-            if url.host == "accounts.google.com" || (context.service == .github && url.host == "github.com" && url.path == "/login") {
-                decisionHandler(.cancel); finish(.signedOut); return
-            }
-            guard url.host == context.service.host, action.targetFrame != nil,
-                  url.user == nil, url.password == nil, url.port == nil || url.port == 443 else {
-                decisionHandler(.cancel); finish(.unavailable); return
-            }
-        }
-        decisionHandler(.allow)
-    }
-    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
-                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
-        guard Self.acceptsResponse(isMainFrame: response.isForMainFrame,
-                                   canShowMIMEType: response.canShowMIMEType,
-                                   statusCode: (response.response as? HTTPURLResponse)?.statusCode) else {
-            decisionHandler(.cancel); finish(.unavailable); return
-        }
-        decisionHandler(.allow)
-    }
-    static func acceptsResponse(isMainFrame: Bool, canShowMIMEType: Bool, statusCode: Int?) -> Bool {
-        // Auxiliary frames (including Google's cookie rotation page) can fail while
-        // the main service document remains readable. Only that document owns the load.
-        !isMainFrame || (canShowMIMEType && (statusCode.map { (200..<400).contains($0) } ?? true))
-    }
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
-    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) { completionHandler() }
-    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) { completionHandler(false) }
-    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) { completionHandler(nil) }
-    #if compiler(>=6.4)
-    @available(macOS 27.0, *)
-    func webView(_ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
-                 initiatedByFrame frame: WKFrameInfo,
-                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
-    #endif
-    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
-                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
 }

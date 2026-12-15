@@ -39,7 +39,7 @@ import WebKit
     static var overridden: Bool { Settings.userAgent != safariUA }
 
     /// The identity a navigation to `url` goes out with.
-    static func userAgent(for url: URL?, profileID: UUID, isPrivate: Bool) -> String {
+    package static func userAgent(for url: URL?, profileID: UUID, isPrivate: Bool) -> String {
         resolve(global: Settings.userAgent, siteOn: isOn(url, profileID: profileID, isPrivate: isPrivate))
     }
 

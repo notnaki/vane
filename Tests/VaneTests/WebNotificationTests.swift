@@ -5,6 +5,7 @@ import WebKit
 import XCTest
 @testable import vane
 @testable import VaneExtensions
+@testable import VaneMedia
 
 /// Windowless: the Notifications answer store and the page shim, run in a bare JSContext.
 @MainActor final class WebNotificationPermissionTests: XCTestCase {
@@ -53,13 +54,13 @@ import XCTest
     }
 
     func testStateScriptHandsThePageOnlyItsOwnAnswer() throws {
-        let script = WebNotifications.stateScript(["https://a.example": true, "https://b.example": false])
+        let script = WebNotificationService.stateScript(["https://a.example": true, "https://b.example": false])
         for (origin, expected) in [("https://a.example", "granted"), ("https://b.example", "denied"), ("https://c.example", nil)] {
             let context = try XCTUnwrap(JSContext())
             context.evaluateScript("var attrs = {}; var location = {origin: '\(origin)'}; var document = {documentElement: {setAttribute: (n, v) => { attrs[n] = v; }}};")
             context.evaluateScript(script)
             XCTAssertNil(context.exception)
-            XCTAssertEqual(context.evaluateScript("attrs['\(WebNotifications.attribute)']")?.toString(), expected ?? "undefined")
+            XCTAssertEqual(context.evaluateScript("attrs['\(WebNotificationService.attribute)']")?.toString(), expected ?? "undefined")
         }
     }
 
@@ -81,15 +82,15 @@ import XCTest
             globalThis.PermissionStatus = class extends EventTarget { get onchange() { throw new TypeError('Illegal'); } set onchange(v) { throw new TypeError('Illegal'); } }
             var navigator = {userActivation: new Activation(), permissions: {query: () => Promise.resolve('native')}};
             var crypto = {randomUUID: () => 'doc-1'};
-            var attrs = \(saved.map { "{'\(WebNotifications.attribute)': '\($0)'}" } ?? "{}");
+            var attrs = \(saved.map { "{'\(WebNotificationService.attribute)': '\($0)'}" } ?? "{}");
             var loaded = [];
             var document = {documentElement: {getAttribute: n => attrs[n] ?? null, removeAttribute: n => { delete attrs[n]; }},
                             addEventListener: (type, listener) => { if (type === 'DOMContentLoaded') loaded.push(listener); }};
-            var webkit = {messageHandlers: {\(WebNotifications.messageName): {postMessage(m) { posted.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(replies[m.op]); }}}};
+            var webkit = {messageHandlers: {\(WebNotificationService.messageName): {postMessage(m) { posted.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(replies[m.op]); }}}};
             var setTimeout = f => Promise.resolve().then(f);
             var structuredClone = x => x;
             """)
-        context.evaluateScript(WebNotifications.shim(key: key))
+        context.evaluateScript(WebNotificationService.shim(key: key))
         return context
     }
 
@@ -115,7 +116,7 @@ import XCTest
     }
 
     func testIdentifiersNeverCollideAcrossSitesAndClosingATabKeepsAnotherTabsOwn() throws {
-        let tag = WebNotifications.identifier
+        let tag = WebNotificationService.identifier
         XCTAssertNotEqual(tag(scope("https://a.example"), "x.y"), tag(scope("https://a.example.x"), "y"))
         XCTAssertEqual(tag(scope("https://a.example"), "t"), tag(scope("https://a.example"), "t"), "a tag replaces its own")
         XCTAssertNotEqual(tag(scope("https://a.example"), ""), tag(scope("https://a.example"), ""))
@@ -124,17 +125,17 @@ import XCTest
         XCTAssertTrue(tag(scope("https://a.example", privateTab: privateTab), "").hasPrefix("web.private."))
         XCTAssertFalse(tag(scope("https://a.example"), "").hasPrefix("web.private."))
 
-        let saved = (WebNotifications.shown, WebNotifications.remove)
-        defer { (WebNotifications.shown, WebNotifications.remove) = saved }
+        let saved = (WebNotificationService.shown, WebNotificationService.remove)
+        defer { (WebNotificationService.shown, WebNotificationService.remove) = saved }
         var removed: [Set<String>] = []
-        WebNotifications.remove = { removed.append(Set($0)) }
+        WebNotificationService.remove = { removed.append(Set($0)) }
         let a = UUID(), b = UUID(), shared = tag(scope("https://a.example"), "t")
-        WebNotifications.shown = [a: [WebNotifications.key("d1", 1): "web.1", WebNotifications.key("d2", 1): "web.2",
-                                      WebNotifications.key("d2", 2): shared],
-                                  b: [WebNotifications.key("d3", 1): shared, WebNotifications.key("d3", 2): "web.private.p"]]
-        WebNotifications.drop(tabID: a)
+        WebNotificationService.shown = [a: [WebNotificationService.key("d1", 1): "web.1", WebNotificationService.key("d2", 1): "web.2",
+                                      WebNotificationService.key("d2", 2): shared],
+                                  b: [WebNotificationService.key("d3", 1): shared, WebNotificationService.key("d3", 2): "web.private.p"]]
+        WebNotificationService.drop(tabID: a)
         XCTAssertEqual(removed, [["web.1", "web.2"]], "both documents' notifications go; the shared tag is tab B's too")
-        WebNotifications.terminating()
+        WebNotificationService.terminating()
         XCTAssertEqual(removed.last, ["web.private.p"], "quitting removes private tabs' notifications")
     }
 
@@ -188,11 +189,11 @@ import XCTest
     func testShimStaysOutOfInsecurePagesAndANativeNotification() throws {
         let insecure = try XCTUnwrap(JSContext())
         insecure.evaluateScript("var isSecureContext = false, location = {protocol: 'http:'};")
-        insecure.evaluateScript(WebNotifications.shim(key: "k"))
+        insecure.evaluateScript(WebNotificationService.shim(key: "k"))
         XCTAssertEqual(insecure.evaluateScript("typeof Notification")?.toString(), "undefined")
         let native = try XCTUnwrap(JSContext())
         native.evaluateScript("var Notification = 'native', isSecureContext = true, location = {protocol: 'https:'};")
-        native.evaluateScript(WebNotifications.shim(key: "k"))
+        native.evaluateScript(WebNotificationService.shim(key: "k"))
         XCTAssertEqual(native.evaluateScript("Notification")?.toString(), "native")
     }
 
@@ -254,44 +255,44 @@ import XCTest
 
     func testExtensionNotificationsQueueEventsAndGoIdle() async throws {
         let owner = "\(UUID())/ext"
-        defer { ExtensionNotifications.forget(owner: owner) }
-        let post = WebNotifications.post
+        defer { ExtensionNotificationService.forget(owner: owner) }
+        let post = WebNotificationService.post
         var shown: [String] = []
-        WebNotifications.post = { identifier, content in shown.append(content.subtitle + "|" + content.title); return true }
-        defer { WebNotifications.post = post }
+        WebNotificationService.post = { identifier, content in shown.append(content.subtitle + "|" + content.title); return true }
+        defer { WebNotificationService.post = post }
         var woke = 0
-        let id = try await ExtensionNotifications.answer("notifications.create", ["options": ["title": "T", "message": "M"]],
+        let id = try await ExtensionNotificationService.answer("notifications.create", ["options": ["title": "T", "message": "M"]],
                                                          owner: owner, name: "Ext", wake: { woke += 1 }) as? String
         XCTAssertEqual(shown, ["Ext|T"], "shown under the extension's name")
-        let all = try await ExtensionNotifications.answer("notifications.getAll", [:], owner: owner, name: "Ext") as? [String: Bool]
+        let all = try await ExtensionNotificationService.answer("notifications.getAll", [:], owner: owner, name: "Ext") as? [String: Bool]
         XCTAssertEqual(all, [try XCTUnwrap(id): true])
-        ExtensionNotifications.responded(owner: owner, id: try XCTUnwrap(id), action: "button.1")
+        ExtensionNotificationService.responded(owner: owner, id: try XCTUnwrap(id), action: "button.1")
         XCTAssertEqual(woke, 1, "an event with no poll waiting loads the background")
-        let next = try await ExtensionNotifications.answer("notifications.next", [:], owner: owner, name: "Ext") as? [String: Any]
+        let next = try await ExtensionNotificationService.answer("notifications.next", [:], owner: owner, name: "Ext") as? [String: Any]
         let event = try XCTUnwrap((next?["events"] as? [[String: Any]])?.first)
         XCTAssertEqual(event["type"] as? String, "buttonClicked")
         XCTAssertEqual(event["index"] as? Int, 1)
         XCTAssertEqual(next?["idle"] as? Bool, false, "the worker polls again")
-        let idle = try await ExtensionNotifications.answer("notifications.next", [:], owner: owner, name: "Ext") as? [String: Any]
+        let idle = try await ExtensionNotificationService.answer("notifications.next", [:], owner: owner, name: "Ext") as? [String: Any]
         XCTAssertEqual(idle?["idle"] as? Bool, true, "no poll is held once nothing is showing")
-        let level = try await ExtensionNotifications.answer("notifications.getPermissionLevel", [:], owner: owner, name: "Ext") as? String
+        let level = try await ExtensionNotificationService.answer("notifications.getPermissionLevel", [:], owner: owner, name: "Ext") as? String
         XCTAssertEqual(level, "denied", "no Notification Center here, so nothing can show")
     }
 
     func testANewerPollReleasesTheOlderAndClearedOnesStopCounting() async throws {
         let owner = "\(UUID())/ext"
-        let saved = (WebNotifications.post, ExtensionNotifications.delivered, ExtensionNotifications.grace)
+        let saved = (WebNotificationService.post, ExtensionNotificationService.delivered, ExtensionNotificationService.grace)
         defer {
-            ExtensionNotifications.forget(owner: owner)
-            (WebNotifications.post, ExtensionNotifications.delivered, ExtensionNotifications.grace) = saved
+            ExtensionNotificationService.forget(owner: owner)
+            (WebNotificationService.post, ExtensionNotificationService.delivered, ExtensionNotificationService.grace) = saved
         }
-        WebNotifications.post = { _, _ in true }
+        WebNotificationService.post = { _, _ in true }
         /// Whether the poll said idle, and its first event's type.
         func next() async throws -> (idle: Bool?, first: String?) {
-            let reply = try await ExtensionNotifications.answer("notifications.next", [:], owner: owner, name: "Ext") as? [String: Any]
+            let reply = try await ExtensionNotificationService.answer("notifications.next", [:], owner: owner, name: "Ext") as? [String: Any]
             return (reply?["idle"] as? Bool, (reply?["events"] as? [[String: Any]])?.first?["type"] as? String)
         }
-        let created = try await ExtensionNotifications.answer("notifications.create", ["options": ["title": "T"]],
+        let created = try await ExtensionNotificationService.answer("notifications.create", ["options": ["title": "T"]],
                                                               owner: owner, name: "Ext") as? String
         let id = try XCTUnwrap(created)
         let older = Task { try await next() }
@@ -300,61 +301,61 @@ import XCTest
         let released = try await older.value
         XCTAssertEqual(released.idle, true, "the older poller stops rather than ping-pong")
         for _ in 0..<20 { await Task.yield() }
-        ExtensionNotifications.responded(owner: owner, id: id, action: "clicked")
+        ExtensionNotificationService.responded(owner: owner, id: id, action: "clicked")
         let heard = try await newer.value
         XCTAssertEqual(heard.first, "clicked")
         XCTAssertEqual(heard.idle, false)
 
         // Cleared from Notification Center with no dismissal: polling ends rather than hold for ever.
-        _ = try await ExtensionNotifications.answer("notifications.create", ["options": ["title": "T"]], owner: owner, name: "Ext")
-        ExtensionNotifications.delivered = { [] }
-        ExtensionNotifications.grace = .zero
+        _ = try await ExtensionNotificationService.answer("notifications.create", ["options": ["title": "T"]], owner: owner, name: "Ext")
+        ExtensionNotificationService.delivered = { [] }
+        ExtensionNotificationService.grace = .zero
         let idle = try await next()
         XCTAssertEqual(idle.idle, true)
-        let all = try await ExtensionNotifications.answer("notifications.getAll", [:], owner: owner, name: "Ext") as? [String: Bool]
+        let all = try await ExtensionNotificationService.answer("notifications.getAll", [:], owner: owner, name: "Ext") as? [String: Bool]
         XCTAssertEqual(all, [:])
     }
 
     func testAClickDuringReconcileIsHandedOutNotLeftQueued() async throws {
         let owner = "\(UUID())/ext"
-        let saved = (WebNotifications.post, ExtensionNotifications.delivered)
+        let saved = (WebNotificationService.post, ExtensionNotificationService.delivered)
         defer {
-            ExtensionNotifications.forget(owner: owner)
-            (WebNotifications.post, ExtensionNotifications.delivered) = saved
+            ExtensionNotificationService.forget(owner: owner)
+            (WebNotificationService.post, ExtensionNotificationService.delivered) = saved
         }
-        WebNotifications.post = { _, _ in true }
-        let created = try await ExtensionNotifications.answer("notifications.create", ["options": ["title": "T"]],
+        WebNotificationService.post = { _, _ in true }
+        let created = try await ExtensionNotificationService.answer("notifications.create", ["options": ["title": "T"]],
                                                               owner: owner, name: "Ext") as? String
         let id = try XCTUnwrap(created)
         // The click lands while Notification Center is asked, and takes the last live one.
-        ExtensionNotifications.delivered = {
-            ExtensionNotifications.responded(owner: owner, id: id, action: "clicked")
+        ExtensionNotificationService.delivered = {
+            ExtensionNotificationService.responded(owner: owner, id: id, action: "clicked")
             return nil
         }
-        let reply = try await ExtensionNotifications.answer("notifications.next", [:], owner: owner, name: "Ext") as? [String: Any]
+        let reply = try await ExtensionNotificationService.answer("notifications.next", [:], owner: owner, name: "Ext") as? [String: Any]
         XCTAssertEqual(reply?["idle"] as? Bool, false)
         XCTAssertEqual((reply?["events"] as? [[String: Any]])?.first?["type"] as? String, "clicked")
     }
 
     func testAClickHandedToAnUnloadedWorkerReachesTheNextOne() async throws {
         let owner = "\(UUID())/ext"
-        let post = WebNotifications.post
-        defer { ExtensionNotifications.forget(owner: owner); WebNotifications.post = post }
-        WebNotifications.post = { _, _ in true }
+        let post = WebNotificationService.post
+        defer { ExtensionNotificationService.forget(owner: owner); WebNotificationService.post = post }
+        WebNotificationService.post = { _, _ in true }
         var woke = 0
         func next(_ worker: String) async throws -> [String] {
-            let reply = try await ExtensionNotifications.answer("notifications.next", ["worker": worker], owner: owner,
+            let reply = try await ExtensionNotificationService.answer("notifications.next", ["worker": worker], owner: owner,
                                                                 name: "Ext") as? [String: Any]
             return (reply?["events"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
         }
-        let created = try await ExtensionNotifications.answer("notifications.create", ["options": ["title": "T"]],
+        let created = try await ExtensionNotificationService.answer("notifications.create", ["options": ["title": "T"]],
                                                               owner: owner, name: "Ext", wake: { woke += 1 }) as? String
         let first = try XCTUnwrap(created)
-        _ = try await ExtensionNotifications.answer("notifications.create", ["options": ["title": "T"]], owner: owner, name: "Ext")
+        _ = try await ExtensionNotificationService.answer("notifications.create", ["options": ["title": "T"]], owner: owner, name: "Ext")
         // Worker A's poll is held, then WebKit unloads A: the click's reply goes nowhere.
         let dead = Task { try await next("A") }
         for _ in 0..<20 { await Task.yield() }
-        ExtensionNotifications.responded(owner: owner, id: first, action: "clicked")
+        ExtensionNotificationService.responded(owner: owner, id: first, action: "clicked")
         let lost = try await dead.value
         XCTAssertEqual(lost, [first])
         XCTAssertEqual(woke, 1, "releasing a held poll still loads the background")
@@ -363,7 +364,7 @@ import XCTest
         // B polls again: it had them, so they are not handed out a third time (and B is held).
         let held = Task { try await next("B") }
         for _ in 0..<20 { await Task.yield() }
-        ExtensionNotifications.forget(owner: owner)
+        ExtensionNotificationService.forget(owner: owner)
         let none = try await held.value
         XCTAssertEqual(none, [])
     }

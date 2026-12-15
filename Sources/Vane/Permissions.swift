@@ -252,7 +252,7 @@ import WebKit
     /// Capture public lifecycle identity synchronously at the delegate boundary. A
     /// WKFrameInfo exposes no original document ID or exhaustive subframe destruction
     /// notifications, so embedded requests cannot safely enter our saved policy.
-    static func handle(origin: WKSecurityOrigin, frame: WKFrameInfo, type: Kind,
+    package static func handle(origin: WKSecurityOrigin, frame: WKFrameInfo, type: Kind,
                        tab: Tab, web: WKWebView,
                        completion: @escaping @MainActor (WKPermissionDecision) -> Void) {
         guard frame.isMainFrame, let window = web.window, tab.existingWeb === web else { completion(.deny); return }
@@ -388,7 +388,7 @@ import WebKit
 
     /// Origin → saved Notifications answer: what the shim reports as `Notification.permission`
     /// before the page can ask. A private tab has only its own answers.
-    static func notificationAnswers(profileID: UUID, privateTabID: UUID?) -> [String: Bool] {
+    package static func notificationAnswers(profileID: UUID, privateTabID: UUID?) -> [String: Bool] {
         let saved: [String: Any] = privateTabID.map { privateAnswers[$0] ?? [:] } ?? defaults.dictionaryRepresentation()
         var out: [String: Bool] = [:]
         for (name, value) in saved {

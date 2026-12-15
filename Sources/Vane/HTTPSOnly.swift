@@ -125,7 +125,7 @@ import WebKit
     /// this to immediately overrule it.
     /// A public page can't point Vane's own fetches (icons, offline images) at a LAN or
     /// loopback host; a page that is itself local can.
-    nonisolated static func reachesLocal(_ target: URL?, from pageHost: String?) -> Bool {
+    package nonisolated static func reachesLocal(_ target: URL?, from pageHost: String?) -> Bool {
         isLocal(target?.host() ?? "") && !isLocal(pageHost ?? "")
     }
 
