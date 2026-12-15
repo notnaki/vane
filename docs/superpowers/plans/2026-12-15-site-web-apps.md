@@ -60,12 +60,12 @@
 
 ### Task 3: Installer XPC (`Sources/WebAppInstaller/`)
 
-- `Sources/Vane/WebAppInstalling.swift` (Foundation only, compiled into both): `@objc protocol VaneWebAppInstalling { func install(_ request: [String: String], icon: Data, withReply: @escaping @Sendable (String?, String?) -> Void) }`, where the request keys are `name`, `bundleID`, `startURL`, `scope`; reply is (app path, error). Plus `enum WebAppBundle { static func build(template: URL, request: [String:String], icon: Data, entitlements: URL, into folder: URL) throws -> URL }`, which does copy → write the plist keys + `CFBundleName/DisplayName/Identifier`, `VaneWebAppVersion` = the template's `CFBundleVersion` → write `Resources/AppIcon.icns` → codesign → move into `folder`. Same bundle id at the target name: replace. Name taken by another app: try " 2", " 3"…
+- `Sources/VaneMenu/WebAppInstalling.swift` (Foundation only, compiled into both): `@objc protocol VaneWebAppInstalling { func install(_ request: [String: String], icon: Data, withReply: @escaping @Sendable (String?, String?) -> Void) }`, where the request keys are `name`, `bundleID`, `startURL`, `scope`; reply is (app path, error). Plus `enum WebAppBundle { static func build(template: URL, request: [String:String], icon: Data, entitlements: URL, into folder: URL) throws -> URL }`, which does copy → write the plist keys + `CFBundleName/DisplayName/Identifier`, `VaneWebAppVersion` = the template's `CFBundleVersion` → write `Resources/AppIcon.icns` → codesign → move into `folder`. Same bundle id at the target name: replace. Name taken by another app: try " 2", " 3"…
 - `main.swift`: an NSXPCListener service with the IconService-style requirement (`AppIconPersistence.hostBundle` + `signingRequirement`); `folder` = `~/Applications` (real home, via `getpwuid`); `LSRegisterURL` after success.
 - `installer/WebAppInstaller-Info.plist`; make-app.sh builds, places and signs it (no sandbox).
 - Verify: a scratch harness compiles `WebAppInstalling.swift` + `WebApps.swift` and calls `WebAppBundle.build` into a temp folder using the template from Task 2 → `codesign --verify --strict` passes, `xattr` shows no quarantine, and the plist keys are present.
 
-### Task 4: Vane side (`Sources/Vane/WebApps.swift`) + menu + routing
+### Task 4: Vane side (`Sources/Vane/WebApps.swift` routing, `Sources/VaneMenu/AddToDock.swift` UI) + menu
 
 - `@MainActor package enum WebApps`:
   - `static private(set) var installed: [(scope: URL, id: String, url: URL)]`; `static func reindex()` scans `~/Applications/*.app` Info.plists for the bundle prefix. It's called at bootstrap and after install.
