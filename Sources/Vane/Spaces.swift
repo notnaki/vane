@@ -263,7 +263,7 @@ package enum Spaces {
         store.spacesChanged()
     }
 
-    @MainActor static func moveAsync(_ id: Tab.ID, to spaceID: UUID, as kind: TabKind,
+    @MainActor package static func moveAsync(_ id: Tab.ID, to spaceID: UUID, as kind: TabKind,
                                 from store: TabStore) async {
         PendingSessionTransactions.begin()
         defer { PendingSessionTransactions.end() }

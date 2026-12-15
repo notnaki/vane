@@ -206,7 +206,7 @@ extension Prefs {
         for store in TabStore.all where !store.isPrivate {
             // `everyTab`, not `tabs`: a tab in a Space the window is keeping alive behind the
             // one it is showing has gone past its day like any other. See `Stash`.
-            store.archiveIdleToday(now: now, after: after)
+            LibraryHooks.archiveIdleToday(store, now, after)
         }
     }
 }

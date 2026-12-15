@@ -166,7 +166,7 @@ extension TabStore {
         }
     }
 
-    var unlockedFolders: Set<UUID> { folderAuthentication.grants(for: profileID) }
+    package var unlockedFolders: Set<UUID> { folderAuthentication.grants(for: profileID) }
 
     func lockedFolders(for row: String) -> [Folder] {
         for shape in [pins, todayShape] where shape.index(of: row) != nil {

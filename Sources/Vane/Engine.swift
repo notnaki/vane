@@ -749,7 +749,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// When this tab last stopped making noise — written by `TabAudio`, read only by the
     /// auto-archive sweep. A tab that played for eight hours has not been idle for eight
     /// hours, and `Archive.idle` starts its clock here. `.distantPast` until it plays.
-    var lastQuiet = Date.distantPast
+    package var lastQuiet = Date.distantPast
     /// Where a suspended tab is parked, and the state it comes back with.
     private(set) var parkedURL: URL?
     private var parkedState: Data?
@@ -4265,7 +4265,7 @@ package struct Stash {
     /// dismissed bar leaves nothing behind.
     /// `newTab` for a url Vane itself saved (the Archive, the Library): an internal page
     /// opens rather than being refused the way a link's would be. Returns the tab it used.
-    @discardableResult func newTabFromApp(_ url: URL) -> Tab? {
+    @discardableResult package func newTabFromApp(_ url: URL) -> Tab? {
         if let page = VanePage(url) {
             // A fresh row here, like any restored page — not VanePages.open's reuse of an
             // existing Settings tab, which a Library drag would then pin or merge into.

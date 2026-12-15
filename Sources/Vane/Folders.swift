@@ -236,7 +236,7 @@ package struct Pins: Codable, Equatable, Sendable {
     /// One index for a topology pass. Parent lookup and ancestry queries stay constant
     /// time even in wide shapes. A corrupt cycle is cut deterministically; missing
     /// parents become roots, and every row is still considered exactly once.
-    struct TraversalIndex {
+    package struct TraversalIndex {
         let parents: [Int?]
         let depths: [Int]
         private let starts: [Int]
@@ -289,7 +289,7 @@ package struct Pins: Codable, Equatable, Sendable {
             row != folder && starts[row] >= starts[folder] && starts[row] < ends[folder]
         }
 
-        func lockedRows(in entries: [Entry], unlocked: Set<UUID>) -> Set<String> {
+        package func lockedRows(in entries: [Entry], unlocked: Set<UUID>) -> Set<String> {
             var blocked = [Bool](repeating: false, count: entries.count)
             var protectedCycleRoots = Set<Int>()
             for cycle in cycles where cycle.contains(where: {
