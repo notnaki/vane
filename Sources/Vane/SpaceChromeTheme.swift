@@ -24,6 +24,15 @@ package struct SpaceChromeTheme: Equatable {
     package var cardFill: Color { Look.cardFill }
     package var barFill: Color { primary == nil ? Look.barFill : bubble }
     package var barSelected: Color { Look.barSelected }
+    /// The command bar's selected row, which Arc paints in the Space's own colour: a grey
+    /// Space gets a dark grey, a vivid one a vivid block. Saturation lifts the lightness so
+    /// strong hues stay strong, and the luminance cap keeps white text readable on yellows.
+    package var barHighlight: Color {
+        guard let primary else { return Look.barHighlight }
+        let hsl = primary.hsl
+        return ThemeColor.hsl(h: hsl.h, s: hsl.s, l: 0.24 + 0.3 * hsl.s)
+            .bounded(luminance: 0.03...0.12).color
+    }
     var barHovered: Color { Look.barHovered }
     package var accentSelected: Color { primary == nil ? Look.accentSelected : tone(0.58).opacity(0.16) }
     var paneFrame: Color { primary == nil ? Look.paneFrame : tone(0.62).opacity(0.5) }
