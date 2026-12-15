@@ -3908,7 +3908,7 @@ private struct SpaceRow: View {
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Rename Space") { renameSpace(space, in: store) }
             .accessibilityAction(named: "Change Space Icon") { icons = true }
-            .accessibilityAction(named: "Edit Theme Color") { theme = true }
+            .accessibilityAction(named: "Edit Space Appearance") { theme = true }
             .onChange(of: icons || theme || live) { _, open in if open { openedOn = space.id } }
             // What belonged to the Space left behind closes with it.
             .onChange(of: space.id) { icons = false; theme = false; live = false }
@@ -4046,7 +4046,7 @@ private struct SpaceMenu: View {
     var body: some View {
         Button("Change Space Icon…") { open($icons) }
         Button("Rename Space…") { renameSpace(space, in: store) }
-        Button("Edit Theme Color…") { open($theme) }
+        Button("Edit Space Appearance…") { open($theme) }
         Menu("Set Profile") {
             ForEach(ProfileManager.shared.profiles) { profile in
                 Button { Task { @MainActor in await moveSpaceAsync(space, to: profile, from: store) } } label: {
@@ -4089,7 +4089,7 @@ private struct SpaceMenu: View {
 /// A menu item's action runs while the menu is still on its way out, and a popover asked for
 /// there is asked for against a view AppKit has not given the pointer back to yet: SwiftUI
 /// takes the flag and drops the presentation. The panel then only turns up when something
-/// else happens to redraw the row it hangs off — which is why "Edit Theme Color…" showed
+/// else happens to redraw the row it hangs off — which is why "Edit Space Appearance…" showed
 /// nothing until the space's name was pressed again. By the next turn the menu has gone and
 /// the popover opens where it was asked for.
 @MainActor private func open(_ flag: Binding<Bool>) {

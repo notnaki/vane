@@ -2276,7 +2276,7 @@ private struct SpaceCard: View {
             }
             Button { _ = beginEditing() } label: { Image(systemName: "pencil") }
                 .buttonStyle(.plain).font(Look.caption).foregroundStyle(Look.inkTertiary)
-                .vaneTooltip("Edit Space", hint: "Rename, icon, and colour")
+                .vaneTooltip("Edit Space", hint: "Name, icon, appearance and sidebar colors")
                 .accessibilityLabel("Edit \(space.name)")
                 .disabled(catalog.editable(space, manager: profiles) == nil && editing?.isCurrent != true)
                 .popover(item: $editing, arrowEdge: .bottom) { session in
