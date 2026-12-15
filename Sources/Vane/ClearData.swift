@@ -10,57 +10,13 @@ import WebKit
 /// a data store — and the mapping is the part that silently does nothing when it is wrong.
 @MainActor package enum BrowsingData {
 
-    /// How far back. Arc offers Chromium's five.
-    enum Range: String, CaseIterable, Identifiable, Sendable {
-        case hour, day, week, month, everything
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .hour:       "Last hour"
-            case .day:        "Last 24 hours"
-            case .week:       "Last 7 days"
-            case .month:      "Last 4 weeks"
-            case .everything: "All time"
-            }
-        }
-
-        /// Nil for "all time", which is not "a very long window" — WebKit is handed
-        /// `.distantPast`, and history is a `DELETE` with no `WHERE`.
-        var seconds: TimeInterval? {
-            switch self {
-            case .hour:       3600
-            case .day:        86_400
-            case .week:       604_800
-            case .month:      2_419_200
-            case .everything: nil
-            }
-        }
-
-        /// The cut-off this range means, given when "now" is.
-        func since(_ now: Date = .now) -> Date {
-            seconds.map { now.addingTimeInterval(-$0) } ?? .distantPast
-        }
-    }
-
-    /// The three checkboxes. History is on by default because it is the one everybody means.
-    struct Options: Equatable, Sendable {
-        var history = true
-        var cookies = false
-        var cache = false
-        var range: Range = .everything
-
-        /// Nothing ticked clears nothing; the button says so by being disabled.
-        var isEmpty: Bool { !history && !cookies && !cache }
-    }
-
     /// The WebKit data types each checkbox stands for.
     ///
     /// "Cookies and site data" is not just cookies: a site that has been logged out of by
     /// deleting its cookie and left holding its localStorage token has not been logged out
     /// of. Site-managed CacheStorage can also hold identifiers; HTTP resource caches
     /// remain separate because clearing them costs a slow reload.
-    static func dataTypes(cookies: Bool, cache: Bool) -> Set<String> {
+    package static func dataTypes(cookies: Bool, cache: Bool) -> Set<String> {
         var types: Set<String> = []
         if cookies {
             types.formUnion([

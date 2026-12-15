@@ -14,9 +14,9 @@ import SwiftUI
         var title: String
         /// "\r" is the default button, "\u{1b}" the cancel one, "" neither — as on NSButton.
         package var keyEquivalent: String
-        var hasDestructiveAction = false
+        package var hasDestructiveAction = false
         /// Live: a type-to-confirm field can enable the button while the card is up.
-        @Published var isEnabled = true
+        @Published package var isEnabled = true
         init(title: String, keyEquivalent: String) { self.title = title; self.keyEquivalent = keyEquivalent }
     }
 
@@ -33,7 +33,7 @@ import SwiftUI
     var accessoryText = ""
     var showsSuppressionButton = false
     let suppressionButton: NSButton? = NSButton(checkboxWithTitle: "Don’t ask again", target: nil, action: nil)
-    private(set) var buttons: [Button] = []
+    package private(set) var buttons: [Button] = []
     /// Content width; grows to fit a wider accessory view.
     package var width: CGFloat = 380
     /// Asked before a button press closes the card; false keeps it open (the caller shows

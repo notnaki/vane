@@ -5,8 +5,8 @@ import Foundation
 /// RFC 4180. Not hand-rolled splitting on commas: passwords legitimately contain commas,
 /// quotes and newlines, and a naive split silently corrupts exactly the entries you would
 /// least like corrupted.
-enum CSV {
-    static func rows(_ text: String) -> [[String]] { (try? parse(text)) ?? [] }
+package enum CSV {
+    package static func rows(_ text: String) -> [[String]] { (try? parse(text)) ?? [] }
 
     /// Validate the whole document before a caller saves any credentials. Errors identify
     /// structure only, never field contents (even a malformed header may contain a secret).
