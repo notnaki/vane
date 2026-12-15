@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import vane
+import VaneSettingsKit
 
 /// The settings window's chrome: the one NSWindow, its preference-style toolbar and the
 /// view that shows the selected pane. `SettingsWindow` in vane keeps the window reference

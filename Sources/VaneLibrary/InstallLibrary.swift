@@ -9,5 +9,8 @@ extension LibraryHooks {
                                          profile: profile, occurrence: occurrence)
         }
         archiveIdleToday = { store, now, after in store.archiveIdleToday(now: now, after: after) }
+        suspensionSweep = { SuspensionSweep.sweep(now: $0) }
+        suspensionRelieve = { SuspensionSweep.relieve(critical: $0) }
+        suspendIfEligible = { await SuspensionSweep.suspendIfEligible($0, underPressure: $1, draftCheck: $2) }
     }
 }

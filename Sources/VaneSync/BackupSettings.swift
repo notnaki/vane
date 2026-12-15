@@ -3,6 +3,7 @@ import VaneAI
 import VaneCore
 import VanePasswords
 import SwiftUI
+import VaneSettingsKit
 
 struct BackupSettings: View {
     @ObservedObject var controller: BackupController

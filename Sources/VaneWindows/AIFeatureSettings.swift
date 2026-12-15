@@ -1,4 +1,6 @@
 import SwiftUI
+import vane
+import VaneSettingsKit
 
 /// The same controls in Settings and onboarding; one master opt-in gates inference.
 struct AIFeatureSettings: View {

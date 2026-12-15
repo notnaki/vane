@@ -166,7 +166,7 @@ package enum Look {
     package static let chipRadius: CGFloat = 6
     /// The magnifying glass beside it, and the symbols standing in for favicons on rows —
     /// Arc's are small (24px at 2x) and regular weight.
-    static let fieldIcon = Font.system(size: 13)
+    package static let fieldIcon = Font.system(size: 13)
 
     // Find bar. A strip over the page card rather than a sheet: small type, a field wide
     // enough for a phrase, and a fixed slot for "128 of 250" so stepping through the
@@ -194,7 +194,7 @@ package enum Look {
     package static let settingsRow: CGFloat = 43
     /// Settings fields and search share a comfortable height, independently of compact browser chrome.
     package static let settingsControl: CGFloat = 32
-    static let settingsSearch: CGFloat = 36
+    package static let settingsSearch: CGFloat = 36
     package static let settingsPicker: CGFloat = 200
     /// From a card's edge to its row content, and where its dividers start and stop.
     package static let cardInset: CGFloat = inset + 6
@@ -204,8 +204,8 @@ package enum Look {
     package static let listRow: CGFloat = 32
     package static let listRowGap: CGFloat = 4
     /// The coloured glyph square on a link row.
-    static let iconTile: CGFloat = 24
-    static let iconTileRadius: CGFloat = 6
+    package static let iconTile: CGFloat = 24
+    package static let iconTileRadius: CGFloat = 6
     /// Side margin of a settings pane.
     package static let paneMargin: CGFloat = inset * 4
     /// The saved-account list under a login form's username field, for when the field is
@@ -413,7 +413,7 @@ package enum Look {
     /// icon under it recognisable.
     static let badgeText = Typography.badge.font
     /// A glyph inside a small tile: a link row's coloured square.
-    static let glyph = Font.system(size: 12, weight: .semibold)
+    package static let glyph = Font.system(size: 12, weight: .semibold)
     /// The "→" in a chip.
     static let chipGlyph = Font.system(size: 13, weight: .medium)
     /// The glyphs a row grows on hover — the close "×", the speaker (xmark 20×20px = 13).

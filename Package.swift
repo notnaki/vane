@@ -19,7 +19,7 @@ let package = Package(
     products: [.executable(name: "vane", targets: ["VaneApp"])],
     targets: [
         // The binary keeps the name `vane`; its target is only main.swift.
-        .executableTarget(name: "VaneApp", dependencies: ["vane", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader", "VaneBlocker", "VaneLockedFolders", "VaneTranslation", "VaneDownloads", "VaneProfiles", "VaneMenu", "VaneSpaceTools", "VaneCommands", "VaneLibrary", "VaneMedia", "VaneLinks"], path: "Sources/VaneApp"),
+        .executableTarget(name: "VaneApp", dependencies: ["vane", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader", "VaneBlocker", "VaneLockedFolders", "VaneTranslation", "VaneDownloads", "VaneProfiles", "VaneMenu", "VaneSpaceTools", "VaneCommands", "VaneLibrary", "VaneMedia", "VaneLinks", "VaneSettingsKit"], path: "Sources/VaneApp"),
         .target(
             name: "vane",
             dependencies: ["ExtensionResourceBridge", "VaneCore"],
@@ -33,8 +33,9 @@ let package = Package(
             ]
         ),
         .target(name: "VaneCore", swiftSettings: library),
+        .target(name: "VaneSettingsKit", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneCommands", dependencies: ["vane", "VaneCore"]),
-        .target(name: "VaneSettings", dependencies: ["vane", "VaneCore", "VaneTools", "VaneUpdater", "VaneBlocker", "VaneCommands", "VaneLinks"]),
+        .target(name: "VaneSettings", dependencies: ["vane", "VaneCore", "VaneTools", "VaneUpdater", "VaneBlocker", "VaneCommands", "VaneLinks", "VaneSettingsKit"]),
         .target(name: "VaneLibrary", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneDownloads", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneProfiles", dependencies: ["vane", "VaneCore", "VanePasswords"]),
@@ -46,17 +47,17 @@ let package = Package(
         .target(name: "VaneBlocker", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneLockedFolders", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneTranslation", dependencies: ["vane", "VaneCore"]),
-        .target(name: "VaneLiveFolders", dependencies: ["vane", "VaneCore", "VanePasswords"]),
-        .target(name: "VaneWindows", dependencies: ["vane", "VaneCore", "VaneSpaceTools", "VaneLinks"]),
+        .target(name: "VaneLiveFolders", dependencies: ["vane", "VaneCore", "VanePasswords", "VaneSettingsKit"]),
+        .target(name: "VaneWindows", dependencies: ["vane", "VaneCore", "VaneSpaceTools", "VaneLinks", "VaneSettingsKit"]),
         .target(name: "VaneExtensions", dependencies: ["vane", "VaneCore", "ExtensionResourceBridge", "VaneUpdater"]),
         .target(name: "VaneAI", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneChecks", dependencies: ["vane", "VaneCore", "VaneAI", "VaneDevices", "VaneEasel", "VaneImport", "VaneLiveFolders", "VanePasswords", "VaneSync", "VaneUpdater", "VaneTools", "VaneExtensions", "VaneBlocker", "VaneCommands", "VaneLinks"]),
-        .target(name: "VaneTools", dependencies: ["vane", "VaneCore", "VanePasswords"]),
+        .target(name: "VaneTools", dependencies: ["vane", "VaneCore", "VanePasswords", "VaneSettingsKit"]),
         .target(name: "VaneDevices", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneEasel", dependencies: ["vane", "VaneCore", "VaneDownloads"]),
         .target(name: "VaneImport", dependencies: ["vane", "VaneCore", "VanePasswords", "VaneTools"]),
-        .target(name: "VanePasswords", dependencies: ["vane", "VaneCore"]),
-        .target(name: "VaneSync", dependencies: ["vane", "VaneCore", "VaneAI", "VanePasswords", "VaneExtensions", "VaneBlocker", "VaneSpaceTools"]),
+        .target(name: "VanePasswords", dependencies: ["vane", "VaneCore", "VaneSettingsKit"]),
+        .target(name: "VaneSync", dependencies: ["vane", "VaneCore", "VaneAI", "VanePasswords", "VaneExtensions", "VaneBlocker", "VaneSpaceTools", "VaneSettingsKit"]),
         .target(name: "VaneUpdater", dependencies: ["vane", "VaneCore"]),
         .target(name: "ExtensionResourceBridge", path: "Sources/ExtensionResourceBridge",
                 publicHeadersPath: "include", linkerSettings: [.linkedFramework("WebKit")]),
@@ -67,6 +68,6 @@ let package = Package(
             publicHeadersPath: "include",
             linkerSettings: [.linkedFramework("AppKit")]
         ),
-        .testTarget(name: "VaneTests", dependencies: ["VaneApp", "vane", "VaneCore", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader", "VaneBlocker", "VaneLockedFolders", "VaneTranslation", "VaneDownloads", "VaneProfiles", "VaneMenu", "VaneSpaceTools", "VaneCommands", "VaneLibrary", "VaneMedia", "VaneLinks", "NativeTestHostBootstrap"])
+        .testTarget(name: "VaneTests", dependencies: ["VaneApp", "vane", "VaneCore", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader", "VaneBlocker", "VaneLockedFolders", "VaneTranslation", "VaneDownloads", "VaneProfiles", "VaneMenu", "VaneSpaceTools", "VaneCommands", "VaneLibrary", "VaneMedia", "VaneLinks", "VaneSettingsKit", "NativeTestHostBootstrap"])
     ]
 )

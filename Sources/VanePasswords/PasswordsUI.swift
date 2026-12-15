@@ -3,6 +3,7 @@ import Security
 import SwiftUI
 import Combine
 import vane
+import VaneSettingsKit
 
 /// Settings ▸ Passwords: the saved logins, grouped by site, searchable, editable.
 ///

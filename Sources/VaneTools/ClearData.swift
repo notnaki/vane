@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import WebKit
 import vane
+import VaneSettingsKit
 
 // The Clear Browsing Data dialog and what its button does. `BrowsingData.dataTypes` is in
 // BrowsingData.swift, because website-data removal (VaneSettings) uses it too.

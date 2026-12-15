@@ -3,10 +3,11 @@ import SwiftUI
 import vane
 
 /// The dialogs a navigation's authentication challenge raises: the two-step certificate
-/// warning, the HTTP sign-in form and the client-certificate chooser. The trust evaluation,
-/// the per-tab memory and `present` (which sheets the alert on the tab's window and drops it
-/// when the page moves on) stay in vane's `CertificateTrust`; these only build the alerts and
-/// read the answers. Reached through `ToolsHooks`, once per challenge, never per frame.
+/// warning, the HTTP sign-in form and the client-certificate chooser. The trust evaluation
+/// and the per-tab memory stay in vane's `CertificateTrust`; `CertificateChallenges` decides
+/// each challenge and passes `present` (which sheets the alert on the tab's window and drops
+/// it when the page moves on); these only build the alerts and read the answers. Once per
+/// challenge, never per frame.
 @MainActor enum CertificatePrompts {
 
     /// Two alerts, deliberately. The first defaults to Go Back and its only other button

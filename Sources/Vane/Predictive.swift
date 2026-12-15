@@ -61,12 +61,12 @@ extension Prefs {
     }
 
     /// A tab the user keeps returning to.
-    static func keepsReady(_ id: UUID, now: Date = .now) -> Bool {
+    package static func keepsReady(_ id: UUID, now: Date = .now) -> Bool {
         active && isFrequent(visits[id] ?? [], now: now)
     }
 
     /// The tabs to keep ready in a stashed Space: the one it was left on, plus its split.
-    static func landing(of stash: Stash, space: UUID, now: Date = .now) -> [Tab] {
+    package static func landing(of stash: Stash, space: UUID, now: Date = .now) -> [Tab] {
         guard let current = stash.current, keepsReady(space, now: now) else { return [] }
         let ids = stash.splits.first { $0.contains(current) }.map { Set($0.tabs) } ?? [current]
         return stash.tabs.filter { ids.contains($0.id) }

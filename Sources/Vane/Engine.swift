@@ -369,7 +369,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// Live opener metadata for extension APIs; never retains or restores a tab.
     weak var extensionParent: Tab?
     /// One live page can be mounted in one window. Other windows draw its last snapshot.
-    @Published var presentationOwner: UUID?
+    @Published package var presentationOwner: UUID?
     @Published package var windowSnapshot: NSImage?
     /// The page as it last looked, for the sidebar's hover preview. Taken when the tab is
     /// left while previews are on; dropped when the tab sleeps (`suspended`) and when
@@ -379,7 +379,7 @@ package struct TitleReveal: Equatable, Sendable {
     var presentationGeneration = 0
     package var permissionGeneration: UInt = 0
     let draftProtection = DraftProtection()
-    var dialogPolicy = PageDialogPolicy()
+    package var dialogPolicy = PageDialogPolicy()
     package var readingDocumentGeneration = UUID()
     var autoDownloads: AutoDownloads.State?
     /// Runs when a new main-frame document commits. Fragment links and pushState don't
@@ -516,7 +516,7 @@ package struct TitleReveal: Equatable, Sendable {
     @Published package var loading = false
     /// Only an actual provisional load may offer a certificate exception. An anchor
     /// navigation receives policy approval too, but never starts a new document load.
-    var certificateNavigationURL: URL? {
+    package var certificateNavigationURL: URL? {
         certificateNavigation == nil ? nil : certificateDestinationURL
     }
     private var certificateDestinationURL: URL?
@@ -1654,7 +1654,7 @@ package struct TitleReveal: Equatable, Sendable {
 
     /// Query every registered frame without exposing field contents to the app.
     /// Detection failure defers this attempt and is retried on the next sweep.
-    func hasUnsubmittedInput() async -> Bool {
+    package func hasUnsubmittedInput() async -> Bool {
         guard let web = existingWeb else { return false }
         let generation = readingDocumentGeneration
         let hasDraft = await draftProtection.hasDraft(in: web)

@@ -30,18 +30,20 @@ import WebKit
     // never per frame. The defaults refuse: a blank stop page and no exception written.
     package static var httpsOnlyConfirm: (_ url: URL, _ profileID: UUID) -> Bool = { _, _ in false }
     package static var httpsOnlyInterstitial: (_ url: URL, _ sentinel: URL) -> String = { _, _ in "" }
+    /// The failed-load page (VaneTools' `ErrorPageContent`). Once per failed load, never
+    /// per frame. The default is a blank page.
+    package static var errorPageHTML: (_ error: Error, _ url: URL?) -> String = { _, _ in "" }
+    /// alert()/confirm()/prompt() sheets (VaneTools' `PageDialogSheets`). Once per page
+    /// dialog, and on navigation or teardown, never per frame. The default answers false.
+    package static var presentPageDialog: (_ message: String, _ frame: WKFrameInfo, _ tab: Tab, _ web: WKWebView,
+        _ cancellable: Bool, _ field: NSTextField?, _ completion: @escaping @MainActor (Bool) -> Void) -> Void
+        = { _, _, _, _, _, _, completion in completion(false) }
+    package static var cancelPageDialog: (_ tabID: UUID) -> Void = { _ in }
 
-    // The authentication-challenge dialogs (VaneTools' `CertificatePrompts`). Once per
-    // challenge, never per frame; `CertificateTrust` keeps the evaluation and the per-tab
-    // memory, and passes `present`. The defaults refuse, which cancels the challenge.
-    package static var certificateWarning: @MainActor (_ host: String, _ fault: CertificateTrust.Fault,
-        _ hints: CertificateTrust.Hints, _ fingerprint: String,
-        _ present: @MainActor (StyledAlert) async -> NSApplication.ModalResponse,
-        _ refuse: @MainActor () -> Void) async -> Bool = { _, _, _, _, _, _ in false }
-    package static var signIn: @MainActor (_ site: String, _ realm: String?, _ insecure: Bool, _ retry: Bool,
-        _ present: @MainActor (StyledAlert) async -> NSApplication.ModalResponse) async
-        -> (response: NSApplication.ModalResponse, user: String, password: String) = { _, _, _, _, _ in (.abort, "", "") }
-    package static var chooseClientCertificate: @MainActor (_ display: String, _ isPrivate: Bool, _ titles: [String],
-        _ present: @MainActor (StyledAlert) async -> NSApplication.ModalResponse?) async
-        -> (response: NSApplication.ModalResponse, index: Int)? = { _, _, _, _ in nil }
+    // The authentication challenges (VaneTools' `CertificateChallenges`, with its
+    // `CertificatePrompts` dialogs). Once per challenge, never per frame; `CertificateTrust`
+    // keeps the evaluation, the remembered exceptions and the per-tab memory. The default
+    // leaves the challenge to WebKit, which refuses a certificate it cannot verify.
+    package static var authChallenge: @MainActor (_ challenge: URLAuthenticationChallenge, _ tab: Tab, _ web: WKWebView) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) = { _, _, _ in (.performDefaultHandling, nil) }
 }

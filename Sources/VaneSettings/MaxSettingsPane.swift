@@ -1,6 +1,7 @@
 import vane
 import VaneCore
 import SwiftUI
+import VaneSettingsKit
 
 /// Max's feature tour uses bundled captures of the real browser, never remote images.
 struct MaxPane: View {

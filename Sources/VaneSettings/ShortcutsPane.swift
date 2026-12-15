@@ -3,6 +3,7 @@ import VaneCommands
 import VaneCore
 import AppKit
 import SwiftUI
+import VaneSettingsKit
 
 /// The Shortcuts tab of Settings: an Arc-style searchable list beside shortcut guidance.
 /// Customized commands stay above the alphabetical default list.
