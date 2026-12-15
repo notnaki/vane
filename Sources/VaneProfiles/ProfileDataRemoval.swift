@@ -44,7 +44,7 @@ import vane
         CertificateTrust.forget(profile: id)
         ExternalApps.forgetAll(profileID: id)
         DevicesHooks.forgetAll(id)
-        try? fm.removeItem(at: WorkspaceTemplates.url(profile: id, directory: manager.directory))
+        try? fm.removeItem(at: SpaceTemplateFile.url(profile: id, directory: manager.directory))
         try? fm.removeItem(at: ProfileManager.spacesURL(for: id, in: manager.directory))
         SnapshotPersistence.removeUnreadableCopies(of: ProfileManager.spacesURL(for: id, in: manager.directory))
     }
@@ -84,7 +84,7 @@ import vane
         CertificateTrust.forget(profile: id)
         ExternalApps.forgetAll(profileID: id)
         DevicesHooks.forgetAll(id)
-        try? fm.removeItem(at: WorkspaceTemplates.url(profile: id, directory: manager.directory))
+        try? fm.removeItem(at: SpaceTemplateFile.url(profile: id, directory: manager.directory))
         try? fm.removeItem(at: ProfileManager.spacesURL(for: id, in: manager.directory))
         SnapshotPersistence.removeUnreadableCopies(of: ProfileManager.spacesURL(for: id, in: manager.directory))
     }
