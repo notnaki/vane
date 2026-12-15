@@ -49,7 +49,7 @@ import WebKit
             "interactionSounds", "linkPreviews", "peekLinks", "libraryHoverCategory", "tabPreviews", "favouritePreviews",
             "favouritePreviews.github", "favouritePreviews.gmail", "favouritePreviews.calendar", "autoPiP",
             "externalLinks", "optionCommandClickLittleVane", "shiftClickPeek", "userAgent", "inspector",
-            AIConnections.preferenceKey, "appleAI", "tidyTabs", "tidyPreview", "tidyDownloads", "tidyTitles", "instantLinks", "aiAssistant"],
+            AIConnections.preferenceKey, "appleAI", "tidyTabs", "tidyPreview", "tidyDownloads", "tidyTitles", "instantLinks", "aiAssistant", AIChat.enabledKey],
         // Permissions, certificate exceptions and HTTPS bypasses remain local decisions.
         .siteSettings: ["siteZoom"]
     ]

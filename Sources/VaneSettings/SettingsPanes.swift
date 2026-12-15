@@ -41,10 +41,14 @@ struct GeneralPane: View {
     @AppStorage(UpdateChannel.preferenceKey) private var updateChannel = UpdateChannel.stable.rawValue
     @AppStorage(InteractionSounds.preferenceKey) private var interactionSounds = false
     @AppStorage(TrackpadHaptics.preferenceKey) private var trackpadHaptics = true
-    @AppStorage(SpaceFooterPreferences.showIconsKey) private var showSpaceIcons = true
-    @AppStorage(SpaceFooterPreferences.iconScaleKey) private var spaceIconScale = 1.0
-    @AppStorage(TabRowGlyph.favouriteGoHomeKey, store: .vane) private var favouriteGoHome = true
     @State private var isDefault = URLHandling.isDefaultBrowser
+    @AppStorage("homepage") private var homepage = ""
+    @AppStorage(WindowTitle.preferenceKey) private var pageTitlesInWindows = true
+    @AppStorage(PictureInPicture.prefKey) private var autoPiP = true
+    @State private var restore = Prefs.restoreSession
+    @State private var afterCrash = Prefs.afterCrash
+    @State private var toastSeconds = Prefs.toastSeconds
+    @State private var stackSplits = Prefs.stackSplits
 
     var body: some View {
         Pane {
@@ -69,25 +73,6 @@ struct GeneralPane: View {
                     Toggle("Trackpad haptics", isOn: $trackpadHaptics).labelsHidden()
                         .help("Tap a Force Touch trackpad when a drag snaps into place.")
                 }
-                SettingsRow("Space icons in the footer", icon: "square.grid.2x2.fill", tint: .purple) {
-                    Toggle("Show Space icons in the footer", isOn: $showSpaceIcons).labelsHidden()
-                        .help("Show every Space’s icon. Turn off to use dots for inactive Spaces.")
-                }
-                SettingsRow("Space icon size", icon: "textformat.size", tint: .purple) {
-                    Slider(value: $spaceIconScale, in: SpaceFooterPreferences.iconScales, step: 0.1) {
-                        Text("Space icon size")
-                    } minimumValueLabel: {
-                        Image(systemName: "circle.fill").font(.system(size: 6))
-                    } maximumValueLabel: {
-                        Image(systemName: "circle.fill").font(.system(size: 11))
-                    }
-                    .labelsHidden().frame(width: Look.settingsPicker)
-                    .help("How large the Space icons and dots at the foot of the sidebar are drawn.")
-                }
-                SettingsRow("Back to Pinned URL button on favourites", icon: "arrow.uturn.backward", tint: .purple) {
-                    Toggle("Show the Back to Pinned URL button on favourites", isOn: $favouriteGoHome).labelsHidden()
-                        .help("Show a corner button on a favourite that has left its saved page. Back to Pinned URL stays in its right-click menu.")
-                }
             }
 
             SettingsCard(divided: false) {
@@ -96,6 +81,59 @@ struct GeneralPane: View {
                 }
                 DataRow(icon: "person.fill", tint: .green, title: "Search, downloads, and profiles") {
                     selection.id = "profiles"
+                }
+            }
+
+            SettingsDisclosure("Windows and Tabs", summary: "Startup, homepage, and Split View",
+                               icon: "macwindow", tint: .green) {
+                SettingsCard {
+                    SettingsRow("Show page titles in window titles", icon: "macwindow", tint: .green) {
+                        Toggle("Show page titles in window titles", isOn: $pageTitlesInWindows).labelsHidden()
+                    }
+                    Footnote("Helps password managers, window switchers, and accessibility tools identify the active page. Private windows always use a generic title.")
+                    SettingsRow("Reopen windows and tabs on launch", icon: "arrow.counterclockwise", tint: .green) {
+                        Toggle("Reopen windows and tabs on launch", isOn: $restore).labelsHidden()
+                            .onChange(of: restore) { Prefs.restoreSession = restore }
+                    }
+                    SettingsRow("If Vane didn’t quit cleanly", icon: "arrow.clockwise", tint: .green) {
+                        Picker("After an unclean exit", selection: $afterCrash) {
+                            ForEach(Prefs.afterCrashChoices, id: \.key) { Text($0.name).tag($0.key) }
+                        }
+                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                        .onChange(of: afterCrash) { Prefs.afterCrash = afterCrash }
+                    }
+                    SettingsRow("Homepage", icon: "house.fill", tint: .green) {
+                        TextField("Homepage", text: $homepage, prompt: Text(Prefs.homepage.absoluteString))
+                            .onSubmit {
+                                if let url = Search.url(for: homepage) { homepage = url.absoluteString }
+                            }
+                            .settingsField().frame(width: 280)
+                    }
+                    SettingsRow("Open new Split Views", icon: "rectangle.split.2x1", tint: .green) {
+                        Picker("Open new Split Views", selection: $stackSplits) {
+                            Text("Side by side").tag(false)
+                            Text("Stacked").tag(true)
+                        }
+                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                        .onChange(of: stackSplits) { Prefs.stackSplits = stackSplits }
+                    }
+                }
+            }
+
+            SettingsDisclosure("Media and Notifications", summary: "Picture in Picture and notification timing",
+                               icon: "pip", tint: .purple) {
+                SettingsCard {
+                    SettingsRow("Automatically enter Picture in Picture", icon: "pip", tint: .purple) {
+                        Toggle("Automatically enter Picture in Picture", isOn: $autoPiP).labelsHidden()
+                    }
+                    Footnote("Keep a playing video in view when switching tabs. Return to its tab to put it back in the page.")
+                    SettingsRow("Show notifications for", icon: "bell.fill", tint: .purple) {
+                        Picker("Show notifications for", selection: $toastSeconds) {
+                            ForEach(Prefs.toastChoices, id: \.seconds) { Text($0.name).tag($0.seconds) }
+                        }
+                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                        .onChange(of: toastSeconds) { Prefs.toastSeconds = toastSeconds }
+                    }
                 }
             }
 
@@ -114,22 +152,14 @@ struct GeneralPane: View {
     }
 }
 
-/// The command bar's assistant and appearance, in General: vane://settings' Search engine
-/// section is search engines only, as Arc's is.
+/// The command bar's look. Its AI assistant lives in Max with the other AI choices.
 struct CommandBarSettings: View {
-    @AppStorage("aiAssistant") private var assistantID = AIChat.all[0].id
     @AppStorage(Look.barVisibleRowsKey) private var visibleRows = Look.barVisibleRows
     @AppStorage(Look.barTopKey) private var barTop = Look.barTop
     @AppStorage(Look.barAnimationsKey) private var barAnimations = true
 
     var body: some View {
         SettingsCard {
-            SettingsRow("AI assistant", icon: "sparkles", tint: .purple) {
-                Picker("AI assistant", selection: $assistantID) {
-                    ForEach(AIChat.all) { Text($0.name).tag($0.id) }
-                }
-                .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-            }
             SettingsRow("Results shown", icon: "list.bullet", tint: .blue) {
                 Stepper("\(Look.clampedVisibleRows(visibleRows))", value: $visibleRows,
                         in: Look.barVisibleRowsRange)
@@ -150,7 +180,6 @@ struct CommandBarSettings: View {
             SettingsRow("Animate results", icon: "waveform.path", tint: .blue) {
                 Toggle("", isOn: $barAnimations).labelsHidden()
             }
-            Footnote("Press Tab in the address bar to ask the assistant instead of searching.")
         }
     }
 }
@@ -181,8 +210,6 @@ struct UpdateChannelSettings: View {
 }
 
 struct PreviewsPane: View {
-    @AppStorage("linkPreviews") private var previews = true
-    @AppStorage(Peek.prefKey) private var peekLinks = true
     @AppStorage(LibraryHoverCategory.key) private var libraryPreview = "downloads"
 
     @AppStorage(TabPreviewCard.key) private var tabPreviews = true
@@ -217,18 +244,6 @@ struct PreviewsPane: View {
                     }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
                 }
                 Footnote("Hover the sidebar bucket to see up to four items from this section, with the newest at the bottom. Downloads is the default. Off hides the preview. Private windows show only their own downloads, media, and archived tabs.")
-            }
-            SettingsCard {
-                SettingsRow("Preview links on hover", icon: "link", tint: .purple) {
-                    Toggle("Preview links on hover", isOn: $previews).labelsHidden()
-                }
-                Footnote("Hover over a link to preview the page. The website sees a visit when its preview loads. A page summary follows when Max is enabled and its selected summary connection is available.")
-            }
-            SettingsCard {
-                SettingsRow("Open links from pinned tabs in Peek", icon: "rectangle.on.rectangle", tint: .purple) {
-                    Toggle("Open links from pinned tabs in Peek", isOn: $peekLinks).labelsHidden()
-                }
-                Footnote("Links to other sites open over your window, keeping your pinned tab in place. Escape closes the preview; ⌘O keeps it as a tab. Shift-click reverses this preference for one link.")
             }
         }
         .onChange(of: favourites) { FavouritePreviews.shared.preferencesChanged() }
@@ -621,6 +636,7 @@ struct LinksPane: View {
     @AppStorage(LinkInteraction.Preferences.littleKey) private var littleLinks = true
     @AppStorage(LinkInteraction.Preferences.shiftKey) private var shiftPeek = true
     @AppStorage(CompactBar.prefKey) private var autoHideBar = false
+    @AppStorage(Peek.prefKey) private var peekLinks = true
 
     var body: some View {
         Pane {
@@ -648,6 +664,13 @@ struct LinksPane: View {
                 Footnote("Hold ⌘ over a link to open a background tab, or ⇧⌘ to open and focus it. "
                          + "⌥ opens a link in Split View. The hint at the bottom of the page "
                          + "updates as you hold or release these keys.")
+            }
+
+            SettingsCard {
+                SettingsRow("Open links from pinned tabs in Peek", icon: "rectangle.on.rectangle", tint: .green) {
+                    Toggle("Open links from pinned tabs in Peek", isOn: $peekLinks).labelsHidden()
+                }
+                Footnote("Links to other sites open over your window, keeping your pinned tab in place. Escape closes the preview; ⌘O keeps it as a tab. Shift-click reverses this preference for one link.")
             }
 
             SettingsCard {
@@ -996,34 +1019,13 @@ struct KeepLoadedRow: View {
 }
 
 struct AdvancedPane: View {
-    @ObservedObject var selection: SettingsSelection
     @ObservedObject private var batterySaver = BatterySaver.shared
     @AppStorage("userAgent") private var userAgent = ""
     @AppStorage("inspector") private var inspector = true
-    @AppStorage("homepage") private var homepage = ""
-    @AppStorage(WindowTitle.preferenceKey) private var pageTitlesInWindows = true
-    @AppStorage(PictureInPicture.prefKey) private var autoPiP = true
-    @State private var restore = Prefs.restoreSession
-    @State private var afterCrash = Prefs.afterCrash
-    @State private var toastSeconds = Prefs.toastSeconds
-    @State private var stackSplits = Prefs.stackSplits
     @State private var predictive = Prefs.predictiveLoading
 
     var body: some View {
         Pane(spacing: Look.inset / 2) {
-            SettingsDisclosure("Interface", summary: "Command bar and animation speeds",
-                               icon: "waveform.path", tint: .blue) {
-                SettingsCard {
-                    // Its own page: any row added to General pushes it past the minimum window.
-                    SettingsRow("Command Bar", icon: "magnifyingglass", tint: .blue) {
-                        Button("Command Bar Settings…") { selection.id = "commandBar" }
-                    }
-                    SettingsRow("UI Animations", icon: "waveform.path", tint: .blue) {
-                        Button("Animation Settings…") { selection.id = "animations" }
-                    }
-                    Footnote("Adjust animation speeds for the sidebar, tabs, panels, and more.")
-                }
-            }
             SettingsDisclosure("Performance", summary: "Battery Saver, sites kept loaded, and diagnostics",
                                icon: "battery.100percent", tint: .green) {
                 SettingsCard {
@@ -1055,59 +1057,6 @@ struct AdvancedPane: View {
                 KeepLoadedCard()
                 SettingsSection("Diagnostics") { PerformanceSettingsCard() }
             }
-            SettingsDisclosure("Windows and Tabs", summary: "Startup, homepage, and Split View",
-                               icon: "macwindow", tint: .green) {
-                SettingsCard {
-                    SettingsRow("Show page titles in window titles", icon: "macwindow", tint: .green) {
-                        Toggle("Show page titles in window titles", isOn: $pageTitlesInWindows).labelsHidden()
-                    }
-                    Footnote("Helps password managers, window switchers, and accessibility tools identify the active page. Private windows always use a generic title.")
-                    SettingsRow("Reopen windows and tabs on launch", icon: "arrow.counterclockwise", tint: .green) {
-                        Toggle("Reopen windows and tabs on launch", isOn: $restore).labelsHidden()
-                            .onChange(of: restore) { Prefs.restoreSession = restore }
-                    }
-                    SettingsRow("If Vane didn’t quit cleanly", icon: "arrow.clockwise", tint: .green) {
-                        Picker("After an unclean exit", selection: $afterCrash) {
-                            ForEach(Prefs.afterCrashChoices, id: \.key) { Text($0.name).tag($0.key) }
-                        }
-                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                        .onChange(of: afterCrash) { Prefs.afterCrash = afterCrash }
-                    }
-                    SettingsRow("Homepage", icon: "house.fill", tint: .green) {
-                        TextField("Homepage", text: $homepage, prompt: Text(Prefs.homepage.absoluteString))
-                            .onSubmit {
-                                if let url = Search.url(for: homepage) { homepage = url.absoluteString }
-                            }
-                            .settingsField().frame(width: 280)
-                    }
-                    SettingsRow("Open new Split Views", icon: "rectangle.split.2x1", tint: .green) {
-                        Picker("Open new Split Views", selection: $stackSplits) {
-                            Text("Side by side").tag(false)
-                            Text("Stacked").tag(true)
-                        }
-                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                        .onChange(of: stackSplits) { Prefs.stackSplits = stackSplits }
-                    }
-                }
-            }
-
-            SettingsDisclosure("Media and Notifications", summary: "Picture in Picture and notification timing",
-                               icon: "pip", tint: .purple) {
-                SettingsCard {
-                    SettingsRow("Automatically enter Picture in Picture", icon: "pip", tint: .purple) {
-                        Toggle("Automatically enter Picture in Picture", isOn: $autoPiP).labelsHidden()
-                    }
-                    Footnote("Keep a playing video in view when switching tabs. Return to its tab to put it back in the page.")
-                    SettingsRow("Show notifications for", icon: "bell.fill", tint: .purple) {
-                        Picker("Show notifications for", selection: $toastSeconds) {
-                            ForEach(Prefs.toastChoices, id: \.seconds) { Text($0.name).tag($0.seconds) }
-                        }
-                        .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                        .onChange(of: toastSeconds) { Prefs.toastSeconds = toastSeconds }
-                    }
-                }
-            }
-
             SettingsDisclosure("Developer", summary: "Browser identity, Web Inspector, and extensions",
                                icon: "chevron.left.forwardslash.chevron.right", tint: .blue) {
                 SettingsCard {

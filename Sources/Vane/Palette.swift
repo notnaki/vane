@@ -2132,7 +2132,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
     }
 
     private func aiRow() -> PaletteRow? {
-        guard mode != .tabs, !typed.isEmpty else { return nil }
+        guard mode != .tabs, !typed.isEmpty, AIChat.isEnabled else { return nil }
         let (assistant, question) = AIChat.match(query) ?? (AIChat.preferred, query)
         guard let url = AIChat.url(for: question, using: assistant) else { return nil }
         return PaletteRow(id: "ai", icon: "sparkles", title: question,

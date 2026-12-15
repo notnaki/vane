@@ -16,17 +16,15 @@ extension SettingsHooks {
             .init(id: "shortcuts", title: "Shortcuts", icon: "keyboard",
                   pane: { _ in AnyView(ShortcutsPane()) }),
             .init(id: "appearance", title: "Appearance", icon: "paintpalette",
-                  pane: { _ in AnyView(AppearancePane()) }),
+                  pane: { AnyView(AppearancePane(selection: $0)) }),
             .init(id: "icloud", title: "iCloud", icon: "icloud",
                   pane: { _ in SyncHooks.iCloudPane() }),
             .init(id: "advanced", title: "Advanced", icon: "slider.horizontal.3",
-                  pane: { AnyView(AdvancedPane(selection: $0)) }),
-            .init(id: "animations", title: "UI Animations", icon: "waveform.path", parent: "advanced",
+                  pane: { _ in AnyView(AdvancedPane()) }),
+            .init(id: "animations", title: "UI Animations", icon: "waveform.path", parent: "appearance",
                   pane: { _ in AnyView(UIAnimationsPane()) }),
             .init(id: "previews", title: "Previews", icon: "rectangle.on.rectangle", parent: "general",
                   pane: { _ in AnyView(PreviewsPane()) }),
-            .init(id: "commandBar", title: "Command Bar", icon: "magnifyingglass", parent: "advanced",
-                  pane: { _ in AnyView(Pane { CommandBarSettings() }) }),
         ]
 
         searchPane = { AnyView(SearchPane()) }
