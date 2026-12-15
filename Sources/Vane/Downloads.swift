@@ -955,7 +955,7 @@ import Darwin
         let anchorFilename = saveAsDownloads.removeValue(forKey: ObjectIdentifier(download))
         let chosenByPanel = anchorFilename != nil || DownloadLocation.askEveryTime(for: profileID)
         var replaces: String?
-        package var replacesFile: URL?
+        var replacesFile: URL?
         if chosenByPanel {
             let disposition = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
             let name = asked?.path?.last ?? Self.saveAsFilename(anchor: anchorFilename, server: Self.unhidden(suggestedFilename), disposition: disposition)
