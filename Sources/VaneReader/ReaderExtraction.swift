@@ -21,7 +21,7 @@ extension Reader {
         return isEnough(words: p.words)
     }
 
-    package static func enter(_ tab: Tab) {
+    package static func enter(_ tab: vane.Tab) {
         guard tab.easelID == nil, !isOn(tab), let web = tab.existingWeb,
               let source = web.url, !web.isLoading, entering[tab.id] == nil else { return }
         let id = tab.id, token = UUID()

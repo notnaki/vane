@@ -7,7 +7,7 @@ import WebKit
 import vane
 
 extension SiteBoosts {
-    package static func receive(_ message: WKScriptMessage, tab: Tab) {
+    package static func receive(_ message: WKScriptMessage, tab: vane.Tab) {
         guard message.webView === tab.existingWeb, message.frameInfo.isMainFrame,
               let body = message.body as? [String: Any], let origin = body["origin"] as? String,
               let stamp = body["stamp"] as? Double, stamp.isFinite,
@@ -48,7 +48,7 @@ extension SiteBoosts {
         }
     }
 
-    package static func zap(_ on: Bool, tab: Tab) {
+    package static func zap(_ on: Bool, tab: vane.Tab) {
         guard let doc = documents[tab.id], let web = tab.existingWeb else { return }
         web.callAsyncJavaScript("if (window.__vaneBoost?.documentToken === token && location.origin === origin) window.__vaneBoost.zap(on);",
             arguments: ["token": doc.token, "origin": doc.origin, "on": on], in: nil, in: SiteBoostScripts.world) { _ in }
@@ -114,7 +114,7 @@ extension SiteBoosts {
         return token
     }
 
-    package static func runScript(tab: Tab) async -> String {
+    package static func runScript(tab: vane.Tab) async -> String {
         guard let doc = documents[tab.id] else { return "Load a page first." }
         return await runScript(document: doc)
     }

@@ -7,7 +7,7 @@ import WebKit
     private static let idleWorlds = NSMapTable<WKUserContentController, NSMutableSet>(keyOptions: .weakMemory, valueOptions: .strongMemory)
 
     /// A cooperative timer fallback, not an assertion that WebKit reported idle.
-    static let idleScript = #"""
+    package static let idleScript = #"""
         (() => {
             if (typeof self.requestIdleCallback === 'function') return;
             const schedule = self.setTimeout.bind(self), cancel = self.clearTimeout.bind(self);
