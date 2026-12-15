@@ -532,8 +532,9 @@ private struct BrowserWindowContent: View {
     private var showsToolbar: Bool { MainToolbar.setting.shown }
     @Environment(\.splitShown) private var splitShown
     /// Not `@AppStorage`, for the reason `MainToolbar.setting` gives.
-    @ScreenPref(BrowserPageFrame.hiddenKey) private var hidesPageFrame = false
-    private var pageGap: CGFloat { hidesPageFrame ? 0 : Look.cardGap }
+    @ScreenPref(BrowserPageFrame.hiddenKey) private var hidesWindowBorder = false
+    @ScreenPref(BrowserPageFrame.thicknessKey) private var borderThickness = Double(Look.cardGap)
+    private var pageGap: CGFloat { BrowserPageFrame.gap(hidden: hidesWindowBorder, thickness: borderThickness) }
 
     /// Whether the window is showing any chrome at all, which is what the traffic lights
     /// follow. The Library counts: it stands where the sidebar does, with the lights' own
@@ -566,7 +567,7 @@ private struct BrowserWindowContent: View {
                 slideState: store.sidebarSlideState, pageGap: pageGap,
                 panelWidth: libraryWidth, palettePresented: store.palette != nil,
                 monitor: store.librarySwipeMonitor,
-                page: WebCard(store: store, showsFrame: !hidesPageFrame)
+                page: WebCard(store: store, gap: pageGap)
                     .modifier(SidebarPageResizeMetadata(sidebarShown: store.sidebarShown,
                         layout: PageResizeLayout(librarySection: store.libraryOpen ? library.section : nil,
                             spaces: spaceCount, isPrivate: store.isPrivate,
@@ -589,7 +590,7 @@ private struct BrowserWindowContent: View {
         // safe area at the top. Without this the sidebar's first row sits *below* the
         // traffic lights instead of beside them, and the card loses its top inset.
         .ignoresSafeArea()
-        .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: hidesPageFrame)
+        .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: hidesWindowBorder)
         // Inside the sidebar animations below: a slide on the render server lands at once here.
         .sidebarServerSlide(store)
         .modifier(PeekContentTracking(area: store.peekContent))
@@ -945,9 +946,17 @@ struct WebCard: View {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @ProfileChromeObserved private var profileManager = ProfileManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let showsFrame: Bool
-    private var gap: CGFloat { showsFrame ? Look.cardGap : 0 }
-    private var radius: CGFloat { showsFrame ? Look.pageRadius : 0 }
+    let gap: CGFloat
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.spaceChromeTheme) private var chromeTheme
+    private var borderColor: Color {
+        let colors = BrowserThemes.shared[scheme == .dark]
+        return Color(hex: colors.border) ?? chromeTheme.sidebar?.color ?? .gray
+    }
+    @ScreenPref(BrowserPageFrame.opacityKey) private var borderOpacity = BrowserPageFrame.defaultOpacity
+    private var showsBorder: Bool { gap > 0 }
+    private var loadingOnPage: Bool { gap < Look.loadingPill.height + 2 * Look.loadingInset }
+    private var radius: CGFloat { showsBorder ? Look.pageRadius : 0 }
     private var showsToolbar: Bool { MainToolbar.setting.shown }
     /// View › Show Toolbar belongs to the browser window; Little Vane has its own bar.
     private var toolbar: Bool { showsToolbar && !store.isLittle }
@@ -965,18 +974,33 @@ struct WebCard: View {
             page.anchorPreference(key: PeekContentBounds.self, value: .bounds) { $0 }
         }
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
-        .modifier(BrowserPageSurface(radius: radius, edgeToEdge: !showsFrame))
+        .modifier(BrowserPageSurface(radius: radius, edgeToEdge: !showsBorder))
         // Not in Little Vane: Arc's welcome back belongs to the browser window.
         .overlay { if !store.isLittle { UpdateSheen().clipShape(.rect(cornerRadius: radius)) } }
         // Arc's pill sits in the margin above the card, centred on it, clear of the page.
         .overlay(alignment: .top) {
-            if showsFrame, let tab = store.active {
+            if !loadingOnPage, let tab = store.active {
                 LoadingBar(tab: tab).id(tab.id)
-                    .offset(y: Look.loadingInset - gap)
+                    .offset(y: -(gap + Look.loadingPill.height) / 2)
             }
         }
         .modifier(ExtensionSidePanelDock(host: store.extensions, store: store, current: store.current,
-                                         radius: radius, edgeToEdge: !showsFrame))
+                                         radius: radius, edgeToEdge: !showsBorder))
+        // Paint outwards into the existing inset, never over the document or its controls.
+        .background {
+            if showsBorder {
+                // Docked navigation already supplies the leading gutter. Keep thick
+                // borders out from underneath its controls without moving the page.
+                let docked = store.sidebarShown || store.libraryOpen
+                let excess = docked ? max(0, gap - Look.inset) : 0
+                RoundedRectangle(cornerRadius: radius + gap)
+                    .strokeBorder(borderColor.opacity(borderOpacity), lineWidth: gap)
+                    .mask { Rectangle().padding(.leading, excess) }
+                    .padding(-gap)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         // The visible card, not its outer gaps: the download box keeps equal insets from it.
         .modifier(DownloadFeedbackAnchor(target: .page))
         // No inset on the leading edge while the sidebar is docked — its own padding
@@ -1018,15 +1042,15 @@ struct WebCard: View {
                 // the bare card is the one part of the page area that can take one: dropping
                 // a PDF on a window showing nothing is not ambiguous. Everywhere else files
                 // go to the sidebar — see `SidebarDrop`.
-                EmptyPane(radius: radius, fill: store.isPrivate ? .black : Look.emptyPaneFill)
+                EmptyPane(radius: radius, isPrivate: store.isPrivate)
                     .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                         Files.openDropped(providers, in: store)
                         return true
                     }
             }
             OffscreenPages()
-            // Without a frame, the loading pill sits inside the page.
-            if !showsFrame, let tab = store.active {
+            // A thin border cannot fit the loading pill either.
+            if loadingOnPage, let tab = store.active {
                 LoadingBar(tab: tab, onPage: true, hidden: store.findOpen).id(tab.id)
                     .padding(.top, Look.loadingInset)
             }

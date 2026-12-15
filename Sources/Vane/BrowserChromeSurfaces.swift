@@ -15,7 +15,20 @@ package struct SidebarChrome<Content: View>: View {
 
 package enum BrowserPageFrame {
     package static let hiddenKey = "mainWindowHidesPageFrame"
-    static var gap: CGFloat { UserDefaults.vane.bool(forKey: hiddenKey) ? 0 : Look.cardGap }
+    package static let thicknessKey = "windowBorderThickness"
+    package static let opacityKey = "windowBorderOpacity"
+    package static let defaultOpacity = 0.35
+    package static let thicknessRange = 1.0...16.0
+
+    static func gap(hidden: Bool, thickness: Double) -> CGFloat {
+        hidden ? 0 : min(max(thickness, thicknessRange.lowerBound), thicknessRange.upperBound)
+    }
+
+    // Native sidebar and Library transitions need the same inset as the SwiftUI card.
+    static var gap: CGFloat {
+        gap(hidden: UserDefaults.vane.bool(forKey: hiddenKey),
+            thickness: UserDefaults.vane.object(forKey: thicknessKey) as? Double ?? Look.cardGap)
+    }
 }
 
 package struct BrowserPageSurface: ViewModifier {

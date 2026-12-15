@@ -661,7 +661,7 @@ package enum Look {
         return (h, d / hi, hi)
     }
 
-    nonisolated static func rgb(h: Double, s: Double, b: Double) -> (r: Double, g: Double, b: Double) {
+    package nonisolated static func rgb(h: Double, s: Double, b: Double) -> (r: Double, g: Double, b: Double) {
         let i = Int(h * 6) % 6, f = h * 6 - Double(Int(h * 6))
         let p = b * (1 - s), q = b * (1 - s * f), t = b * (1 - s * (1 - f))
         switch i {
