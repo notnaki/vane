@@ -16,7 +16,7 @@ import VaneCore
 /// ponytail: text the page adds after the walk stays as it came (a long feed keeps its new
 /// items in the original language) — upgrade path is a MutationObserver feeding the same
 /// batches.
-@MainActor final class PageTranslation: ObservableObject, PageTranslating {
+@MainActor package final class PageTranslation: ObservableObject, PageTranslating {
     static let shared = PageTranslation()
     /// Tabs showing a translation, each with the job filling it in. Cleared when a new
     /// document commits (`forget`), so a link that turns into a download leaves it alone.
@@ -78,7 +78,7 @@ import VaneCore
     }
 
     /// The window showing `tab`, for callers (Site Controls) that are not that window.
-    static func store(of tab: Tab) -> TabStore? {
+    package static func store(of tab: Tab) -> TabStore? {
         let window = tab.existingWeb?.window
         return TabStore.all.first { $0.window != nil && $0.window === window && $0.everyTab.contains { $0 === tab } }
     }
@@ -88,7 +88,7 @@ import VaneCore
     /// `automatic` is a later page of a site the user chose to translate: it never toasts
     /// "nothing to translate" or "already in", and offers instead of taking a window's
     /// session from another tab.
-    static func toggle(_ tab: Tab?, in store: TabStore? = Windows.current, automatic: Bool = false) {
+    package static func toggle(_ tab: Tab?, in store: TabStore? = Windows.current, automatic: Bool = false) {
         guard let tab, tab.easelID == nil, let web = tab.existingWeb else { return }
         shared.offers[tab.id] = nil
         if isOn(tab) {
@@ -274,7 +274,7 @@ import VaneCore
     }
 
     /// Sites, without `www.`; one entry covers its subdomains, as `google.com` in Arc's did.
-    static func neverTranslated(profileID: UUID) -> [String] {
+    package static func neverTranslated(profileID: UUID) -> [String] {
         UserDefaults.vane.stringArray(forKey: neverKey(profileID)) ?? []
     }
 
@@ -283,14 +283,14 @@ import VaneCore
         return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
     }
 
-    nonisolated static func neverListed(_ host: String, in list: [String]) -> Bool {
+    package nonisolated static func neverListed(_ host: String, in list: [String]) -> Bool {
         let h = site(host)
         return list.contains { h == $0 || h.hasSuffix("." + $0) }
     }
 
     /// Off from the offer's Never; back on from Site Controls' "Offer to Translate", which
     /// also clears any parent entry covering the host. Never writes for a private tab.
-    static func setOffers(_ on: Bool, host: String, tab: Tab) {
+    package static func setOffers(_ on: Bool, host: String, tab: Tab) {
         guard !tab.isPrivate else { return }
         setOffers(on, host: host, profileID: tab.profileID)
     }

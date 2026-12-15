@@ -197,7 +197,7 @@ import WebKit
     }
 
     /// Preserve the untouched device's pair answer when the panel changes one device.
-    static func set(scope: Scope, type: Kind, answer: Bool?, tabID: UUID? = nil) {
+    package static func set(scope: Scope, type: Kind, answer: Bool?, tabID: UUID? = nil) {
         cancelPrompts(scope: scope, type: type)
         // Split a combined one-time grant just like a saved combined answer, so changing
         // Camera to Ask does not also discard Microphone's one-time access.

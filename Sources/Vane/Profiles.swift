@@ -390,7 +390,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// Unclipped Display P3 colours; absent in older backups.
     var themePalette: [ThemeColor]? = nil
     /// Preset harmony survives neutral endpoints, where RGB no longer retains hue.
-    var themeHarmony: ThemeHarmony? = nil
+    package var themeHarmony: ThemeHarmony? = nil
     /// How much static noise the ground wears, 0…1. See `Look.grain`.
     package var grain: Double?
     /// Address-only row identities and layout, atomically committed with template-created Spaces.
@@ -721,7 +721,7 @@ package struct Space: Identifiable, Codable, Equatable {
         CertificateTrust.forget(profile: id)
         ExternalApps.forgetAll(profileID: id)
         DevicesHooks.forgetAll(id)
-        try? fm.removeItem(at: WorkspaceTemplates.url(profile: id, directory: directory))
+        try? fm.removeItem(at: SpaceTemplateFile.url(profile: id, directory: directory))
         try? fm.removeItem(at: Self.spacesURL(for: id, in: directory))
         SnapshotPersistence.removeUnreadableCopies(of: Self.spacesURL(for: id, in: directory))
         clearSaveFailure(.spaces(id)); clearSaveFailure(.unreadableSpaces(id))
@@ -797,7 +797,7 @@ package struct Space: Identifiable, Codable, Equatable {
         CertificateTrust.forget(profile: id)
         ExternalApps.forgetAll(profileID: id)
         DevicesHooks.forgetAll(id)
-        try? fm.removeItem(at: WorkspaceTemplates.url(profile: id, directory: directory))
+        try? fm.removeItem(at: SpaceTemplateFile.url(profile: id, directory: directory))
         try? fm.removeItem(at: Self.spacesURL(for: id, in: directory))
         SnapshotPersistence.removeUnreadableCopies(of: Self.spacesURL(for: id, in: directory))
         clearSaveFailure(.spaces(id)); clearSaveFailure(.unreadableSpaces(id))

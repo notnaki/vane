@@ -189,7 +189,7 @@ package enum VanePage: Equatable, Sendable {
     }
 
     /// The window a tab is in, for callers that only hold the tab.
-    static func store(of tab: Tab) -> TabStore? {
+    package static func store(of tab: Tab) -> TabStore? {
         TabStore.all.first { $0.window != nil && !$0.isParked && $0.everyTab.contains { $0 === tab } }
     }
 

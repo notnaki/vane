@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import vane
+import VaneSpaceTools
 
 /// A centered, interactive introduction in the browser's own window.
 struct FirstLaunchView: View {

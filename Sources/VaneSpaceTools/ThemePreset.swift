@@ -1,4 +1,5 @@
 import Foundation
+import vane
 
 struct ThemePreset: Identifiable, Sendable {
     let id: String

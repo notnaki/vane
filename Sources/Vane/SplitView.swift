@@ -248,11 +248,11 @@ package struct Split: Equatable, Sendable {
     }
 
     package struct Saved: Codable, Equatable, Sendable {
-        var urls: [String]
-        var vertical: Bool
-        var active: Int
-        var ids: [String]?
-        var weights: [Double]?
+        package var urls: [String]
+        package var vertical: Bool
+        package var active: Int
+        package var ids: [String]?
+        package var weights: [Double]?
 
         package init(urls: [String], vertical: Bool, active: Int, ids: [String]? = nil, weights: [Double]? = nil) {
             self.urls = urls

@@ -102,7 +102,7 @@ package struct Pins: Codable, Equatable, Sendable {
     }
 
     package struct Entry: Codable, Equatable, Sendable, Identifiable {
-        var row: Row
+        package var row: Row
         /// The folder this row sits in, nil at the top of the Pinned section. Always a
         /// folder that appears *earlier* in the array, which is what makes every walk up
         /// the parent chain terminate.

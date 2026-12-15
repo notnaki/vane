@@ -18,7 +18,7 @@ package enum Spaces {
     ]
 
     /// Filled, compact symbols for the Space picker. Persisted legacy names remain valid.
-    static let pickerIcons = [
+    package static let pickerIcons = [
         "star.fill", "bookmark.fill", "heart.fill", "flag.fill", "bolt.fill", "triangle.fill", "asterisk", "bell.fill",
         "lightbulb.fill", "triangle.lefthalf.filled", "square.grid.2x2.fill", "circle.grid.3x3.fill", "square.3.layers.3d", "cylinder.fill", "archivebox.fill", "square.on.square.fill",
         "folder.fill", "tray.fill", "calendar", "envelope.fill", "checkmark.square.fill", "doc.fill", "book.fill", "message.fill",
@@ -446,7 +446,7 @@ package enum Spaces {
 
     /// A Space's colours, first one first. A Space that predates the gradient has only
     /// `colorHex`, and reads as the one-colour theme it is.
-    static func themeColors(of space: Space) -> [String] {
+    package static func themeColors(of space: Space) -> [String] {
         let list = space.colors ?? []
         return list.isEmpty ? (space.colorHex.map { [$0] } ?? []) : list
     }
@@ -461,7 +461,7 @@ package enum Spaces {
         space.themeHarmony = nil
     }
 
-    static func palette(of space: Space) -> [ThemeColor] {
+    package static func palette(of space: Space) -> [ThemeColor] {
         let fallback = themeColors(of: space)
         if let exact = space.themePalette, exact.count == fallback.count, exact.allSatisfy(\.isValid),
            zip(exact, fallback).allSatisfy({ $0.hex == $1 }) { return exact }
@@ -481,12 +481,12 @@ package enum Spaces {
         return (Double(point.x), Double(point.y))
     }
 
-    static func wheel(x: Double, y: Double) -> (r: Double, a: Double) {
+    package static func wheel(x: Double, y: Double) -> (r: Double, a: Double) {
         let dx = x - 0.5, dy = y - 0.5
         return (min(1, 2 * (dx * dx + dy * dy).squareRoot()), atan2(dy, dx))
     }
 
-    static func wheelPoint(r: Double, a: Double) -> (x: Double, y: Double) {
+    package static func wheelPoint(r: Double, a: Double) -> (x: Double, y: Double) {
         (0.5 + r / 2 * cos(a), 0.5 + r / 2 * sin(a))
     }
 
@@ -495,18 +495,18 @@ package enum Spaces {
     static let dialSweep = Double.pi * 1.5
 
     /// Radians clockwise from straight up for a 0…1 dial value.
-    static func dialAngle(_ value: Double) -> Double {
+    package static func dialAngle(_ value: Double) -> Double {
         (min(max(value, 0), 1) - 0.5) * dialSweep
     }
 
     /// Where a point sits about the knob's centre: radians clockwise from straight up.
-    static func dialRadians(dx: Double, dy: Double) -> Double { atan2(dx, -dy) }
+    package static func dialRadians(dx: Double, dy: Double) -> Double { atan2(dx, -dy) }
 
     /// The knob turned from one angle to the next. Deliberately *relative* — the value moves
     /// by however far the finger swept, from wherever the knob already was — so a click on the
     /// dial moves nothing, and a sweep through the dead quarter at the bottom parks at the end
     /// it came from instead of snapping across to the other one.
-    static func dialTurn(from: Double, to: Double, value: Double) -> Double {
+    package static func dialTurn(from: Double, to: Double, value: Double) -> Double {
         var delta = to - from
         if delta > .pi { delta -= 2 * .pi }
         if delta < -.pi { delta += 2 * .pi }

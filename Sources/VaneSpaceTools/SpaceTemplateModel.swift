@@ -1,5 +1,7 @@
 import Combine
 import Foundation
+import VaneCore
+import vane
 
 @MainActor final class WorkspaceTemplateModel: ObservableObject {
     @Published private(set) var templates: [WorkspaceTemplate] = []

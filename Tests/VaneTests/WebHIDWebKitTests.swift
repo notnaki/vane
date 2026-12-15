@@ -3,6 +3,7 @@ import os
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 @testable import VaneDevices
 
 /// Stands in for an open IOHIDDevice: records what the page sent, answers feature reports,

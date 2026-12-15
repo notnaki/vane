@@ -95,7 +95,7 @@ import ExtensionResourceBridge
         apply(to: tab)
     }
 
-    static func toggle(_ tab: Tab) { set(!tab.developer, on: tab) }
+    package static func toggle(_ tab: Tab) { set(!tab.developer, on: tab) }
 
     /// Keep the port visible so two local servers are distinguishable in the sidebar.
     nonisolated static func endpoint(_ url: URL?) -> String? {

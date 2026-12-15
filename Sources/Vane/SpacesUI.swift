@@ -258,7 +258,7 @@ struct NewSpaceButton: View {
                 // The strip, not this profile's list: `+` can make a Space in another
                 // profile, and the editor that opens on it hangs off this same button.
                 if let id = editingSpace, let space = store.strip.first(where: { $0.id == id }) {
-                    ThemeEditor(store: store, space: space, naming: true)
+                    SpaceToolsHooks.themeEditor(store: store, space: space, naming: true)
                 }
             }
     }

@@ -1,5 +1,7 @@
 import AppKit
 import SwiftUI
+import VaneCore
+import vane
 
 /// Compact symbol and emoji palettes shared by the sidebar and theme editor.
 struct SpaceIconPicker: View {

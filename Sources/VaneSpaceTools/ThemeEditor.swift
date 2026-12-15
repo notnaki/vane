@@ -1,5 +1,7 @@
 import AppKit
 import SwiftUI
+import VaneCore
+import vane
 
 /// Arc's Space theme editor: the dot-grid canvas the Space's colours are dragged around on,
 /// the preset circles under it, and the intensity slider beside the grain dial along the
@@ -323,7 +325,7 @@ package struct ThemeEditor: View {
 
     private func swatch(_ preset: ThemePreset) -> some View {
         Button { pick(preset) } label: {
-            ThemeWashView(wash: ThemeWash(colors: preset.colors, strength: 1, opacity: 1, grain: 0))
+            ThemeSwatchWash(colors: preset.colors)
                 .clipShape(.circle)
                 .frame(width: Look.swatch, height: Look.swatch)
                 .overlay { Circle().strokeBorder(.white.opacity(0.15), lineWidth: 2) }

@@ -1,4 +1,6 @@
 import SwiftUI
+import VaneCore
+import vane
 
 struct SpaceTemplatesSheet: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme

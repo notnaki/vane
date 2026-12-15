@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 @testable import VaneSync
 @testable import VaneAI
 

@@ -47,7 +47,7 @@ import WebKit
         siteOn && global == safari ? chromeUA : global
     }
 
-    static func toggle(_ tab: Tab) {
+    package static func toggle(_ tab: Tab) {
         guard let url = tab.currentURL, let host = url.host(), !overridden else { return }
         set(host, on: !isOn(url, profileID: tab.profileID, isPrivate: tab.isPrivate),
             profileID: tab.profileID, isPrivate: tab.isPrivate)

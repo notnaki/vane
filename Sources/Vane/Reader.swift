@@ -153,7 +153,7 @@ import SwiftUI
         return isEnough(words: p.words)
     }
 
-    static func toggle(_ tab: Tab) { isOn(tab) ? exit(tab) : enter(tab) }
+    package static func toggle(_ tab: Tab) { isOn(tab) ? exit(tab) : enter(tab) }
 
     static func enter(_ tab: Tab) {
         guard tab.easelID == nil, !isOn(tab), let web = tab.existingWeb,

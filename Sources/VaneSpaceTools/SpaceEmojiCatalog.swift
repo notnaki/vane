@@ -1,4 +1,6 @@
 import Foundation
+import VaneCore
+import vane
 
 /// Searchable, offline Unicode data. Decoded only when the Emoji tab is first used.
 enum SpaceEmojiCatalog {

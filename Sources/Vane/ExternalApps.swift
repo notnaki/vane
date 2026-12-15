@@ -95,7 +95,7 @@ import WebKit
         schemes(scope: scope).contains(scheme.lowercased())
     }
 
-    static func schemes(scope: Scope?) -> [String] {
+    package static func schemes(scope: Scope?) -> [String] {
         guard let scope else { return [] }
         if let tab = scope.privateTabID { return privateAnswers[tab]?[key(scope: scope)] ?? [] }
         // Host-only legacy grants cannot establish scheme, port, or profile consent.
@@ -108,7 +108,7 @@ import WebKit
         save(all, scope: scope)
     }
 
-    static func forget(scope: Scope?, scheme: String) {
+    package static func forget(scope: Scope?, scheme: String) {
         guard let scope else { return }
         save(schemes(scope: scope).filter { $0 != scheme.lowercased() }, scope: scope)
     }

@@ -274,21 +274,21 @@ package enum Look {
     static let folderIndent: CGFloat = streamlined ? 10 : 14
 
     /// Arc's 340pt square pad, with a 24pt preset row below it.
-    static let themeWidth: CGFloat = 356
-    static let themeCanvas: CGFloat = 340
-    static let themeGrid: CGFloat = 4.25
-    static let themeGridDot: CGFloat = 0.5
-    static let swatch: CGFloat = 24
-    static let swatchPage = 9
+    package static let themeWidth: CGFloat = 356
+    package static let themeCanvas: CGFloat = 340
+    package static let themeGrid: CGFloat = 4.25
+    package static let themeGridDot: CGFloat = 0.5
+    package static let swatch: CGFloat = 24
+    package static let swatchPage = 9
     /// The grain dial: the knob, the dotted ring round it, and how many dots the ring has.
-    static let themeDial: CGFloat = 46
-    static let themeDialRing: CGFloat = 74
-    static let themeDialDots = 32
+    package static let themeDial: CGFloat = 46
+    package static let themeDialRing: CGFloat = 74
+    package static let themeDialDots = 32
     /// Its pointer: a pill out on the dotted ring, at the angle the knob is turned to.
-    static let themeMarker = CGSize(width: 14, height: 7)
+    package static let themeMarker = CGSize(width: 14, height: 7)
     /// The slider's thumb and the dial's pointer. `ink`, not white: Arc's popover is
     /// always dark, and a white pill on a Space pinned to light is a thumb nobody can see.
-    static let themeThumbInk = ink(0.9)
+    package static let themeThumbInk = ink(0.9)
     /// A popover's own ground. NSPopover hands its content a translucent material, so a panel
     /// that draws nothing of its own has the window's wash streaking through it. Opaque and
     /// appearance-following, which no `ink` alpha over nothing can be.
@@ -303,12 +303,12 @@ package enum Look {
 
     /// The Site Control Center popover: Arc's width. It grows taller when Permissions opens,
     /// never wider — it hangs off the address pill, not off the window.
-    static let siteWidth: CGFloat = 240
+    package static let siteWidth: CGFloat = 240
     /// One tile in its action and extension grids, four to a row like Arc's.
-    static let siteTile: CGFloat = 36
+    package static let siteTile: CGFloat = 36
     /// The disc a Settings entry wears, Arc's size.
-    static let siteDisc: CGFloat = 32
-    static let siteTileGap: CGFloat = 6
+    package static let siteDisc: CGFloat = 32
+    package static let siteTileGap: CGFloat = 6
     /// The mark on the pill's site glyph when the site holds a permission, and how far
     /// outside the glyph's box it sits: a badge on the lock, not a second glyph beside it.
     static let badge: CGFloat = 5
@@ -333,7 +333,7 @@ package enum Look {
     static let calloutDuration: Double = 6
     /// What a button that is drawn but cannot be pressed fades to: an extension action its
     /// own extension has disabled for this page, or a pinned glyph on a pill with no tab.
-    static let dimmed: Double = 0.4
+    package static let dimmed: Double = 0.4
     /// Between a title and the caption under it — a site row and the popover's header.
     package static let captionGap: CGFloat = 2
     /// A site row's vertical padding. Derived so a row with one line of title is exactly
@@ -342,9 +342,9 @@ package enum Look {
     /// The zoom stepper: a square −/+ a step inside `control` so it is never taller than
     /// the popup buttons beside it, the gap around the label, and the label's own width,
     /// fixed at "100%" so stepping does not shift the buttons under the pointer.
-    static let step: CGFloat = control - 4
-    static let stepGap: CGFloat = 2
-    static let stepLabel: CGFloat = 38
+    package static let step: CGFloat = control - 4
+    package static let stepGap: CGFloat = 2
+    package static let stepLabel: CGFloat = 38
 
     /// Text uses the same system face and metrics in SwiftUI and AppKit. Keep SF Symbols
     /// separate: their optical size and weight belong to the icon, not to its label.
@@ -408,7 +408,7 @@ package enum Look {
     /// The space's icon at the head of the list (cloud 32×22px).
     package static let spaceIcon = Font.system(size: 14)
     /// A symbol standing in a `rowIcon` box where a favicon would be: bar rows, pickers.
-    static let symbol = Font.system(size: 13)
+    package static let symbol = Font.system(size: 13)
     /// The digits in an extension action's badge. Small enough that "99+" still leaves the
     /// icon under it recognisable.
     static let badgeText = Typography.badge.font
@@ -444,7 +444,7 @@ package enum Look {
     package static let inkTertiary = ink(0.45)
     package static let inkQuiet = ink(0.30)
     /// A disabled glyph (Arc's forward arrow with nowhere to go: 115 on 66).
-    static let inkDisabled = ink(0.26)
+    package static let inkDisabled = ink(0.26)
 
     /// One surface at graded strengths, so the pill, a tile, a hovered row and a selected row
     /// read as the same material rather than four different greys. Arc: rest and hover are
@@ -549,7 +549,7 @@ package enum Look {
 
     /// Arc's four pages, converted from its colour catalog into Display P3. Hex keys are
     /// compatibility fallbacks only; the editor and saved palette keep the unclipped values.
-    static let themeSwatches = [
+    package static let themeSwatches = [
         "#F2EAE4", "#F29BBB", "#A6729D", "#F25E6B", "#FF8558", "#F8D558", "#34E895", "#6CBAD9", "#666789", "#FEFBFA", "#FFE9F3", "#F1D1EC", "#FFCBD1", "#FFE0D3", "#FFF9E5", "#DEFDEB", "#DCF3FC", "#C5C6E5", "#4E3A5A", "#693558", "#8F4042", "#B16D40", "#D7B35D", "#CDCCA4", "#7AA982", "#226149", "#26456B", "#FFFFFF", "#E6E6E6", "#CCCCCC", "#B2B2B2", "#808080", "#666666", "#333333", "#1A1A1A", "#000000"
     ]
     package static let themePresetColors: [String: ThemeColor] = [
@@ -592,7 +592,7 @@ package enum Look {
     ]
 
     /// The strength a space's colour has before anyone touches the slider.
-    static let defaultTint = 0.8
+    package static let defaultTint = 0.8
 
     // MARK: The ground
 

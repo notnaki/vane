@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 @testable import VaneExtensions
 @testable import VaneReader
 @testable import VaneSync

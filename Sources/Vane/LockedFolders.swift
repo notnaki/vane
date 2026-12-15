@@ -21,7 +21,7 @@ import LocalAuthentication
     var inlineAvailable: @MainActor () -> Bool = {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
-    var systemAuthenticator: Authenticator = FolderAuthentication.systemAuthentication
+    package var systemAuthenticator: Authenticator = FolderAuthentication.systemAuthentication
     private var observers: [NSObjectProtocol] = []
 
     init(observingSession: Bool = false,
@@ -53,11 +53,11 @@ import LocalAuthentication
         return context
     }
 
-    func grants(for profile: UUID) -> Set<UUID> {
+    package func grants(for profile: UUID) -> Set<UUID> {
         Set(unlocked.filter { $0.profile == profile }.map(\.folder))
     }
 
-    func unlock(_ folder: UUID, profile: UUID, reason: String,
+    package func unlock(_ folder: UUID, profile: UUID, reason: String,
                 using override: Authenticator? = nil, then reply: @escaping Reply) {
         let key = Key(profile: profile, folder: folder)
         if unlocked.contains(key) { reply(true); return }
