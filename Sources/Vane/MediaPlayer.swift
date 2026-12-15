@@ -284,7 +284,7 @@ enum MediaTray {
       }
       function hear(ev) {
         var el = ev.target;
-        if (el && el.tagName === 'VIDEO' && !el.muted) { heard.add(el); }
+        if (el && el.tagName === 'VIDEO' && !el.muted && !el.paused) { heard.add(el); }
       }
       document.addEventListener('play', function (ev) {
         var ua = navigator.userActivation;
