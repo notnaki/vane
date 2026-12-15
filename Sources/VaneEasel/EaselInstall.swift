@@ -11,6 +11,7 @@ extension EaselHooks {
         screenshotsOn = { Screenshots.isOn }
         chooseScreenshots = Screenshots.choose
         turnOffScreenshots = Screenshots.turnOff
+        captureToEasel = { EaselWindow.capture(in: $0) }
     }
 }
 typealias Tab = vane.Tab

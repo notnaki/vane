@@ -51,7 +51,7 @@ import WebKit
         let isPrivate = tab.isPrivate
         task = Task { [weak self] in
             var answer = ""
-            if let e = await Reader.extract(from: web) {
+            if let e = await ReaderHooks.extract(web) {
                 let text = (e.title + "\n\n" + Reader.plainText(e.nodes)).trimmingCharacters(in: .whitespacesAndNewlines)
                 for await element in AIHooks.askStream(text, question, history, isPrivate) {
                     guard let self, !Task.isCancelled else { return }

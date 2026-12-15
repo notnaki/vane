@@ -98,7 +98,7 @@ import VaneCore
     package static var dataPurges: [DataPurgeKey: DataPurge] = [:]
 
     /// The host a window has already started, without starting one.
-    static func running(for profileID: UUID) -> ExtensionHost? { hosts[profileID] }
+    package static func running(for profileID: UUID) -> ExtensionHost? { hosts[profileID] }
 
     package static func host(for profileID: UUID) -> ExtensionHost {
         if let hit = hosts[profileID] { return hit }

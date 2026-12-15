@@ -38,6 +38,7 @@ import VaneLinks
     ExtensionHooks.install()
     ExtensionContentHooks.install()
     SettingsHooks.install()
+    VanePagesHooks.install()
     LiveFoldersHooks.install()
     WindowsHooks.install()
     ToolsHooks.install()

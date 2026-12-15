@@ -175,7 +175,7 @@ nonisolated enum EaselIntentContext {
     package struct Archive: Codable, Sendable { package var version = 1; package var boards: [EaselBoard] }
     package nonisolated static let canvasWidth = 6000.0
     package nonisolated static let canvasHeight = 4000.0
-    nonisolated static let imageLimit = 8 * 1024 * 1024
+    package nonisolated static let imageLimit = 8 * 1024 * 1024
     package nonisolated static let fileLimit = 64 * 1024 * 1024
     package let profileID: UUID
     let directory: URL
@@ -183,7 +183,7 @@ nonisolated enum EaselIntentContext {
     @Published package private(set) var error: String?
     @Published package private(set) var loading = false
     @Published package private(set) var pendingWrites = 0
-    let background: Bool
+    package let background: Bool
     private var tail: Task<Void, Never>?
     private var pauseWaiters: [CheckedContinuation<Void, Never>] = []
     private var paused = false
@@ -307,7 +307,7 @@ nonisolated enum EaselIntentContext {
         tail = Task { _ = await task.result }
         return try await task.value
     }
-    @discardableResult func createAsync(title: String = "Untitled Easel") async throws -> EaselBoard {
+    @discardableResult package func createAsync(title: String = "Untitled Easel") async throws -> EaselBoard {
         try await ordered { [self] in
             let board = EaselBoard(title: title)
             try await commitAsync(boards + [board], changed: [board])
@@ -316,7 +316,7 @@ nonisolated enum EaselIntentContext {
     }
     /// Resolve user edits inside the repository lane, after every older writer. Sessions
     /// never carry a pre-write whole-board snapshot across this serialization boundary.
-    @discardableResult func mutateAsync(_ id: UUID, _ change: @escaping @MainActor (inout EaselBoard) throws -> Void) async throws -> EaselBoard {
+    @discardableResult package func mutateAsync(_ id: UUID, _ change: @escaping @MainActor (inout EaselBoard) throws -> Void) async throws -> EaselBoard {
         try await ordered { [self] in
             guard let previous = board(id) else { throw Failure.missing }
             var updated = previous
@@ -413,14 +413,14 @@ nonisolated enum EaselIntentContext {
             past[id] = nil; future[id] = nil
         }
     }
-    func undoAsync(_ id: UUID) async throws {
+    package func undoAsync(_ id: UUID) async throws {
         try await ordered { [self] in
             guard let previous = past[id]?.last, let current = board(id) else { return }
             try await commitAsync(boards.map { $0.id == id ? previous : $0 }, changed: [previous])
             past[id]?.removeLast(); future[id, default: []].append(current)
         }
     }
-    func redoAsync(_ id: UUID) async throws {
+    package func redoAsync(_ id: UUID) async throws {
         try await ordered { [self] in
             guard let next = future[id]?.last, let current = board(id) else { return }
             try await commitAsync(boards.map { $0.id == id ? next : $0 }, changed: [next])

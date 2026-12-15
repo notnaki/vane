@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneReader
 
 @MainActor final class ReaderTests: XCTestCase {
     private let prose = String(repeating: "Readable prose, with detail and evidence for the reader. ", count: 24)

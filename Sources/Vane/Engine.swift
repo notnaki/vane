@@ -491,7 +491,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// Frozen per-row name for a workspace copy; empty explicitly restores the page title.
     @Published package var workspaceName: String?
     @Published package var title = "New Tab"
-    @Published private(set) var easelSession: EaselSession?
+    @Published package private(set) var easelSession: EaselSession?
     package var easelID: UUID? { easelSession?.selected }
     private var easelObservation: AnyCancellable?
     /// vane://settings, drawn natively. See VanePages.swift.
@@ -898,7 +898,7 @@ package struct TitleReveal: Equatable, Sendable {
     static func contentController(profileID: UUID) -> WKUserContentController {
         let c = WKUserContentController()
         DraftProtection.install(on: c)
-        SiteBoostScripts.install(on: c)
+        ReaderHooks.installBoostScripts(c)
         if profileID != Profile.incognito.id {
             c.addUserScript(WKUserScript(source: ChromeWebStorePage.script, injectionTime: .atDocumentEnd,
                 forMainFrameOnly: true, in: ChromeWebStorePage.world))
@@ -2495,7 +2495,7 @@ package struct TitleReveal: Equatable, Sendable {
             Trace.note("reader probe")
             // A page probe may finish after Close. Keep the tab weak across WebKit's
             // async reply so this background check cannot prolong the closed tab's life.
-            let available = await Reader.isAvailable(in: w)
+            let available = await ReaderHooks.isAvailable(w)
             guard let self, self.existingWeb === w, w.url == url,
                   self.readingDocumentGeneration == document else { return }
             self.readerAvailable = available
@@ -2859,7 +2859,7 @@ package struct TitleReveal: Equatable, Sendable {
         // A queued message from a released document must not recreate its page or media state.
         guard !tornDown, let currentWeb = existingWeb, m.webView === currentWeb else { return }
         if m.name == ChromeWebStorePage.messageName { ExtensionHooks.storeInstallMessage(m, self); return }
-        if m.name == SiteBoostScripts.messageName { SiteBoosts.receive(m, tab: self); return }
+        if m.name == SiteBoostScripts.messageName { ReaderHooks.boostMessage(m, self); return }
         if DevicesHooks.gesture(m, self) { return }
         if m.name == LinkContextWebView.messageName {
             guard let linkView = existingWeb as? LinkContextWebView else { return }
@@ -3447,7 +3447,7 @@ package struct Stash {
     weak var sidebarDragPreview: SidebarDragPreview? {
         didSet { if (sidebarDragPreview == nil) != (oldValue == nil) { sidebarRowSlice.objectWillChange.send() } }
     }
-    let windowID = UUID()
+    package let windowID = UUID()
     // Outlive the Find bar and profile parking, but never the owning store.
     lazy var findSession = Find()
     package let feedback = InteractionFeedback()

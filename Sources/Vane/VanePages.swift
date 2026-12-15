@@ -23,7 +23,7 @@ package enum VaneSettingsSection: String, CaseIterable, Identifiable, Sendable {
         }
     }
     /// Chromium's names, in its sentence case.
-    var title: String {
+    package var title: String {
         switch self {
         case .passwords: "Passwords"
         case .privacy, .clearBrowserData, .siteData: "Privacy and security"
@@ -31,7 +31,7 @@ package enum VaneSettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .extensions: "Extensions"
         }
     }
-    var icon: String {
+    package var icon: String {
         switch self {
         case .passwords: "key.fill"
         case .privacy, .clearBrowserData, .siteData: "lock.fill"
@@ -238,7 +238,7 @@ struct VanePageHost: NSViewRepresentable {
 
     private var root: AnyView {
         let store = store, tab = tab
-        let page = VanePageView(session: session, store: store)
+        let page = VanePagesHooks.page(session, store)
         let focusing = pane
             ? AnyView(page.simultaneousGesture(TapGesture().onEnded { store.focusPane(tab) }))
             : AnyView(page)
@@ -277,176 +277,26 @@ struct VanePageHost: NSViewRepresentable {
     }
 }
 
-/// vane://settings in a tab: arc://settings' layout — the app's mark and the page title
-/// across the top; a left nav whose selected row is Chromium's pill; the section in rounded
-/// cards beside it — built from the Settings window's own panes and, for Extensions, the
-/// extension manager's card grid.
-struct VanePageView: View {
-    @ObservedObject var session: VanePageSession
-    @ObservedObject private var selection: SettingsSelection
-    @ObservedObject private var manager = ProfileManager.shared
-    let store: TabStore
-    @Namespace private var pill
-
-    init(session: VanePageSession, store: TabStore) {
-        self.session = session
-        self.store = store
-        _selection = ObservedObject(wrappedValue: session.selection)
-    }
-
-    private var profile: Profile { VanePages.profile(selection.profileID, fallback: store.profileID) }
-    private var section: VaneSettingsSection { session.section }
-
-    var body: some View {
-        VanePageShell(title: "Settings") {
-            ForEach(VaneSettingsSection.navigable) { item in
-                VanePageNavRow(item.title, icon: item.icon, selected: item == section, namespace: pill) { show(item) }
-            }
-        } content: {
-            content
-        }
-        .font(Look.text)
-        .defaultAppStorage(.vane)
-        .controlSize(.regular)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.windowBackground)
-        .vaneMotionPolicy()
-    }
-
-    private func show(_ item: VaneSettingsSection) {
-        Motion.animate(Look.quick) { selection.id = item.rawValue }
-    }
-
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Look.inset) {
-                Text(section.title).font(VanePageLayout.sectionFont).foregroundStyle(Look.inkPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: Look.inset)
-                if section.perProfile { profileMenu }
-            }
-            .frame(minHeight: VanePageLayout.chipHeight)
-            .vanePageColumn()
-            .padding(.top, Look.inset)
-            Group {
-                switch section {
-                // Each owns its scrolling, as it does in the Settings window.
-                case .passwords: pane
-                case .extensions: extensions
-                default: ScrollView { pane }
-                }
-            }
-            .id(section)
-            .transition(.opacity)
-            // PrivacyPane falls back to the active profile for an unknown id, the header to
-            // this window's: keep them on the same, resolved profile (e.g. after a profile is
-            // deleted).
-            .task(id: profile.id) { if selection.profileID != profile.id { selection.profileID = profile.id } }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(Motion.reduced ? nil : Look.quick, value: section)
-    }
-
-    @ViewBuilder private var pane: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            switch section {
-            case .passwords:
-                PasswordsHooks.pane(profile.id)
-                    // Leaving the section, the tab or the window is this page's "closing
-                    // Settings": the list locks, so coming back asks again.
-                    .onDisappear { PasswordsHooks.lockPane() }
-            case .search: SettingsHooks.searchPane()
-            default: SettingsHooks.privacyPane(selection)
-            }
-        }
-        .toggleStyle(SettingsToggleStyle())
-        .vanePageColumn()
-        .padding(.bottom, 24)
-    }
-
-    /// Only a profile whose extensions are already running is managed here: creating a host
-    /// starts every enabled extension against that profile's data, which picking a name in
-    /// a menu must not do.
-    @ViewBuilder private var extensions: some View {
-        if let host = ExtensionHost.running(for: profile.id) {
-            ExtensionHooks.managementPage(host, { store.openBeside(URL(string: "https://chromewebstore.google.com/")!, focus: true) },
-                                          $session.pendingExtension)
-                .id(profile.id)
-        } else {
-            VanePageCard {
-                Text("Extensions for \(profile.name) start when a window uses this profile. Open one of its Spaces to manage them.")
-                    .foregroundStyle(Look.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(VanePageLayout.cardPadding)
-            }
-            .vanePageColumn()
-            .padding(.top, Look.inset)
-        }
-    }
-
-    // MARK: the profile menu
-
-    /// Every saved profile, Spaces or none, as Chromium's chip. Choosing one changes this
-    /// tab only.
-    private var profileMenu: some View {
-        Menu {
-            ForEach(manager.profiles) { p in
-                Button {
-                    Motion.animate(Look.quick) { selection.profileID = p.id }
-                } label: {
-                    if p.id == profile.id { Label(p.name, systemImage: "checkmark") } else { Text(p.name) }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Circle().fill(Color(hex: profile.colorHex) ?? Color.accentColor)
-                    .frame(width: 14, height: 14)
-                    .overlay {
-                        Text(profile.name.prefix(1).uppercased()).font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                    .accessibilityHidden(true)
-                Text(profile.name).foregroundStyle(Look.inkPrimary).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Look.inkSecondary).accessibilityHidden(true)
-            }
-            .font(Look.small)
-            .padding(.horizontal, 10)
-            .frame(height: VanePageLayout.chipHeight)
-            .background(Look.ink(0.05), in: Capsule())
-            .overlay { Capsule().strokeBorder(Look.ink(0.16), lineWidth: 1) }
-            .contentShape(Capsule())
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .fixedSize()
-        .accessibilityLabel("Profile: \(profile.name)")
-        .help("Show this page for another profile. Only this tab changes.")
-    }
-}
-
 // MARK: - Chromium's page chrome
 
 /// arc://settings and arc://extensions, measured off Arc's own pages (1.4px a point in the
 /// reference shots): a 232pt nav of 34pt rows, the content a little under 60pt beyond it.
 package enum VanePageLayout {
-    static let navWidth: CGFloat = 232
-    static let navRow: CGFloat = 34
+    package static let navWidth: CGFloat = 232
+    package static let navRow: CGFloat = 34
     /// From the page's edge to a nav row's icon.
-    static let navLeading: CGFloat = 20
+    package static let navLeading: CGFloat = 20
     /// From the nav to the search field and the section's cards, which line up.
     package static let contentInset: CGFloat = 48
     /// Chromium's 680px main column.
-    static let contentWidth: CGFloat = 680
-    static let headerHeight: CGFloat = 60
-    static let searchHeight: CGFloat = 36
-    static let chipHeight: CGFloat = 26
+    package static let contentWidth: CGFloat = 680
+    package static let headerHeight: CGFloat = 60
+    package static let searchHeight: CGFloat = 36
+    package static let chipHeight: CGFloat = 26
     package static let cardPadding: CGFloat = 14
-    static let titleFont = Font.system(size: 20, weight: .semibold)
-    static let navFont = Font.system(size: 13, weight: .medium)
-    static let sectionFont = Font.system(size: 15, weight: .regular)
+    package static let titleFont = Font.system(size: 20, weight: .semibold)
+    package static let navFont = Font.system(size: 13, weight: .medium)
+    package static let sectionFont = Font.system(size: 15, weight: .regular)
 }
 
 extension View {
@@ -456,43 +306,6 @@ extension View {
             .padding(.leading, VanePageLayout.contentInset)
             .padding(.trailing, 24)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// The page's frame: header row, nav, content.
-struct VanePageShell<Nav: View, Content: View>: View {
-    let title: String
-    @ViewBuilder let nav: Nav
-    @ViewBuilder let content: Content
-
-    init(title: String, @ViewBuilder nav: () -> Nav, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.nav = nav()
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 24, height: 24)
-                    .accessibilityHidden(true)
-                Text(title).font(VanePageLayout.titleFont).foregroundStyle(Look.inkPrimary)
-                    .lineLimit(1).accessibilityAddTraits(.isHeader)
-            }
-            .padding(.leading, VanePageLayout.navLeading - 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: VanePageLayout.headerHeight)
-            HStack(alignment: .top, spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) { nav }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, Look.inset)
-                }
-                .scrollIndicators(.never)
-                .frame(width: VanePageLayout.navWidth)
-                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-        }
     }
 }
 
@@ -531,63 +344,6 @@ package struct VanePageSearchField: View {
                                    lineWidth: focus.wrappedValue ? 2 : 1)
         }
         .animation(Motion.reduced ? nil : Look.quick, value: focus.wrappedValue)
-    }
-}
-
-/// A nav row. The selected one wears Chromium's pill — flush with the page's edge, round
-/// on the right, in the accent — which slides to the next selection.
-struct VanePageNavRow: View {
-    let title: String
-    let icon: String
-    var selected = false
-    let namespace: Namespace.ID
-    let action: () -> Void
-    @State private var hovered = false
-
-    init(_ title: String, icon: String, selected: Bool = false,
-         namespace: Namespace.ID, action: @escaping () -> Void) {
-        self.title = title
-        self.icon = icon
-        self.selected = selected
-        self.namespace = namespace
-        self.action = action
-    }
-
-    private var shape: UnevenRoundedRectangle {
-        let radius = VanePageLayout.navRow / 2
-        return UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0,
-                                      bottomTrailingRadius: radius, topTrailingRadius: radius,
-                                      style: .continuous)
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: icon).font(.system(size: 14)).frame(width: 20)
-                    .accessibilityHidden(true)
-                Text(title).font(VanePageLayout.navFont).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(selected ? AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor))
-                                      : AnyShapeStyle(Look.inkPrimary))
-            .padding(.leading, VanePageLayout.navLeading)
-            .padding(.trailing, 12)
-            .frame(height: VanePageLayout.navRow)
-            .background {
-                if selected {
-                    shape.fill(Color.accentColor).matchedGeometryEffect(id: "pill", in: namespace)
-                } else if hovered {
-                    shape.fill(Look.hovered)
-                }
-            }
-            .padding(.trailing, 12)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .animation(Motion.reduced ? nil : Look.quick, value: hovered)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 

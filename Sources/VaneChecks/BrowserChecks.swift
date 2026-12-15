@@ -7,6 +7,7 @@ import VaneImport
 import VanePasswords
 import VaneSync
 import VaneUpdater
+import VaneReader
 import AppKit
 import Combine
 import Network
