@@ -475,7 +475,7 @@ package enum MediaTray {
         return reports[id]?[source]?.info
     }
 
-    func isPlaying(_ tab: Tab) -> Bool {
+    package func isPlaying(_ tab: Tab) -> Bool {
         info(for: tab.id)?.playing == true || TabAudio.isPlaying(tab)
     }
 

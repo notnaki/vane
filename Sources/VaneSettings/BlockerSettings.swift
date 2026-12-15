@@ -3,6 +3,7 @@ import SwiftUI
 import VaneCore
 import vane
 import VaneBlocker
+import VaneSettingsKit
 
 /// Filter sources are shared, but the site exceptions shown here belong to this profile.
 package struct BlockerSettingsSection: View {

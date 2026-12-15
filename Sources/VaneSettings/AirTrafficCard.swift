@@ -1,5 +1,6 @@
 import SwiftUI
 import vane
+import VaneSettingsKit
 
 // MARK: - Settings › Links
 

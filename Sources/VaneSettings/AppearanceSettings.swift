@@ -2,6 +2,7 @@ import vane
 import VaneCore
 import AppKit
 import SwiftUI
+import VaneSettingsKit
 
 struct AppearancePane: View {
     @AppStorage(Look.interfaceStyleKey) private var interfaceStyle = "default"

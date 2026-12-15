@@ -19,7 +19,7 @@ import SwiftUI
 
     /// A page can open the bubble under a double-click it asked for, so a grant that lands
     /// sooner than this after it appears is ignored. Chrome waits about as long.
-    nonisolated static let armDelay: Duration = .milliseconds(500)
+    package nonisolated static let armDelay: Duration = .milliseconds(500)
     nonisolated static func accepts(_ response: NSApplication.ModalResponse, shownAt: ContinuousClock.Instant?,
                                     now: ContinuousClock.Instant = .now) -> Bool {
         let grants = response == .alertFirstButtonReturn || response == .alertSecondButtonReturn || response == .OK

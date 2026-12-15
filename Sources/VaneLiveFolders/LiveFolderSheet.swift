@@ -1,5 +1,6 @@
 import SwiftUI
 import vane
+import VaneSettingsKit
 
 /// "Edit Live Folder…": sign in, say what the folder tracks, name it.
 ///

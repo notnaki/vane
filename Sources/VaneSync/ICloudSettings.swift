@@ -3,6 +3,7 @@ import VaneAI
 import VaneCore
 import VanePasswords
 import SwiftUI
+import VaneSettingsKit
 
 /// Sync choices belong to this Mac. Opening the pane never enables sync or uploads data.
 struct ICloudSettings: View {

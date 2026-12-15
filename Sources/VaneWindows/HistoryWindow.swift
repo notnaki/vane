@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import vane
+import VaneSettingsKit
 
 /// ⌘Y's window. The rules (`grouped`, `time`, `clearAll`) stay in vane's `HistoryWindow`.
 extension HistoryWindow {

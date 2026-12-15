@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import vane
+import VaneSettingsKit
 
 /// Settings › Advanced › Performance › Diagnostics: the numbers, an export, and a way to throw them away.
 package struct PerformanceSettingsCard: View {

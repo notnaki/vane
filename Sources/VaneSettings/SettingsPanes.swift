@@ -5,6 +5,7 @@ import VaneCommands
 import VaneCore
 import VaneUpdater
 import VaneLinks
+import VaneSettingsKit
 
 /// The vertical rhythm of a pane: cards a gap apart.
 struct Pane<Content: View>: View {

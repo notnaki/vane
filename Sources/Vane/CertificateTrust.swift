@@ -13,7 +13,7 @@ import WebKit
 
     /// Challenges have no frame information. Only the current main-frame HTTPS
     /// destination may offer an exception; an invalid background connection fails closed.
-    static func shouldPrompt(host: String, port: Int, navigationURL: URL?) -> Bool {
+    package static func shouldPrompt(host: String, port: Int, navigationURL: URL?) -> Bool {
         guard let navigationURL, navigationURL.scheme?.lowercased() == "https",
               let destinationHost = navigationURL.host else { return false }
         return destinationHost.lowercased() == host.lowercased()
@@ -22,7 +22,7 @@ import WebKit
 
     /// A proxy's challenge comes from the system's own proxy settings, not from the page, so it
     /// is always offered; a server's only for the main document's own origin.
-    static func shouldOfferLogin(_ space: URLProtectionSpace, navigationURL: URL?) -> Bool {
+    package static func shouldOfferLogin(_ space: URLProtectionSpace, navigationURL: URL?) -> Bool {
         if space.isProxy() { return true }
         guard let navigationURL,
               let scheme = space.protocol?.lowercased(), ["http", "https"].contains(scheme),
@@ -70,26 +70,26 @@ import WebKit
             self.port = port > 0 ? port : 443
         }
 
-        var display: String { port == 443 ? host : "\(host):\(port)" }
+        package var display: String { port == 443 ? host : "\(host):\(port)" }
     }
 
     @MainActor package final class Memory: NSObject {
         package var exceptions: Set<String> = []
-        var generation = UUID()
-        var clientChallenge: UUID?
+        package var generation = UUID()
+        package var clientChallenge: UUID?
         /// What this tab let through on a certificate exception. A frame from one of these is
         /// never a password origin, as an excepted main frame is not either.
-        var excepted: Set<Scope> = []
-        var prompt: StyledAlert?
-        weak var window: NSWindow?
+        package var excepted: Set<Scope> = []
+        package var prompt: StyledAlert?
+        package weak var window: NSWindow?
         /// Sheets you turned down (sign-in, certificate warning, client certificate), by kind
         /// and server, with the input they were answered with. A page that requests or
         /// navigates there again on its own gets no sheet; your next click or key press does.
-        var refused: [String: TimeInterval] = [:]
+        package var refused: [String: TimeInterval] = [:]
         package override init() { super.init() }
     }
-    private static let memories = NSMapTable<Tab, Memory>.weakToStrongObjects()
-    private static let clientSession = ClientCertificates.Session()
+    package static let memories = NSMapTable<Tab, Memory>.weakToStrongObjects()
+    package static let clientSession = ClientCertificates.Session()
 
     /// Whether `host:port` may have been served to `tab` on a certificate exception. A
     /// challenge belongs to a connection, not a frame: a connection another tab opened, or
@@ -114,7 +114,7 @@ import WebKit
         key.hasPrefix(prefix) && self.scope(from: key) == scope
     }
 
-    private static func memory(for tab: Tab) -> Memory {
+    package static func memory(for tab: Tab) -> Memory {
         if let memory = memories.object(forKey: tab) { return memory }
         let memory = Memory()
         memories.setObject(memory, forKey: tab)
@@ -207,9 +207,9 @@ import WebKit
     /// problems into one generic `errSecNotTrusted`, so these are what turn that back into
     /// a real reason.
     package struct Hints: Equatable {
-        var expired = false
-        var notYetValid = false
-        var selfSigned = false
+        package var expired = false
+        package var notYetValid = false
+        package var selfSigned = false
         package var notAfter: Date?
         package init(expired: Bool = false, notYetValid: Bool = false, selfSigned: Bool = false, notAfter: Date? = nil) {
             self.expired = expired; self.notYetValid = notYetValid; self.selfSigned = selfSigned; self.notAfter = notAfter
@@ -245,10 +245,10 @@ import WebKit
 
     /// What the system made of a chain, and which leaf it made it of. `status` is only
     /// meaningful when `ok` is false.
-    struct Outcome: Sendable {
-        var fingerprint: String?
-        var ok = false
-        var status: OSStatus = errSecSuccess
+    package struct Outcome: Sendable {
+        package var fingerprint: String?
+        package var ok = false
+        package var status: OSStatus = errSecSuccess
     }
 
     /// `SecTrust` is WebKit's, alive for the length of the challenge and touched by nothing
@@ -258,7 +258,7 @@ import WebKit
     /// Every challenge supplies a new trust context: date, chain, policy and revocation
     /// information may differ even when the host and leaf certificate are unchanged.
     /// Keep the expensive system evaluation off the main actor, without caching its answer.
-    static func evaluate(_ trust: SecTrust, host: String, port: Int) async -> Outcome {
+    package static func evaluate(_ trust: SecTrust, host: String, port: Int) async -> Outcome {
         let chain = Chain(trust: trust)
         return await Task.detached(priority: .userInitiated) { judge(chain) }.value
     }
@@ -271,193 +271,23 @@ import WebKit
                        status: OSStatus(error.map { CFErrorGetCode($0) } ?? Int(errSecNotTrusted)))
     }
 
-    /// ponytail: only the leaf is inspected. The chain is where an unknown *intermediate*
-    /// would show up, but the leaf's own dates and self-signedness cover the reasons a user
-    /// can act on.
-    static func hints(for cert: SecCertificate, now: Date = .now) -> Hints {
-        var h = Hints()
-        let subject = SecCertificateCopyNormalizedSubjectSequence(cert) as Data?
-        let issuer  = SecCertificateCopyNormalizedIssuerSequence(cert) as Data?
-        h.selfSigned = subject != nil && subject == issuer
-
-        let oids = [kSecOIDX509V1ValidityNotBefore, kSecOIDX509V1ValidityNotAfter] as CFArray
-        guard let values = SecCertificateCopyValues(cert, oids, nil) as? [String: Any] else { return h }
-        // Each entry is {label, type, value}; the validity dates come back as a
-        // CFAbsoluteTime, i.e. seconds since 2001, not since 1970.
-        func date(_ oid: CFString) -> Date? {
-            guard let entry = values[oid as String] as? [String: Any],
-                  let seconds = (entry[kSecPropertyKeyValue as String] as? NSNumber)?.doubleValue
-            else { return nil }
-            return Date(timeIntervalSinceReferenceDate: seconds)
-        }
-        h.notAfter = date(kSecOIDX509V1ValidityNotAfter)
-        if let after = h.notAfter, after < now { h.expired = true }
-        if let before = date(kSecOIDX509V1ValidityNotBefore), before > now { h.notYetValid = true }
-        return h
-    }
-
     // MARK: - The delegate method
 
-    /// Answer the supported trust, client identity and HTTP login challenges.
-    /// Other authentication methods remain managed by WebKit.
-    static func handle(challenge: URLAuthenticationChallenge, tab: Tab, web: WKWebView,
-                       clientIdentities: ([Data]?) async -> [ClientCertificates.Candidate] = {
-                           await ClientCertificates.candidates(issuers: $0)
-                       }) async
+    /// Answer the supported trust, client identity and HTTP login challenges (VaneTools'
+    /// `CertificateChallenges`, once per challenge, never per frame). Without VaneTools
+    /// WebKit's own handling applies, which refuses a certificate it cannot verify.
+    static func handle(challenge: URLAuthenticationChallenge, tab: Tab, web: WKWebView) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        guard tab.existingWeb === web else { return (.cancelAuthenticationChallenge, nil) }
-        switch challenge.protectionSpace.authenticationMethod {
-        case NSURLAuthenticationMethodServerTrust:
-            return await serverTrust(challenge, tab: tab, web: web)
-        case NSURLAuthenticationMethodClientCertificate:
-            return await clientCertificate(challenge, tab: tab, web: web, identities: clientIdentities)
-        case NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest:
-            return await login(challenge, tab: tab, web: web)
-        default:
-            return (.performDefaultHandling, nil)
-        }
+        await ToolsHooks.authChallenge(challenge, tab, web)
     }
 
-    private static func clientCertificate(_ challenge: URLAuthenticationChallenge, tab: Tab, web: WKWebView,
-                                          identities: ([Data]?) async -> [ClientCertificates.Candidate]) async
-        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        let space = challenge.protectionSpace
-        guard !space.isProxy(), let scope = ClientCertificates.Scope(profileID: tab.profileID,
-            host: space.host, port: space.port, scheme: space.protocol) else {
-            return (.cancelAuthenticationChallenge, nil)
-        }
-        guard shouldPrompt(host: scope.host, port: scope.port,
-                           navigationURL: tab.certificateNavigationURL ?? web.url) else {
-            return (.cancelAuthenticationChallenge, nil)
-        }
-        // Only a new eligible identity challenge replaces this chooser. Background
-        // server-trust checks must not dismiss the person's unfinished selection.
-        if memories.object(forKey: tab)?.clientChallenge != nil { navigationStarted(in: tab) }
-        let memory = memory(for: tab)
-        let request = UUID(), generation = memory.generation
-        memory.clientChallenge = request
-        defer { if memory.clientChallenge == request { memory.clientChallenge = nil } }
-        let current = {
-            tab.existingWeb === web && tab.profileID == scope.profileID
-                && memory.generation == generation && memory.clientChallenge == request
-                && shouldPrompt(host: scope.host, port: scope.port,
-                                navigationURL: tab.certificateNavigationURL ?? web.url)
-        }
-        guard let chosen = await clientSession.choose(scope: scope, isPrivate: tab.isPrivate,
-            previousFailureCount: challenge.previousFailureCount,
-            load: { await identities(space.distinguishedNames) },
-            prompt: { candidates in
-                // The chooser itself is VaneTools' (CertificatePrompts); the staleness and
-                // refusal checks run here, after it is built and before it goes up.
-                guard let picked = await ToolsHooks.chooseClientCertificate(
-                    scope.display, tab.isPrivate, candidates.map(\.title), { alert in
-                        guard current(), !refused("client " + scope.display, memory: memory) else { return nil }
-                        return await present(alert, tab: tab, web: web, memory: memory)
-                    }) else { return nil }
-                if picked.response == .alertSecondButtonReturn { refuse("client " + scope.display, memory: memory) }
-                guard picked.response == .alertFirstButtonReturn,
-                      candidates.indices.contains(picked.index) else { return nil }
-                return candidates[picked.index].id
-            }, isCurrent: current) else { return (.cancelAuthenticationChallenge, nil) }
-        return (.useCredential, chosen.credential)
-    }
-
-    private static func serverTrust(_ challenge: URLAuthenticationChallenge, tab: Tab, web: WKWebView) async
-        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        guard let trust = challenge.protectionSpace.serverTrust else {
-            return (.performDefaultHandling, nil)
-        }
-        let host = challenge.protectionSpace.host
-        let port = challenge.protectionSpace.port
-        let memory = memory(for: tab)
-        let generation = memory.generation
-        let outcome = await evaluate(trust, host: host, port: port)
-        // The overwhelmingly common case: the certificate is fine. Hand it back to the
-        // system rather than minting a credential of our own.
-        if outcome.ok { return (.performDefaultHandling, nil) }
-        // The evaluation suspended, so the tab may have been navigated away or suspended
-        // out from under this challenge. Answered either way — a challenge left unanswered
-        // hangs the load until WebKit's own timeout.
-        guard tab.existingWeb === web, memory.generation == generation else {
-            return (.cancelAuthenticationChallenge, nil)
-        }
-
-        guard let scope = Scope(profileID: tab.profileID, host: host, port: port) else {
-            return (.cancelAuthenticationChallenge, nil)
-        }
-        guard let fp = outcome.fingerprint,
-              let cert = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
-            // No certificate to pin an exception to, so there is no safe way to offer one.
-            return (.cancelAuthenticationChallenge, nil)
-        }
-        let h = hints(for: cert)
-        let fault = fault(status: outcome.status, hints: h)
-        if trusted(scope: scope, fingerprint: fp, fault: fault,
-                   privateMemory: tab.isPrivate ? memory.exceptions : nil) {
-            memory.excepted.insert(scope)
-            return (.useCredential, URLCredential(trust: trust))
-        }
-
-        guard shouldPrompt(host: host, port: port, navigationURL: tab.certificateNavigationURL),
-              !refused("cert " + scope.display, memory: memory) else {
-            return (.cancelAuthenticationChallenge, nil)
-        }
-
-        guard await ask(host: scope.display, fault: fault, hints: h,
-                        fingerprint: fp, tab: tab, web: web, memory: memory) else {
-            return (.cancelAuthenticationChallenge, nil)
-        }
-        remember(scope: scope, fingerprint: fp, fault: fault, memory: tab.isPrivate ? memory : nil)
-        memory.excepted.insert(scope)
-        return (.useCredential, URLCredential(trust: trust))
-    }
-
-    private static func refuse(_ key: String, memory: Memory) { memory.refused[key] = AutoDownloads.lastInput }
+    package static func refuse(_ key: String, memory: Memory) { memory.refused[key] = AutoDownloads.lastInput }
 
     /// Whether `key` was turned down with no click or key press since.
-    private static func refused(_ key: String, memory: Memory) -> Bool {
+    package static func refused(_ key: String, memory: Memory) -> Bool {
         guard let at = memory.refused[key] else { return false }
         if at != AutoDownloads.lastInput { memory.refused[key] = nil; return false }
         return true
-    }
-
-    /// The two-step warning (VaneTools' `CertificatePrompts.warning`): Go Back by default,
-    /// and clicking through takes a second, separate decision.
-    private static func ask(host: String, fault: Fault, hints: Hints, fingerprint: String,
-                            tab: Tab, web: WKWebView, memory: Memory) async -> Bool {
-        await ToolsHooks.certificateWarning(host, fault, hints, fingerprint,
-            { await present($0, tab: tab, web: web, memory: memory) },
-            { refuse("cert " + host, memory: memory) })
-    }
-
-    // MARK: - HTTP Basic / Digest
-
-    /// The credential answers this challenge only. WebKit's profile data store may reuse the
-    /// authenticated connection, but Vane never puts the password in process-wide session
-    /// credential storage or the login keychain.
-    private static func login(_ challenge: URLAuthenticationChallenge, tab: Tab, web: WKWebView) async
-        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        let space = challenge.protectionSpace
-        if let answer = await ExtensionHooks.proxySignIn(challenge, tab.profileID,
-                                                       tab.certificateNavigationURL ?? web.url) { return answer }
-        guard shouldOfferLogin(space, navigationURL: tab.certificateNavigationURL ?? web.url) else {
-            return (.cancelAuthenticationChallenge, nil)
-        }
-        let defaultPort = space.protocol?.lowercased() == "http" ? 80 : 443
-        let site = space.port > 0 && space.port != defaultPort
-            ? "\(space.host):\(space.port)" : space.host
-        let memory = memory(for: tab)
-        let key = "\(space.protocol ?? "")://\(site)\(space.isProxy() ? " proxy" : "")"
-        guard !refused("login " + key, memory: memory) else { return (.cancelAuthenticationChallenge, nil) }
-        let (response, user, password) = await ToolsHooks.signIn(
-            site, space.realm, space.protocol == "http", challenge.previousFailureCount > 0,
-            { await present($0, tab: tab, web: web, memory: memory) })
-        if response == .alertSecondButtonReturn { refuse("login " + key, memory: memory) }
-        guard response == .alertFirstButtonReturn, !user.isEmpty else {
-            return (.cancelAuthenticationChallenge, nil)
-        }
-        return (.useCredential, loginCredential(user: user,
-                                                password: password))
     }
 
     package static func loginCredential(user: String, password: String) -> URLCredential {
@@ -469,36 +299,7 @@ import WebKit
         generation == currentGeneration && sameWeb && sameWindow && visible
     }
 
-    private static func present(_ alert: StyledAlert, tab: Tab, web: WKWebView,
-                                memory: Memory) async -> NSApplication.ModalResponse {
-        guard memory.prompt == nil, let window = web.window,
-              !web.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil else { return .abort }
-        let generation = memory.generation
-        memory.prompt = alert
-        memory.window = window
-        // A page can raise this without a click, so the way through isn't clickable until
-        // the sheet has been up a moment; Go Back always is.
-        let onward = alert.buttons.filter { ["Details…", "Visit This Site"].contains($0.title) && $0.isEnabled }
-        onward.forEach { $0.isEnabled = false }
-        Task { try? await Task.sleep(for: SitePermissionPrompt.armDelay); onward.forEach { $0.isEnabled = true } }
-        let response = await withTaskCancellationHandler {
-            if Task.isCancelled { return NSApplication.ModalResponse.abort }
-            return await alert.beginSheetModal(for: window)
-        } onCancel: {
-            Task { @MainActor in
-                if memory.prompt === alert, memory.window === window {
-                    window.endSheet(alert.window, returnCode: .abort)
-                }
-            }
-        }
-        if memory.prompt === alert { memory.prompt = nil; memory.window = nil }
-        guard !Task.isCancelled, stillCurrent(generation: generation, currentGeneration: memory.generation,
-                           sameWeb: tab.existingWeb === web, sameWindow: web.window === window,
-                           visible: !web.isHiddenOrHasHiddenAncestor) else { return .abort }
-        return response
-    }
-
-    static func navigationStarted(in tab: Tab) {
+    package static func navigationStarted(in tab: Tab) {
         guard let memory = memories.object(forKey: tab) else { return }
         memory.generation = UUID()
         memory.clientChallenge = nil

@@ -156,7 +156,7 @@ import IOKit.ps
     }
 
     /// Saving must not lengthen an already shorter user-selected idle timeout.
-    nonisolated static func idleLimit(normal: TimeInterval, saving: Bool) -> TimeInterval {
+    package nonisolated static func idleLimit(normal: TimeInterval, saving: Bool) -> TimeInterval {
         saving ? min(normal, 5 * 60) : normal
     }
 

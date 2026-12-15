@@ -11,7 +11,7 @@ import SwiftUI
 /// configures before presenting. Only `isEnabled` follows changes while visible.
 @MainActor package final class StyledAlert {
     package final class Button: ObservableObject {
-        var title: String
+        package var title: String
         /// "\r" is the default button, "\u{1b}" the cancel one, "" neither — as on NSButton.
         package var keyEquivalent: String
         package var hasDestructiveAction = false
@@ -31,8 +31,8 @@ import SwiftUI
     /// What `accessory` says, as plain text, for code holding only the window (tests that
     /// answer a prompt by its content).
     package var accessoryText = ""
-    var showsSuppressionButton = false
-    let suppressionButton: NSButton? = NSButton(checkboxWithTitle: "Don’t ask again", target: nil, action: nil)
+    package var showsSuppressionButton = false
+    package let suppressionButton: NSButton? = NSButton(checkboxWithTitle: "Don’t ask again", target: nil, action: nil)
     package private(set) var buttons: [Button] = []
     /// Content width; grows to fit a wider accessory view.
     package var width: CGFloat = 380
@@ -151,7 +151,7 @@ import SwiftUI
         focusInitialResponder()
     }
 
-    func beginSheetModal(for parent: NSWindow) async -> NSApplication.ModalResponse {
+    package func beginSheetModal(for parent: NSWindow) async -> NSApplication.ModalResponse {
         await withCheckedContinuation { continuation in
             beginSheetModal(for: parent) { continuation.resume(returning: $0) }
         }

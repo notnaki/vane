@@ -307,7 +307,7 @@ import WebKit
 
     // MARK: - Muting
 
-    static func isMuted(_ tab: Tab) -> Bool { mutedIDs.contains(tab.id) }
+    package static func isMuted(_ tab: Tab) -> Bool { mutedIDs.contains(tab.id) }
     static func isMuted(_ id: UUID) -> Bool { mutedIDs.contains(id) }
 
     package static func toggleMute(_ tab: Tab) { setMuted(tab, !isMuted(tab)) }

@@ -17,10 +17,10 @@ extension ToolsHooks {
         pageRecovery = { AnyView(PageRecoveryView(tab: $0)) }
         httpsOnlyConfirm = { HTTPSOnlyPrompts.confirmAndRemember($0, profileID: $1) }
         httpsOnlyInterstitial = { HTTPSOnlyPrompts.interstitial(for: $0, sentinel: $1) }
-        certificateWarning = { await CertificatePrompts.warning(host: $0, fault: $1, hints: $2, fingerprint: $3,
-                                                                present: $4, refuse: $5) }
-        signIn = { await CertificatePrompts.signIn(site: $0, realm: $1, insecure: $2, retry: $3, present: $4) }
-        chooseClientCertificate = { await CertificatePrompts.chooseClientCertificate(display: $0, isPrivate: $1,
-                                                                                     titles: $2, present: $3) }
+        errorPageHTML = { ErrorPageContent.html(for: $0, url: $1) }
+        presentPageDialog = { PageDialogSheets.present(message: $0, frame: $1, tab: $2, web: $3,
+                                                       cancellable: $4, field: $5, completion: $6) }
+        cancelPageDialog = { PageDialogSheets.cancel(tabID: $0) }
+        authChallenge = { await CertificateChallenges.handle(challenge: $0, tab: $1, web: $2) }
     }
 }

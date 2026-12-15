@@ -322,15 +322,15 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
 
     /// Ownership facts for one synchronous sweep. Shared pages are deduplicated by object,
     /// since a restored row can reuse an id without owning the old row's document.
-    @MainActor struct Membership {
-        private(set) var tabs: [Tab] = []
+    @MainActor package struct Membership {
+        package private(set) var tabs: [Tab] = []
         private var members = Set<ObjectIdentifier>()
         private var active = Set<ObjectIdentifier>()
         private var visible = Set<ObjectIdentifier>()
         private var stashed = Set<ObjectIdentifier>()
         private var warm = Set<ObjectIdentifier>()
 
-        init<S: Sequence>(stores: S) where S.Element == TabStore {
+        package init<S: Sequence>(stores: S) where S.Element == TabStore {
             for store in stores {
                 // Split lookup includes folder protection; resolve it once per window.
                 let split = store.activeSplit
@@ -353,14 +353,14 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
             }
         }
 
-        func contains(_ tab: Tab) -> Bool { members.contains(ObjectIdentifier(tab)) }
-        func isActive(_ tab: Tab) -> Bool { active.contains(ObjectIdentifier(tab)) }
-        func isStashed(_ tab: Tab) -> Bool {
+        package func contains(_ tab: Tab) -> Bool { members.contains(ObjectIdentifier(tab)) }
+        package func isActive(_ tab: Tab) -> Bool { active.contains(ObjectIdentifier(tab)) }
+        package func isStashed(_ tab: Tab) -> Bool {
             let identity = ObjectIdentifier(tab)
             // A shared pin with a row in any window keeps its pinned exemption.
             return stashed.contains(identity) && !visible.contains(identity)
         }
-        func isWarm(_ tab: Tab) -> Bool { warm.contains(ObjectIdentifier(tab)) || Habits.keepsReady(tab.id) }
+        package func isWarm(_ tab: Tab) -> Bool { warm.contains(ObjectIdentifier(tab)) || Habits.keepsReady(tab.id) }
     }
 
     /// Include the Spaces held behind the visible strip, without materializing each
@@ -374,60 +374,6 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
             }
         }
         return result
-    }
-
-    /// The cheap facts: everything that can be read without talking to the web content
-    /// process. `playing` and `hasInput` are filled in later, only for tabs that got this
-    /// far, because both cost a round trip into WebKit.
-    private static func facts(_ tab: Tab, now: Date, active: Bool, stashed: Bool, warm: Bool) -> Facts {
-        Facts(active: active, pinned: tab.stays, stashed: stashed,
-              isPrivate: tab.isPrivate, playing: tab.inMeetCall || DevicesHooks.inUse(tab.id), loading: tab.loading,
-              kept: KeepLoadedRule.matches(tab.currentURL, in: Prefs.keepLoaded), warm: warm, suspended: tab.suspended,
-              loaded: tab.existingWeb?.url != nil, idle: now.timeIntervalSince(tab.lastActive))
-    }
-
-    /// Asynchronous probes must use current ownership rather than the sweep snapshot.
-    /// Search only for this object, combining membership, selection and stash checks in
-    /// one traversal instead of rebuilding the whole session's tab array for each probe.
-    private static func currentFacts(_ tab: Tab, now: Date) -> Facts? {
-        var visible = false, active = false, stashed = false, warm = false
-        for store in TabStore.all {
-            if store.tabs.contains(where: { $0 === tab }) {
-                visible = true
-                if store.current == tab.id || store.activeSplit?.contains(tab.id) == true { active = true }
-            }
-            for (space, stash) in store.stashes where stash.tabs.contains(where: { $0 === tab }) {
-                stashed = true
-                if Habits.landing(of: stash, space: space).contains(where: { $0 === tab }) { warm = true }
-            }
-        }
-        guard visible || stashed else { return nil }
-        return facts(tab, now: now, active: active, stashed: stashed && !visible, warm: warm || Habits.keepsReady(tab.id))
-    }
-
-    private final class PlaybackProbe {
-        var continuation: CheckedContinuation<Bool, Never>?
-        var timeout: Task<Void, Never>?
-        func finish(_ protected: Bool) {
-            guard let continuation else { return }
-            self.continuation = nil
-            timeout?.cancel(); timeout = nil
-            continuation.resume(returning: protected)
-        }
-    }
-
-    /// Failure to hear from the media process is uncertain too. Bound the wait so a
-    /// stalled request cannot retain the tab's in-flight slot forever.
-    private static func protectedPlayback(in web: WKWebView) async -> Bool {
-        await withCheckedContinuation { continuation in
-            let probe = PlaybackProbe()
-            probe.continuation = continuation
-            probe.timeout = Task { @MainActor in
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                probe.finish(true)
-            }
-            web.requestMediaPlaybackState { probe.finish($0 == .playing) }
-        }
     }
 
     // MARK: Memory budget
@@ -445,99 +391,25 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
     /// processes of their own are not counted. A setting if anyone asks.
     package nonisolated static func isOverBudget(used: UInt64, physical: UInt64) -> Bool { used > physical / 4 }
 
-    private(set) static var overBudget = false
+    /// Written by VaneLibrary's sweep (`SuspensionSweep`); read by `Predictive`.
+    package static var overBudget = false
 
-    private static var idleLimit: TimeInterval {
-        BatterySaver.idleLimit(normal: Prefs.suspendAfter, saving: BatterySaver.shared.isActive || overBudget)
-    }
-
-    /// Resident memory of the processes behind the loaded tabs. Same-site tabs can share a
-    /// process, so each one is counted once.
-    private static func pageMemory(_ tabs: [Tab]) -> UInt64 {
-        let selector = NSSelectorFromString("_webProcessIdentifier")
-        var pids = Set<Int32>()
-        for tab in tabs {
-            guard let web = tab.existingWeb, web.responds(to: selector),
-                  let pid = (web.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { continue }
-            pids.insert(pid)
-        }
-        return pids.reduce(0) { total, pid in
-            var info = proc_taskinfo()
-            let size = Int32(MemoryLayout<proc_taskinfo>.size)
-            return proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size) == size ? total + info.pti_resident_size : total
-        }
-    }
-
-    private static var checking = Set<ObjectIdentifier>()
-
-    /// Both pressure and the timer use the same protection checks. The draft probe is
-    /// injectable so lifecycle races can be exercised without blocking a content process.
+    /// Both pressure and the timer use the same protection checks (VaneLibrary's
+    /// `SuspensionSweep`, off the once-a-minute timer and memory pressure, never per frame).
+    /// The draft probe is injectable so lifecycle races can be exercised without blocking a
+    /// content process.
     static func suspendIfEligible(_ tab: Tab, underPressure: Bool,
                                   draftCheck: @MainActor (Tab) async -> Bool = { await $0.hasUnsubmittedInput() }) async {
-        await suspendIfEligible(tab, underPressure: underPressure, initial: nil, draftCheck: draftCheck)
+        await LibraryHooks.suspendIfEligible(tab, underPressure, draftCheck)
     }
 
-    private static func suspendIfEligible(_ tab: Tab, underPressure: Bool, initial: Facts?,
-                                         draftCheck: @MainActor (Tab) async -> Bool = { await $0.hasUnsubmittedInput() }) async {
-        let limit = underPressure ? 0 : idleLimit
-        let identity = ObjectIdentifier(tab)
-        guard !checking.contains(identity), Prefs.suspendTabs,
-              let initial = initial ?? currentFacts(tab, now: .now), shouldSuspend(initial, after: limit),
-              let web = tab.existingWeb else { return }
-        checking.insert(identity)
-        defer { checking.remove(identity) }
-        let pageURL = web.url
-        let document = tab.readingDocumentGeneration
-        let lastActive = tab.lastActive
-        let owner = tab.presentationOwner
-        let playing: Bool
-        if tab.pictureInPicture { playing = true }
-        else { playing = await protectedPlayback(in: web) && !TabAudio.isMuted(tab) }
-        let hasInput = await draftCheck(tab)
-        guard tab.existingWeb === web, web.url == pageURL,
-              tab.readingDocumentGeneration == document, tab.lastActive == lastActive,
-              tab.presentationOwner == owner, var fresh = currentFacts(tab, now: .now) else { return }
-        fresh.playing = playing || tab.pictureInPicture || tab.inMeetCall || DevicesHooks.inUse(tab.id)
-            || (MediaState.shared.isPlaying(tab) && !TabAudio.isMuted(tab))
-        fresh.hasInput = hasInput
-        let currentLimit = underPressure ? 0 : idleLimit
-        if Prefs.suspendTabs, shouldSuspend(fresh, after: currentLimit) { tab.suspend() }
-    }
-
-    package static func sweep(now: Date = .now) {
-        guard Prefs.suspendTabs else { return }
-        let membership = Membership(stores: TabStore.all)
-        overBudget = isOverBudget(used: pageMemory(membership.tabs), physical: ProcessInfo.processInfo.physicalMemory)
-        let limit = idleLimit
-        for tab in membership.tabs {
-            let initial = facts(tab, now: now, active: membership.isActive(tab), stashed: membership.isStashed(tab),
-                                warm: membership.isWarm(tab))
-            guard shouldSuspend(initial, after: limit) else { continue }
-            Task { @MainActor [weak tab] in
-                if let tab { await suspendIfEligible(tab, underPressure: false, initial: initial) }
-            }
-        }
-    }
+    package static func sweep(now: Date = .now) { LibraryHooks.suspensionSweep(now) }
 
     /// Pressure changes the idle threshold, never the media or draft protections.
     package static func relieve(critical: Bool) {
         SidebarWarmOwnerBudget.purge()
         for store in TabStore.all { store.spaceGesture.monitor.relieveMemoryPressure() }
-        guard Prefs.suspendTabs else { return }
-        let now = Date.now
-        let membership = Membership(stores: TabStore.all)
-        let eligible = membership.tabs.compactMap { tab -> (tab: Tab, facts: Facts)? in
-            let initial = facts(tab, now: now, active: membership.isActive(tab), stashed: membership.isStashed(tab),
-                                warm: membership.isWarm(tab))
-            return shouldSuspend(initial, after: 0) ? (tab, initial) : nil
-        }
-        let ordered = lru(eligible.map { (id: $0.tab.id, lastActive: $0.tab.lastActive) })
-        let doomed = Set(victims(ordered, critical: critical))
-        for (tab, initial) in eligible where doomed.contains(tab.id) {
-            Task { @MainActor [weak tab] in
-                if let tab { await suspendIfEligible(tab, underPressure: true, initial: initial) }
-            }
-        }
+        LibraryHooks.suspensionRelieve(critical)
     }
 
     // MARK: Per-space tab state
