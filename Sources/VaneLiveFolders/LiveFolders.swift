@@ -36,6 +36,8 @@ extension GitHub {
         package var repo: String
         package var number: Int
         package var author: String = ""
+        /// Filled after the search by `LiveFolders.withChecks`, when the folder shows them.
+        package var checks: Checks? = nil
     }
 
     /// Why a refresh came back with nothing. Never a reason to empty a folder — see
@@ -160,6 +162,35 @@ extension GitHub {
         return r
     }
 
+    /// One GraphQL request for every row's check rollup: an aliased `repository` lookup per
+    /// pull request. Search can't return checks, and REST would be two calls a row.
+    /// Owner and name come through `repository`, so nothing unvalidated reaches the string.
+    package static func checksQuery(_ prs: [PR]) -> Data? {
+        let parts = prs.enumerated().compactMap { i, pr -> String? in
+            guard let repo = repository(pr.repo), pr.number > 0 else { return nil }
+            let half = repo.split(separator: "/")
+            return "p\(i): repository(owner: \"\(half[0])\", name: \"\(half[1])\") { pullRequest(number: \(pr.number)) "
+                + "{ commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }"
+        }
+        guard !parts.isEmpty else { return nil }
+        return try? JSONSerialization.data(withJSONObject: ["query": "query { " + parts.joined(separator: " ") + " }"])
+    }
+
+    /// The reply to `checksQuery`, by pull request url. Partial errors (a repository the token
+    /// can't read checks on) leave that row without a dot rather than failing the rest.
+    package static func checks(_ data: Data, for prs: [PR]) -> [String: Checks]? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let replies = root["data"] as? [String: Any] else { return nil }
+        var out: [String: Checks] = [:]
+        for (i, pr) in prs.enumerated() {
+            let repo = replies["p\(i)"] as? [String: Any]
+            let nodes = ((repo?["pullRequest"] as? [String: Any])?["commits"] as? [String: Any])?["nodes"] as? [[String: Any]]
+            let rollup = ((nodes?.last?["commit"] as? [String: Any])?["statusCheckRollup"] as? [String: Any])?["state"] as? String
+            if let value = rollup.flatMap(Checks.init(rollup:)) { out[pr.url] = value }
+        }
+        return out
+    }
+
     // MARK: The reply
 
     private struct Author: Decodable { let login: String }
@@ -223,7 +254,8 @@ extension GitHub {
     static func presentation(_ prs: [PR], goodbyes: Set<String>, previous: [String: Row],
                              details: [String: Row]) -> [String: Row] {
         var rows = Dictionary(prs.map { ($0.url, Row(author: $0.author,
-                                                  state: $0.draft ? .draft : .open)) },
+                                                  state: $0.draft ? .draft : .open,
+                                                  checks: $0.checks)) },
                               uniquingKeysWith: { first, _ in first })
         for url in goodbyes {
             let old = previous[url] ?? previous.first { row(url, isFor: $0.key) }?.value
@@ -232,6 +264,7 @@ extension GitHub {
                 value.state = .unavailable
             }
             if value.author.isEmpty { value.author = old?.author ?? "" }
+            value.checks = nil              // a pull request on its way out has no CI to show
             rows[url] = value
         }
         return rows
@@ -883,10 +916,10 @@ package enum GitHubOAuth {
     /// mean disarming it when the last one is deleted, in every window.
     func begin() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: LiveFolders.interval, repeats: true) { _ in
-            MainActor.assumeIsolated { self.refreshAll() }
+        timer = Timer.scheduledTimer(withTimeInterval: LiveFolders.minimum, repeats: true) { _ in
+            MainActor.assumeIsolated { self.tick() }
         }
-        timer?.tolerance = LiveFolders.interval / 10
+        timer?.tolerance = LiveFolders.minimum / 10
         // Coming back to the window is the moment a stale folder is most obviously stale.
         active = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
@@ -918,6 +951,16 @@ package enum GitHubOAuth {
 
     func refreshAll() {
         requestRefresh(live())
+    }
+
+    /// The clock's tick, every `minimum`: a folder with a check still running refreshes each
+    /// tick so its dot turns when CI does; every other folder waits out `interval`.
+    private func tick() {
+        let due = live().filter { id, q in
+            q.checks && state.rows[id]?.values.contains { $0.checks == .pending } == true
+                || GitHub.due(last: last[id], now: .now, every: LiveFolders.interval - LiveFolders.minimum / 2)
+        }
+        requestRefresh(due)
     }
 
     private func requestRefresh(_ requested: [UUID: GitHubQuery], force: Bool = false) {
@@ -995,7 +1038,8 @@ package enum GitHubOAuth {
             return
         }
         guard !busy.contains(folder),
-              force || GitHub.due(last: last[folder], now: .now, every: LiveFolders.minimum)
+              // Less a tenth: a tick lands a hair under a minute after the last refresh began.
+              force || GitHub.due(last: last[folder], now: .now, every: LiveFolders.minimum * 0.9)
         else { return }
         // Signed out: the folders keep their rows, and the reason is said once rather than
         // every five minutes for the rest of the session.
@@ -1021,7 +1065,10 @@ package enum GitHubOAuth {
         Task {
             let response = await fetchAuthorized(query, token: token)
             let requestedToken = response.token
-            let answer = response.answer
+            var answer = response.answer
+            if query.checks, case .success(let prs) = answer {
+                answer = .success(await LiveFolders.withChecks(prs, token: requestedToken))
+            }
             defer { busy.remove(folder) }
             // A late result must not re-enter Keychain after sign-out or replacement.
             guard credentialVersion == version, !signingOut else { return }

@@ -150,6 +150,11 @@ struct LiveFolderSheet: View {
                     .frame(width: 220)
                     .accessibilityLabel("Repository, owner slash name")
             }
+            SettingsRow("Check status") {
+                Toggle("", isOn: $query.checks)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .accessibilityLabel("Show a dot for each pull request’s CI checks")
+            }
             SettingsRow("Folder name") {
                 TextField(query.filter.title, text: $name)
                     .textFieldStyle(.roundedBorder)
@@ -169,7 +174,7 @@ struct LiveFolderSheet: View {
             Footnote(repoIsWrong
                      ? "A repository is written “owner/name”, like apple/swift."
                      : "Refreshes every five minutes, when you unfold it, and when you come "
-                       + "back to the window.")
+                       + "back to the window — every minute while a check is running.")
         }
     }
 
@@ -214,7 +219,7 @@ struct LiveFolderSheet: View {
     private func commit() {
         let source = LiveSource.github(GitHubQuery(filter: query.filter,
                                                    repo: GitHub.repository(repo),
-                                                   age: query.age))
+                                                   age: query.age, checks: query.checks))
         if let editing {
             store.editLiveFolder(editing.id, named: folderName, source: source)
             // After the edit, so its refresh asks the folder's new search, not the old one.

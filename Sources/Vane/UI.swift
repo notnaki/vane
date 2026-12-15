@@ -3031,6 +3031,7 @@ private struct FavoriteTile: View {
                let pr = LiveFoldersState.shared(for: store.profileID).row(of: url, in: folder) {
                 if !pr.author.isEmpty { bits.append("by " + pr.author) }
                 bits.append(pr.state.says.lowercased())
+                if let checks = pr.checks { bits.append(checks.says) }
             }
         }
     case .today:
@@ -6955,7 +6956,25 @@ struct SidebarPageIcon: View {
             else { FaviconPlaceholder(size: size) }
         }
         .frame(width: size, height: size)
+        .overlay(alignment: .bottomTrailing) {
+            if let checks = pr?.checks {
+                // GitHub's own favicon dot, but from the API rather than a page load.
+                Circle().fill(checks.colour)
+                    .frame(width: size * 0.4, height: size * 0.4)
+                    .offset(x: size * 0.1, y: size * 0.1)
+            }
+        }
         .accessibilityHidden(true)
+    }
+}
+
+extension GitHub.Checks {
+    var colour: Color {
+        switch self {
+        case .pending: Color(red: 0.86, green: 0.67, blue: 0.04)
+        case .passing: Color(red: 0.25, green: 0.73, blue: 0.31)
+        case .failing: Color(red: 0.97, green: 0.32, blue: 0.29)
+        }
     }
 }
 

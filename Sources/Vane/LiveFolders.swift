@@ -94,11 +94,14 @@ package struct GitHubQuery: Codable, Equatable, Sendable {
     package var repo: String?
     /// How recently the pull request was touched, or nil for any time.
     package var age: Age? = nil
+    /// Whether rows wear a dot for their CI checks. On unless turned off in the sheet.
+    package var checks = true
 
-    package init(filter: Filter = .involved, repo: String? = nil, age: Age? = nil) {
+    package init(filter: Filter = .involved, repo: String? = nil, age: Age? = nil, checks: Bool = true) {
         self.filter = filter
         self.repo = repo
         self.age = age
+        self.checks = checks
     }
 }
 
@@ -108,7 +111,7 @@ package struct GitHubQuery: Codable, Equatable, Sendable {
 /// So `onMyRepos` goes out as `involved` plus a key older builds ignore — they show
 /// "Involving Me" instead of nothing — and an unknown filter coming in reads as `involved`.
 extension GitHubQuery {
-    private enum Keys: String, CodingKey { case filter, repo, age, onMyRepos }
+    private enum Keys: String, CodingKey { case filter, repo, age, onMyRepos, hideChecks }
 
     package init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -116,6 +119,7 @@ extension GitHubQuery {
         if try c.decodeIfPresent(Bool.self, forKey: .onMyRepos) == true { filter = .onMyRepos }
         repo = try c.decodeIfPresent(String.self, forKey: .repo)
         age = try c.decodeIfPresent(Age.self, forKey: .age)
+        checks = try c.decodeIfPresent(Bool.self, forKey: .hideChecks) != true
     }
 
     package func encode(to encoder: Encoder) throws {
@@ -124,6 +128,7 @@ extension GitHubQuery {
         if filter == .onMyRepos { try c.encode(true, forKey: .onMyRepos) }
         try c.encodeIfPresent(repo, forKey: .repo)
         try c.encodeIfPresent(age, forKey: .age)
+        if !checks { try c.encode(true, forKey: .hideChecks) }
     }
 }
 
@@ -143,10 +148,13 @@ package enum GitHub {
     package struct Row: Equatable, Sendable {
         package var author: String
         package var state: State
+        /// The head commit's CI rollup; nil when unknown, switched off, or not open.
+        package var checks: Checks? = nil
 
-        package init(author: String, state: State) {
+        package init(author: String, state: State, checks: Checks? = nil) {
             self.author = author
             self.state = state
+            self.checks = checks
         }
 
         package var subtitle: String {
@@ -172,6 +180,28 @@ package enum GitHub {
             case .merged: "Merged pull request"
             case .closed: "Closed pull request"
             case .unavailable: "No longer in this view"
+            }
+        }
+    }
+
+    /// GitHub's `statusCheckRollup`, folded to the three colours its own favicon wears.
+    package enum Checks: String, Sendable {
+        case pending, passing, failing
+
+        package init?(rollup: String) {
+            switch rollup {
+            case "SUCCESS": self = .passing
+            case "FAILURE", "ERROR": self = .failing
+            case "PENDING", "EXPECTED": self = .pending
+            default: return nil
+            }
+        }
+
+        package var says: String {
+            switch self {
+            case .pending: "checks running"
+            case .passing: "checks passed"
+            case .failing: "checks failed"
             }
         }
     }
