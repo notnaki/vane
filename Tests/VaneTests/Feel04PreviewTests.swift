@@ -3,6 +3,7 @@ import SwiftUI
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneMedia
 
 @MainActor private final class Feel04Loader: FavouritePreviewLoading {
     var contexts: [FavouritePreviewContext] = []

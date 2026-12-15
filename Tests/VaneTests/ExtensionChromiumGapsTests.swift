@@ -2,6 +2,7 @@ import JavaScriptCore
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// The host half of Vane's Chromium stand-ins: bridge requests, tab groups, and the
 /// `chrome` alias on pages an extension lets message it.

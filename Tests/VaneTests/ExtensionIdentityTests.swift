@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// `chrome.identity`'s web sign-in: a worker that reads its redirect URL at the top level,
 /// as Copyleaks does, and flows that end at that URL, close, or need the user.

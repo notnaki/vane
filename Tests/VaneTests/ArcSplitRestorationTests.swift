@@ -1,6 +1,7 @@
 import XCTest
 import WebKit
 @testable import vane
+@testable import VaneImport
 
 @MainActor final class ArcSplitRestorationTests: XCTestCase {
     func testImportedFirstSplitRestoresItsFocusedPaneAndOneSidebarRow() throws {

@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneCore
 
 final class ICloudJournalTests: XCTestCase {
     private func root() throws -> URL {

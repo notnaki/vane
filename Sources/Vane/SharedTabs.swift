@@ -4,11 +4,11 @@ import WebKit
 /// Windows keep their own selection and chrome, but a Space has one set of live tabs.
 /// Identity, rather than URL, is the sharing boundary: two separately opened copies of a
 /// page stay separate. Private and Little Vane windows keep their own pages.
-@MainActor enum SharedTabs {
+@MainActor package enum SharedTabs {
     private static var updating = false
     private final class PendingStore {
         weak var value: TabStore?
-        init(_ store: TabStore) { value = store }
+        package init(_ store: TabStore) { value = store }
     }
     private static var pending: [PendingStore] = []
     private static var flushQueued = false
@@ -27,7 +27,7 @@ import WebKit
 
     /// Finish pending row/folder mutations before saving or leaving a Space. Coalescing
     /// keeps intermediate states of a drag, split or folder move out of other windows.
-    static func flush() {
+    package static func flush() {
         guard !updating else { return }
         let changes = pending
         pending.removeAll()
@@ -88,7 +88,7 @@ import WebKit
         store.syncShapes()
     }
 
-    static func synchronize(from store: TabStore) {
+    package static func synchronize(from store: TabStore) {
         guard store.sharingReady, store.sharesTabs, !updating else { return }
         updating = true
         defer { updating = false }
@@ -176,7 +176,7 @@ import WebKit
 
     /// A disk-backed Move to Space must reach a live destination before its next save.
     /// With only stashes, fingerprint validation rebuilds the destination when entered.
-    static func receiveSavedTab(_ url: URL, parked: Parked, kind: TabKind,
+    package static func receiveSavedTab(_ url: URL, parked: Parked, kind: TabKind,
                                 in space: UUID, profileID: UUID) {
         flush()
         guard let holder = TabStore.all.first(where: {
@@ -244,7 +244,7 @@ import WebKit
     }
 
     /// Closing a window or dropping a stash releases only pages nobody else holds.
-    static func release(_ tabs: [Tab], excluding store: TabStore? = nil) {
+    package static func release(_ tabs: [Tab], excluding store: TabStore? = nil) {
         guard !tabs.isEmpty else { return }
         let retained = Set(TabStore.all.filter { $0 !== store }.flatMap(\.everyTab)
             .map(ObjectIdentifier.init))
@@ -253,7 +253,7 @@ import WebKit
 
     /// Elect one host per page. Different pages in background windows stay live; only
     /// another presentation of the same tab needs a snapshot.
-    static func refreshPresentation() {
+    package static func refreshPresentation() {
         refreshPresentation(only: nil)
     }
 
@@ -315,7 +315,7 @@ import WebKit
         guard tab.presentationOwner != store.windowID else { return }
         if let session = tab.easelSession,
            let previous = TabStore.all.first(where: { $0.windowID == tab.presentationOwner }),
-           let host = EaselHostingView.find(session, in: previous.window?.contentView),
+           let host = EaselTabPage.host(session, in: previous.window?.contentView),
            let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
             host.cacheDisplay(in: host.bounds, to: bitmap)
             let image = NSImage(size: host.bounds.size)
@@ -345,6 +345,6 @@ import WebKit
 }
 
 extension TabStore {
-    var sharesTabs: Bool { !isPrivate && !isLittle && currentSpaceID != nil }
-    func ownsPage(_ tab: Tab) -> Bool { tab.presentationOwner == windowID || !sharesTabs }
+    package var sharesTabs: Bool { !isPrivate && !isLittle && currentSpaceID != nil }
+    package func ownsPage(_ tab: Tab) -> Bool { tab.presentationOwner == windowID || !sharesTabs }
 }

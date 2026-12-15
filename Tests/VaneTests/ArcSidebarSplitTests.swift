@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneImport
 
 final class ArcSidebarSplitTests: XCTestCase {
     private func sidebar(_ items: [[String: Any]], pinned: [String], today: [String] = []) throws -> ArcSidebar {

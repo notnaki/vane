@@ -3,6 +3,7 @@ import Foundation
 import JavaScriptCore
 import XCTest
 @testable import vane
+@testable import VaneAI
 
 final class ChatGPTSignInResponseTests: XCTestCase {
     func testAcceptedCallbackClosesWithOnlyItsScriptAllowed() throws {

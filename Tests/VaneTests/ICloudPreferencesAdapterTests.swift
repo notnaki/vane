@@ -3,6 +3,9 @@ import WebKit
 import Synchronization
 import XCTest
 @testable import vane
+@testable import VaneExtensions
+@testable import VaneSync
+import VaneCore
 
 final class ICloudPreferencesAdapterTests: XCTestCase {
     func testExtensionFieldsDigestIgnoresOrderButNotBoundaries() {

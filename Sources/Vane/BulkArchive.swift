@@ -3,7 +3,7 @@ import SwiftUI
 extension TabStore {
     /// Complete a bulk Today action on the input turn. Animation must not postpone
     /// model changes or select (and resume) a neighbour that is also being archived.
-    @discardableResult func archiveToday(_ ids: [Tab.ID]) -> Int {
+    @discardableResult package func archiveToday(_ ids: [Tab.ID]) -> Int {
         SharedTabs.flush()
         let eligible = Dictionary(accessibleTabs.filter { $0.kind == .today }.map { ($0.id, $0) },
                                   uniquingKeysWith: { first, _ in first })
@@ -17,39 +17,7 @@ extension TabStore {
         return finishArchivingToday(doomed.map { (tab: $0, stashed: nil) })
     }
 
-    /// Capture one sweep's eligibility and Space ownership before removing anything.
-    /// A peer's selection must never wake the next page the sweep intends to retire.
-    func archiveIdleToday(now: Date, after: TimeInterval) {
-        SharedTabs.flush()
-        let unlocked = unlockedFolders
-        let shapes = [pins, todayShape] + stashes.values.flatMap { [$0.pins, $0.todayShape] }
-        var owned = Set<String>(), blocked = Set<String>()
-        for shape in shapes {
-            let locked = Pins.TraversalIndex(shape.entries).lockedRows(in: shape.entries, unlocked: unlocked)
-            // Match lockedFolders(for:): the first owning shape decides protection.
-            let rows = Set(shape.entries.map(\.id))
-            blocked.formUnion(locked.subtracting(owned))
-            owned.formUnion(rows)
-        }
-        var stashedSpaces: [Tab.ID: UUID] = [:]
-        for (space, stash) in stashes {
-            for tab in stash.tabs where stashedSpaces[tab.id] == nil { stashedSpaces[tab.id] = space }
-        }
-        var seen = Set<Tab.ID>()
-        let doomed = everyTab.compactMap { tab -> (tab: Tab, stashed: UUID?)? in
-            guard seen.insert(tab.id).inserted, !blocked.contains(tab.id.uuidString),
-                  Archive.due(kind: tab.kind,
-                    idle: Archive.idle(now: now, lastActive: tab.lastActive, lastQuiet: tab.lastQuiet),
-                    // Only an address an archive entry can hold: a file:// or custom-scheme
-                    // tab would go with no entry and no undo (`finishArchivingToday`).
-                    after: after, active: tab.id == current, loaded: TabAddress.restorable(tab.currentURL),
-                    playing: tab.inMeetCall || TabAudio.isPlaying(tab)) else { return nil }
-            return (tab, stashedSpaces[tab.id])
-        }
-        _ = finishArchivingToday(doomed)
-    }
-
-    private func finishArchivingToday(_ doomed: [(tab: Tab, stashed: UUID?)]) -> Int {
+    package func finishArchivingToday(_ doomed: [(tab: Tab, stashed: UUID?)]) -> Int {
         guard !doomed.isEmpty else { return 0 }
         let removing = Set(doomed.map { $0.tab.id })
         if !isPrivate {
@@ -80,7 +48,7 @@ extension TabStore {
                     item.tab.tearDown()
                     if item.stashed == nil {
                         MediaState.shared.forget(item.tab.id)
-                        LiveFolders.existing(for: profileID)?.forget(authTab: item.tab.id)
+                        LiveFoldersHooks.forgetAuthTab(profileID, item.tab.id)
                     }
                 }
             }

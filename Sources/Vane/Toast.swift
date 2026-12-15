@@ -13,12 +13,12 @@ import SwiftUI
 /// whatever happens next, because the verb on the newest is the only one anybody is
 /// reaching for. Ceiling: a Notification-Center-style drawer of past toasts, which Arc
 /// does not have either.
-@MainActor final class Toasts: ObservableObject {
-    struct Toast: Identifiable {
+@MainActor package final class Toasts: ObservableObject {
+    package struct Toast: Identifiable {
         /// Settable so a toast that changes its mind — "Downloading… 42%", then "…43%" —
         /// keeps one identity and rewrites the pill in place instead of sliding a new one
         /// up from the sidebar's edge on every tick.
-        var id = UUID()
+        package var id = UUID()
         /// Rewriting a stable slot still replaces its action, even when its title is unchanged.
         var actionGeneration = UUID()
         let text: String
@@ -52,13 +52,13 @@ import SwiftUI
     }
 
     /// The pure part: what is on screen and in what order.
-    struct Queue {
+    package struct Queue {
         /// The ordinary toast on screen. There is only ever one: a second thing happening
         /// is not a pile to read, it is the news, and it takes the pill.
         private(set) var latest: Toast?
         /// The sticky one, kept apart because it does not age out and must not be the thing
         /// an ordinary toast replaces. It sits above: it has been there longest.
-        private(set) var sticky: Toast?
+        package private(set) var sticky: Toast?
 
         /// Top to bottom as drawn: the notice that is still true above, the thing that just
         /// happened below it and nearest the footer. Two pills is the most there can be.
@@ -83,9 +83,9 @@ import SwiftUI
         mutating func stick(_ toast: Toast) { sticky = toast }
     }
 
-    static let shared = Toasts()
+    package static let shared = Toasts()
 
-    @Published private(set) var queue = Queue()
+    @Published package private(set) var queue = Queue()
     /// Which pills the pointer is resting on. Per toast rather than one flag: holding the
     /// ordinary toast you are reaching for must not freeze the sticky notice above it.
     @Published private(set) var hovering: Set<UUID> = []
@@ -102,7 +102,7 @@ import SwiftUI
     /// window, which is where the shortcut was pressed.
     /// Automatic page notices may fill an empty ordinary slot, but must not replace an
     /// action the user can still take — including one held past its expiry by hovering.
-    static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
+    package static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
                      in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false,
                      raisedByPage: Bool = false) {
         guard replacingCurrent || shared.queue.latest == nil else { return }
@@ -124,7 +124,7 @@ import SwiftUI
 
     /// A toast with no clock, showing until its × or its verb takes it away. `id` is the
     /// caller's, so the same pill can be rewritten as its news changes.
-    static func stick(_ text: String, id: UUID,
+    package static func stick(_ text: String, id: UUID,
                       action: (title: String, run: @MainActor () -> Void)? = nil,
                       updateReady: Bool = false, updateComplete: Bool = false, status: String? = nil,
                       title: String? = nil) {
@@ -168,7 +168,7 @@ import SwiftUI
         current.action?.run()
     }
 
-    func dismiss(_ toast: Toast) {
+    package func dismiss(_ toast: Toast) {
         timers.removeValue(forKey: toast.id)?.cancel()
         hovering.remove(toast.id)
         queue.dismiss(toast.id)
@@ -191,7 +191,7 @@ import SwiftUI
 /// Slots preserve the sidebar's media-player spacing and the Library's footer placement
 /// without mounting a second copy of the live toast or its accessibility actions.
 struct ToastBounds: PreferenceKey {
-    enum Target: Hashable { case page, sidebar, library, sidebarCovered }
+    package enum Target: Hashable { case page, sidebar, library, sidebarCovered }
     static let defaultValue: [Target: Anchor<CGRect>] = [:]
     static func reduce(value: inout [Target: Anchor<CGRect>],
                        nextValue: () -> [Target: Anchor<CGRect>]) {
@@ -468,7 +468,7 @@ struct UpdateReadyPill: View {
     /// Concentric with the card: its corner less the padding between them.
     private var buttonRadius: CGFloat { Look.toastHeight / 2.4 - Look.inset / 2 }
 
-    init(toast: Toasts.Toast, tint: Color, expanded: Bool = false) {
+    package init(toast: Toasts.Toast, tint: Color, expanded: Bool = false) {
         self.toast = toast
         self.tint = tint
         _expanded = State(initialValue: expanded)
@@ -492,7 +492,7 @@ struct UpdateReadyPill: View {
                         .toggleStyle(.checkbox)
                         .font(Look.Typography.secondary.font)
                         .foregroundStyle(Look.barText)
-                        .onChange(of: autoUpdate) { Updater.shared.reschedule() }
+                        .onChange(of: autoUpdate) { UpdaterHooks.reschedule() }
                     if let status = toast.status {
                         Text(Toasts.spoken(status))
                             .font(Look.Typography.secondary.font)
@@ -661,11 +661,11 @@ struct UpdateCompleteCard: View {
 
 /// Arc's welcome back after an update: as the window comes up, a pale sheen runs down
 /// the page card once, top to bottom, and is gone.
-@MainActor final class UpdateSheenTrigger: ObservableObject {
-    static let shared = UpdateSheenTrigger()
+@MainActor package final class UpdateSheenTrigger: ObservableObject {
+    package static let shared = UpdateSheenTrigger()
     @Published private(set) var run: UUID?
     private var playedAt: ContinuousClock.Instant?
-    func play() { run = UUID(); playedAt = .now }
+    package func play() { run = UUID(); playedAt = .now }
     /// A page card that comes up shortly after `play` still gets it: restoring a real
     /// profile can take longer than the announcement's one-second wait, and `onChange`
     /// alone missed every card that was not on screen yet. A window opened later in the

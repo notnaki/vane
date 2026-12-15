@@ -194,7 +194,7 @@ struct StatusBarView: View {
 
 /// The two small things the address pill says about the page besides its host: that it is
 /// not secure, and that it is zoomed. Pure rules, so they can be proved without a page.
-enum PillState {
+package enum PillState {
     /// Arc shows nothing for a secure page and a warning for one that is not: plain http, a
     /// certificate the user clicked through, or a secure page that loaded insecure content.
     /// A page with no scheme (nothing loaded, about:, a file) is not "insecure" — there is
@@ -214,7 +214,7 @@ enum PillState {
 
     /// The zoom chip's label, or nil at 100 % — the pill is quiet until the page is not at
     /// its natural size. Rounded to whole percent so the ladder's 0.85 reads "85%".
-    nonisolated static func zoomLabel(_ level: Double) -> String? {
+    package nonisolated static func zoomLabel(_ level: Double) -> String? {
         guard level.isFinite, abs(level - 1) >= 0.005 else { return nil }
         return "\(Int((level * 100).rounded()))%"
     }

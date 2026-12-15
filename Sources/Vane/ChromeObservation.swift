@@ -129,7 +129,7 @@ enum SidebarChromeSlice: StoreSliceKey { static var slice: KeyPath<TabStore, Sto
     private let target: TabStore
     @ObservedObject private var observation: StoreSlice
 
-    init(wrappedValue: TabStore) {
+    package init(wrappedValue: TabStore) {
         target = wrappedValue
         _observation = ObservedObject(wrappedValue: wrappedValue[keyPath: Key.slice])
     }

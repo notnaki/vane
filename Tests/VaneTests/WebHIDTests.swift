@@ -2,6 +2,7 @@ import Foundation
 import os
 import XCTest
 @testable import vane
+@testable import VaneDevices
 
 /// Report descriptors as real devices send them.
 enum HIDFixtures {

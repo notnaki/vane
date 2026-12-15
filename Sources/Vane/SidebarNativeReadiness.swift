@@ -227,7 +227,7 @@ extension EnvironmentValues {
 /// batches. These input-free anchors establish actual committed row layout;
 /// allocating the enclosing NSHostingView does not make a preview claimable.
 @MainActor private final class SidebarPreviewPopulationMarker: NSView {
-    enum Kind: Equatable { case section(String, Int), row(String, Int) }
+    package enum Kind: Equatable { case section(String, Int), row(String, Int) }
     var kind: Kind = .section("", 0)
     private var committedBounds: NSRect?
     private weak var committedWindow: NSWindow?

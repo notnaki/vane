@@ -3,11 +3,11 @@ import WebKit
 
 /// Owns presentation, never extension identity or permissions. An action keeps its
 /// exact WebKit popup view; a requested popup has a separate truthful window adapter.
-@MainActor final class ExtensionWindowPresentation: NSObject, NSWindowDelegate {
-    let context: WKWebExtensionContext
+@MainActor package final class ExtensionWindowPresentation: NSObject, NSWindowDelegate {
+    package let context: WKWebExtensionContext
     let action: WKWebExtension.Action?
-    let web: WKWebView
-    let window: NSWindow
+    package let web: WKWebView
+    package let window: NSWindow
     private(set) weak var parentStore: TabStore?
     weak var parentTab: Tab?
     private let parentProfileID: UUID?
@@ -20,11 +20,11 @@ import WebKit
     private var actionFitTask: Task<Void, Never>?
     private var actionFitRequestedAgain = false
     private var actionFitTarget: CGSize?
-    private(set) var isClosed = false
-    var openExternal: ((URL) -> Void)?
-    var focusChanged: (() -> Void)?
+    package private(set) var isClosed = false
+    package var openExternal: ((URL) -> Void)?
+    package var focusChanged: (() -> Void)?
 
-    init(web: WKWebView, context: WKWebExtensionContext, action: WKWebExtension.Action? = nil,
+    package init(web: WKWebView, context: WKWebExtensionContext, action: WKWebExtension.Action? = nil,
          parentStore: TabStore?, parentTab: Tab?, title: String, requestedFrame: CGRect? = nil,
          didClose: @escaping (ExtensionWindowPresentation) -> Void) {
         self.context = context
@@ -102,7 +102,7 @@ import WebKit
 
     /// Extension frame components are independently NaN when omitted. Never pass
     /// such a partial rectangle into AppKit or use it in coordinate conversion.
-    static func normalizedFrame(_ requested: CGRect, fallback: CGRect, screen: NSScreen?) -> CGRect {
+    package static func normalizedFrame(_ requested: CGRect, fallback: CGRect, screen: NSScreen?) -> CGRect {
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
         var frame = fallback
         frame.size.width = requested.width.isFinite && requested.width > 0 ? requested.width : frame.width
@@ -176,29 +176,29 @@ import WebKit
         window.setFrame(frame, display: true, animate: window.isVisible && !Motion.reduced)
     }
 
-    func show(focused: Bool = true) {
+    package func show(focused: Bool = true) {
         guard !isClosed else { return }
         window.contentView?.layoutSubtreeIfNeeded()
         if focused { window.makeKeyAndOrderFront(nil) }
         else { window.orderFront(nil) }
     }
 
-    func windowWillClose(_ notification: Notification) { retire(closeNativeWindow: false) }
-    func windowWillStartLiveResize(_ notification: Notification) {
+    package func windowWillClose(_ notification: Notification) { retire(closeNativeWindow: false) }
+    package func windowWillStartLiveResize(_ notification: Notification) {
         userResized = true
         cancelActionContentFit()
     }
-    func windowDidResize(_ notification: Notification) {
+    package func windowDidResize(_ notification: Notification) {
         guard let target = actionFitTarget else { return }
         let actual = window.contentLayoutRect.size
         if abs(target.width - actual.width) <= 1 && abs(target.height - actual.height) <= 1 {
             actionFitTarget = nil
         }
     }
-    func windowDidBecomeKey(_ notification: Notification) { focusChanged?() }
-    func windowDidResignKey(_ notification: Notification) { focusChanged?() }
+    package func windowDidBecomeKey(_ notification: Notification) { focusChanged?() }
+    package func windowDidResignKey(_ notification: Notification) { focusChanged?() }
 
-    func close() {
+    package func close() {
         retire(closeNativeWindow: true)
     }
 
@@ -229,12 +229,12 @@ import WebKit
 
 /// A browser.windows.create({type:'popup'}) result is a real API window/tab,
 /// unlike an action's presentation-only native window. It is visible only to its owner.
-@MainActor final class ExtensionRequestedWindow: NSObject, WKWebExtensionWindow {
-    let presentation: ExtensionWindowPresentation
-    lazy var tab = ExtensionRequestedTab(owner: self)
+@MainActor package final class ExtensionRequestedWindow: NSObject, WKWebExtensionWindow {
+    package let presentation: ExtensionWindowPresentation
+    package lazy var tab = ExtensionRequestedTab(owner: self)
     private var observations: [NSKeyValueObservation] = []
 
-    init(_ presentation: ExtensionWindowPresentation) {
+    package init(_ presentation: ExtensionWindowPresentation) {
         self.presentation = presentation
         super.init()
         presentation.focusChanged = { [weak self] in
@@ -259,20 +259,20 @@ import WebKit
         presentation.context.didChangeTabProperties(properties, for: tab)
     }
 
-    func accessible(_ context: WKWebExtensionContext) -> Bool {
+    package func accessible(_ context: WKWebExtensionContext) -> Bool {
         presentation.context === context && !presentation.isClosed && context.isLoaded
     }
-    func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] { accessible(context) ? [tab] : [] }
-    func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { accessible(context) ? tab : nil }
-    func windowType(for context: WKWebExtensionContext) -> WKWebExtension.WindowType { .popup }
-    func isPrivate(for context: WKWebExtensionContext) -> Bool { false }
-    func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState {
+    package func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] { accessible(context) ? [tab] : [] }
+    package func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { accessible(context) ? tab : nil }
+    package func windowType(for context: WKWebExtensionContext) -> WKWebExtension.WindowType { .popup }
+    package func isPrivate(for context: WKWebExtensionContext) -> Bool { false }
+    package func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState {
         if presentation.window.styleMask.contains(.fullScreen) { return .fullscreen }
         return presentation.window.isMiniaturized ? .minimized : presentation.window.isZoomed ? .maximized : .normal
     }
-    func frame(for context: WKWebExtensionContext) -> CGRect { accessible(context) ? presentation.window.frame : .null }
-    func screenFrame(for context: WKWebExtensionContext) -> CGRect { presentation.window.screen?.frame ?? .null }
-    func setFrame(_ frame: CGRect, for context: WKWebExtensionContext) async throws {
+    package func frame(for context: WKWebExtensionContext) -> CGRect { accessible(context) ? presentation.window.frame : .null }
+    package func screenFrame(for context: WKWebExtensionContext) -> CGRect { presentation.window.screen?.frame ?? .null }
+    package func setFrame(_ frame: CGRect, for context: WKWebExtensionContext) async throws {
         guard accessible(context), frame.minX.isFinite, frame.minY.isFinite,
               frame.width.isFinite, frame.height.isFinite, frame.width > 0, frame.height > 0 else {
             throw ExtensionHost.Failure("This extension popup is closed or its frame is invalid.")
@@ -282,40 +282,40 @@ import WebKit
                                                                  visible: window.screen?.visibleFrame),
                         display: true, animate: !Motion.reduced)
     }
-    func focus(for context: WKWebExtensionContext) async throws {
+    package func focus(for context: WKWebExtensionContext) async throws {
         guard accessible(context) else { throw ExtensionHost.Failure("This extension popup is closed.") }
         presentation.show()
     }
-    func close(for context: WKWebExtensionContext) async throws {
+    package func close(for context: WKWebExtensionContext) async throws {
         guard accessible(context) else { throw ExtensionHost.Failure("This extension popup is closed.") }
         presentation.close()
     }
 }
 
-@MainActor final class ExtensionRequestedTab: NSObject, WKWebExtensionTab {
+@MainActor package final class ExtensionRequestedTab: NSObject, WKWebExtensionTab {
     private weak var owner: ExtensionRequestedWindow?
     init(owner: ExtensionRequestedWindow) { self.owner = owner }
     private func presentation(_ context: WKWebExtensionContext) -> ExtensionWindowPresentation? {
         guard let owner, owner.accessible(context) else { return nil }
         return owner.presentation
     }
-    func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { presentation(context) != nil ? owner : nil }
-    func webView(for context: WKWebExtensionContext) -> WKWebView? { presentation(context)?.web }
-    func indexInWindow(for context: WKWebExtensionContext) -> Int { 0 }
-    func isSelected(for context: WKWebExtensionContext) -> Bool { presentation(context) != nil }
-    func isPrivate(for context: WKWebExtensionContext) -> Bool { false }
-    func shouldGrantPermissionsOnUserGesture(for context: WKWebExtensionContext) -> Bool { false }
-    func url(for context: WKWebExtensionContext) -> URL? { presentation(context)?.web.url }
-    func title(for context: WKWebExtensionContext) -> String? { presentation(context)?.web.title }
-    func loadURL(_ url: URL, for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
+    package func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { presentation(context) != nil ? owner : nil }
+    package func webView(for context: WKWebExtensionContext) -> WKWebView? { presentation(context)?.web }
+    package func indexInWindow(for context: WKWebExtensionContext) -> Int { 0 }
+    package func isSelected(for context: WKWebExtensionContext) -> Bool { presentation(context) != nil }
+    package func isPrivate(for context: WKWebExtensionContext) -> Bool { false }
+    package func shouldGrantPermissionsOnUserGesture(for context: WKWebExtensionContext) -> Bool { false }
+    package func url(for context: WKWebExtensionContext) -> URL? { presentation(context)?.web.url }
+    package func title(for context: WKWebExtensionContext) -> String? { presentation(context)?.web.title }
+    package func loadURL(_ url: URL, for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
         guard let presentation = presentation(context), presentation.owns(url) else {
             completionHandler(ExtensionHost.Failure("This popup can only load pages from its owning extension.")); return
         }
         presentation.web.load(URLRequest(url: url))
         completionHandler(nil)
     }
-    func activate(for context: WKWebExtensionContext) async throws { try await owner?.focus(for: context) }
-    func close(for context: WKWebExtensionContext) async throws { try await owner?.close(for: context) }
+    package func activate(for context: WKWebExtensionContext) async throws { try await owner?.focus(for: context) }
+    package func close(for context: WKWebExtensionContext) async throws { try await owner?.close(for: context) }
 }
 
 @MainActor private final class ExtensionPopupContentView: NSView {

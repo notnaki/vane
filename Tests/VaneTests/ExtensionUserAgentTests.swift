@@ -4,6 +4,7 @@ import CryptoKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 @MainActor final class ExtensionUserAgentTests: XCTestCase {
     private var profile: UUID!

@@ -1,6 +1,7 @@
 import XCTest
 import Security
 @testable import vane
+@testable import VanePasswords
 
 final class PasswordOriginTests: XCTestCase {
     func testDefaultHTTPSRetainsLegacyLoginIdentity() throws {

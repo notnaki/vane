@@ -2,11 +2,11 @@ import AppKit
 
 /// WebKit needs an ordered host to render previews. Offscreen placement alone is
 /// insufficient: macOS can relocate windows when the display arrangement changes.
-@MainActor final class PreviewHostWindow: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+@MainActor package final class PreviewHostWindow: NSPanel {
+    package override var canBecomeKey: Bool { false }
+    package override var canBecomeMain: Bool { false }
 
-    init(content: NSView) {
+    package init(content: NSView) {
         super.init(contentRect: content.frame, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false

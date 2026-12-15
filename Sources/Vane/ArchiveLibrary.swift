@@ -7,11 +7,11 @@ import Foundation
         let profile: Profile
         let archive: Archive
     }
-    struct Entry: Identifiable, Sendable {
-        struct ID: Hashable, Sendable { let profile: UUID; let url: String }
+    package struct Entry: Identifiable, Sendable {
+        package struct ID: Hashable, Sendable { let profile: UUID; let url: String }
         let profile: Profile
         let entry: Archive.Entry
-        var id: ID { ID(profile: profile.id, url: entry.url) }
+        package var id: ID { ID(profile: profile.id, url: entry.url) }
     }
 
     private static let shared = ArchiveLibrary(profiles: .shared)

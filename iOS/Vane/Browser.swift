@@ -40,6 +40,12 @@ import WebKit
     /// Incognito's text size and desktop mode: this tab only, never written to disk.
     var zoom: CGFloat?
     var desktop: Bool?
+    /// Incognito's not-secure (http) sites allowed in this tab: never written to disk.
+    var insecureHosts: Set<String> = []
+    /// What the address bar last sent here, until it commits or fails: Vane started it, so its
+    /// questions ask even after a Cancel. `guessed` when Vane put the https:// in front itself.
+    var typed: URL?
+    var guessed = false
     /// The tab was opened straight onto a file that downloaded instead: nothing is left to show.
     var onDownloadOnly: () -> Void = {}
     /// Set when a drag starts at the top of the page: travel down counts from 0 and the page's
@@ -75,6 +81,9 @@ import WebKit
         configuration.allowsInlineMediaPlayback = true
         // As in Safari: muted videos may start themselves (a site's looping demo); ones with sound wait for a tap.
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
+        // iPhone only: an iPad's recommended mode is often the Mac one, where WebKit would append
+        // this phone suffix to the Mac user agent.
+        if UIDevice.current.userInterfaceIdiom == .phone { configuration.applicationNameForUserAgent = Tab.userAgentSuffix }
         if isPrivate { configuration.websiteDataStore = Browser.privateStore }
         Blocker.apply(to: configuration.userContentController)
         let web = WKWebView(frame: .zero, configuration: configuration)
@@ -105,7 +114,8 @@ import WebKit
             } },
             web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated {
                 guard let self else { return }
-                self.progress = web.estimatedProgress
+                // A failed load reports its last progress after isLoading has gone false; only a load in flight shows the bar.
+                self.progress = web.isLoading ? web.estimatedProgress : 0
                 // Half loaded, the page has usually drawn its top: the status bar takes its colour now, not at the end.
                 // Once per load, not on every progress step after.
                 if web.estimatedProgress < 0.5 { self.sampledHalf = false }
@@ -236,6 +246,19 @@ import WebKit
         if next != collapsed { withAnimation(.smooth(duration: 0.3)) { collapsed = next } }
     }
 
+    /// What follows WebKit's "(KHTML, like Gecko)" in the user agent, as in Safari:
+    /// `Version/27.0 Mobile/15E148 Safari/604.1`. WebKit's default stops at `Mobile/15E148`,
+    /// and sites that look for "Safari" to pick their phone layout then serve the desktop one.
+    nonisolated static let userAgentSuffix = userAgentSuffix(ProcessInfo.processInfo.operatingSystemVersion)
+    nonisolated static func userAgentSuffix(_ os: OperatingSystemVersion) -> String {
+        "Version/\(os.majorVersion).\(os.minorVersion) Mobile/15E148 Safari/604.1"
+    }
+    /// Safari's "Request Desktop Website" user agent: the Mac one, whose OS token Apple keeps at 10_15_7.
+    nonisolated static let desktopUserAgent = desktopUserAgent(ProcessInfo.processInfo.operatingSystemVersion)
+    nonisolated static func desktopUserAgent(_ os: OperatingSystemVersion) -> String {
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(os.majorVersion).\(os.minorVersion) Safari/605.1.15"
+    }
+
     /// The page's article as plain text blocks, or nil when there isn't one. The script runs
     /// in its own content world, so the page's scripts can't tamper with it, and only text
     /// comes back: the reader view renders it natively, never as the page's markup.
@@ -337,9 +360,18 @@ struct Article: Hashable, Identifiable {
     if (!best) return null;
     const blocks = [];
     for (const node of best.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre')) {
-      if (node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection')) continue;
+      // Only inside the article: a page wrapper with a generic class like sidebar must not hide it all.
+      const skip = node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection,.infobox,.hatnote,.sidebar,.metadata');
+      if (skip && best.contains(skip)) continue;
       if (node.tagName === 'LI' && node.querySelector('li')) continue;
-      const text = node.innerText.trim();
+      // Data tables (with headers or a caption, like an infobox) don't read as prose; layout tables do.
+      const table = node.closest('table');
+      if (table && best.contains(table) && table.querySelector('th,caption')) continue;
+      let text = node.innerText.trim();
+      // Citation markers like [12] read as noise without the reference list.
+      // innerText, not a clone's textContent, so hidden math and line breaks stay as rendered.
+      for (const sup of node.querySelectorAll('sup.reference')) text = text.replace(sup.innerText.trim(), '');
+      text = text.trim();
       if (text) blocks.push({ heading: /^H/.test(node.tagName), text });
     }
     const heading = document.querySelector('h1');
@@ -545,7 +577,16 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     func go(_ url: URL?) {
         guard let url else { return }
         open(url, newTab: editing == .newTab || selected == nil)
+        selected?.typed = url
+        selected?.guessed = false
         editing = nil
+    }
+    /// Typed text, read as `destination(for:)` does. A bare address Vane sent to https itself may
+    /// offer its http version if nothing answers there (PageDelegate).
+    func go(typed text: String) {
+        let url = destination(for: text)
+        go(url)
+        if let url, url == Self.guess(text) { selected?.guessed = true }
     }
 
     /// Text from the address field: a URL if it looks like one, otherwise a search.
@@ -553,8 +594,13 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         if let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host() != nil { return url }
-        if !text.contains(" "), text.contains("."), let url = URL(string: "https://" + text), url.host()?.contains(".") == true { return url }
-        return engine.url(for: text)
+        return Self.guess(text) ?? engine.url(for: text)
+    }
+    /// An address typed without a scheme: https first.
+    private static func guess(_ text: String) -> URL? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.contains(" "), text.contains("."), let url = URL(string: "https://" + text), url.host()?.contains(".") == true else { return nil }
+        return url
     }
     func suggestions(for text: String) -> [Visit] {
         guard !text.isEmpty else { return [] }

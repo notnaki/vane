@@ -1,5 +1,7 @@
 import XCTest
 @testable import vane
+@testable import VaneSync
+import VaneCore
 
 @MainActor final class ICloudControllerTests: XCTestCase {
     private func fixture() throws -> (URL, UserDefaults) {

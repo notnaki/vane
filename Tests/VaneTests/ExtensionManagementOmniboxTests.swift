@@ -3,6 +3,7 @@ import JavaScriptCore
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 /// Bundle C's stand-ins on their own: match rules, warnings and the omnibox's text.
 @MainActor final class ExtensionChromiumExtrasAPITests: XCTestCase {

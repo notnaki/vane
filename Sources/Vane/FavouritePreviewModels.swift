@@ -1,13 +1,13 @@
 import Foundation
 
 /// Website sessions, never the independently authorized Live Folders account.
-enum FavouritePreviewService: String, CaseIterable, Identifiable, Sendable {
+package enum FavouritePreviewService: String, CaseIterable, Identifiable, Sendable {
     case github, gmail, calendar
-    var id: String { rawValue }
+    package var id: String { rawValue }
     var title: String {
         switch self { case .github: "GitHub"; case .gmail: "Gmail"; case .calendar: "Google Calendar" }
     }
-    var host: String {
+    package var host: String {
         switch self { case .github: "github.com"; case .gmail: "mail.google.com"; case .calendar: "calendar.google.com" }
     }
     static func resolve(_ url: URL) -> Self? {
@@ -17,14 +17,14 @@ enum FavouritePreviewService: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct FavouritePreviewContext: Hashable, Sendable {
-    let profileID: UUID
-    let service: FavouritePreviewService
+package struct FavouritePreviewContext: Hashable, Sendable {
+    package let profileID: UUID
+    package let service: FavouritePreviewService
     /// Account slot is part of the routing identity, not proof of who is signed in.
     let route: String
     let authuser: String?
 
-    init?(profileID: UUID, url: URL) {
+    package init?(profileID: UUID, url: URL) {
         guard let service = FavouritePreviewService.resolve(url) else { return nil }
         self.profileID = profileID
         self.service = service
@@ -46,7 +46,7 @@ struct FavouritePreviewContext: Hashable, Sendable {
         if service == .gmail { components.fragment = "inbox" }
         return components.url!
     }
-    var entryURL: URL {
+    package var entryURL: URL {
         if service == .github {
             var components = URLComponents(string: "https://github.com/pulls")!
             components.queryItems = [URLQueryItem(name: "q", value: "is:open is:pr involves:@me sort:updated-desc")]
@@ -67,25 +67,33 @@ struct FavouritePreviewContext: Hashable, Sendable {
     }
 }
 
-struct FavouritePreviewItem: Identifiable, Equatable, Sendable {
-    var id: String { url.absoluteString }
+package struct FavouritePreviewItem: Identifiable, Equatable, Sendable {
+    package var id: String { url.absoluteString }
     let title: String
     let subtitle: String
-    let url: URL
+    package let url: URL
     var unread = false
-    var status: String?
-    var timeLabel: String?
-    var snippet: String?
-    var startsAt: Date?
-    var meetingURL: URL?
+    package var status: String?
+    package var timeLabel: String?
+    package var snippet: String?
+    package var startsAt: Date?
+    package var meetingURL: URL?
+
+    package init(title: String, subtitle: String, url: URL, unread: Bool = false, status: String? = nil,
+                 timeLabel: String? = nil, snippet: String? = nil, startsAt: Date? = nil, meetingURL: URL? = nil) {
+        self.title = title; self.subtitle = subtitle; self.url = url; self.unread = unread; self.status = status
+        self.timeLabel = timeLabel; self.snippet = snippet; self.startsAt = startsAt; self.meetingURL = meetingURL
+    }
 }
 
-struct FavouritePreviewSnapshot: Equatable, Sendable {
+package struct FavouritePreviewSnapshot: Equatable, Sendable {
     let account: String
     let items: [FavouritePreviewItem]
+
+    package init(account: String, items: [FavouritePreviewItem]) { self.account = account; self.items = items }
 }
 
-enum FavouritePreviewResult: Equatable, Sendable {
+package enum FavouritePreviewResult: Equatable, Sendable {
     case ready(FavouritePreviewSnapshot), signedOut, unavailable
 }
 
@@ -93,14 +101,14 @@ enum FavouritePreviewState: Equatable {
     case loading, ready(FavouritePreviewSnapshot), stale(FavouritePreviewSnapshot), signedOut, unavailable
 }
 
-enum FavouritePreviewURL {
+package enum FavouritePreviewURL {
     static func https(_ raw: String) -> URL? {
         guard raw.count <= 4096, let url = URL(string: raw), url.scheme == "https",
               url.host != nil, url.user == nil, url.password == nil,
               url.port == nil || url.port == 443 else { return nil }
         return url
     }
-    static func item(_ raw: String, service: FavouritePreviewService) -> URL? {
+    package static func item(_ raw: String, service: FavouritePreviewService) -> URL? {
         guard let url = https(raw), url.host == service.host else { return nil }
         switch service {
         case .github:
@@ -119,7 +127,7 @@ enum FavouritePreviewURL {
         return url
     }
     /// Only known web meeting destinations; custom schemes still go through site controls.
-    static func meeting(_ raw: String) -> URL? {
+    package static func meeting(_ raw: String) -> URL? {
         guard let url = https(raw), let host = url.host?.lowercased(),
               host == "meet.google.com" || host == "teams.microsoft.com" || host == "teams.live.com"
                 || host == "zoom.us" || host.hasSuffix(".zoom.us") || host.hasSuffix(".webex.com")

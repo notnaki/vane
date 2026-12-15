@@ -9,8 +9,8 @@ import AppKit
 /// the key monitor. So the bar, the menu and the keystroke can never disagree about what
 /// "Reload Page" does, and rebinding a key in Settings ▸ Shortcuts changes what the row
 /// prints without this file knowing anything about keys.
-struct PaletteCommand: Identifiable {
-    let id: String
+package struct PaletteCommand: Identifiable {
+    package let id: String
     let icon: String
     let title: String
     /// The registry entry this row runs, when it is one. Kept rather than folded into `run`
@@ -103,7 +103,7 @@ extension PaletteCommand {
                 PaletteCommand(.find, icon: "magnifyingglass", title: "Find in Page"),
                 PaletteCommand(.closeTab, icon: "archivebox"),
             ]
-            if BrowserAI.askOnPage {
+            if AIHooks.askOnPage() {
                 out.append(PaletteCommand("Ask on Page", icon: "sparkles") { store.openAsk() })
             }
             if PageCapture.available(tab) {
@@ -155,7 +155,7 @@ extension PaletteCommand {
             ]
             if EaselWindow.canCapture(in: store) {
                 out.append(PaletteCommand(.captureToEasel, icon: "camera") {
-                    EaselWindow.capture(in: store)
+                    EaselHooks.captureToEasel(store)
                 })
             }
         }

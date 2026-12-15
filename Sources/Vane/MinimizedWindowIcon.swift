@@ -10,7 +10,7 @@ import WebKit
         let preview: Preview
         var pages: [ObjectIdentifier: Page] = [:]
         var protected = false
-        init(window: NSWindow, preview: Preview) {
+        package init(window: NSWindow, preview: Preview) {
             self.window = window
             self.preview = preview
         }
@@ -20,7 +20,7 @@ import WebKit
         weak var web: WKWebView?
         let rect: NSRect
         let image: NSImage
-        init(web: WKWebView, rect: NSRect, image: NSImage) {
+        package init(web: WKWebView, rect: NSRect, image: NSImage) {
             self.web = web
             self.rect = rect
             self.image = image
@@ -183,12 +183,12 @@ import WebKit
         var thumbnail: NSImage
         var icon: NSImage?
 
-        init(frame: NSRect, thumbnail: NSImage) {
+        package init(frame: NSRect, thumbnail: NSImage) {
             self.thumbnail = thumbnail
             super.init(frame: frame)
             autoresizingMask = [.width, .height]
         }
-        required init?(coder: NSCoder) { fatalError() }
+        package required init?(coder: NSCoder) { fatalError() }
 
         override func draw(_ dirtyRect: NSRect) {
             guard thumbnail.size.width > 0, thumbnail.size.height > 0 else { return }

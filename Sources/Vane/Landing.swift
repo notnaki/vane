@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// A normal sidebar drag picks the nearest gap. Resting on the middle of a row (or ⌥ at once)
 /// additionally offers a split there; ordinary reordering never has to aim at a narrow edge.
-enum Landing {
+package enum Landing {
     /// Which part of a row the pointer is in.
     enum Band: Equatable, Sendable { case before, onto, after }
 
@@ -16,7 +16,7 @@ enum Landing {
     }
 
     /// Which pane of the split the dragged tab becomes: the first, or the one after it.
-    enum Side: Equatable, Sendable { case leading, trailing }
+    package enum Side: Equatable, Sendable { case leading, trailing }
 
     /// Which half of the row the pointer is in, and so which side of the target the dragged
     /// tab takes: the left half of a row makes it the leading pane (left, or top when the

@@ -53,7 +53,7 @@ struct SidebarChromeLayout {
 /// shows the same width, so one publisher is one source of truth; putting it on the store
 /// would mean writing it into every store on every drag and would still not survive a new
 /// window opening mid-drag.
-@MainActor final class SidebarWidth: ObservableObject {
+@MainActor package final class SidebarWidth: ObservableObject {
     static let shared = SidebarWidth()
 
     /// Published, so the sidebar, the page card and the favourites grid all reflow on the
@@ -124,7 +124,7 @@ struct SidebarChromeLayout {
     /// veto that, or four tiles in 200pt are four 40pt slivers.
     /// Pure, and deliberately separate from `TabStore.favouriteColumns` so that function —
     /// which the existing checks pin — keeps meaning exactly what it did.
-    static func favouriteColumns(_ count: Int, width: CGFloat,
+    package static func favouriteColumns(_ count: Int, width: CGFloat,
                                  minTile: CGFloat = 56, gap: CGFloat = Look.inset,
                                  margin: CGFloat = Look.inset * 2) -> Int {
         let wanted = TabStore.favouriteColumns(count)

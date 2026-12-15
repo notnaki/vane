@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneDevices
 
 /// Stands in for CoreBluetooth: advertises fixed peripherals, serves a fixed GATT table, and
 /// records what reached the radio. Nothing here asks macOS for Bluetooth.

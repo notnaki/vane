@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneDevices
 
 /// The disk side of File System Access on a real temporary folder. No window, no WebKit.
 final class FileSystemAccessDiskTests: XCTestCase {

@@ -454,7 +454,7 @@ extension View {
     }
 
     /// Custom chrome hints share the tabs' passive panel and cancellation rules.
-    func vaneTooltip(_ title: String, hint: String? = nil, shortcut: String? = nil,
+    package func vaneTooltip(_ title: String, hint: String? = nil, shortcut: String? = nil,
                      enabled: Bool = true) -> some View {
         let shortcut = shortcut == "" || shortcut == Keybinding.unassigned.display ? nil : shortcut
         return modifier(TabTooltipModifier(title: title, hint: hint,
@@ -466,9 +466,9 @@ extension View {
 
 /// The sidebar row's hover preview: the page as it last looked, its title and its site, on
 /// the Space's flat bubble like the tooltip it replaces. Never wakes the tab.
-struct TabPreviewCard: View {
+package struct TabPreviewCard: View {
     static let width: CGFloat = 200
-    static let key = "tabPreviews"
+    package static let key = "tabPreviews"
     /// The store Settings' toggle writes (`defaultAppStorage(.vane)`), not `.standard`.
     static var enabled: Bool { UserDefaults.vane.object(forKey: key) as? Bool ?? true }
     /// Turning previews off frees every tab's preview image. Activated by the first
@@ -505,7 +505,7 @@ struct TabPreviewCard: View {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
-    var body: some View {
+    package var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
                 if let image {

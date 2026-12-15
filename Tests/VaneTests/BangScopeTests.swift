@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneCommands
 
 @MainActor final class BangScopeTests: XCTestCase {
     func testWordsAndNamesOfferExactShortcuts() {

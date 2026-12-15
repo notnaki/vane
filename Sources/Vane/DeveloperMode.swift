@@ -13,11 +13,11 @@ import ExtensionResourceBridge
 /// ponytail: one `[host: Bool]` per profile, stored only where the answer differs from the
 /// automatic one, so turning it off for localhost:3000 is a row and turning it on for
 /// staging.example.com is a row, and the table stays empty for everyone else.
-@MainActor enum DeveloperMode {
+@MainActor package enum DeveloperMode {
     /// Served from this machine: `localhost`, anything under it, and the loopback addresses.
     /// Deliberately narrower than `HTTPSOnly.isLocal` — a router at 192.168.1.1 is on the
     /// LAN, but it is not something you are developing.
-    nonisolated static func isLocal(_ url: URL?) -> Bool {
+    package nonisolated static func isLocal(_ url: URL?) -> Bool {
         guard let h = url?.host()?.lowercased(), !h.isEmpty else { return false }
         if h == "localhost" || h.hasSuffix(".localhost") { return true }
         let host = h.hasPrefix("[") && h.hasSuffix("]") ? String(h.dropFirst().dropLast()) : h
@@ -43,7 +43,7 @@ import ExtensionResourceBridge
     private static var defaults: UserDefaults { .vane }
     private static var privateSites: [String: Bool] = [:]
 
-    static func clearPrivateState() {
+    package static func clearPrivateState() {
         privateSites = [:]
         defaults.removeObject(forKey: key(Profile.incognito.id))
     }
@@ -54,7 +54,7 @@ import ExtensionResourceBridge
     }
 
     /// The answer for a url: what the user said about its host, else whether it is local.
-    nonisolated static func wants(_ url: URL?, said: [String: Bool]) -> Bool {
+    package nonisolated static func wants(_ url: URL?, said: [String: Bool]) -> Bool {
         guard let url, let h = url.host()?.lowercased() else { return false }
         return said[h] ?? isLocal(url)
     }
@@ -63,7 +63,7 @@ import ExtensionResourceBridge
 
     /// Remember the answer for this host; forget it when it is what the automatic one would
     /// have said anyway.
-    nonisolated static func set(_ on: Bool, for url: URL, in table: inout [String: Bool]) {
+    package nonisolated static func set(_ on: Bool, for url: URL, in table: inout [String: Bool]) {
         guard let h = url.host()?.lowercased() else { return }
         if on == isLocal(url) { table.removeValue(forKey: h) } else { table[h] = on }
     }
@@ -95,7 +95,7 @@ import ExtensionResourceBridge
         apply(to: tab)
     }
 
-    static func toggle(_ tab: Tab) { set(!tab.developer, on: tab) }
+    package static func toggle(_ tab: Tab) { set(!tab.developer, on: tab) }
 
     /// Keep the port visible so two local servers are distinguishable in the sidebar.
     nonisolated static func endpoint(_ url: URL?) -> String? {
@@ -115,29 +115,6 @@ import ExtensionResourceBridge
             NSPasteboard.general.writeObjects([image])
             Toasts.show("Page copied as an image")
         }
-    }
-
-    static func check() -> [(String, Bool)] {
-        func u(_ s: String) -> URL { URL(string: s)! }
-        var t: [String: Bool] = [:]
-        var out: [(String, Bool)] = [
-            ("localhost is local", isLocal(u("http://localhost:3000/"))),
-            ("a .localhost subdomain is local", isLocal(u("http://api.localhost/"))),
-            ("loopback is local", isLocal(u("http://127.0.0.1:8080/")) && isLocal(u("http://[::1]/"))),
-            ("the LAN is not", !isLocal(u("http://192.168.1.1/"))),
-            ("a real site is not", !isLocal(u("https://example.com/"))),
-            ("local sites are on with nothing said", wants(u("http://localhost:3000/"), said: [:])),
-            ("others are off with nothing said", !wants(u("https://example.com/"), said: [:])),
-        ]
-        set(false, for: u("http://localhost:3000/"), in: &t)
-        out.append(("saying no to localhost is a row", t["localhost"] == false))
-        out.append(("…and is honoured", !wants(u("http://localhost:3000/a"), said: t)))
-        set(true, for: u("http://localhost:3000/"), in: &t)
-        out.append(("saying the automatic answer removes the row", t.isEmpty))
-        set(true, for: u("https://staging.example.com/x"), in: &t)
-        out.append(("saying yes to a real site is a row", t == ["staging.example.com": true]))
-        out.append(("…keyed by host, not page", wants(u("https://staging.example.com/y"), said: t)))
-        return out
     }
 }
 

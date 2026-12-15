@@ -16,7 +16,7 @@ import WebKit
 /// (`TabStore.section`) — storing a second order here would be a copy that can drift from
 /// the one on screen. Ceiling: a selection spanning two sections is impossible by
 /// construction; Arc's is too, so there is nothing above this ceiling to reach for.
-struct Selection: Equatable, Sendable {
+package struct Selection: Equatable, Sendable {
     /// One section of the sidebar in the order it is drawn. A ⇧-click's range and ⌘A are
     /// confined to one of these — a run of rows that spans Pinned *and* Today is not a run
     /// the user can see, so it is not one they can make.
@@ -26,7 +26,7 @@ struct Selection: Equatable, Sendable {
         /// folded-up folder is not on screen and so is not in a range that crosses it.
         let ids: [Tab.ID]
 
-        init(kind: TabKind, ids: [Tab.ID]) {
+        package init(kind: TabKind, ids: [Tab.ID]) {
             self.kind = kind
             self.ids = ids
         }
@@ -80,7 +80,7 @@ struct Selection: Equatable, Sendable {
     }
 
     /// Escape, and a plain click on any row.
-    mutating func clear() {
+    package mutating func clear() {
         ids = []
         section = nil
         anchor = nil
@@ -98,7 +98,7 @@ struct Selection: Equatable, Sendable {
     /// are dropped, so nothing selected is a tab that no longer exists. `live` is in strip
     /// order rather than a set: an anchor whose row has gone hands over to the first
     /// survivor *in that order*, so the next ⇧-click ranges from the same place twice.
-    mutating func keep(_ live: [Tab.ID]) {
+    package mutating func keep(_ live: [Tab.ID]) {
         guard !ids.isEmpty else { return }
         let alive = Set(live)
         ids.formIntersection(alive)
@@ -241,7 +241,7 @@ extension TabStore {
     /// The order to `move` a run of rows in so it lands in the order it was drawn. `move`
     /// puts a row at the head of Today and at the end of the other sections, so a run
     /// headed for Today goes last-first. Pure, so `selfcheck --pure` can prove it.
-    nonisolated static func bulkMoveOrder<T>(_ ids: [T], to kind: TabKind) -> [T] {
+    package nonisolated static func bulkMoveOrder<T>(_ ids: [T], to kind: TabKind) -> [T] {
         kind == .today ? ids.reversed() : ids
     }
 

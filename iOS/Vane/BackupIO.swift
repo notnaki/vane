@@ -2,7 +2,7 @@ import Foundation
 
 /// The parts of the Mac's `BackupIO` (BackupArchive.swift) that `ICloudRemoval` uses:
 /// regular files only, private and fsynced replacement writes.
-enum BackupIO {
+enum BackupIO: ICloudRemovalStorage {
     static func checkFile(_ url: URL, mayBeMissing: Bool = false) throws {
         var info = stat()
         if lstat(url.path, &info) != 0 {

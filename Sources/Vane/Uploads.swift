@@ -104,7 +104,7 @@ import WebKit
 }
 
 extension Tab {
-    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+    package func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor ([URL]?) -> Void) {
         FileUploads.choose(parameters: parameters, tab: self, web: webView,

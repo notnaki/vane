@@ -365,7 +365,7 @@ extension EnvironmentValues {
 }
 
 @MainActor final class NativeSpaceFooterMarkerView: NSView {
-    struct Configuration {
+    package struct Configuration {
         let id: UUID
         let icon: String
         let layout: SpaceStripLayout

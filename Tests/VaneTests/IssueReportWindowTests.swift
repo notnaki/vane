@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneWindows
 
 @MainActor final class IssueReportWindowTests: XCTestCase {
     private var fixtureProfiles = Set<UUID>()

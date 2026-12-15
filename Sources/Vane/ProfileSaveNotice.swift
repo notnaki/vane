@@ -2,10 +2,12 @@ import SwiftUI
 
 /// Shared by browser windows and Profiles settings. Unlike a toast, an unsaved profile
 /// warning stays until the latest edits reach disk, including in windows opened later.
-struct ProfileSaveNotice: View {
+package struct ProfileSaveNotice: View {
     @ObservedObject var manager: ProfileManager
 
-    var body: some View {
+    package init(manager: ProfileManager) { _manager = ObservedObject(wrappedValue: manager) }
+
+    package var body: some View {
         VStack(spacing: Look.inset) {
             ForEach(manager.saveFailures) { failure in
                 ProfileSaveFailureCard(manager: manager, failure: failure)

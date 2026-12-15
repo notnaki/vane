@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 @MainActor final class PasswordClipboardTests: XCTestCase {
     func testExpiryClearsOnlyTheOwnedUnchangedClipboard() {

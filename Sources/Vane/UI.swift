@@ -21,7 +21,7 @@ import Combine
 /// ponytail: NSAccessibility.post rather than SwiftUI's AccessibilityNotification — one
 /// call, no availability dance, and it works from inside any of these views. Ceiling: it
 /// is fire-and-forget, so there is no way to know whether it was actually spoken.
-@MainActor func axAnnounce(_ text: String) {
+@MainActor package func axAnnounce(_ text: String) {
     NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                          userInfo: [.announcement: text,
                                     .priority: NSAccessibilityPriorityLevel.high.rawValue])
@@ -32,7 +32,7 @@ import Combine
 /// it currently is — SwiftUI hands that same size back and the page keeps the width it had
 /// when the sidebar was last shown. Returning the proposal says "I take whatever you give
 /// me", which is what a page inside a card actually wants.
-struct WebView: NSViewRepresentable {
+package struct WebView: NSViewRepresentable {
     @Environment(\.pageResizeLayout) private var resizeLayout
     @Environment(\.libraryNavigationPaintOwner) private var libraryPaintOwner
     let web: WKWebView
@@ -56,8 +56,8 @@ struct WebView: NSViewRepresentable {
             && (!pane || store.activeSplit?.contains(tab.id) == true)
     }
 
-    func makeNSView(context: Context) -> WebHost { WebHost(mayMount ? web : nil, offscreen: offscreen) }
-    func updateNSView(_ host: WebHost, context: Context) {
+    package func makeNSView(context: Context) -> WebHost { WebHost(mayMount ? web : nil, offscreen: offscreen) }
+    package func updateNSView(_ host: WebHost, context: Context) {
         if mayMount { host.show(web, keeping: live) } else { host.removePage() }
         host.offscreen = offscreen
         host.showsDebuggerPill = tab != nil && !offscreen
@@ -73,10 +73,10 @@ struct WebView: NSViewRepresentable {
         }
         host.didUpdateResizeLayout()
     }
-    static func dismantleNSView(_ host: WebHost, coordinator: ()) {
+    package static func dismantleNSView(_ host: WebHost, coordinator: ()) {
         host.removePage()
     }
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: WebHost, context: Context) -> CGSize? {
+    package func sizeThatFits(_ proposal: ProposedViewSize, nsView: WebHost, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? nsView.frame.width,
                height: proposal.height ?? nsView.frame.height)
     }
@@ -98,7 +98,7 @@ struct WebView: NSViewRepresentable {
 /// back to a tab a change of one flag on a layer that is already drawn. The first sight of
 /// a page is still a fresh attach, and still arrives a frame late; there is nothing to
 /// unhide that has never been shown.
-final class WebHost: NSView {
+package final class WebHost: NSView {
     var libraryNavigationPaintOwner: UUID?
     var resizeLayout = PageResizeLayout()
     var resizeFraction = NSSize(width: 1, height: 1)
@@ -117,7 +117,7 @@ final class WebHost: NSView {
         if resizeLayoutAckScheduled { needsLayout = true }
     }
 
-    override func layout() {
+    package override func layout() {
         super.layout()
         guard resizeLayoutAckScheduled else { return }
         resizeLayoutAckScheduled = false
@@ -146,7 +146,7 @@ final class WebHost: NSView {
     /// the moment it exists: `WebHost.cardHolds` is asked about a page in the same pass the
     /// host holding it was made, and an answer that depended on `updateNSView` having run
     /// yet would be a race.
-    init(_ web: WKWebView?, offscreen: Bool = false) {
+    package init(_ web: WKWebView?, offscreen: Bool = false) {
         super.init(frame: .zero)
         wantsLayer = true
         self.offscreen = offscreen
@@ -154,23 +154,23 @@ final class WebHost: NSView {
         if let web { show(web) }
     }
 
-    override func viewDidMoveToWindow() {
+    package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         pageResizeOwnershipWillChange?()
         if !offscreen, let web { PageResizeStyle.warm(web) }
     }
 
-    override func viewWillMove(toSuperview newSuperview: NSView?) {
+    package override func viewWillMove(toSuperview newSuperview: NSView?) {
         if newSuperview !== superview { pageResizeOwnershipWillChange?() }
         super.viewWillMove(toSuperview: newSuperview)
     }
 
-    override func viewDidHide() {
+    package override func viewDidHide() {
         pageResizeOwnershipWillChange?()
         super.viewDidHide()
     }
 
-    override func willRemoveSubview(_ subview: NSView) {
+    package override func willRemoveSubview(_ subview: NSView) {
         if subview === web { pageResizeOwnershipWillChange?() }
         super.willRemoveSubview(subview)
     }
@@ -193,11 +193,11 @@ final class WebHost: NSView {
         if held != frame { frame = held }
     }
 
-    override func setFrameOrigin(_ newOrigin: NSPoint) {
+    package override func setFrameOrigin(_ newOrigin: NSPoint) {
         if !holdsFrame({ $0.origin = newOrigin }) { super.setFrameOrigin(newOrigin) }
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
+    package override func setFrameSize(_ newSize: NSSize) {
         guard !holdsFrame({ $0.size = newSize }) else { return }
         let previous = frame.size
         let wasEmpty = frame.width <= 0 || frame.height <= 0
@@ -237,7 +237,7 @@ final class WebHost: NSView {
         if snapped != frame { page.frame = snapped }
     }
 
-    func removePage() {
+    package func removePage() {
         pageResizeOwnershipWillChange?()
         for page in recent {
             Inspector.hideAttached(to: page, in: self)
@@ -288,8 +288,8 @@ final class WebHost: NSView {
     /// in Develop.swift, and it must be `perform` — measured on macOS 26, KVC on
     /// "backgroundColor" does not reach it. A WebKit that drops it leaves the public half
     /// doing the work alone.
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {
+    package override var wantsUpdateLayer: Bool { true }
+    package override func updateLayer() {
         layer?.backgroundColor = Look.pageGround.cgColor
         recent.filter { $0.superview === self }.forEach(ground)
     }
@@ -333,7 +333,7 @@ final class WebHost: NSView {
     /// a window holds a handful of pages, so a pass over `subviews` per switch is cheaper
     /// than anything that would keep a register. Ceiling: a tab closed while the card is not
     /// redrawing keeps its page until the next switch, which is the next thing that happens.
-    func show(_ next: WKWebView, keeping live: [WKWebView] = []) {
+    package func show(_ next: WKWebView, keeping live: [WKWebView] = []) {
         guard !CallPopout.holds(next) else { return }
         let outgoing = web
         if outgoing !== next { pageResizeOwnershipWillChange?() }
@@ -428,7 +428,7 @@ struct TabPage: View {
         if tab.tornDown || store.isTabLocked(tab.id) {
             Color.clear.accessibilityHidden(true)
         } else if tab.needsRecovery {
-            if !offscreen { PageRecoveryView(tab: tab) }
+            if !offscreen { ToolsHooks.pageRecovery(tab) }
         } else if tab.suspended {
             Color.clear.accessibilityHidden(true)
         } else if store.ownsPage(tab) {
@@ -481,36 +481,6 @@ struct TabPage: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(tab.title), active in another window")
         }
-    }
-}
-
-/// Native chrome remains available even when the content process cannot render HTML.
-private struct PageRecoveryView: View {
-    @ObservedObject var tab: Tab
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "arrow.clockwise.circle").font(.system(size: 32))
-                .accessibilityHidden(true)
-            Text("This page is paused").font(.title2.weight(.semibold))
-            Text("Vane or this page stopped unexpectedly. Open the page when you’re ready. Unsaved form input may be lost.")
-                .multilineTextAlignment(.center).foregroundStyle(.secondary)
-            Text(tab.currentURL?.absoluteString ?? tab.address)
-                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                .textSelection(.enabled)
-            Button("Open Page") {
-                guard let url = tab.currentURL else { return }
-                Motion.list { tab.navigate(to: url) }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(tab.currentURL == nil)
-            Text("Opens a fresh page without resubmitting a saved form.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(32).frame(maxWidth: 460)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .accessibilityElement(children: .contain)
     }
 }
 
@@ -629,16 +599,16 @@ private struct BrowserWindowContent: View {
         .externalAppPrompt(store)
         .modifier(PageTranslationHost(store: store))
         .sheet(isPresented: $store.liveFolderSheet.presented(when: store.profileVisible)) {
-            LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
+            LiveFoldersHooks.sheet(store, nil)
         }
         .sheet(item: $store.tidyPreview.presented(when: store.profileVisible)) { preview in
-            TidyPreviewSheet(store: store, preview: preview)
+            TidyHooks.previewSheet(store, preview)
         }
         .sheet(item: $store.workspaceSheet.presented(when: store.profileVisible)) { request in
-            SpaceTemplatesSheet(store: store, request: request)
+            SpaceToolsHooks.templatesSheet(store, request)
         }
         .sheet(isPresented: $store.organizationSheet.presented(when: store.profileVisible)) {
-            TabOrganizationSheet(store: store)
+            MenuHooks.organizationSheet(store)
         }
         .onGeometryChange(for: CGFloat.self) {
             chromeLayout.chromeWidth(at: $0.size.width)
@@ -1022,7 +992,7 @@ struct WebCard: View {
             // page — find, the save prompt, the status bar — still belongs to `store.active`,
             // which *is* the active pane's tab.
             if let folder = store.folderUnlockPage {
-                LockedFolderPage(folder: folder)
+                LockedFoldersHooks.lockedPage(folder)
                     .transition(.opacity)
             } else if let split = store.activeSplit {
                 documentViewport { PageDropGap(split: split) { SplitPanes(split: split) } }
@@ -1267,7 +1237,7 @@ private struct LoadingPillLayers: NSViewRepresentable {
     }
 
     final class View: NSView {
-        struct State: Equatable { var began: Date?, ended: Date?, still: Bool, hidden: Bool, onPage: Bool, dark: Bool }
+        package struct State: Equatable { var began: Date?, ended: Date?, still: Bool, hidden: Bool, onPage: Bool, dark: Bool }
         private let pill = CALayer(), track = CALayer(), fill = CALayer(), sweep = CALayer()
         private var state: State?
         typealias Pose = LoadingBar.Pose
@@ -1623,13 +1593,17 @@ private struct ActiveNavButtons: View {
 
 /// Traffic lights, the sidebar toggle, and the page's own navigation. AppKit owns where the
 /// lights are drawn, so the row is laid out around them.
-struct TopRow: View {
+package struct TopRow: View {
     @EnvironmentObject var store: TabStore
     var layoutWidth: CGFloat? = nil
     /// Off while View › Show Toolbar has the page's buttons; the lights and toggle stay.
     var showsNavigation = true
 
-    var body: some View {
+    package init(layoutWidth: CGFloat? = nil, showsNavigation: Bool = true) {
+        self.layoutWidth = layoutWidth; self.showsNavigation = showsNavigation
+    }
+
+    package var body: some View {
         TopRowContent(store: store, layoutWidth: layoutWidth, showsNavigation: showsNavigation)
     }
 }
@@ -1842,7 +1816,7 @@ private struct NavigationTarget: ViewModifier {
 /// card with the page's back, forward and reload, its host, and its page actions. One
 /// app-wide setting that outlives the window, like the sidebar's width. Little Vane and
 /// Peek keep their own bar.
-@MainActor enum MainToolbar {
+@MainActor package enum MainToolbar {
     static let prefKey = "mainWindowShowsToolbar"
     /// The strip's height, which is also how far the page's top edge moves.
     static let height = Look.pillHeight
@@ -1851,7 +1825,7 @@ private struct NavigationTarget: ViewModifier {
     static func lightsShift(pageGap: CGFloat) -> CGSize {
         CGSize(width: pageGap, height: pageGap + height / 2 - Look.lightsCentre)
     }
-    static var shown: Bool { setting.shown }
+    package static var shown: Bool { setting.shown }
     /// The setting as the views read it. Not `@AppStorage`: that read delivers every defaults
     /// change made through `UserDefaults.vaneState` since the last one, and each such change
     /// re-ran the window's root view. A folder fold, which writes its shape there, paid about
@@ -1862,7 +1836,7 @@ private struct NavigationTarget: ViewModifier {
     }
     /// The front window's page is painted at its new height first, the way a sidebar
     /// close is, so the slide moves a finished page rather than reflowing it every frame.
-    static func toggle(in store: TabStore? = nil) {
+    package static func toggle(in store: TabStore? = nil) {
         let store = store ?? TabStore.all.first { $0.window === NSApp.keyWindow && $0.profileVisible }
         if let store, let window = store.window as? VaneWindow,
            window.prepareToolbarToggle(store, commit: flip) { return }
@@ -2078,7 +2052,7 @@ struct MainToolbarRow: Layout {
 /// search bar, which is the one place in Vane a url or a search is entered.
 /// With no address it shows a search prompt; clicking opens the search bar.
 /// Loaded pages show the host, with copy and site controls available on hover.
-struct AddressPill: View {
+package struct AddressPill: View {
     /// Handed in, not an `@EnvironmentObject`: observing the store re-ran this body, which
     /// reads the page's site permissions, for every publication — about 5 ms of a folder
     /// toggle. `PillBody` observes only what it draws; see `StoreSlice`.
@@ -2096,7 +2070,16 @@ struct AddressPill: View {
     @ObservedObject private var changes = SiteChanges.shared
     @State private var tabRevision: UInt = 0
 
-    var body: some View {
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can draw one.
+    package init(store: TabStore, tab: Tab?, showsProfile: Bool = false, displayAddress: String? = nil,
+                 layoutWidth: CGFloat? = nil, plain: Bool = false, actions: Bool = true,
+                 close: (() -> Void)? = nil) {
+        self.store = store; self.tab = tab; self.showsProfile = showsProfile
+        self.displayAddress = displayAddress; self.layoutWidth = layoutWidth; self.plain = plain
+        self.actions = actions; self.close = close
+    }
+
+    package var body: some View {
         // Observe the optional page without branching around the pill itself. Its hover
         // and keyboard owner must survive a page → empty → page round trip.
         let _ = tabRevision
@@ -2468,7 +2451,7 @@ struct PillHoverGlyphs: View {
             .accessibilityValue([site.connection, site.badge].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint("Shows what this site is allowed to do, and its zoom, extensions and data.")
             .popover(isPresented: $showingSiteControls.presented(when: profileVisible), arrowEdge: .bottom) {
-                SiteControlPopover(tab: tab)
+                SpaceToolsHooks.siteControls(tab)
             }
         }
         .allowsHitTesting(visible)
@@ -2532,8 +2515,8 @@ struct PillOverflowMenu: View {
                 }
                 Button(PageTranslation.title(for: tab)) { PageTranslation.toggle(tab, in: store) }
                 Button(store.isPrivate ? "Save for Offline (Unavailable in Private Browsing)" : "Save for Offline") {
-                    Task { await ReadingQueueCapture.shared.save(tab: tab, in: store) }
-                }.disabled(!ReadingQueueCapture.canSave(tab: tab, in: store))
+                    Task { await ReaderHooks.saveForOffline(tab, store) }
+                }.disabled(!Reader.canSaveForOffline(tab: tab, in: store))
                 if !store.isPrivate { Button("Reading Queue") { Library.open(.readingQueue, in: store) } }
             }
             if let zoom, let tab {
@@ -2551,7 +2534,7 @@ struct PillOverflowMenu: View {
         .vaneTooltip("Page Actions", hint: "Copy, reader, site controls, and extensions")
         .accessibilityLabel("Page Actions")
         .popover(isPresented: $showingSiteControls.presented(when: profileVisible), arrowEdge: .bottom) {
-            if let tab { SiteControlPopover(tab: tab) }
+            if let tab { SpaceToolsHooks.siteControls(tab) }
         }
     }
 }
@@ -2863,11 +2846,15 @@ private struct Favorites: View {
 }
 
 /// Shared visual surface, kept separate from the tile's native tooltip and drag targets.
-struct FavoriteTileBackground: View {
+package struct FavoriteTileBackground: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let selected: Bool
     let hovering: Bool
     let icon: NSImage?
+
+    package init(selected: Bool, hovering: Bool, icon: NSImage?) {
+        self.selected = selected; self.hovering = hovering; self.icon = icon
+    }
 
     private var outlineColors: [Color] {
         let colors = FavoriteIconPalette.colors(for: icon).map { Color(nsColor: $0) }
@@ -2875,7 +2862,7 @@ struct FavoriteTileBackground: View {
         return colors.count == 1 ? colors + colors : colors
     }
 
-    var body: some View {
+    package var body: some View {
         RoundedRectangle(cornerRadius: Look.pillRadius)
             .fill(selected ? chromeTheme.favoriteSelected : hovering ? chromeTheme.selected : chromeTheme.pillFill)
             .overlay {
@@ -3041,7 +3028,7 @@ private struct FavoriteTile: View {
             // The secondary line belongs to the same VoiceOver element: a row reads as one
             // element, so what it means belongs here rather than as a second thing to find.
             if folder.live != nil, let url = store.rowURL(tab.id.uuidString),
-               let pr = LiveFolders.shared(for: store.profileID).row(of: url, in: folder) {
+               let pr = LiveFoldersState.shared(for: store.profileID).row(of: url, in: folder) {
                 if !pr.author.isEmpty { bits.append("by " + pr.author) }
                 bits.append(pr.state.says.lowercased())
             }
@@ -3484,7 +3471,7 @@ struct PaneStrip: View {
         if let previewPRs { return previewPRs[tab.id] }
         guard let folder = store.pins.folder(holding: tab.id.uuidString),
               folder.live != nil, let url = store.rowURL(tab.id.uuidString) else { return nil }
-        return LiveFolders.existing(for: store.profileID)?.row(of: url, in: folder)
+        return LiveFoldersState.existing(for: store.profileID)?.row(of: url, in: folder)
     }
 
     /// The container wears the row's own states, exactly as `SidebarRow` does.
@@ -3889,10 +3876,10 @@ private struct SpaceRow: View {
             .contextMenu {
                 SpaceMenu(store: store, space: space, icons: $icons, theme: $theme, live: $live)
             }
-            .popover(isPresented: $icons.presented(when: shown(space))) { SpaceIcons(store: store, space: space) }
-            .popover(isPresented: $theme.presented(when: shown(space))) { ThemeEditor(store: store, space: space) }
+            .popover(isPresented: $icons.presented(when: shown(space))) { SpaceToolsHooks.spaceIcons(store, space) }
+            .popover(isPresented: $theme.presented(when: shown(space))) { SpaceToolsHooks.themeEditor(store: store, space: space) }
             .sheet(isPresented: $live.presented(when: shown(space))) {
-                LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
+                LiveFoldersHooks.sheet(store, nil)
             }
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Rename Space") { renameSpace(space, in: store) }
@@ -4087,7 +4074,7 @@ private struct SpaceMenu: View {
 
 /// Arc renames a Space in the sidebar, not in a dialog: this only arms the field, and
 /// `SpaceName` is what commits it.
-@MainActor func renameSpace(_ space: Space, in store: TabStore) {
+@MainActor package func renameSpace(_ space: Space, in store: TabStore) {
     guard let window = store.window else { return }
     // The header only edits the Space this window is showing. A dot can belong to another
     // Space or profile, so go there before arming the editor on the store now in the window.
@@ -4100,208 +4087,33 @@ private struct SpaceMenu: View {
 /// Context menus are built around the clicked dot, which can belong to a different Space
 /// or profile than the store that drew the menu. Bring that Space into this very window,
 /// then return the store that now owns the visible Pinned section.
-@MainActor func spaceMenuTarget(_ space: Space, from store: TabStore) -> TabStore? {
+@MainActor package func spaceMenuTarget(_ space: Space, from store: TabStore) -> TabStore? {
     guard let window = store.window else { return nil }
     store.switchTo(space: space)
     return TabStore.all.first { $0.window === window && $0.currentSpaceID == space.id }
 }
 
 /// Asks before deleting. Shared by the sidebar's Space menu and the Manage Spaces card, so
-/// both routes show the same warning and the same archive behaviour.
+/// both routes show the same warning and the same archive behaviour. The alert and the
+/// saves live in VaneSpaceTools (`SpaceActions`).
 @MainActor func deleteSpace(_ space: Space, in store: TabStore) {
-    let a = NSAlert()
-    a.messageText = "Delete the space “\(space.name)”?"
-    a.informativeText = "Its tabs and pinned tabs go to the Archive, where the Library can "
-        + "still find them. Nothing in your history, bookmarks or saved passwords is affected."
-    a.alertStyle = .critical
-    a.addButton(withTitle: "Cancel")
-    a.addButton(withTitle: "Delete")
-    a.buttons.last?.hasDestructiveAction = true
-    guard a.runModal() == .alertSecondButtonReturn else { return }
-    Task { @MainActor in _ = await deleteSpaceConfirmedAsync(space, in: store) }
+    SpaceToolsHooks.deleteSpace(space, store)
 }
 
 /// The destructive half of Delete Space, separate from the alert so the browser smoke can
 /// prove that a parked profile's live navigation is archived before the Space disappears.
 @discardableResult
-@MainActor func deleteSpaceConfirmed(_ space: Space, in store: TabStore) -> Bool {
-    let owners = storesShowing(space)
-    guard saveSpaces(in: owners, reportingIn: store) else { return false }
-    // A hidden Space can still navigate in a stash. Archive its live snapshot when no
-    // store is showing it, before deletion releases the stash.
-    if owners.isEmpty {
-        for owner in TabStore.all where owner.profileID == space.profileID
-            && !owner.saveStashedSpace(space.id) {
-            Toasts.show("Could not save Space", in: store)
-            return false
-        }
-    }
-    // Closed profiles are skipped by Session.save. Remove the old row before archiving
-    // its tabs, so a later restore cannot reopen them inside a surviving Space.
-    guard Session.forget(space: space.id, in: space.profileID) else {
-        Toasts.show("Could not save session", in: store)
-        return false
-    }
-    guard Spaces.delete(space.id, in: space.profileID) else { return false }
-    // `Spaces.delete` has already walked every owner, including parked stores, into a survivor.
-    store.spacesChanged()                  // the strip is a dot shorter
-    rebuild()
-    return true
+@MainActor package func deleteSpaceConfirmed(_ space: Space, in store: TabStore) -> Bool {
+    SpaceToolsHooks.deleteSpaceConfirmed(space, store)
 }
 
-@discardableResult
-@MainActor func deleteSpaceConfirmedAsync(_ space: Space, in store: TabStore) async -> Bool {
-    let owners = storesShowing(space)
-    guard await saveSpacesAsync(in: owners, reportingIn: store) else { return false }
-    // A hidden Space can still navigate in a stash. Archive its live snapshot when no
-    // store is showing it, before deletion releases the stash.
-    if owners.isEmpty {
-        for owner in TabStore.all where owner.profileID == space.profileID {
-            if await owner.saveStashedSpaceAsync(space.id) { continue }
-            Toasts.show("Could not save Space", in: store)
-            return false
-        }
-    }
-    // Closed profiles are skipped by Session.save. Remove the old row before archiving
-    // its tabs, so a later restore cannot reopen them inside a surviving Space.
-    guard await Session.forgetAsync(space: space.id, in: space.profileID) else {
-        Toasts.show("Could not save session", in: store)
-        return false
-    }
-    guard await Spaces.deleteAsync(space.id, in: space.profileID) else { return false }
-    // `Spaces.delete` has already walked every owner, including parked stores, into a survivor.
-    store.spacesChanged()                  // the strip is a dot shorter
-    rebuild()
-    return true
-}
-
-@MainActor private func storesShowing(_ space: Space) -> [TabStore] {
-    TabStore.all.filter { !$0.isPrivate && !$0.isLittle && $0.currentSpaceID == space.id }
-}
-
-@MainActor private func saveSpaces(in owners: [TabStore], reportingIn store: TabStore) -> Bool {
-    for owner in owners where !owner.saveCurrentSpace() {
-        Toasts.show("Could not save Space", in: store)
-        return false
-    }
-    return true
-}
-
-@MainActor private func saveSpacesAsync(in owners: [TabStore], reportingIn store: TabStore) async -> Bool {
-    guard saveSpaces(in: owners, reportingIn: store) else { return false }
-    guard await SessionPersistence.shared.flush() else {
-        Toasts.show("Could not save Space", in: store); return false
-    }
-    return true
-}
-
-/// A *store's* profile is fixed for its lifetime — the data store, the cookie jar and the
-/// extension host are all built from it in `TabStore.init` — but a window's is not: the strip
-/// runs across profiles, so a Space that changes profile has only moved along it, and a window
-/// showing it follows in place. See `Windows.hop`.
-@MainActor func moveSpace(_ space: Space, to profile: Profile, from store: TabStore) {
-    guard profile.id != space.profileID else { return }
-    let showing = space.id == store.currentSpaceID
-    let owners = storesShowing(space)
-    guard saveSpaces(in: owners, reportingIn: store) else { return }
-    // A Space no window is showing may still be alive behind one. Its tabs can navigate
-    // there, after the disk snapshot made on the way out; save that live stash before the
-    // profile transfer drops it. A visible owner remains authoritative when both exist.
-    if owners.isEmpty {
-        for owner in TabStore.all where owner.profileID == space.profileID
-            && !owner.saveStashedSpace(space.id) {
-            Toasts.show("Could not save Space", in: store)
-            return
-        }
-    }
-    if let saved = ProfileManager.shared.spaces(for: space.profileID).first(where: { $0.id == space.id }),
-       ProfileManager.shared.spaceContainsEasels(saved) {
-        Toasts.show("Remove this Space’s Easel tabs before moving it to another profile. Its boards stay in Library.", in: store)
-        return
-    }
-    // Prune a prior crash snapshot before the source Space disappears. This also handles a
-    // profile with no open store, which Session.save() below deliberately does not rewrite.
-    guard Session.forget(space: space.id, in: space.profileID) else {
-        Toasts.show("Could not save session", in: store)
-        return
-    }
-    guard let moved = ProfileManager.shared.moveSpace(space.id, from: space.profileID,
-                                                      to: profile.id) else {
-        Toasts.show("Could not move Space", in: store)
-        return
-    }
-    // Out of the Space *before* it changes profile, so this store leaves it the way it leaves
-    // any Space that has gone from under it — pages down, nothing stashed — rather than being
-    // parked still claiming to be in one its own profile no longer owns.
-    for owner in owners { owner.resolveStaleSpace(); owner.spacesChanged() }
-    store.spacesChanged()
-    if showing { store.switchTo(space: moved) }       // which hops the window to `profile`
-    rebuild()
-    // The crash snapshot may still name the moved Space and carry its tabs under the source
-    // profile. Rewrite both profiles now; waiting for the 30-second timer can resurrect a
-    // duplicate in the source if Vane exits before then.
-    if !Session.save() { Toasts.show("Could not save session", in: store) }
+/// Set Profile: see `SpaceActions.moveSpace` in VaneSpaceTools.
+@MainActor package func moveSpace(_ space: Space, to profile: Profile, from store: TabStore) {
+    SpaceToolsHooks.moveSpace(space, profile, store)
 }
 
 @MainActor func moveSpaceAsync(_ space: Space, to profile: Profile, from store: TabStore) async {
-    guard profile.id != space.profileID else { return }
-    let showing = space.id == store.currentSpaceID
-    let owners = storesShowing(space)
-    guard await saveSpacesAsync(in: owners, reportingIn: store) else { return }
-    // A Space no window is showing may still be alive behind one. Its tabs can navigate
-    // there, after the disk snapshot made on the way out; save that live stash before the
-    // profile transfer drops it. A visible owner remains authoritative when both exist.
-    if owners.isEmpty {
-        for owner in TabStore.all where owner.profileID == space.profileID {
-            if await owner.saveStashedSpaceAsync(space.id) { continue }
-            Toasts.show("Could not save Space", in: store)
-            return
-        }
-    }
-    if let saved = ProfileManager.shared.spaces(for: space.profileID).first(where: { $0.id == space.id }),
-       ProfileManager.shared.spaceContainsEasels(saved) {
-        Toasts.show("Remove this Space’s Easel tabs before moving it to another profile. Its boards stay in Library.", in: store)
-        return
-    }
-    // Prune a prior crash snapshot before the source Space disappears. This also handles a
-    // profile with no open store, which Session.save() below deliberately does not rewrite.
-    guard await Session.forgetAsync(space: space.id, in: space.profileID) else {
-        Toasts.show("Could not save session", in: store)
-        return
-    }
-    guard let moved = await ProfileManager.shared.moveSpaceAsync(space.id, from: space.profileID,
-                                                      to: profile.id) else {
-        Toasts.show("Could not move Space", in: store)
-        return
-    }
-    // Out of the Space *before* it changes profile, so this store leaves it the way it leaves
-    // any Space that has gone from under it — pages down, nothing stashed — rather than being
-    // parked still claiming to be in one its own profile no longer owns.
-    for owner in owners { owner.resolveStaleSpace(); owner.spacesChanged() }
-    store.spacesChanged()
-    if showing { store.switchTo(space: moved) }       // which hops the window to `profile`
-    rebuild()
-    // The crash snapshot may still name the moved Space and carry its tabs under the source
-    // profile. Rewrite both profiles now; waiting for the 30-second timer can resurrect a
-    // duplicate in the source if Vane exits before then.
-    Session.enqueueSave()
-    if !(await SessionPersistence.shared.flush()) { Toasts.show("Could not save session", in: store) }
-}
-
-/// The sidebar shares its symbol and emoji picker with the theme editor.
-private struct SpaceIcons: View {
-    let store: TabStore
-    let space: Space
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        SpaceIconPicker(current: space.icon ?? "cloud") { icon in
-            var edited = space
-            edited.icon = icon
-            store.update(space: edited)
-            dismiss()
-        }
-    }
+    await SpaceToolsHooks.moveSpaceAsync(space, profile, store)
 }
 
 /// A native footer dot's SwiftUI half (`NativeSpaceDotView`): the dot's context
@@ -4335,15 +4147,15 @@ struct NativeSpaceDotShell: View {
                     SpaceMenu(store: store, space: space, icons: showIcons, theme: showTheme, live: showLive)
                 }
                 .popover(isPresented: showIcons.presented(when: inputs.profileVisible)) {
-                    SpaceIcons(store: store, space: space)
+                    SpaceToolsHooks.spaceIcons(store, space)
                 }
                 .popover(isPresented: showTheme.presented(when: inputs.profileVisible)) {
-                    ThemeEditor(store: store, space: space)
+                    SpaceToolsHooks.themeEditor(store: store, space: space)
                 }
                 // In the Space the window is showing, like "New Folder" beside it in the same menu:
                 // a folder belongs to a Pinned section, and this window draws exactly one.
                 .sheet(isPresented: showLive.presented(when: inputs.profileVisible)) {
-                    LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
+                    LiveFoldersHooks.sheet(store, nil)
                 }
                 .accessibilityHidden(true)
                 .nativeFooterEnvironment(inputs.environment, store: store)
@@ -4477,7 +4289,7 @@ private struct SidebarViewportMinimumHeight: ViewModifier {
 }
 
 /// The settled sidebar and its swipe preview share the fixed heading and scroll viewport.
-struct SpaceSectionsLayout<Header: View, Rows: View>: View {
+package struct SpaceSectionsLayout<Header: View, Rows: View>: View {
     var initialOffset: CGFloat = 0
     var resetIdentity: UUID?
     var animatesCutoffs = true
@@ -4496,7 +4308,18 @@ struct SpaceSectionsLayout<Header: View, Rows: View>: View {
     @State private var measuredCutoffs = false
     @Environment(\.displayScale) private var displayScale
 
-    var body: some View {
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can lay one out.
+    package init(initialOffset: CGFloat = 0, resetIdentity: UUID? = nil, animatesCutoffs: Bool = true,
+                 retainsRows: Bool = false, tracesLiveInput: Bool = false, allowsWindowDrag: Bool = true,
+                 reportOffset: @escaping (CGFloat) -> Void = { _ in },
+                 @ViewBuilder header: @escaping () -> Header, @ViewBuilder rows: @escaping () -> Rows) {
+        self.initialOffset = initialOffset; self.resetIdentity = resetIdentity
+        self.animatesCutoffs = animatesCutoffs; self.retainsRows = retainsRows
+        self.tracesLiveInput = tracesLiveInput; self.allowsWindowDrag = allowsWindowDrag
+        self.reportOffset = reportOffset; self.header = header; self.rows = rows
+    }
+
+    package var body: some View {
         VStack(spacing: Look.rowGap) {
             header()
             // A barrier: a section's height change re-lays the scroll content only, never the
@@ -4713,7 +4536,7 @@ private struct PinnedTabs: View {
     /// glyphs all come out of the same object, and a hundred pinned rows each watching it
     /// is a hundred redraws for one refresh.
     var body: some View {
-        PinnedSection(store: store, live: LiveFolders.shared(for: store.profileID),
+        PinnedSection(store: store, live: LiveFoldersState.shared(for: store.profileID),
                       snapshot: rowsCache.resolve(in: store, shape: store.pins))
     }
 }
@@ -4721,7 +4544,7 @@ private struct PinnedTabs: View {
 private struct PinnedSection: View {
     /// Folding reaches it as a new `snapshot`.
     @SidebarMembershipObserved var store: TabStore
-    @ObservedObject var live: LiveFolders
+    @ObservedObject var live: LiveFoldersState
     let snapshot: Feel02SidebarRowsCache.Snapshot
     @State private var sheet = false
 
@@ -4749,7 +4572,7 @@ private struct PinnedSection: View {
                     Button("New Live Folder…") { store.askForLiveFolder { open($sheet) } }
                 }
                 .sheet(isPresented: $sheet.presented(when: store.profileVisible)) {
-                    LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
+                    LiveFoldersHooks.sheet(store, nil)
                 }
                 .accessibilityHidden(store.pinnedSectionCollapsed)
                 .accessibilityElement(children: .contain)
@@ -4879,8 +4702,7 @@ private struct FolderRow: View {
                 .environment(\.bufferedSidebarFocus, nil)
         }
         .sheet(isPresented: $editing.presented(when: store.profileVisible)) {
-            LiveFolderSheet(store: store, editing: folder,
-                            live: LiveFolders.shared(for: store.profileID))
+            LiveFoldersHooks.sheet(store, folder)
                 .environment(\.nativeSidebarNavigationRow, nil)
                 .environment(\.bufferedSidebarFocus, nil)
         }
@@ -4960,7 +4782,7 @@ private struct FolderRow: View {
         SidebarRow(selected: false, held: held,
                    keyboardEnabled: store.renamingFolder != folder.id, action: { store.toggleFolder(folder.id, in: shape) }) {
             // A drag preview is drawn to an image, which native decorations can't be.
-            FolderGlyph(folder: folder, live: LiveFolders.shared(for: store.profileID), dropOpen: receiving,
+            FolderGlyph(folder: folder, live: LiveFoldersState.shared(for: store.profileID), dropOpen: receiving,
                         allowsHoverPreview: !held && !locked, showsArrivals: showsArrivals, native: !held)
         } label: {
             if !held && store.renamingFolder == folder.id {
@@ -4977,7 +4799,7 @@ private struct FolderRow: View {
     /// more concatenation in it stops the file compiling.
     private var state: String {
         let failed = folder.live != nil
-            && LiveFolders.shared(for: store.profileID).failing.contains(folder.id)
+            && LiveFoldersState.shared(for: store.profileID).failing.contains(folder.id)
         return (folder.live == nil ? "Folder, " : "Live folder, ")
             + "\(store[keyPath: shape].tabs(in: folder.id).count) tabs, "
             + (locked ? "locked" : (folder.collapsed ? "collapsed" : "expanded"))
@@ -5072,7 +4894,7 @@ struct FolderGlyph: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     /// nil where the badge would be noise rather than news — the drag preview.
-    var live: LiveFolders? = nil
+    var live: LiveFoldersState? = nil
     var dropOpen = false
     var allowsHoverPreview = true
     var showsArrivals = false
@@ -5176,14 +4998,14 @@ private struct FolderMenu: View {
         if folder.live != nil {
             Divider()
             Button("Refresh Now") {
-                LiveFolders.shared(for: store.profileID).refreshNow(folder.id)
+                LiveFoldersHooks.refreshNow(store.profileID, folder.id)
             }
             Button("Edit Live Folder…") { open($editing) }
                 .disabled(store.isFolderLocked(folder.id))
             // Nothing is closed: the folder keeps exactly the rows it has and simply stops
             // being told what to hold.
             Button("Stop Keeping Filled") {
-                LiveFolders.shared(for: store.profileID).stopKeepingFilled(folder.id)
+                LiveFoldersHooks.stopKeepingFilled(store.profileID, folder.id, true)
             }
         }
         Divider()
@@ -5312,7 +5134,7 @@ private struct FolderDrop: DropDelegate {
 
 /// Every clickable line in the sidebar: an icon, a title, and whatever the row wants on the
 /// trailing edge. One shape so the list reads as one list.
-struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
+package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.feel02PressFeedbackEnabled) private var interactiveSurface
     @Environment(\.spaceChromeTheme) private var chromeTheme
@@ -5341,7 +5163,22 @@ struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @Environment(\.ghostTileMorph) private var morph
 
-    var body: some View {
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can draw rows.
+    package init(selected: Bool, ticked: Bool = false, held: Bool = false, dimmed: Bool = false,
+                 keyboardEnabled: Bool = true, labelSpacing: CGFloat = Look.rowSpacing,
+                 hoverLeadingInset: CGFloat = 0, hoverHighlight: Bool = true,
+                 trailingInset: CGFloat = Look.rowTrailingInset,
+                 hoverChanged: @escaping (Bool) -> Void = { _ in }, action: @escaping () -> Void,
+                 @ViewBuilder leading: @escaping () -> Leading, @ViewBuilder label: @escaping () -> Label,
+                 @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.selected = selected; self.ticked = ticked; self.held = held; self.dimmed = dimmed
+        self.keyboardEnabled = keyboardEnabled; self.labelSpacing = labelSpacing
+        self.hoverLeadingInset = hoverLeadingInset; self.hoverHighlight = hoverHighlight
+        self.trailingInset = trailingInset; self.hoverChanged = hoverChanged; self.action = action
+        self.leading = leading; self.label = label; self.trailing = trailing
+    }
+
+    package var body: some View {
         if interactiveSurface {
             surface
                 .modifier(Feel02PressFeedback(enabled: keyboardEnabled && !held, hoverChanged: { next in
@@ -5421,13 +5258,14 @@ struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
 
 /// A symbol in a favicon's box, so a row led by a glyph lines its title up with the tab
 /// titles around it.
-struct GlyphBox: View {
+package struct GlyphBox: View {
     let name: String
-    var body: some View { Image(systemName: name).frame(width: Look.tileIcon) }
+    package init(name: String) { self.name = name }
+    package var body: some View { Image(systemName: name).frame(width: Look.tileIcon) }
 }
 
 extension SidebarRow where Leading == GlyphBox, Label == Text, Trailing == EmptyView {
-    init(icon: String, title: String, selected: Bool, dimmed: Bool = false,
+    package init(icon: String, title: String, selected: Bool, dimmed: Bool = false,
          action: @escaping () -> Void) {
         self.init(selected: selected, dimmed: dimmed, action: action,
                   leading: { GlyphBox(name: icon) },
@@ -6360,11 +6198,11 @@ struct SidebarTabContextMenu: View {
 /// there is a crash rather than a blank menu.
 /// The names are Arc's, in the repo's spelling: Arc writes "Favorite", Vane writes
 /// "Favourite" everywhere else and one menu is not the place to start spelling it two ways.
-struct TabMenu: View {
+package struct TabMenu: View {
     let store: TabStore
     @ObservedObject var tab: Tab
 
-    var body: some View {
+    package var body: some View {
         if let pr = store.livePullRequest(tab.id) {
             LivePullRequestMenu(store: store, tab: tab, pr: pr)
         } else {
@@ -6445,7 +6283,7 @@ struct TabMenu: View {
     }
 
     /// What a section is called in a menu. The sidebar's own headings are the same words.
-    static func name(_ kind: TabKind) -> String {
+    package static func name(_ kind: TabKind) -> String {
         switch kind {
         case .favourite: "Favourites"
         case .pinned:    "Pinned"
@@ -6507,7 +6345,7 @@ private struct RegenerateTitleItem: View {
 
     var body: some View {
         if aiEnabled && titlesEnabled && TidyTitles.canRegenerate(tab) {
-            Button("Regenerate Title") { Task { await TidyTitles.regenerate(tab) } }
+            Button("Regenerate Title") { Task { await TidyHooks.regenerateTitle(tab) } }
         }
     }
 }
@@ -6681,7 +6519,7 @@ private struct ShimmerTitle: View {
 /// Pure, and deliberately: it is a small table, it is what the tooltip, the symbol, the
 /// VoiceOver label and `close` all read, and one of those drifting is exactly the bug this
 /// replaces. `selfcheck --pure` drives every row of it with no window and no tab.
-enum TabRowGlyph: Equatable, Sendable, CaseIterable {
+package enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// The tab goes: Today's ×, a favourite's — which parks the tile at its home — and any
     /// pane's, which takes the pane out of the split.
     case close
@@ -6707,7 +6545,7 @@ enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// pin off. Its glyph is the minus every unload draws, not the × that would promise to
     /// take the pin off. A row with no home to go back to — one pinned while it was still
     /// blank — is `atHome` by definition and is the two-step it always was.
-    static func decide(kind: TabKind, suspended: Bool, pane: Bool,
+    package static func decide(kind: TabKind, suspended: Bool, pane: Bool,
                        atHome: Bool = true) -> TabRowGlyph {
         guard !pane, kind == .pinned else { return .close }
         return suspended && atHome ? .unpin : .unload
@@ -6720,7 +6558,7 @@ enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// pane. A pinned last pane read that as an ordinary pinned row and unloaded — or, if it
     /// was parked, unpinned itself with a toast — instead of leaving the split the way the
     /// two before it did. See `TabStore.closeSplit`.
-    static func isPane(inSplit: Bool, forced: Bool) -> Bool { inSplit || forced }
+    package static func isPane(inSplit: Bool, forced: Bool) -> Bool { inSplit || forced }
 
     /// The second half of the unload step. `suspend` parks a *page*, so it declines a tab
     /// whose web view has no url — and that is two different tabs wearing one face. A pinned
@@ -6729,11 +6567,11 @@ enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// between `resume` handing the view a load and `WKWebView.url` catching up with it — has
     /// very much got one, and unpinning *that* loses a row the user had only just clicked
     /// awake to a press that asked to unload. `Tab.hasEverLoaded` tells the two apart.
-    static func unpinsWithNothingParked(hasEverLoaded: Bool) -> Bool { !hasEverLoaded }
+    package static func unpinsWithNothingParked(hasEverLoaded: Bool) -> Bool { !hasEverLoaded }
 
     /// Whether a wandered favourite tile shows its corner button. The menu and
     /// accessibility actions offer going back either way.
-    static let favouriteGoHomeKey = "favouriteGoHomeButton"
+    package static let favouriteGoHomeKey = "favouriteGoHomeButton"
     static var favouriteGoHomeShown: Bool { UserDefaults.vane.object(forKey: favouriteGoHomeKey) as? Bool ?? true }
 
     /// The other end of the row: whether the favicon is showing the return arrow instead.
@@ -6742,11 +6580,11 @@ enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// than in the view because it is the same question `decide` asks with `atHome`, and
     /// two places disagreeing about "has this row wandered" is a row offering to go home
     /// while its × says there is nowhere to go.
-    static func showsGoHome(stays: Bool, atHome: Bool, hovering: Bool) -> Bool {
+    package static func showsGoHome(stays: Bool, atHome: Bool, hovering: Bool) -> Bool {
         stays && !atHome && hovering
     }
 
-    var symbol: String {
+    package var symbol: String {
         switch self {
         case .close, .unpin: "xmark"
         // Not "xmark": the × on a pinned row would be promising to close something, and a
@@ -6756,7 +6594,7 @@ enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     }
 
     /// The tooltip and the menu wording, in Arc's words.
-    var verb: String {
+    package var verb: String {
         switch self {
         case .close:  "Close Tab"
         case .unload: "Unload Tab"
@@ -6765,134 +6603,12 @@ enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     }
 
     /// What VoiceOver says, in front of the tab's name.
-    var spoken: String {
+    package var spoken: String {
         switch self {
         case .close:  "Close "
         case .unload: "Unload "
         case .unpin:  "Unpin "
         }
-    }
-
-    static func check() -> [(String, Bool)] {
-        var out: [(String, Bool)] = []
-        func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
-
-        assert("a Today tab's × closes it, loaded or not",
-               decide(kind: .today, suspended: false, pane: false) == .close
-                   && decide(kind: .today, suspended: true, pane: false) == .close)
-        assert("a favourite keeps the tile behaviour it had",
-               decide(kind: .favourite, suspended: false, pane: false) == .close
-                   && decide(kind: .favourite, suspended: true, pane: false) == .close)
-        assert("a loaded pinned tab unloads rather than closing",
-               decide(kind: .pinned, suspended: false, pane: false) == .unload)
-        assert("a pinned tab with nothing loaded unpins",
-               decide(kind: .pinned, suspended: true, pane: false) == .unpin)
-        assert("no state of a pinned row closes it",
-               ![true, false].map { decide(kind: .pinned, suspended: $0, pane: false) }
-                   .contains(.close))
-        assert("only a pinned tab is ever unloaded or unpinned",
-               TabKind.allCases.filter { $0 != .pinned }.allSatisfy { k in
-                   [true, false].allSatisfy { decide(kind: k, suspended: $0, pane: false) == .close }
-               })
-        assert("unloading is offered exactly once, and only while there is a page",
-               decide(kind: .pinned, suspended: false, pane: false) == .unload
-                   && decide(kind: .pinned, suspended: true, pane: false) != .unload)
-
-        // --- A pane closes as a pane, whatever it is a pane of ---
-        assert("a pinned tab used as a pane closes, rather than unloading",
-               decide(kind: .pinned, suspended: false, pane: true) == .close)
-        assert("…and a parked one closes rather than unpinning",
-               decide(kind: .pinned, suspended: true, pane: true) == .close)
-        assert("no pane of any kind, in any state, is a two-step",
-               TabKind.allCases.allSatisfy { k in
-                   [true, false].allSatisfy { decide(kind: k, suspended: $0, pane: true) == .close }
-               })
-
-        // --- The state a × meets right after a parked pinned row is clicked ---
-        // `resume` clears `parkedURL` before `WKWebView.url` has caught up with the load it
-        // was just handed, so for the width of that gap the tab has no url at all. It is not
-        // suspended, so it is a page being loaded and the press unloads it — the old input,
-        // "suspended *or* it has no url", read the same instant as "nothing left to unload"
-        // and took the pin off in one click.
-        assert("a pinned tab that has just resumed and has no url yet still unloads",
-               decide(kind: .pinned, suspended: false, pane: false) == .unload)
-        // …and the unload it asked for finds nothing to park, because `WKWebView.url` has
-        // not caught up. That must not fall through to taking the pin off.
-        assert("an unload with a page on its way in does not go on to unpin",
-               !unpinsWithNothingParked(hasEverLoaded: true))
-        assert("an unload on a pinned row that never held a page takes the pin off instead",
-               unpinsWithNothingParked(hasEverLoaded: false))
-
-        // --- The last pane of a split being dissolved is still a pane ---
-        // "Close Split View" archives the split's tabs one at a time, and `dropPane` folds a
-        // split back into a plain tab at two panes — so `splits` says the last id is no pane
-        // at all by the time it is closed. Both halves have to read as a pane, or that last
-        // one unloads, or unpins itself, instead of leaving the split.
-        assert("a pane the splits still know about is a pane", isPane(inSplit: true, forced: false))
-        assert("…and so is one a dissolving split has already let go of",
-               isPane(inSplit: false, forced: true))
-        assert("an ordinary close is no pane close", !isPane(inSplit: false, forced: false))
-        assert("the last pane of a dissolving split closes, parked or not",
-               [true, false].allSatisfy { parked in
-                   decide(kind: .pinned, suspended: parked,
-                          pane: isPane(inSplit: false, forced: true)) == .close
-               })
-        assert("…while the same pinned row closed on its own is still the two-step",
-               decide(kind: .pinned, suspended: true,
-                      pane: isPane(inSplit: false, forced: false)) == .unpin)
-        // --- A row that has wandered off its own page: page → home → unpin ---
-        // `atHome` is the only new input, and it only ever speaks about a *parked* pinned
-        // row: one with a page still loaded already unloads, and every other row closes.
-        assert("a parked pinned row browsed away from its page goes home, not out of Pinned",
-               decide(kind: .pinned, suspended: true, pane: false, atHome: false) == .unload)
-        assert("…and the press after that, on a row back on its own page, takes the pin off",
-               decide(kind: .pinned, suspended: true, pane: false, atHome: true) == .unpin)
-        assert("a loaded pinned row unloads whether it has wandered or not",
-               [true, false].allSatisfy {
-                   decide(kind: .pinned, suspended: false, pane: false, atHome: $0) == .unload
-               })
-        assert("the × on a wandered parked row draws the minus, not the × that would unpin",
-               decide(kind: .pinned, suspended: true, pane: false, atHome: false).symbol == "minus")
-        assert("a wandered row is never closed, and never a two-step twice over",
-               [true, false].allSatisfy {
-                   decide(kind: .pinned, suspended: $0, pane: false, atHome: false) == .unload
-               })
-        assert("a pane is a pane wherever its tab has been",
-               TabKind.allCases.allSatisfy { k in
-                   decide(kind: k, suspended: true, pane: true, atHome: false) == .close
-               })
-        assert("nothing outside Pinned reads home at all",
-               TabKind.allCases.filter { $0 != .pinned }.allSatisfy { k in
-                   decide(kind: k, suspended: true, pane: false, atHome: false) == .close
-               })
-        // A row with no home — pinned while it was still blank — is at home by definition,
-        // so `Tab.atHome` hands `true` in and the whole table is the one it always was.
-        assert("with no home to go back to, every answer is the one from before",
-               TabKind.allCases.allSatisfy { k in
-                   [true, false].allSatisfy { s in
-                       [true, false].allSatisfy { p in
-                           decide(kind: k, suspended: s, pane: p)
-                               == decide(kind: k, suspended: s, pane: p, atHome: true)
-                       }
-                   }
-               })
-
-        // --- The favicon's return arrow, at the other end of the same row ---
-        assert("a wandered row offers to go home under the pointer",
-               showsGoHome(stays: true, atHome: false, hovering: true))
-        assert("a row at home keeps its favicon, and so does every Today tab",
-               !showsGoHome(stays: true, atHome: true, hovering: true)
-                   && !showsGoHome(stays: false, atHome: false, hovering: true))
-        assert("nothing swaps a favicon out from under a pointer that is not there",
-               ![true, false].contains { showsGoHome(stays: true, atHome: $0, hovering: false) })
-
-        assert("the minus is only ever the unload glyph",
-               TabRowGlyph.allCases.filter { $0.symbol == "minus" } == [.unload])
-        assert("every state says out loud what it will do",
-               TabRowGlyph.allCases.allSatisfy {
-                   !$0.verb.isEmpty && !$0.spoken.isEmpty && $0.verb.hasSuffix("Tab")
-               })
-        return out
     }
 }
 
@@ -7189,13 +6905,17 @@ private struct HostCachedFavicon<Content: View>: View {
 
 /// A site's own icon, with a placeholder until it arrives (or forever, for a page that
 /// has none). Callers can supply a symbol when the slot also identifies a specific feature.
-struct SiteIcon: View {
+package struct SiteIcon: View {
     let icon: NSImage?
     var fallback: String? = nil
     var size: CGFloat = 16
     var rounded = true
 
-    var body: some View {
+    package init(icon: NSImage?, fallback: String? = nil, size: CGFloat = 16, rounded: Bool = true) {
+        self.icon = icon; self.fallback = fallback; self.size = size; self.rounded = rounded
+    }
+
+    package var body: some View {
         Group {
             if let icon {
                 Image(nsImage: icon).resizable().interpolation(.high)
@@ -7349,7 +7069,7 @@ struct LibraryButton: View {
 
 /// Whether the pointer is over this window's sidebar. Observable, so only views that read
 /// `inside` re-render when it flips.
-@Observable final class SidebarPointer { var inside = false }
+@Observable package final class SidebarPointer { var inside = false }
 
 /// Hover for the whole sidebar, by geometry alone. SwiftUI's `onHover` re-hit-tests as the
 /// views under a still pointer change, so landing a Space switch reported a false exit and

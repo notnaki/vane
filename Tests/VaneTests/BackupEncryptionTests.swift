@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+import VaneCore
 
 final class BackupEncryptionTests: XCTestCase {
     func testIndependentPythonAESGCMAndPBKDF2ReferenceCanBeRead() throws {

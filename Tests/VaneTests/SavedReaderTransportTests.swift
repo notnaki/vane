@@ -4,6 +4,7 @@ import ImageIO
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneReader
 
 /// A protocol boundary recorder; delivery and cancellation are exercised by the real handler.
 @MainActor final class SavedReaderTaskRecorder: NSObject, @preconcurrency WKURLSchemeTask {
