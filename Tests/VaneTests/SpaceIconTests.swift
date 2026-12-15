@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 @testable import VaneImport
 
 @MainActor final class SpaceIconTests: XCTestCase {

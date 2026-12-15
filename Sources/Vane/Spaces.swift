@@ -18,7 +18,7 @@ package enum Spaces {
     ]
 
     /// Filled, compact symbols for the Space picker. Persisted legacy names remain valid.
-    static let pickerIcons = [
+    package static let pickerIcons = [
         "star.fill", "bookmark.fill", "heart.fill", "flag.fill", "bolt.fill", "triangle.fill", "asterisk", "bell.fill",
         "lightbulb.fill", "triangle.lefthalf.filled", "square.grid.2x2.fill", "circle.grid.3x3.fill", "square.3.layers.3d", "cylinder.fill", "archivebox.fill", "square.on.square.fill",
         "folder.fill", "tray.fill", "calendar", "envelope.fill", "checkmark.square.fill", "doc.fill", "book.fill", "message.fill",
@@ -461,7 +461,7 @@ package enum Spaces {
         space.themeHarmony = nil
     }
 
-    static func palette(of space: Space) -> [ThemeColor] {
+    package static func palette(of space: Space) -> [ThemeColor] {
         let fallback = themeColors(of: space)
         if let exact = space.themePalette, exact.count == fallback.count, exact.allSatisfy(\.isValid),
            zip(exact, fallback).allSatisfy({ $0.hex == $1 }) { return exact }
@@ -481,12 +481,12 @@ package enum Spaces {
         return (Double(point.x), Double(point.y))
     }
 
-    static func wheel(x: Double, y: Double) -> (r: Double, a: Double) {
+    package static func wheel(x: Double, y: Double) -> (r: Double, a: Double) {
         let dx = x - 0.5, dy = y - 0.5
         return (min(1, 2 * (dx * dx + dy * dy).squareRoot()), atan2(dy, dx))
     }
 
-    static func wheelPoint(r: Double, a: Double) -> (x: Double, y: Double) {
+    package static func wheelPoint(r: Double, a: Double) -> (x: Double, y: Double) {
         (0.5 + r / 2 * cos(a), 0.5 + r / 2 * sin(a))
     }
 

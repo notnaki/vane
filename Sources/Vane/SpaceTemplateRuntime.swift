@@ -2,7 +2,7 @@ import AppKit
 
 extension TabStore {
     /// Capture identities and chrome without reading interactionState or waking a page.
-    func workspaceLayout() -> SpaceLayout {
+    package func workspaceLayout() -> SpaceLayout {
         SharedTabs.flush()
         return Self.workspaceLayout(tabs: tabs, pins: pins, today: todayShape,
                                     splits: splits, selected: current, profile: profileID)
@@ -66,14 +66,14 @@ extension TabStore {
 }
 
 /// A sheet request fixes its profile and source Space so a profile hop cannot save elsewhere.
-struct WorkspaceSheetRequest: Identifiable {
-    let id = UUID()
-    let profileID: UUID
-    let sourceID: UUID?
-    let saving: Bool
-    var creatingSpace = false
-    var sourceProfileID: UUID? = nil
-    var creationName: String? = nil
+package struct WorkspaceSheetRequest: Identifiable {
+    package let id = UUID()
+    package let profileID: UUID
+    package let sourceID: UUID?
+    package let saving: Bool
+    package var creatingSpace = false
+    package var sourceProfileID: UUID? = nil
+    package var creationName: String? = nil
 }
 
 extension TabStore {

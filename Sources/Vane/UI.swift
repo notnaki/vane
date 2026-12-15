@@ -635,7 +635,7 @@ private struct BrowserWindowContent: View {
             TidyHooks.previewSheet(store, preview)
         }
         .sheet(item: $store.workspaceSheet.presented(when: store.profileVisible)) { request in
-            SpaceTemplatesSheet(store: store, request: request)
+            SpaceToolsHooks.templatesSheet(store, request)
         }
         .sheet(isPresented: $store.organizationSheet.presented(when: store.profileVisible)) {
             MenuHooks.organizationSheet(store)
@@ -2481,7 +2481,7 @@ struct PillHoverGlyphs: View {
             .accessibilityValue([site.connection, site.badge].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint("Shows what this site is allowed to do, and its zoom, extensions and data.")
             .popover(isPresented: $showingSiteControls.presented(when: profileVisible), arrowEdge: .bottom) {
-                SiteControlPopover(tab: tab)
+                SpaceToolsHooks.siteControls(tab)
             }
         }
         .allowsHitTesting(visible)
@@ -2564,7 +2564,7 @@ struct PillOverflowMenu: View {
         .vaneTooltip("Page Actions", hint: "Copy, reader, site controls, and extensions")
         .accessibilityLabel("Page Actions")
         .popover(isPresented: $showingSiteControls.presented(when: profileVisible), arrowEdge: .bottom) {
-            if let tab { SiteControlPopover(tab: tab) }
+            if let tab { SpaceToolsHooks.siteControls(tab) }
         }
     }
 }
@@ -3907,7 +3907,7 @@ private struct SpaceRow: View {
                 SpaceMenu(store: store, space: space, icons: $icons, theme: $theme, live: $live)
             }
             .popover(isPresented: $icons.presented(when: shown(space))) { SpaceIcons(store: store, space: space) }
-            .popover(isPresented: $theme.presented(when: shown(space))) { ThemeEditor(store: store, space: space) }
+            .popover(isPresented: $theme.presented(when: shown(space))) { SpaceToolsHooks.themeEditor(store: store, space: space) }
             .sheet(isPresented: $live.presented(when: shown(space))) {
                 LiveFoldersHooks.sheet(store, nil)
             }
@@ -4312,7 +4312,7 @@ private struct SpaceIcons: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        SpaceIconPicker(current: space.icon ?? "cloud") { icon in
+        SpaceToolsHooks.iconPicker(space.icon ?? "cloud") { icon in
             var edited = space
             edited.icon = icon
             store.update(space: edited)
@@ -4355,7 +4355,7 @@ struct NativeSpaceDotShell: View {
                     SpaceIcons(store: store, space: space)
                 }
                 .popover(isPresented: showTheme.presented(when: inputs.profileVisible)) {
-                    ThemeEditor(store: store, space: space)
+                    SpaceToolsHooks.themeEditor(store: store, space: space)
                 }
                 // In the Space the window is showing, like "New Folder" beside it in the same menu:
                 // a folder belongs to a Pinned section, and this window draws exactly one.

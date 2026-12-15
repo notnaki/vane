@@ -84,7 +84,7 @@ import VaneCore
     }
 
     /// The window showing `tab`, for callers (Site Controls) that are not that window.
-    static func store(of tab: Tab) -> TabStore? {
+    package static func store(of tab: Tab) -> TabStore? {
         let window = tab.existingWeb?.window
         return TabStore.all.first { $0.window != nil && $0.window === window && $0.everyTab.contains { $0 === tab } }
     }

@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 
 @MainActor final class SpaceTemplateModelTests: XCTestCase {
     func testCancelledAuthenticationCannotSaveAndSuccessfulRetryCapturesProtectedContents() throws {

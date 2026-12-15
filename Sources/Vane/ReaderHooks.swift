@@ -35,7 +35,7 @@ import Foundation
 @MainActor package enum SiteBoostEditor {
     package static var sessions: [UUID: any SiteBoostEditorSession] = [:]
 
-    static func open(tab: Tab) {
+    package static func open(tab: Tab) {
         if let session = sessions[tab.id] { session.focus(); return }
         ReaderHooks.openBoostEditor(tab)
     }

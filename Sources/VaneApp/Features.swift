@@ -18,6 +18,7 @@ import VaneTranslation
 import VaneDownloads
 import VaneProfiles
 import VaneMenu
+import VaneSpaceTools
 
 /// Connects every feature module to the hooks `vane` declares for it. Called before launch,
 /// and by the test bundle before its first test. See docs/agents/modules.md.
@@ -43,4 +44,5 @@ import VaneMenu
     DownloadsHooks.install()
     ProfilesHooks.install()
     MenuHooks.install()
+    SpaceToolsHooks.install()
 }

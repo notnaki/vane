@@ -5,9 +5,9 @@ import os
 /// The editor works in Display P3, as Arc does. Keep the components alongside the legacy
 /// hex fallback: rounding/clipping a P3 green into sRGB changes both the wheel and its wash.
 package struct ThemeColor: Codable, Equatable, Hashable, Sendable {
-    var red: Double
-    var green: Double
-    var blue: Double
+    package var red: Double
+    package var green: Double
+    package var blue: Double
 
     package init(red: Double, green: Double, blue: Double) {
         self.red = red; self.green = green; self.blue = blue
@@ -37,14 +37,14 @@ package struct ThemeColor: Codable, Equatable, Hashable, Sendable {
     package var nsColor: NSColor {
         NSColor(displayP3Red: red, green: green, blue: blue, alpha: 1)
     }
-    var color: Color { Color(nsColor: nsColor) }
+    package var color: Color { Color(nsColor: nsColor) }
     package var hex: String {
         let c = nsColor.usingColorSpace(.extendedSRGB)!
         func byte(_ v: Double) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
         return String(format: "#%02X%02X%02X", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent))
     }
 
-    var hsl: (h: Double, s: Double, l: Double) {
+    package var hsl: (h: Double, s: Double, l: Double) {
         let hi = max(red, green, blue), lo = min(red, green, blue)
         let l = (hi + lo) / 2, d = hi - lo
         guard d > 1e-9 else { return (0, 0, l) }
@@ -135,41 +135,41 @@ package struct ThemeColor: Codable, Equatable, Hashable, Sendable {
 /// recalibrate its own range: that makes the colour under a stationary pointer drift.
 package enum ThemeHarmony: String, Codable, Sendable { case complementary, analogous }
 
-struct ThemeWheel: Sendable {
+package struct ThemeWheel: Sendable {
     let saturation: Double
     let lower: Double
     let upper: Double
     let initialHue: Double
 
-    init(_ color: ThemeColor) {
+    package init(_ color: ThemeColor) {
         let c = color.hsl
         saturation = c.s; initialHue = c.h
         lower = max(0, c.l - 0.25); upper = min(1, c.l + 0.25)
     }
 
-    func point(_ color: ThemeColor) -> CGPoint {
+    package func point(_ color: ThemeColor) -> CGPoint {
         let c = color.hsl
         let p = Spaces.wheelPoint(r: min(max((c.l - lower) / (upper - lower), 0), 1), a: c.h * 2 * .pi)
         return CGPoint(x: p.x, y: p.y)
     }
 
-    func color(at point: CGPoint, hueAtCenter: Double? = nil) -> ThemeColor {
+    package func color(at point: CGPoint, hueAtCenter: Double? = nil) -> ThemeColor {
         let w = Spaces.wheel(x: point.x, y: point.y)
         let h = w.r < 1e-8 ? (hueAtCenter ?? initialHue) : w.a / (2 * .pi)
         return .hsl(h: h, s: saturation, l: lower + w.r * (upper - lower))
     }
 
-    static func offsets(count: Int, harmony: ThemeHarmony = .complementary) -> [Double] {
+    package static func offsets(count: Int, harmony: ThemeHarmony = .complementary) -> [Double] {
         if harmony == .analogous { return count >= 3 ? [0, 1.0 / 9, -1.0 / 9] : count == 2 ? [0, 1.0 / 9] : [0] }
         return count >= 3 ? [0, 5.0 / 12, -5.0 / 12] : count == 2 ? [0, 0.5] : [0]
     }
 
-    static func harmony(palette: [ThemeColor]) -> ThemeHarmony {
+    package static func harmony(palette: [ThemeColor]) -> ThemeHarmony {
         let offsets = offsets(palette: palette)
         return offsets.count > 1 && abs(abs(offsets[1]) - 1.0 / 9) < 1e-4 ? .analogous : .complementary
     }
 
-    static func offsets(palette: [ThemeColor]) -> [Double] {
+    package static func offsets(palette: [ThemeColor]) -> [Double] {
         guard let primary = palette.first, primary.hsl.s > 1e-8 else { return offsets(count: palette.count) }
         return palette.map {
             let d = $0.hsl.h - primary.hsl.h
@@ -177,7 +177,7 @@ struct ThemeWheel: Sendable {
         }
     }
 
-    static func positions(dragged point: CGPoint, index: Int, count: Int, offsets supplied: [Double]? = nil) -> [CGPoint] {
+    package static func positions(dragged point: CGPoint, index: Int, count: Int, offsets supplied: [Double]? = nil) -> [CGPoint] {
         let w = Spaces.wheel(x: point.x, y: point.y)
         let offsets = supplied?.count == count ? supplied! : offsets(count: count)
         let angle = w.a - offsets[index] * 2 * .pi
@@ -187,12 +187,12 @@ struct ThemeWheel: Sendable {
         }
     }
 
-    static func dragPoint(start: CGPoint, location: CGPoint, model: CGPoint, field: CGRect) -> CGPoint {
+    package static func dragPoint(start: CGPoint, location: CGPoint, model: CGPoint, field: CGRect) -> CGPoint {
         CGPoint(x: model.x + (location.x - start.x) / field.width,
                 y: model.y + (location.y - start.y) / field.height)
     }
 
-    static func palette(_ primary: ThemeColor, count: Int, offsets supplied: [Double]? = nil) -> [ThemeColor] {
+    package static func palette(_ primary: ThemeColor, count: Int, offsets supplied: [Double]? = nil) -> [ThemeColor] {
         let c = primary.hsl
         let offsets = supplied?.count == count ? supplied! : offsets(count: count)
         return offsets.map { $0 == 0 ? primary : .hsl(h: c.h + $0, s: c.s, l: c.l) }
@@ -201,18 +201,18 @@ struct ThemeWheel: Sendable {
 
 /// Measured independently of the colour pad: fixed 8pt end insets, a whole-track wave,
 /// and a thumb whose size follows intensity instead of changing the travel distance.
-enum ThemeIntensity {
-    static let width: CGFloat = 224
+package enum ThemeIntensity {
+    package static let width: CGFloat = 224
     /// Extend the top of the slider smoothly beyond the former fixed-opacity ceiling.
     static func boost(_ value: Double) -> Double {
         let t = min(max((value - 0.8) / 0.2, 0), 1)
         return t * t * (3 - 2 * t)
     }
-    static func value(x: Double, width: Double) -> Double {
+    package static func value(x: Double, width: Double) -> Double {
         min(max((x - 8) / max(width - 16, 1), 0), 1)
     }
-    static func x(value: Double, width: Double) -> Double { 8 + min(max(value, 0), 1) * max(width - 16, 1) }
-    static func thumb(_ value: Double) -> CGSize {
+    package static func x(value: Double, width: Double) -> Double { 8 + min(max(value, 0), 1) * max(width - 16, 1) }
+    package static func thumb(_ value: Double) -> CGSize {
         let v = min(max(value, 0), 1)
         return CGSize(width: 12 + 16 * v, height: 48 + 16 * v)
     }

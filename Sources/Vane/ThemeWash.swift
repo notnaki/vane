@@ -432,3 +432,13 @@ package struct SpaceWashView: View {
         ThemeWashView(wash: ThemeWash.space(space, fallback: fallback, profiles: profiles, systemDark: systemDark))
     }
 }
+
+/// A theme preset's swatch, for the theme editor in VaneSpaceTools: the wash at full
+/// strength. A wrapper, so the per-frame `ThemeWash` and `ThemeWashView` stay internal.
+package struct ThemeSwatchWash: View {
+    let colors: [ThemeColor]
+    package init(colors: [ThemeColor]) { self.colors = colors }
+    package var body: some View {
+        ThemeWashView(wash: ThemeWash(colors: colors, strength: 1, opacity: 1, grain: 0))
+    }
+}

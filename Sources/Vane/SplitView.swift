@@ -248,7 +248,7 @@ package struct Split: Equatable, Sendable {
     }
 
     package struct Saved: Codable, Equatable, Sendable {
-        var urls: [String]
+        package var urls: [String]
         package var vertical: Bool
         package var active: Int
         package var ids: [String]?

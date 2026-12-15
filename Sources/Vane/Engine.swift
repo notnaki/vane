@@ -5241,7 +5241,7 @@ package struct Stash {
     /// ponytail: an override, not a cache — `spaces` still reads the file, so a space another
     /// window changed still shows up on the next redraw. Ceiling: while a drag is live, a
     /// redraw of the footer dots decodes the file once, which is what it always did.
-    @Published var previewSpace: Space?
+    @Published package var previewSpace: Space?
 
     /// Bumped whenever a space's name, icon or theme changes. `spaces` reads the file every
     /// time, so without a published counter nothing in the sidebar would know to redraw.
@@ -5327,7 +5327,7 @@ package struct Stash {
         set { if newValue != spaceGesture.pull { spaceGesture.pull = newValue } }
     }
     /// The Create a Space form is standing in for the sidebar's sections.
-    @Published var creatingSpace = false
+    @Published package var creatingSpace = false
 
     /// The footer menu and a completed pull past the last Space enter the same form.
     /// Opening it does not create a Space or leave the current one.
@@ -5349,7 +5349,7 @@ package struct Stash {
     }
 
     /// The form's Cancel, and ⎋: the sections come back.
-    func cancelCreatingSpace() {
+    package func cancelCreatingSpace() {
         sidebarObservation.withCompletedChanges {
             creatingSpace = false        // the sidebar animates the swap itself
         }

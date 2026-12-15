@@ -2406,7 +2406,7 @@ private struct SpaceCard: View {
                 .accessibilityLabel("Edit \(space.name)")
                 .disabled(catalog.editable(space, manager: profiles) == nil && editing?.isCurrent != true)
                 .popover(item: $editing, arrowEdge: .bottom) { session in
-                    ThemeEditor(store: live ?? store, space: session.space, naming: true,
+                    SpaceToolsHooks.themeEditor(store: live ?? store, space: session.space, naming: true,
                                 canEdit: { session.isCurrent }, saveSpace: { copy in
                         session.perform { (live ?? store).update(space: copy) }
                     })

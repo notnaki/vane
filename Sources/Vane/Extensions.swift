@@ -198,18 +198,18 @@ import VaneCore
     package var installed: [WKWebExtensionContext] { loaded.map(\.context) }
 
     /// An installed extension that is not running: turned off, or waiting on a fix.
-    struct Inactive: Identifiable {
-        let path: String
-        let name: String
-        let icon: NSImage?
-        let needsAttention: Bool
-        let busy: Bool
-        var id: String { path }
+    package struct Inactive: Identifiable {
+        package let path: String
+        package let name: String
+        package let icon: NSImage?
+        package let needsAttention: Bool
+        package let busy: Bool
+        package var id: String { path }
     }
 
     /// `entries` minus the expensive part — no manifests read, no files checked — so a
     /// popover can draw it on every redraw.
-    var inactive: [Inactive] {
+    package var inactive: [Inactive] {
         let running = Set(loaded.map(\.path))
         return folders.keys.filter { !running.contains($0) }
             .sorted { (folders[$0] ?? "").localizedStandardCompare(folders[$1] ?? "") == .orderedAscending }
@@ -221,7 +221,7 @@ import VaneCore
     }
 
     /// Turning one on from outside the Extensions window, which says so when it fails.
-    func enable(path: String) async { await ExtensionHooks.enablePath(self, path) }
+    package func enable(path: String) async { await ExtensionHooks.enablePath(self, path) }
 
     /// Removal from outside the Extensions window, which says so when it fails.
     package func remove(path: String) { ExtensionHooks.removePath(self, path) }
@@ -790,7 +790,7 @@ import VaneCore
         installed.filter { !isPrivate || $0.hasAccessToPrivateData }
     }
 
-    func visible(in tab: Tab?) -> [WKWebExtensionContext] {
+    package func visible(in tab: Tab?) -> [WKWebExtensionContext] {
         guard let tab else { return [] }
         return visible(private: tab.isPrivate)
     }
@@ -962,7 +962,7 @@ import VaneCore
             .compactMap { path in live.first { $0.path == path }?.context }
     }
 
-    func isPinned(_ context: WKWebExtensionContext) -> Bool {
+    package func isPinned(_ context: WKWebExtensionContext) -> Bool {
         path(of: context).map(livePins.contains) ?? false
     }
 
@@ -1905,7 +1905,7 @@ enum ExtensionPins {
 /// An extension action's button face: its icon at `Look.rowIcon` with its badge on it. One
 /// view, because the Site Control Center's row and the pill's pinned glyph draw the same
 /// button — and because the badge belongs *on* the icon, not beside it.
-struct ActionIcon: View {
+package struct ActionIcon: View {
     /// Passed rather than taken off the tab, because a pill with no tab still draws its
     /// pinned glyphs and the profile's host is the only thing that knows about them.
     let host: ExtensionHost
@@ -1914,7 +1914,12 @@ struct ActionIcon: View {
     /// Already truncated by `ExtensionPins.badge`. Nil is no badge.
     let badge: String?
 
-    var body: some View {
+    /// The memberwise initializer, spelled out for the Site Controls popover (VaneSpaceTools).
+    package init(host: ExtensionHost, context: WKWebExtensionContext, tab: Tab?, badge: String?) {
+        self.host = host; self.context = context; self.tab = tab; self.badge = badge
+    }
+
+    package var body: some View {
         glyph(host.icon(context, for: tab))
             .frame(width: Look.rowIcon, height: Look.rowIcon)
             .overlay(alignment: .topTrailing) { mark }
@@ -1952,8 +1957,9 @@ struct ActionIcon: View {
 
 /// The AppKit view an action popup hangs off, handed to `ExtensionHost` without SwiftUI
 /// having to own it — the trick `HoldMenu` plays for the back/forward menu.
-@MainActor final class ActionAnchor: ObservableObject {
-    private(set) weak var view: NSView?
+@MainActor package final class ActionAnchor: ObservableObject {
+    package private(set) weak var view: NSView?
+    package init() {}
     fileprivate func adopt(_ view: NSView) { self.view = view }
 }
 
@@ -1978,7 +1984,7 @@ private final class AnchorView: NSView {
 
 extension View {
     /// Marks this view as the thing an extension popup should point at.
-    @MainActor func actionAnchor(_ holder: ActionAnchor) -> some View {
+    @MainActor package func actionAnchor(_ holder: ActionAnchor) -> some View {
         background { ActionAnchorView(holder: holder) }
     }
 }

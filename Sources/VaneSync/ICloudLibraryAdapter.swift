@@ -2,6 +2,7 @@ import vane
 import VaneAI
 import VaneCore
 import VanePasswords
+import VaneSpaceTools
 import Foundation
 import Combine
 import CryptoKit
