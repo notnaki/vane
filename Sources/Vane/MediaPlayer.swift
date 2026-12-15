@@ -272,14 +272,26 @@ enum MediaTray {
       // A short sound nobody asked for is a notification, not a player: it is never the
       // element the tray is for, so it cannot start a card or make a paused one look
       // resumed. See `notificationLength`. No activation API, no rule.
-      var prompted = new WeakSet();
+      // A video that has never made a sound is decoration (a hero loop, a muted autoplaying
+      // ad), not a player: Arc shows no tray for it either. Once heard it stays one, so
+      // muting a video you are watching keeps its card. Not activation: a click lasts
+      // seconds, and a feed's muted video starting in that window is still an ad.
+      var prompted = new WeakSet(), heard = new WeakSet();
       function counts(el) {
-        return el.tagName !== 'AUDIO' || el.loop || el.duration >= \(Int(notificationLength)) || prompted.has(el);
+        if (el === pipMedia) { return true; }
+        if (el.tagName !== 'AUDIO') { return !el.muted || heard.has(el); }
+        return el.loop || el.duration >= \(Int(notificationLength)) || prompted.has(el);
+      }
+      function hear(ev) {
+        var el = ev.target;
+        if (el && el.tagName === 'VIDEO' && !el.muted && !el.paused) { heard.add(el); }
       }
       document.addEventListener('play', function (ev) {
         var ua = navigator.userActivation;
         if (!ua || ua.isActive) { prompted.add(ev.target); }
+        hear(ev);
       }, true);
+      document.addEventListener('volumechange', hear, true);
       function post(msg) {
         pending = msg;
         if (queued) { return; }
@@ -414,7 +426,7 @@ enum MediaTray {
       Object.defineProperty(window, '__vaneMedia', { value: drive });
       // Captured at the document, like the audio and PiP listeners, so a player built after
       // load is covered without re-injecting anything.
-      ['play', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach(function (e) {
+      ['play', 'pause', 'ended', 'emptied', 'loadedmetadata', 'volumechange'].forEach(function (e) {
         document.addEventListener(e, report, true);
       });
       window.addEventListener('pagehide', function () {
