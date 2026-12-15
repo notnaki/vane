@@ -1357,7 +1357,6 @@ private struct Sidebar: View {
     /// Only View › Show Toolbar takes the pill. A split's strips take back and forward, but
     /// Arc keeps the sidebar's address pill for the pane you are in.
     private var pillAway: Bool { showsToolbar && !store.isLittle }
-    @WindowSidebarWidth private var sidebarWidth
     @StateObject private var dropMarker = SidebarDropMarker()
     @StateObject private var downloadsHover = DownloadsHover()
     @State private var feedbackScope = FeedbackOcclusionScope()
@@ -1414,8 +1413,7 @@ private struct Sidebar: View {
                             delegate: TabDrop(store: store, target: nil, into: .favourite,
                                               axis: .horizontal, extent: 0, marker: dropMarker, side: .constant(nil),
                                               favouritePreview: dragPreview))
-                    .modifier(MacCreateBeside(store: store, shown: Look.mac && !store.isPrivate
-                        && !SidebarChromeLayout(width: sidebarWidth).plusInHeader))
+                    .modifier(MacCreateBeside(store: store, headerHasRoom: !toolbar))
                     .transition(.opacity)
             }
             ZStack {
@@ -5298,7 +5296,7 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
             }
         }
         .background {
-            RoundedRectangle(cornerRadius: highlightRadius, style: Look.mac ? .continuous : .circular)
+            RoundedRectangle(cornerRadius: highlightRadius)
                 // Fade one ink colour rather than interpolating toward transparent black.
                 .fill(Look.ink(1))
                 .padding(.leading, selected || ticked ? 0 : hoverLeadingInset)

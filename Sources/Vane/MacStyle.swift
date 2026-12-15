@@ -224,17 +224,36 @@ struct MacCreateButton: View {
     }
 }
 
-/// Mac style, narrow: Create sits beside the address when the top row has no room for it,
-/// and the footer is left to the Spaces. The pill keeps its identity as the sidebar is
-/// dragged across that width.
+/// Mac style: Create sits beside the address when the top row has no room for it, or has
+/// handed its buttons to the toolbar, and the footer is left to the Spaces.
 struct MacCreateBeside: ViewModifier {
     let store: TabStore
-    let shown: Bool
+    /// The top row is showing its buttons, so Create can stand among them.
+    let headerHasRoom: Bool
 
     func body(content: Content) -> some View {
-        HStack(spacing: Look.inset) {
+        if Look.mac, !store.isPrivate {
+            MacCreateBesideRow(store: store, headerHasRoom: headerHasRoom, pill: content)
+        } else {
             content
-            if shown { MacCreateButton(store: store, placement: .header) }
+        }
+    }
+}
+
+/// Split out so only Mac style follows the sidebar's width here. The pill keeps its identity
+/// as the sidebar is dragged across the width where Create moves.
+private struct MacCreateBesideRow<Pill: View>: View {
+    let store: TabStore
+    let headerHasRoom: Bool
+    let pill: Pill
+    @WindowSidebarWidth private var sidebarWidth
+
+    var body: some View {
+        HStack(spacing: Look.inset) {
+            pill
+            if !headerHasRoom || !SidebarChromeLayout(width: sidebarWidth).plusInHeader {
+                MacCreateButton(store: store, placement: .header)
+            }
         }
     }
 }

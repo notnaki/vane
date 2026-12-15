@@ -271,5 +271,23 @@ extension XCTestCase {
         store.switchTo(space: spaces[2])
         settle { marked() == self.spaces[2].id }
         XCTAssertEqual(marked(), spaces[2].id)
+
+        // Create stands elsewhere, so the new Space's editor has one button to hang off.
+        store.editingSpace = spaces[1].id
+        settle()
+        XCTAssertNil(row.newSpaceHost.rootView.inputs.store)
+        store.editingSpace = nil
+
+        // A Space added later widens the dock around it, with nothing left scrolled away.
+        let count = row.strip.dots.count
+        spaces.append(Space(name: "Row 3", profileID: store.profileID))
+        XCTAssertTrue(ProfileManager.shared.saveSpaces(spaces, for: store.profileID))
+        let wide = row.strip.layout.itemWidth * CGFloat(count + 1)
+        settle { row.strip.dots.count == count + 1 && abs(row.strip.frame.width - wide) < 0.5 }
+        XCTAssertEqual(row.strip.dots.count, count + 1)
+        XCTAssertEqual(row.strip.frame.width, wide, accuracy: 0.5)
+        XCTAssertEqual(glass.frame.midX, row.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(row.strip.scroll.contentView.bounds.minX, 0)
+        XCTAssertEqual(marked(), spaces[2].id)
     }
 }

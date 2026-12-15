@@ -226,6 +226,11 @@ struct NewSpaceButton: View {
     @StateObject private var menuAnchor = ChromeMenuAnchor()
     @ObservedObject private var batterySaver = BatterySaver.shared
 
+    /// The footer sets its own font; the top row's glyphs share theirs.
+    @ViewBuilder private var glyph: some View {
+        if placement == .footer { Image(systemName: "plus") } else { Image(systemName: "plus").font(Look.headerIcon) }
+    }
+
     var body: some View {
         Button {
             let shortcut = Keybindings.binding(for: .newTab)
@@ -245,12 +250,11 @@ struct NewSpaceButton: View {
                                shortcut: shortcut == .unassigned ? "" : shortcut.display) { store.newTab(nil) },
             ], above: placement == .footer, title: "Create", showsPointer: true)
         } label: {
-            Image(systemName: "plus")
+            glyph
                 .rotationEffect(.degrees(menuAnchor.isPresented ? 45 : 0))
                 .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick,
                            value: menuAnchor.isPresented)
                 .id(reduceMotion || batterySaver.isActive)
-                .font(placement == .footer ? nil : Look.headerIcon)
                 .frame(width: Look.footerControl, height: Look.footerControl).contentShape(.rect)
         }
             .buttonStyle(TactileButtonStyle())
