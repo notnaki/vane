@@ -5,6 +5,7 @@ import vane
 extension ImportHooks {
     /// Called by `installFeatures()` in Sources/VaneApp/Features.swift.
     package static func install() {
+        StorageHooks.installImport()
         choosePasswords = { PasswordImport.chooseAndImport(profileID: $0) }
         chooseBookmarks = { BookmarkImport.chooseAndImport(profileID: $0) }
         chooseBrowser = { BrowserImport.chooseAndImport() }

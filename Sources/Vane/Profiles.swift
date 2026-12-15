@@ -390,7 +390,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// A damaged existing list is kept for recovery; no mutation may replace it with a
     /// newly invented default profile.
     private var profileListReadable = true
-    private var iCloudPlaceholderCache: [String: Set<UUID>]?
+    package var iCloudPlaceholderCache: [String: Set<UUID>]?
     private var deletedProfileIDs = Set<UUID>()
 
     /// The profile everything unqualified resolves to. Falls back to the first profile, so
@@ -467,7 +467,8 @@ package struct Space: Identifiable, Codable, Equatable {
         // stores are least likely to be open.
         if !sandboxed, Self.maySweepDataStores(dataDirectory: Store.overrideDirectory) {
             let live = profiles.map(\.id)
-            Task { @MainActor in Self.sweepOrphanedDataStores(keeping: live) }
+            // The sweep itself is in VaneProfiles (`ProfileStoreSweep`).
+            Task { @MainActor in ProfilesHooks.sweepOrphanedDataStores(live) }
         }
     }
 
@@ -684,23 +685,6 @@ package struct Space: Identifiable, Codable, Equatable {
         registered.filter { !live.contains($0) && !isIsolatedDataStore($0) }
     }
 
-    /// Run at launch. Picks up the store that `eraseWebsiteData` emptied but could not
-    /// unregister, and anything left behind by a crash mid-delete.
-    /// ponytail: fire-and-forget. Worst case it fails again and next launch tries again —
-    /// the data inside is already gone either way, so there is nothing to report to anyone.
-    private static func sweepOrphanedDataStores(keeping live: [UUID]) {
-        guard maySweepDataStores(dataDirectory: Store.overrideDirectory) else { return }
-        registeredDataStores { registered in
-            let orphans = orphanedStores(registered, keeping: live)
-            guard !orphans.isEmpty else { return }
-            Task { @MainActor in
-                for id in orphans where dataStores[id] == nil {
-                    WKWebsiteDataStore.remove(forIdentifier: id) { _ in }
-                }
-            }
-        }
-    }
-
     // MARK: Paths
     //
     // Every per-profile name is "the old name + suffix", and the default profile's suffix is
@@ -730,7 +714,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
     // MARK: Website data store
 
-    private static var dataStores: [UUID: WKWebsiteDataStore] = [:]
+    package private(set) static var dataStores: [UUID: WKWebsiteDataStore] = [:]
 
     /// Only a normal launch owns the global profile list. A data-dir instance cannot
     /// infer ownership from WebKit's global registry, even when its own list is empty.
@@ -1049,47 +1033,16 @@ package struct Space: Identifiable, Codable, Equatable {
         return state.values.contains { $0.page.flatMap(EaselAddress.boardID) != nil }
     }
 
+    /// Moves a Space to another profile: in VaneProfiles (`SpaceTransfer`), a user action.
     @discardableResult
     package func moveSpace(_ id: UUID, from source: UUID, to destination: UUID,
                    defaults: UserDefaults = .vane) -> Space? {
-        guard !movingSpace else { return nil }
-        let sourceSpaces = spaces(for: source)
-        guard source != destination,
-              profiles.contains(where: { $0.id == destination }),
-              let original = sourceSpaces.first(where: { $0.id == id }),
-              !spaceContainsEasels(original) else { return nil }
-        let destinationSpaces = spaces(for: destination)
-        guard !destinationSpaces.contains(where: { $0.id == id }) else { return nil }
-
-        let state = Suspension.SpaceState.load(space: id, profileID: source, in: directory).mapValues(\.withoutInteractionState)
-        guard Suspension.SpaceState.save(state, space: id, profileID: destination,
-                                         in: directory) else { return nil }
-        var moved = original
-        moved.profileID = destination
-        guard saveSpaces(destinationSpaces + [moved], for: destination) else {
-            Suspension.SpaceState.remove(space: id, profileID: destination, in: directory)
-            return nil
-        }
-        guard saveSpaces(sourceSpaces.filter { $0.id != id }, for: source) else {
-            _ = saveSpaces(destinationSpaces, for: destination)
-            Suspension.SpaceState.remove(space: id, profileID: destination, in: directory)
-            return nil
-        }
-        for kind in [TabKind.pinned, .today] {
-            let old = TabStore.shapeKey(kind, space: id, profileID: source)
-            let new = TabStore.shapeKey(kind, space: id, profileID: destination)
-            if let shape = defaults.data(forKey: old) { defaults.set(shape, forKey: new) }
-            else { defaults.removeObject(forKey: new) }
-            defaults.removeObject(forKey: old)
-        }
-        _ = Suspension.SpaceState.remove(space: id, profileID: source, in: directory)
-        TabStore.forgetStashes(space: id, profileID: source)
-        return moved
+        ProfilesHooks.moveSpace(self, id, source, destination, defaults)
     }
 
-    private var activeTransactions = 0
+    package var activeTransactions = 0
     private var transactionWaiters: [CheckedContinuation<Void, Never>] = []
-    private func finishTransaction() {
+    package func finishTransaction() {
         activeTransactions -= 1
         guard activeTransactions == 0 else { return }
         let waiting = transactionWaiters; transactionWaiters = []; waiting.forEach { $0.resume() }
@@ -1097,117 +1050,27 @@ package struct Space: Identifiable, Codable, Equatable {
     package func waitForTransactions() async {
         while activeTransactions > 0 { await withCheckedContinuation { transactionWaiters.append($0) } }
     }
-    private var movingSpace = false
+    package var movingSpace = false
     @discardableResult
     package func moveSpaceAsync(_ id: UUID, from source: UUID, to destination: UUID,
                    defaults: UserDefaults = .vane) async -> Space? {
-        guard !movingSpace, !AppLifecycle.shared.persistenceExitInProgress else { return nil }
-        activeTransactions += 1; defer { finishTransaction() }
-        movingSpace = true; defer { movingSpace = false }
-        await Suspension.SpaceState.prepare(profiles: [source, destination], in: directory)
-        let sourceSpaces = spaces(for: source)
-        guard source != destination,
-              profiles.contains(where: { $0.id == destination }),
-              let original = sourceSpaces.first(where: { $0.id == id }),
-              !spaceContainsEasels(original) else { return nil }
-        let destinationSpaces = spaces(for: destination)
-        guard !destinationSpaces.contains(where: { $0.id == id }) else { return nil }
-
-        let state = Suspension.SpaceState.load(space: id, profileID: source, in: directory).mapValues(\.withoutInteractionState)
-        guard await Suspension.SpaceState.saveAsync(state, space: id, profileID: destination,
-                                         in: directory) else { return nil }
-        // Recheck both inventories after IO before publishing either list. Another
-        // window may have edited a Space or deleted a profile while this task yielded.
-        guard profiles.contains(where: { $0.id == source }), profiles.contains(where: { $0.id == destination }),
-              spaces(for: source) == sourceSpaces, spaces(for: destination) == destinationSpaces else {
-            _ = await Suspension.SpaceState.removeAsync(space: id, profileID: destination, in: directory)
-            return nil
-        }
-        var moved = original
-        moved.profileID = destination
-        guard saveSpaces(destinationSpaces + [moved], for: destination) else {
-            await Suspension.SpaceState.removeAsync(space: id, profileID: destination, in: directory)
-            return nil
-        }
-        guard saveSpaces(sourceSpaces.filter { $0.id != id }, for: source) else {
-            _ = saveSpaces(destinationSpaces, for: destination)
-            await Suspension.SpaceState.removeAsync(space: id, profileID: destination, in: directory)
-            return nil
-        }
-        for kind in [TabKind.pinned, .today] {
-            let old = TabStore.shapeKey(kind, space: id, profileID: source)
-            let new = TabStore.shapeKey(kind, space: id, profileID: destination)
-            if let shape = defaults.data(forKey: old) { defaults.set(shape, forKey: new) }
-            else { defaults.removeObject(forKey: new) }
-            defaults.removeObject(forKey: old)
-        }
-        _ = await Suspension.SpaceState.removeAsync(space: id, profileID: source, in: directory)
-        TabStore.forgetStashes(space: id, profileID: source)
-        return moved
+        await ProfilesHooks.moveSpaceAsync(self, id, source, destination, defaults)
     }
 }
 
-// Committed, identity-preserving entry points for portable library reconciliation.
+// Committed, identity-preserving entry points for portable library reconciliation. They
+// are in VaneSync (`ProfileICloud`); vane keeps what they publish through, and the one entry
+// point it calls itself (`ICloudExtensionStorageAdapter`). Background sync only.
 extension ProfileManager {
-    package func ensureICloudProfile(_ id: UUID) throws {
-        try ICloudApplyContext.check()
-        guard profileListReadable, !deletedProfileIDs.contains(id), id != Profile.incognito.id else { throw CocoaError(.fileReadCorruptFile) }
-        if profiles.contains(where: { $0.id == id }) { return }
-        try markICloudPlaceholder(id, category: "profiles", placeholder: true)
-        try mergeICloudProfile(Profile(id: id, name: "Synced profile"), placeholder: true)
-    }
+    package func ensureICloudProfile(_ id: UUID) throws { try SyncHooks.ensureICloudProfile(self, id) }
 
-    package func mergeICloudProfile(_ profile: Profile, position: Int? = nil, placeholder: Bool = false) throws {
-        guard profile.id != Profile.incognito.id, !deletedProfileIDs.contains(profile.id), profileListReadable else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        var next = profiles.filter { $0.id != profile.id }
-        let old = profiles.firstIndex { $0.id == profile.id } ?? next.count
-        next.insert(profile, at: min(max(0, position ?? old), next.count))
-        try ICloudApplyContext.check()
-        guard persist(Disk(profiles: next, activeID: activeID, spaceOrder: spaceOrder)) else { throw CocoaError(.fileWriteUnknown) }
+    /// A damaged profile list read at launch is kept for recovery, never replaced.
+    package var isProfileListReadable: Bool { profileListReadable }
+
+    /// Writes a reconciled list, then publishes it. False when profiles.json was not written.
+    package func publishICloudProfiles(_ next: [Profile]) -> Bool {
+        guard persist(Disk(profiles: next, activeID: activeID, spaceOrder: spaceOrder)) else { return false }
         profiles = next
-        if !placeholder { try markICloudPlaceholder(profile.id, category: "profiles", placeholder: false) }
-    }
-
-    private func iCloudPlaceholders() throws -> [String: Set<UUID>] {
-        if let iCloudPlaceholderCache { return iCloudPlaceholderCache }
-        let file = directory.appendingPathComponent("icloud-parent-placeholders.json")
-        let markers: [String: Set<UUID>]
-        do { markers = try JSONDecoder().decode([String: Set<UUID>].self, from: Data(contentsOf: file)) }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile { markers = [:] }
-        iCloudPlaceholderCache = markers
-        return markers
-    }
-
-    package func markICloudPlaceholder(_ id: UUID, category: String, placeholder: Bool, profileID: UUID? = nil) throws {
-        try ICloudApplyContext.check()
-        var markers = try iCloudPlaceholders()
-        let key = profileID.map { category + ":" + $0.uuidString.lowercased() } ?? category
-        if (markers[key]?.contains(id) == true) == placeholder { return }
-        if placeholder { markers[key, default: []].insert(id) }
-        else { markers[key]?.remove(id) }
-        let file = directory.appendingPathComponent("icloud-parent-placeholders.json")
-        try ICloudApplyContext.check()
-        guard SnapshotPersistence.write(try JSONEncoder().encode(markers), to: file) else { throw CocoaError(.fileWriteUnknown) }
-        iCloudPlaceholderCache = markers
-    }
-
-    package func isICloudPlaceholder(_ id: UUID, category: String, profileID: UUID? = nil) throws -> Bool {
-        let key = profileID.map { category + ":" + $0.uuidString.lowercased() } ?? category
-        return try iCloudPlaceholders()[key]?.contains(id) == true
-    }
-
-    package func committedICloudSpaces(for id: UUID) throws -> [Space] {
-        let file = Self.spacesURL(for: id, in: directory)
-        do {
-            let spaces = try JSONDecoder().decode([Space].self, from: Data(contentsOf: file))
-            guard spaces.allSatisfy({ $0.profileID == id }), Set(spaces.map(\.id)).count == spaces.count else { throw CocoaError(.fileReadCorruptFile) }
-            return spaces
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
-    }
-
-    package func commitICloudProfiles() throws {
-        guard profileListReadable, retryProfileSave() else { throw CocoaError(.fileWriteUnknown) }
+        return true
     }
 }

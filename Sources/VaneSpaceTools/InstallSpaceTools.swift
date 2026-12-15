@@ -15,5 +15,9 @@ extension SpaceToolsHooks {
         deleteSpaceConfirmed = { SpaceActions.deleteSpaceConfirmed($0, in: $1) }
         moveSpace = { SpaceActions.moveSpace($0, to: $1, from: $2) }
         moveSpaceAsync = { await SpaceActions.moveSpaceAsync($0, to: $1, from: $2) }
+        moveTab = { Spaces.moveTab($0, to: $1, as: $2, from: $3) }
+        moveTabAsync = { await Spaces.moveTabAsync($0, to: $1, as: $2, from: $3) }
+        deleteSpaceRecord = { Spaces.deleteSpace($0, in: $1) }
+        deleteSpaceAsync = { await Spaces.deleteSpaceAsync($0, in: $1, authentication: $2) }
     }
 }

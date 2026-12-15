@@ -1,6 +1,7 @@
 import XCTest
 import SQLite3
 @testable import vane
+@testable import VanePasswords
 @testable import VaneTools
 @testable import VaneImport
 

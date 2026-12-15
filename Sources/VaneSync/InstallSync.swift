@@ -13,5 +13,6 @@ extension SyncHooks {
         resumeICloud = { ICloudController.resumeIfRunning() }
         iCloudPane = { AnyView(ICloudSettings(controller: .shared)) }
         backupPane = { AnyView(BackupSettings(controller: .shared)) }
+        ensureICloudProfile = { try $0.ensureICloudProfileNow($1) }
     }
 }

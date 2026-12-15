@@ -2,6 +2,7 @@ import AppKit
 import vane
 import VaneBlocker
 import VaneSync
+import VanePasswords
 import VaneChecks
 import VaneAI
 import VaneEasel

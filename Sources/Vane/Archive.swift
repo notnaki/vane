@@ -138,7 +138,7 @@ extension Prefs {
     }
 
     /// Equivalent to adding each entry in order, with one publication and encode.
-    func add(_ additions: [Entry]) {
+    package func add(_ additions: [Entry]) {
         guard !additions.isEmpty else { return }
         var seen = Set<String>()
         var merged: [Entry] = []

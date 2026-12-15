@@ -1038,7 +1038,7 @@ extension TabStore {
 
     /// A Space being deleted takes its folders with it; the key would otherwise sit in the
     /// defaults for the life of the profile, waiting for a Space id that will never come back.
-    static func forgetShape(space: UUID, profileID: UUID) {
+    package static func forgetShape(space: UUID, profileID: UUID) {
         for kind in [TabKind.pinned, .today] {
             UserDefaults.vaneState.removeObject(forKey: shapeKey(kind, space: space,
                                                             profileID: profileID))

@@ -5078,7 +5078,7 @@ package struct Stash {
     /// title has too — leaving "Some Article" on a row that is now google.com is a row
     /// lying about where it goes. History's last title for the page is the honest answer,
     /// and its host is the fallback for a page this profile has never been to.
-    nonisolated static func homeTitle(known: String?, url: URL) -> String {
+    package nonisolated static func homeTitle(known: String?, url: URL) -> String {
         if let known, !known.isEmpty { return known }
         return url.host ?? url.absoluteString
     }
@@ -5619,7 +5619,7 @@ package struct Stash {
 
     /// A Space has been deleted, so no window may keep its pages alive behind a strip that
     /// can never show them again. See `Spaces.delete`, the one place a Space goes.
-    static func forgetStashes(space: UUID, profileID: UUID) {
+    package static func forgetStashes(space: UUID, profileID: UUID) {
         for store in TabStore.all where store.profileID == profileID { store.drop(stash: space) }
     }
 
