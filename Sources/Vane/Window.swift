@@ -837,6 +837,12 @@ package final class VaneWindow: NSWindow {
 /// AppKit's own hover, still land on the real buttons underneath. One overlay across all
 /// three rather than one each, so "any of them" is a single tracking area instead of three
 /// that have to agree with each other.
+/// The resting lights' painter, for VaneWindows' welcome preview (its sample window draws
+/// the same three discs). `TrafficLightRest` itself stays internal.
+@MainActor package func drawTrafficLightDiscs(_ discs: [CGRect], key: Bool) {
+    TrafficLightRest.drawDiscs(discs, key: key)
+}
+
 final class TrafficLightRest: NSView {
     /// Each light's disc, in this view's own coordinates, left to right.
     private var discs: [CGRect] = []
@@ -1035,7 +1041,7 @@ final class TrafficLightRest: NSView {
     /// item that needs a sidebar acts on. See LittleArc.swift.
     /// Never a parked store: it is a profile a window *has been* in, with no window of its
     /// own to raise and no chrome on screen to act on. See `Windows.hop`.
-    static var main: TabStore? {
+    package static var main: TabStore? {
         let ordinary = TabStore.all.filter { !$0.isLittle && !$0.isParked && $0.window != nil }
         return ordinary.first { $0.window?.isKeyWindow == true } ?? ordinary.last
     }

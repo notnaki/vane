@@ -3,16 +3,16 @@ import SwiftUI
 
 /// Space icon strings keep the existing SF Symbol format and also accept emoji.
 /// The same renderer serves the sidebar, Library, search and native footer artwork.
-struct SpaceIcon: View {
+package struct SpaceIcon: View {
     let icon: String
     var filledCloud = false
 
-    init(_ icon: String, filledCloud: Bool = false) {
+    package init(_ icon: String, filledCloud: Bool = false) {
         self.icon = icon
         self.filledCloud = filledCloud
     }
 
-    var body: some View {
+    package var body: some View {
         if icon.allSatisfy(\.isASCII) {
             Image(systemName: filledCloud && icon == "cloud" ? "cloud.fill" : icon)
         } else {

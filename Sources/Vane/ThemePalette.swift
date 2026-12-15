@@ -9,7 +9,7 @@ package struct ThemeColor: Codable, Equatable, Hashable, Sendable {
     var green: Double
     var blue: Double
 
-    init(red: Double, green: Double, blue: Double) {
+    package init(red: Double, green: Double, blue: Double) {
         self.red = red; self.green = green; self.blue = blue
     }
 
@@ -34,7 +34,7 @@ package struct ThemeColor: Codable, Equatable, Hashable, Sendable {
 
     package var isValid: Bool { [red, green, blue].allSatisfy { $0.isFinite && (0...1).contains($0) } }
 
-    var nsColor: NSColor {
+    package var nsColor: NSColor {
         NSColor(displayP3Red: red, green: green, blue: blue, alpha: 1)
     }
     var color: Color { Color(nsColor: nsColor) }

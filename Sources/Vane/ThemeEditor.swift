@@ -14,7 +14,7 @@ import SwiftUI
 /// ponytail: one view for both routes into it. The footer's `+` opens it with the name field
 /// (a new Space still has to be called something), the dot's "Edit Theme Color…" without;
 /// two panels that drift apart is exactly what this file is replacing.
-struct ThemeEditor: View {
+package struct ThemeEditor: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let store: TabStore
     /// The Space as the sidebar last read it, and what the panel starts from.
@@ -63,7 +63,14 @@ struct ThemeEditor: View {
     private var colors: [String] { Spaces.themeColors(of: current) }
     private var palette: [ThemeColor] { Spaces.palette(of: current) }
 
-    var body: some View {
+    /// The memberwise initializer, spelled out so VaneWindows' welcome can embed the editor.
+    package init(store: TabStore, space: Space, naming: Bool = false, canEdit: @escaping () -> Bool = { true },
+                 saveSpace: ((Space) -> Void)? = nil) {
+        self.store = store; self.space = space; self.naming = naming; self.canEdit = canEdit
+        self.saveSpace = saveSpace
+    }
+
+    package var body: some View {
         VStack(spacing: Look.inset) {
             if naming { nameRow }
             canvas

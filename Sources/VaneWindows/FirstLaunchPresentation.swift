@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import vane
 
 /// Uses the browser's existing window without changing its frame or macOS presentation.
 /// Retain the browser view so incoming links and its SwiftUI state survive setup.

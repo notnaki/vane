@@ -3,8 +3,8 @@ import SwiftUI
 import WebKit
 import vane
 
-// The Clear Browsing Data dialog and what its button does. Only `BrowsingData.dataTypes`
-// stays in vane (Sources/Vane/ClearData.swift), because website-data removal uses it too.
+// The Clear Browsing Data dialog and what its button does. `BrowsingData.dataTypes` is in
+// BrowsingData.swift, because website-data removal (VaneSettings) uses it too.
 
 extension BrowsingData {
 

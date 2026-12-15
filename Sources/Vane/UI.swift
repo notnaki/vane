@@ -1623,13 +1623,17 @@ private struct ActiveNavButtons: View {
 
 /// Traffic lights, the sidebar toggle, and the page's own navigation. AppKit owns where the
 /// lights are drawn, so the row is laid out around them.
-struct TopRow: View {
+package struct TopRow: View {
     @EnvironmentObject var store: TabStore
     var layoutWidth: CGFloat? = nil
     /// Off while View › Show Toolbar has the page's buttons; the lights and toggle stay.
     var showsNavigation = true
 
-    var body: some View {
+    package init(layoutWidth: CGFloat? = nil, showsNavigation: Bool = true) {
+        self.layoutWidth = layoutWidth; self.showsNavigation = showsNavigation
+    }
+
+    package var body: some View {
         TopRowContent(store: store, layoutWidth: layoutWidth, showsNavigation: showsNavigation)
     }
 }
@@ -2078,7 +2082,7 @@ struct MainToolbarRow: Layout {
 /// search bar, which is the one place in Vane a url or a search is entered.
 /// With no address it shows a search prompt; clicking opens the search bar.
 /// Loaded pages show the host, with copy and site controls available on hover.
-struct AddressPill: View {
+package struct AddressPill: View {
     /// Handed in, not an `@EnvironmentObject`: observing the store re-ran this body, which
     /// reads the page's site permissions, for every publication — about 5 ms of a folder
     /// toggle. `PillBody` observes only what it draws; see `StoreSlice`.
@@ -2096,7 +2100,16 @@ struct AddressPill: View {
     @ObservedObject private var changes = SiteChanges.shared
     @State private var tabRevision: UInt = 0
 
-    var body: some View {
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can draw one.
+    package init(store: TabStore, tab: Tab?, showsProfile: Bool = false, displayAddress: String? = nil,
+                 layoutWidth: CGFloat? = nil, plain: Bool = false, actions: Bool = true,
+                 close: (() -> Void)? = nil) {
+        self.store = store; self.tab = tab; self.showsProfile = showsProfile
+        self.displayAddress = displayAddress; self.layoutWidth = layoutWidth; self.plain = plain
+        self.actions = actions; self.close = close
+    }
+
+    package var body: some View {
         // Observe the optional page without branching around the pill itself. Its hover
         // and keyboard owner must survive a page → empty → page round trip.
         let _ = tabRevision
@@ -2863,11 +2876,15 @@ private struct Favorites: View {
 }
 
 /// Shared visual surface, kept separate from the tile's native tooltip and drag targets.
-struct FavoriteTileBackground: View {
+package struct FavoriteTileBackground: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let selected: Bool
     let hovering: Bool
     let icon: NSImage?
+
+    package init(selected: Bool, hovering: Bool, icon: NSImage?) {
+        self.selected = selected; self.hovering = hovering; self.icon = icon
+    }
 
     private var outlineColors: [Color] {
         let colors = FavoriteIconPalette.colors(for: icon).map { Color(nsColor: $0) }
@@ -2875,7 +2892,7 @@ struct FavoriteTileBackground: View {
         return colors.count == 1 ? colors + colors : colors
     }
 
-    var body: some View {
+    package var body: some View {
         RoundedRectangle(cornerRadius: Look.pillRadius)
             .fill(selected ? chromeTheme.favoriteSelected : hovering ? chromeTheme.selected : chromeTheme.pillFill)
             .overlay {
@@ -4477,7 +4494,7 @@ private struct SidebarViewportMinimumHeight: ViewModifier {
 }
 
 /// The settled sidebar and its swipe preview share the fixed heading and scroll viewport.
-struct SpaceSectionsLayout<Header: View, Rows: View>: View {
+package struct SpaceSectionsLayout<Header: View, Rows: View>: View {
     var initialOffset: CGFloat = 0
     var resetIdentity: UUID?
     var animatesCutoffs = true
@@ -4496,7 +4513,18 @@ struct SpaceSectionsLayout<Header: View, Rows: View>: View {
     @State private var measuredCutoffs = false
     @Environment(\.displayScale) private var displayScale
 
-    var body: some View {
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can lay one out.
+    package init(initialOffset: CGFloat = 0, resetIdentity: UUID? = nil, animatesCutoffs: Bool = true,
+                 retainsRows: Bool = false, tracesLiveInput: Bool = false, allowsWindowDrag: Bool = true,
+                 reportOffset: @escaping (CGFloat) -> Void = { _ in },
+                 @ViewBuilder header: @escaping () -> Header, @ViewBuilder rows: @escaping () -> Rows) {
+        self.initialOffset = initialOffset; self.resetIdentity = resetIdentity
+        self.animatesCutoffs = animatesCutoffs; self.retainsRows = retainsRows
+        self.tracesLiveInput = tracesLiveInput; self.allowsWindowDrag = allowsWindowDrag
+        self.reportOffset = reportOffset; self.header = header; self.rows = rows
+    }
+
+    package var body: some View {
         VStack(spacing: Look.rowGap) {
             header()
             // A barrier: a section's height change re-lays the scroll content only, never the
@@ -5311,7 +5339,7 @@ private struct FolderDrop: DropDelegate {
 
 /// Every clickable line in the sidebar: an icon, a title, and whatever the row wants on the
 /// trailing edge. One shape so the list reads as one list.
-struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
+package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.feel02PressFeedbackEnabled) private var interactiveSurface
     @Environment(\.spaceChromeTheme) private var chromeTheme
@@ -5340,7 +5368,22 @@ struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @Environment(\.ghostTileMorph) private var morph
 
-    var body: some View {
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can draw rows.
+    package init(selected: Bool, ticked: Bool = false, held: Bool = false, dimmed: Bool = false,
+                 keyboardEnabled: Bool = true, labelSpacing: CGFloat = Look.rowSpacing,
+                 hoverLeadingInset: CGFloat = 0, hoverHighlight: Bool = true,
+                 trailingInset: CGFloat = Look.rowTrailingInset,
+                 hoverChanged: @escaping (Bool) -> Void = { _ in }, action: @escaping () -> Void,
+                 @ViewBuilder leading: @escaping () -> Leading, @ViewBuilder label: @escaping () -> Label,
+                 @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.selected = selected; self.ticked = ticked; self.held = held; self.dimmed = dimmed
+        self.keyboardEnabled = keyboardEnabled; self.labelSpacing = labelSpacing
+        self.hoverLeadingInset = hoverLeadingInset; self.hoverHighlight = hoverHighlight
+        self.trailingInset = trailingInset; self.hoverChanged = hoverChanged; self.action = action
+        self.leading = leading; self.label = label; self.trailing = trailing
+    }
+
+    package var body: some View {
         if interactiveSurface {
             surface
                 .modifier(Feel02PressFeedback(enabled: keyboardEnabled && !held, hoverChanged: { next in
@@ -5420,13 +5463,14 @@ struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
 
 /// A symbol in a favicon's box, so a row led by a glyph lines its title up with the tab
 /// titles around it.
-struct GlyphBox: View {
+package struct GlyphBox: View {
     let name: String
-    var body: some View { Image(systemName: name).frame(width: Look.tileIcon) }
+    package init(name: String) { self.name = name }
+    package var body: some View { Image(systemName: name).frame(width: Look.tileIcon) }
 }
 
 extension SidebarRow where Leading == GlyphBox, Label == Text, Trailing == EmptyView {
-    init(icon: String, title: String, selected: Bool, dimmed: Bool = false,
+    package init(icon: String, title: String, selected: Bool, dimmed: Bool = false,
          action: @escaping () -> Void) {
         self.init(selected: selected, dimmed: dimmed, action: action,
                   leading: { GlyphBox(name: icon) },
@@ -7188,13 +7232,17 @@ private struct HostCachedFavicon<Content: View>: View {
 
 /// A site's own icon, with a placeholder until it arrives (or forever, for a page that
 /// has none). Callers can supply a symbol when the slot also identifies a specific feature.
-struct SiteIcon: View {
+package struct SiteIcon: View {
     let icon: NSImage?
     var fallback: String? = nil
     var size: CGFloat = 16
     var rounded = true
 
-    var body: some View {
+    package init(icon: NSImage?, fallback: String? = nil, size: CGFloat = 16, rounded: Bool = true) {
+        self.icon = icon; self.fallback = fallback; self.size = size; self.rounded = rounded
+    }
+
+    package var body: some View {
         Group {
             if let icon {
                 Image(nsImage: icon).resizable().interpolation(.high)

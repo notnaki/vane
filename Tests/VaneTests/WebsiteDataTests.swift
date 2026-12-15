@@ -2,6 +2,8 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneSettings
+@testable import VaneTools
 
 @MainActor final class WebsiteDataTests: XCTestCase {
     override func setUp() async throws { TestEnvironment.prepare() }

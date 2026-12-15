@@ -30,5 +30,8 @@ extension SettingsHooks {
 
         searchPane = { AnyView(SearchPane()) }
         privacyPane = { AnyView(PrivacyPane(selection: $0)) }
+        showWebsiteData = { WebsiteDataWindow.show(host: $0, tab: $1) }
+        closePrivateWebsiteData = { WebsiteDataWindow.closePrivate() }
+        showBlockerReport = { BlockerSettingsSection.showReport($0, title: $1) }
     }
 }

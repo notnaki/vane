@@ -415,3 +415,20 @@ private final class ThemeGrainSurface: NSView {
         dirtyRect.fill()
     }
 }
+
+/// A Space's wash, for VaneWindows' welcome preview. `ThemeWashView` stays internal: its
+/// animatable data is `ThemeWash`'s vector arithmetic, which nothing outside vane animates.
+package struct SpaceWashView: View {
+    let space: Space?
+    let fallback: Profile
+    let profiles: [Profile]
+    let systemDark: Bool
+
+    package init(space: Space?, fallback: Profile, profiles: [Profile], systemDark: Bool) {
+        self.space = space; self.fallback = fallback; self.profiles = profiles; self.systemDark = systemDark
+    }
+
+    package var body: some View {
+        ThemeWashView(wash: ThemeWash.space(space, fallback: fallback, profiles: profiles, systemDark: systemDark))
+    }
+}

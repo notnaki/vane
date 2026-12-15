@@ -1,4 +1,6 @@
 import SwiftUI
+import vane
+import AppKit
 
 /// Illustrative data only: switching a preview never touches TabStore or opens a URL.
 struct WelcomeBrowserSample {
@@ -48,8 +50,8 @@ struct WelcomeBrowserPreview: View {
                         .padding([.top, .trailing, .bottom], Look.cardGap)
                 }
                 .background {
-                    ThemeWashView(wash: ThemeWash.space(store.currentSpace, fallback: store.profile,
-                        profiles: profiles.profiles, systemDark: palette.dark))
+                    SpaceWashView(space: store.currentSpace, fallback: store.profile,
+                        profiles: profiles.profiles, systemDark: palette.dark)
                         .background { WindowGlass().background(background) }
                         .clipShape(.rect(cornerRadius: Look.pageRadius))
                 }
@@ -241,4 +243,28 @@ enum WelcomePreviewLayout {
     static func scale(in size: CGSize) -> CGFloat {
         max(0, min(size.width / canvas.width, size.height / canvas.height))
     }
+}
+
+/// Draw the sample's resting lights with the same native painter as VaneWindow.
+struct BrowserSampleTrafficLights: NSViewRepresentable {
+    final class Lights: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); needsDisplay = true }
+        override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+        override func draw(_ dirtyRect: NSRect) {
+            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                .compactMap { window?.standardWindowButton($0) }
+            let discs = (0..<3).map { index in
+                // Vane keeps AppKit's horizontal positions. Read this host's actual
+                // buttons; the documented native positions cover offscreen renderers.
+                let left = buttons.count == 3
+                    ? buttons[index].convert(buttons[index].bounds, to: nil).midX - Look.lightDisc / 2
+                    : 18.75 + CGFloat(index) * 23
+                return CGRect(x: left - Look.inset, y: 0, width: Look.lightDisc, height: Look.lightDisc)
+            }
+            drawTrafficLightDiscs(discs, key: true)
+        }
+    }
+    func makeNSView(context: Context) -> Lights { Lights() }
+    func updateNSView(_ view: Lights, context: Context) { view.needsDisplay = true }
 }

@@ -198,18 +198,18 @@ import WebKit
 
     /// What is actually wrong. Kept separate from the alert so the wording can be asserted
     /// offline, and so "something is wrong" is never a reachable answer.
-    enum Fault: String, CaseIterable {
+    package enum Fault: String, CaseIterable {
         case expired, notYetValid, hostname, revoked, selfSigned, unknownRoot, unknown
     }
 
     /// What the leaf certificate says about itself. macOS collapses several different
     /// problems into one generic `errSecNotTrusted`, so these are what turn that back into
     /// a real reason.
-    struct Hints: Equatable {
+    package struct Hints: Equatable {
         var expired = false
         var notYetValid = false
         var selfSigned = false
-        var notAfter: Date?
+        package var notAfter: Date?
     }
 
     static func fault(status: OSStatus, hints: Hints = Hints()) -> Fault {
@@ -232,7 +232,7 @@ import WebKit
 
     /// Plain language, in the words a person would use. Every case says what is wrong *and*
     /// what the innocent explanation is, because most of these really are just neglect.
-    static func detail(_ fault: Fault) -> String {
+    package static func detail(_ fault: Fault) -> String {
         switch fault {
         case .expired:
             return "This site’s certificate has expired. Usually that means nobody renewed it — but an expired certificate is also what a replayed old one looks like."
@@ -364,26 +364,17 @@ import WebKit
             previousFailureCount: challenge.previousFailureCount,
             load: { await identities(space.distinguishedNames) },
             prompt: { candidates in
-                let alert = StyledAlert()
-                alert.symbol = "person.text.rectangle"
-                alert.messageText = "Choose a certificate for “\(scope.display)”"
-                alert.informativeText = "This site wants to verify your identity with a client certificate."
-                    + (tab.isPrivate ? " Your choice won’t be remembered by Vane." : " Vane will remember your choice for this site during this session.")
-                let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 360, height: 26), pullsDown: false)
-                picker.addItems(withTitles: candidates.map(\.title))
-                picker.select(nil)
-                picker.setAccessibilityLabel("Client certificate")
-                alert.accessoryView = picker
-                alert.window.initialFirstResponder = picker
-                alert.addButton(withTitle: "Continue").keyEquivalent = ""
-                let cancel = alert.addButton(withTitle: "Cancel")
-                cancel.keyEquivalent = "\r"
-                guard current(), !refused("client " + scope.display, memory: memory) else { return nil }
-                let answer = await present(alert, tab: tab, web: web, memory: memory)
-                if answer == .alertSecondButtonReturn { refuse("client " + scope.display, memory: memory) }
-                guard answer == .alertFirstButtonReturn,
-                      candidates.indices.contains(picker.indexOfSelectedItem) else { return nil }
-                return candidates[picker.indexOfSelectedItem].id
+                // The chooser itself is VaneTools' (CertificatePrompts); the staleness and
+                // refusal checks run here, after it is built and before it goes up.
+                guard let picked = await ToolsHooks.chooseClientCertificate(
+                    scope.display, tab.isPrivate, candidates.map(\.title), { alert in
+                        guard current(), !refused("client " + scope.display, memory: memory) else { return nil }
+                        return await present(alert, tab: tab, web: web, memory: memory)
+                    }) else { return nil }
+                if picked.response == .alertSecondButtonReturn { refuse("client " + scope.display, memory: memory) }
+                guard picked.response == .alertFirstButtonReturn,
+                      candidates.indices.contains(picked.index) else { return nil }
+                return candidates[picked.index].id
             }, isCurrent: current) else { return (.cancelAuthenticationChallenge, nil) }
         return (.useCredential, chosen.credential)
     }
@@ -447,53 +438,18 @@ import WebKit
         return true
     }
 
-    /// Two alerts, deliberately. The first defaults to Go Back and its only other button
-    /// asks to see the details — clicking through takes a second, separate decision, and
-    /// neither Return nor Escape can reach the button that proceeds.
+    /// The two-step warning (VaneTools' `CertificatePrompts.warning`): Go Back by default,
+    /// and clicking through takes a second, separate decision.
     private static func ask(host: String, fault: Fault, hints: Hints, fingerprint: String,
                             tab: Tab, web: WKWebView, memory: Memory) async -> Bool {
-        let first = StyledAlert()
-        first.alertStyle = .critical
-        first.symbol = "lock.trianglebadge.exclamationmark.fill"
-        first.messageText = "Vane can’t verify that this is “\(host)”"
-        var detailText = detail(fault)
-        if fault == .expired, let after = hints.notAfter {
-            detailText += "\n\nIt expired on " + after.formatted(date: .abbreviated, time: .omitted) + "."
-        }
-        first.informativeText = detailText
-        first.addButton(withTitle: "Go Back")
-        let details = first.addButton(withTitle: "Details…")
-        details.keyEquivalent = ""
-        let answer = await present(first, tab: tab, web: web, memory: memory)
-        if answer == .alertFirstButtonReturn { refuse("cert " + host, memory: memory) }
-        guard answer == .alertSecondButtonReturn else { return false }
-
-        let second = StyledAlert()
-        second.alertStyle = .critical
-        second.symbol = "exclamationmark.shield.fill"
-        second.messageText = "Visit “\(host)” anyway?"
-        second.informativeText = """
-            Everything you type on this site — passwords included — will go over a \
-            connection Vane cannot vouch for, and anyone able to produce this certificate \
-            can read it.
-
-            Vane will stop asking for this one certificate on this one site. If the site \
-            ever presents a different certificate, you will be asked again.
-
-            SHA-256: \(spaced(fingerprint))
-            """
-        second.addButton(withTitle: "Go Back")
-        let proceed = second.addButton(withTitle: "Visit This Site")
-        proceed.keyEquivalent = ""
-        proceed.hasDestructiveAction = true
-        let proceeding = await present(second, tab: tab, web: web, memory: memory)
-        if proceeding == .alertFirstButtonReturn { refuse("cert " + host, memory: memory) }
-        return proceeding == .alertSecondButtonReturn
+        await ToolsHooks.certificateWarning(host, fault, hints, fingerprint,
+            { await present($0, tab: tab, web: web, memory: memory) },
+            { refuse("cert " + host, memory: memory) })
     }
 
     /// A 64-character hex run is unreadable and unverifiable; grouped bytes can actually be
     /// compared against what the site's operator tells you over the phone.
-    static func spaced(_ hex: String) -> String {
+    package static func spaced(_ hex: String) -> String {
         stride(from: 0, to: hex.count, by: 2).map { i in
             let s = hex.index(hex.startIndex, offsetBy: i)
             return String(hex[s..<hex.index(s, offsetBy: min(2, hex.count - i))])
@@ -519,47 +475,20 @@ import WebKit
         let memory = memory(for: tab)
         let key = "\(space.protocol ?? "")://\(site)\(space.isProxy() ? " proxy" : "")"
         guard !refused("login " + key, memory: memory) else { return (.cancelAuthenticationChallenge, nil) }
-        let alert = StyledAlert()
-        alert.symbol = "person.badge.key"
-        alert.messageText = "“\(site)” requires a username and password"
-        var info = space.realm.map { $0.isEmpty ? "" : "The site says: “\(realmText($0))”\n" } ?? ""
-        if space.protocol == "http" {
-            alert.accessory = AnyView(
-                Label("This connection is not encrypted, so the password is sent in the clear.",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true))
-        }
-        if challenge.previousFailureCount > 0 { info += "The last attempt was rejected.\n" }
-        alert.informativeText = info.trimmingCharacters(in: .newlines)
-
-        let user = NSTextField(frame: NSRect(x: 0, y: 28, width: 260, height: 22))
-        user.autoresizingMask = [.width, .minYMargin]
-        user.placeholderString = "Username"
-        let password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 22))
-        password.autoresizingMask = [.width, .maxYMargin]
-        password.placeholderString = "Password"
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 50))
-        box.addSubview(user)
-        box.addSubview(password)
-        alert.accessoryView = box
-        alert.window.initialFirstResponder = user
-
-        alert.addButton(withTitle: "Sign In")
-        alert.addButton(withTitle: "Cancel")
-        let response = await present(alert, tab: tab, web: web, memory: memory)
+        let (response, user, password) = await ToolsHooks.signIn(
+            site, space.realm, space.protocol == "http", challenge.previousFailureCount > 0,
+            { await present($0, tab: tab, web: web, memory: memory) })
         if response == .alertSecondButtonReturn { refuse("login " + key, memory: memory) }
-        guard response == .alertFirstButtonReturn, !user.stringValue.isEmpty else {
+        guard response == .alertFirstButtonReturn, !user.isEmpty else {
             return (.cancelAuthenticationChallenge, nil)
         }
-        return (.useCredential, loginCredential(user: user.stringValue,
-                                                password: password.stringValue))
+        return (.useCredential, loginCredential(user: user,
+                                                password: password))
     }
 
     /// The server's realm is its own words: quoted, on one line and short, so it can't pass
     /// for Vane's (or macOS's) instructions under the real host name.
-    static func realmText(_ realm: String) -> String {
+    package static func realmText(_ realm: String) -> String {
         let line = realm.components(separatedBy: .newlines).joined(separator: " ")
         return line.count > 40 ? String(line.prefix(40)) + "…" : line
     }

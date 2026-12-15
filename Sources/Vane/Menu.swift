@@ -73,27 +73,12 @@ import WebKit
     return entry
 }
 
-@MainActor enum PagePrinting {
-    static func run(for web: WKWebView) {
-        guard let window = web.window else { return }
-        let op = operation(for: web, printInfo: .shared)
-        op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
-    }
-
-    static func operation(for web: WKWebView, printInfo: NSPrintInfo) -> NSPrintOperation {
-        let operation = web.printOperation(with: printInfo)
-        // WebKit hands back a print view with no size; left alone it prints a blank sheet.
-        operation.view?.frame = web.bounds
-        return operation
-    }
-}
-
 /// File ▸ Print… prints the page, not the window. `printView:` down the responder chain
 /// reached whatever view was first responder — the sidebar's chrome, or the command bar's
 /// field — so this asks the active tab's web view for its own print operation instead.
 @MainActor private func printPage() {
     guard let web = Windows.current?.active?.existingWeb else { return }
-    PagePrinting.run(for: web)
+    ToolsHooks.printPage(web)
 }
 
 private extension NSMenuItem {

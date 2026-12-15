@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Finger progress blends brightness and size; uncovered selections keep a quick pulse.
-struct SpaceFooterMarker: View {
+package struct SpaceFooterMarker: View {
     let icon: String
     let layout: SpaceStripLayout
     var hovered = false
@@ -10,7 +10,14 @@ struct SpaceFooterMarker: View {
     var reducedMotion = false
     var sizeEmphasis: Double? = nil
 
-    var body: some View {
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can draw one.
+    package init(icon: String, layout: SpaceStripLayout, hovered: Bool = false, emphasis: Double,
+                 selected: Bool = false, reducedMotion: Bool = false, sizeEmphasis: Double? = nil) {
+        self.icon = icon; self.layout = layout; self.hovered = hovered; self.emphasis = emphasis
+        self.selected = selected; self.reducedMotion = reducedMotion; self.sizeEmphasis = sizeEmphasis
+    }
+
+    package var body: some View {
         let lit = min(1, max(0, emphasis))
         let minimumScale = layout.showsAllIcons ? 0.8 : Look.tileAppearScale
         ZStack {

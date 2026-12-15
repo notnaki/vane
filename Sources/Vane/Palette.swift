@@ -603,8 +603,8 @@ private struct PaletteScrimSurface: NSViewRepresentable {
 ///
 /// `detail` is matched against and spoken, but never drawn: Arc's rows are a title and a
 /// verb. `subtitle` draws a tab's actual origin and window, or a history item's host.
-struct PaletteRow: Identifiable {
-    let id: String
+package struct PaletteRow: Identifiable {
+    package let id: String
     let icon: String
     var image: NSImage? = nil
     let title: String
@@ -636,6 +636,17 @@ struct PaletteRow: Identifiable {
     /// same row a fresh tab: a row's closure is built when the list is, which is before the
     /// user has pressed anything.
     let run: @MainActor (_ target: () -> Tab) -> Void
+
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can build rows.
+    package init(id: String, icon: String, image: NSImage? = nil, title: String, detail: String = "",
+                 matchURL: String = "", subtitle: String = "", trailing: String = "", chip: Bool = false,
+                 shortcut: String = "", forget: String? = nil, preconnect: URL? = nil, kind: String,
+                 run: @escaping @MainActor (_ target: () -> Tab) -> Void) {
+        self.id = id; self.icon = icon; self.image = image; self.title = title; self.detail = detail
+        self.matchURL = matchURL; self.subtitle = subtitle; self.trailing = trailing; self.chip = chip
+        self.shortcut = shortcut; self.forget = forget; self.preconnect = preconnect; self.kind = kind
+        self.run = run
+    }
 }
 
 /// The command bar's text field.
@@ -680,6 +691,7 @@ package struct CommandField: NSViewRepresentable {
     let onKey: (Key) -> Bool
 
     /// The memberwise initializer, spelled out so the Ask on Page panel (VaneAI) can use it.
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can place one.
     package init(text: Binding<String>, prompt: String, selectAll: Bool, label: String, hint: String,
                  font: NSFont = Look.Typography.input.native, textColor: NSColor? = nil,
                  focusRequest: Int = 0, canFocus: @escaping () -> Bool = { true },
@@ -696,6 +708,9 @@ package struct CommandField: NSViewRepresentable {
         self.canFocus = canFocus
         self.completion = completion
         self.closedKeyLoop = closedKeyLoop
+        self.prompt = prompt; self.selectAll = selectAll; self.label = label; self.hint = hint
+        self.font = font; self.textColor = textColor; self.focusRequest = focusRequest
+        self.canFocus = canFocus; self.completion = completion; self.closedKeyLoop = closedKeyLoop
         self.onKey = onKey
     }
 
@@ -937,7 +952,7 @@ package struct CommandField: NSViewRepresentable {
 
 /// A result slot owns its pointer state. Hovering must not invalidate the field,
 /// tab snapshots, or neighboring results while the user scrolls through search.
-@MainActor struct PaletteResultRow: View {
+@MainActor package struct PaletteResultRow: View {
     let row: PaletteRow
     let index: Int
     let rowCount: Int
@@ -952,7 +967,15 @@ package struct CommandField: NSViewRepresentable {
     @State private var hovering = false
     @State private var nativeHover = PaletteNativeHoverExperiment.enabled
 
-    var body: some View {
+    package init(row: PaletteRow, index: Int, rowCount: Int, selected: Bool, selectionColor: Color,
+                 favicons: Favicons, animations: Bool, activate: @escaping () -> Void,
+                 forget: @escaping () -> Void) {
+        self.row = row; self.index = index; self.rowCount = rowCount; self.selected = selected
+        self.selectionColor = selectionColor; self.favicons = favicons; self.animations = animations
+        self.activate = activate; self.forget = forget
+    }
+
+    package var body: some View {
         let on = selected
         let lit = hovering
         HStack(spacing: Look.barRowSpacing) {

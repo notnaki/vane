@@ -35,7 +35,7 @@ import VaneCore
 
     private static var privateSiteExceptions: [String] = []
 
-    static func siteExceptions(for profileID: UUID) -> [String] {
+    package static func siteExceptions(for profileID: UUID) -> [String] {
         if profileID == Profile.incognito.id { return privateSiteExceptions }
         return UserDefaults.vane.stringArray(forKey: ProfileManager.defaultsKey("blockerSiteExceptions", profileID)) ?? []
     }
@@ -44,7 +44,7 @@ import VaneCore
         enabled(for: profileID) && !siteExceptions(for: profileID).contains(url?.host?.lowercased() ?? "")
     }
 
-    static func setSiteException(_ host: String, allowed: Bool, profileID: UUID, recompile: Bool = true) {
+    package static func setSiteException(_ host: String, allowed: Bool, profileID: UUID, recompile: Bool = true) {
         let host = host.lowercased()
         guard !host.isEmpty else { return }
         var hosts = Set(siteExceptions(for: profileID))
@@ -177,7 +177,7 @@ import VaneCore
 
     /// Add a filter list from disk. Anything in EasyList syntax works — uBlock/AdGuard
     /// subscription files, a hand-written list, whatever the user already has.
-    static func chooseAndAddList() {
+    package static func chooseAndAddList() {
         let panel = NSOpenPanel()
         panel.title = "Add Filter List"
         panel.message = "Choose a filter list in EasyList syntax (.txt) — an EasyList, "
@@ -223,7 +223,7 @@ import VaneCore
             guard let report = importReport else { return }
             let success = makeImportSuccessAlert(report)
             if success.runModal() == .alertSecondButtonReturn {
-                BlockerSettingsSection.showReport(report, title: file.lastPathComponent)
+                SettingsHooks.showBlockerReport(report, file.lastPathComponent)
             }
         }
     }
@@ -358,7 +358,7 @@ import VaneCore
             + profileLists.values.flatMap { $0.map { $0.identifier! } }
             + savedProfileIdentifiers.values.flatMap { $0 })
     }
-    nonisolated static var importedDirectory: URL { Store.directory.appendingPathComponent("FilterLists", isDirectory: true) }
+    package nonisolated static var importedDirectory: URL { Store.directory.appendingPathComponent("FilterLists", isDirectory: true) }
 
     /// Sweep only after the caller has persisted `identifier` as last-good. Re-read both
     /// protected identifiers after WebKit answers so a newer refresh that ran while this

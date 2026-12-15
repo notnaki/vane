@@ -43,9 +43,9 @@ package struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
     package static let shared = FilterSubscriptions(directory: directory, fetch: download,
         validate: { _ in }, transaction: { try await Blocker.commitSubscriptions($0, items: $1) }, changed: { Blocker.refresh() }, deferLoad: true)
 
-    @Published private(set) var items: [FilterSubscription] = []
+    @Published package private(set) var items: [FilterSubscription] = []
     @Published package private(set) var updating: Set<UUID> = []
-    @Published private(set) var storageError: String?
+    @Published package private(set) var storageError: String?
     private let fetch: (FilterSubscription) async throws -> Response
     private let validate: (String) async throws -> Void
     private let persist: ([FilterSubscription]) async throws -> Void
@@ -153,7 +153,7 @@ package struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
         await updateLocked(item.id)
     }
 
-    func remove(_ id: UUID) async {
+    package func remove(_ id: UUID) async {
         await gate.acquire()
         defer { gate.release() }
         await finishLoading()
@@ -166,14 +166,14 @@ package struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
         } catch { storageError = error.localizedDescription }
     }
 
-    func update(_ id: UUID) async {
+    package func update(_ id: UUID) async {
         await gate.acquire()
         defer { gate.release() }
         await finishLoading()
         await updateLocked(id)
     }
 
-    func updateDue(now: Date = Date(), force: Bool = false) async {
+    package func updateDue(now: Date = Date(), force: Bool = false) async {
         await gate.acquire()
         defer { gate.release() }
         await finishLoading()

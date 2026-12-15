@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
+import vane
 
 package struct WebsiteDataSheet: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
