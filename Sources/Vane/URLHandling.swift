@@ -39,7 +39,12 @@ import AppKit
     package static func open(_ urls: [URL], onReady: (@MainActor ([URL]) -> Void)? = nil) {
         AppLifecycle.shared.afterBootstrap {
             if let onReady { onReady(urls) }
-            else { LinksHooks.openURLs(urls) }
+            else {
+                // A link to a site installed with Add to Dock opens that app, before Air
+                // Traffic or Little Vane get a say.
+                let rest = urls.filter { !WebApps.open($0) }
+                if !rest.isEmpty { LinksHooks.openURLs(rest) }
+            }
         }
     }
 

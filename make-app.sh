@@ -90,6 +90,13 @@ echo ">> building icon persistence service..."
 ICON_SERVICE_BIN=".build/$CONF/VaneIconService"
 build_helper "$ICON_SERVICE_BIN" -swift-version 6 -O -package-name vane Sources/Vane/AppIconPersistence.swift Sources/IconService/main.swift
 
+echo ">> building site web app host and installer..."
+WEBAPP_HOST_BIN=".build/$CONF/VaneWebApp"
+build_helper "$WEBAPP_HOST_BIN" -swift-version 6 -O Sources/VaneCore/WebApps.swift Sources/VaneWebApp/main.swift
+WEBAPP_INSTALLER_BIN=".build/$CONF/VaneWebAppInstaller"
+build_helper "$WEBAPP_INSTALLER_BIN" -O -package-name vane Sources/VaneCore/WebApps.swift Sources/Vane/AppIconPersistence.swift \
+  Sources/Vane/WebAppInstalling.swift Sources/WebAppInstaller/main.swift
+
 echo ">> compiling app icon..."
 ICONOUT="$(mktemp -d)"
 # Committed renders keep builds working on hosts without the Icon Composer compiler.
@@ -120,6 +127,18 @@ ICON_SERVICE="$APP/Contents/XPCServices/io.github.notnaki.vane.IconService.xpc"
 mkdir -p "$ICON_SERVICE/Contents/MacOS"
 cp installer/IconService-Info.plist "$ICON_SERVICE/Contents/Info.plist"
 cp "$ICON_SERVICE_BIN" "$ICON_SERVICE/Contents/MacOS/VaneIconService"
+# Site web apps (Add to Dock): the template the installer copies to ~/Applications, and the
+# unsandboxed installer itself. WebApp.entitlements rides in the installer, which signs each
+# copy with it. See docs/superpowers/specs/2026-12-15-site-web-apps-design.md.
+WEBAPP_HOST="$APP/Contents/Library/WebAppHost.app"
+mkdir -p "$WEBAPP_HOST/Contents/MacOS" "$WEBAPP_HOST/Contents/Resources"
+cp installer/WebAppHost-Info.plist "$WEBAPP_HOST/Contents/Info.plist"
+cp "$WEBAPP_HOST_BIN" "$WEBAPP_HOST/Contents/MacOS/VaneWebApp"
+WEBAPP_INSTALLER="$APP/Contents/XPCServices/io.github.notnaki.vane.WebAppInstaller.xpc"
+mkdir -p "$WEBAPP_INSTALLER/Contents/MacOS" "$WEBAPP_INSTALLER/Contents/Resources"
+cp installer/WebAppInstaller-Info.plist "$WEBAPP_INSTALLER/Contents/Info.plist"
+cp installer/WebApp.entitlements "$WEBAPP_INSTALLER/Contents/Resources/"
+cp "$WEBAPP_INSTALLER_BIN" "$WEBAPP_INSTALLER/Contents/MacOS/VaneWebAppInstaller"
 # The Icon Composer output. Assets.car carries the Tahoe icon the system shapes itself
 # (read via CFBundleIconName); the .icns is the compatibility plate. The .icns alone would
 # make Tahoe draw a second squircle under an already-rounded bitmap, so both ship.
@@ -270,12 +289,17 @@ if [ -n "${SIGN_ID:-}" ]; then
   # signing it with the browser's entitlements would reproduce update quarantine.
   codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$INSTALLER"
   codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$ICON_SERVICE"
+  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$WEBAPP_INSTALLER"
+  codesign --force --options runtime --timestamp --entitlements installer/WebApp.entitlements \
+    --sign "$SIGN_ID" "$WEBAPP_HOST"
   codesign --force --options runtime --timestamp --entitlements "$ENT" \
     --sign "$SIGN_ID" "$APP"
   echo "OK: signed with Developer ID ($SIGN_ID)"
 else
   codesign --force --sign - "$INSTALLER"
   codesign --force --sign - "$ICON_SERVICE"
+  codesign --force --sign - "$WEBAPP_INSTALLER"
+  codesign --force --entitlements installer/WebApp.entitlements --sign - "$WEBAPP_HOST"
   codesign --force --entitlements "$ENT" --sign - "$APP"
   echo "OK: signed (ad-hoc)"
 fi
@@ -298,6 +322,11 @@ codesign --verify --deep --strict "$APP"
 INSTALLER_ENTS="$(codesign -d --entitlements - --xml "$INSTALLER" 2>&1)"
 if echo "$INSTALLER_ENTS" | grep -q "com.apple.security.app-sandbox"; then
   echo "FAIL: update installer must run outside the browser sandbox"; exit 1
+fi
+
+WEBAPP_INSTALLER_ENTS="$(codesign -d --entitlements - --xml "$WEBAPP_INSTALLER" 2>&1)"
+if echo "$WEBAPP_INSTALLER_ENTS" | grep -q "com.apple.security.app-sandbox"; then
+  echo "FAIL: web app installer must run outside the browser sandbox (or its apps are quarantined)"; exit 1
 fi
 
 ICON_SERVICE_ENTS="$(codesign -d --entitlements - --xml "$ICON_SERVICE" 2>&1)"

@@ -1,0 +1,262 @@
+import AppKit
+import WebKit
+
+// The host every site web app runs: one window, one page, no browser chrome. Vane copies this
+// bundle to ~/Applications/<Name>.app and writes the site into its Info.plist (see
+// WebAppRules and the WebAppInstaller service). Compiled by make-app.sh with
+// Sources/VaneCore/WebApps.swift; it must stay small and never import Vane's modules.
+//
+// ponytail: no find-in-page, no URL field, no notifications in v1. See the design doc.
+
+@MainActor final class WebApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
+                                WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    let start: URL
+    let scope: URL
+    var window: NSWindow!
+    var web: WKWebView!
+    /// Popups the page opened (sign-in windows). They go wherever they are sent.
+    var popups: [NSWindow: WKWebView] = [:]
+
+    override init() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        start = (info[WebAppRules.startKey] as? String).flatMap(URL.init(string:)) ?? URL(string: "about:blank")!
+        scope = (info[WebAppRules.scopeKey] as? String).flatMap(URL.init(string:)) ?? start
+    }
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        NSApp.mainMenu = menu()
+        let config = WKWebViewConfiguration()
+        config.preferences.isElementFullscreenEnabled = true
+        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.allowsBackForwardNavigationGestures = true
+        web.allowsMagnification = true
+
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        window.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
+        window.isReleasedWhenClosed = false
+        window.contentView = web
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.center()
+        window.setFrameAutosaveName("main")
+        window.delegate = self
+        window.makeKeyAndOrderFront(nil)
+
+        // The login Vane hands over once, at the first launch after Add to Dock. Imported
+        // before the first load, then dropped from the environment.
+        let pending = ProcessInfo.processInfo.environment[WebAppRules.cookiesEnv]
+        unsetenv(WebAppRules.cookiesEnv)
+        let cookies = pending.map(WebAppRules.decodeCookies) ?? []
+        Task {
+            let store = web.configuration.websiteDataStore.httpCookieStore
+            for cookie in cookies { await store.setCookie(cookie) }
+            if web.url == nil { web.load(URLRequest(url: start)) }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { window.makeKeyAndOrderFront(nil) }
+        return true
+    }
+
+    func application(_ app: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if WebAppRules.inScope(url, scope: scope) {
+                web.load(URLRequest(url: url)); window.makeKeyAndOrderFront(nil)
+            } else { NSWorkspace.shared.open(url) }
+        }
+    }
+
+    func windowWillClose(_ note: Notification) {
+        guard let closing = note.object as? NSWindow, closing !== window else { return }
+        popups[closing] = nil
+    }
+
+    // MARK: Navigation
+
+    func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url else { decisionHandler(.cancel); return }
+        let scheme = url.scheme?.lowercased() ?? ""
+        if !["http", "https", "about", "blob", "data"].contains(scheme) {
+            // mailto:, tel:, zoommtg: … belong to other apps.
+            decisionHandler(.cancel); NSWorkspace.shared.open(url); return
+        }
+        if action.shouldPerformDownload { decisionHandler(.download); return }
+        // Popups are sign-in hops; they may go anywhere. The app's own window stays in scope.
+        guard w === web, action.targetFrame?.isMainFrame == true,
+              ["http", "https"].contains(scheme), !WebAppRules.inScope(url, scope: scope)
+        else { decisionHandler(.allow); return }
+        // Out of scope but a redirect or script step of an in-scope load (e.g. a sign-in
+        // bounce): let it through; only a user's link click leaves the app.
+        if action.navigationType == .linkActivated {
+            decisionHandler(.cancel); NSWorkspace.shared.open(url)
+        } else { decisionHandler(.allow) }
+    }
+
+    func webView(_ w: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(response.canShowMIMEType ? .allow : .download)
+    }
+
+    func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String) async -> URL? {
+        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let name = (suggestedFilename as NSString).lastPathComponent
+        var target = folder.appendingPathComponent(name.isEmpty ? "download" : name)
+        var n = 2
+        let base = target.deletingPathExtension().lastPathComponent, ext = target.pathExtension
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"); n += 1
+        }
+        return target
+    }
+
+    func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
+        if w === web, let title = w.title, !title.isEmpty { window.subtitle = title }
+    }
+
+    // MARK: Pages the site opens
+
+    func webView(_ w: WKWebView, createWebViewWith config: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // A plain link with target=_blank: in scope it stays here, else the browser.
+        if action.navigationType == .linkActivated, let url = action.request.url {
+            if WebAppRules.inScope(url, scope: scope) { web.load(action.request) }
+            else { NSWorkspace.shared.open(url) }
+            return nil
+        }
+        let child = WKWebView(frame: .zero, configuration: config)
+        child.navigationDelegate = self
+        child.uiDelegate = self
+        let size = NSSize(width: windowFeatures.width?.doubleValue ?? 520, height: windowFeatures.height?.doubleValue ?? 640)
+        let popup = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        popup.isReleasedWhenClosed = false
+        popup.contentView = child
+        popup.delegate = self
+        popup.center()
+        popup.makeKeyAndOrderFront(nil)
+        popups[popup] = child
+        return child
+    }
+
+    func webViewDidClose(_ w: WKWebView) {
+        if let popup = popups.first(where: { $0.value === w })?.key { popup.close() }
+    }
+
+    func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo) async {
+        let alert = NSAlert(); alert.messageText = message
+        alert.runModal()
+    }
+
+    func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo) async -> Bool {
+        let alert = NSAlert(); alert.messageText = message
+        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    func webView(_ w: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        return panel.runModal() == .OK ? panel.urls : nil
+    }
+
+    // MARK: Menu
+
+    @objc func openInVane(_ sender: Any?) {
+        guard let url = web.url,
+              let vane = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.notnaki.vane")
+        else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: vane, configuration: NSWorkspace.OpenConfiguration())
+    }
+    @objc func goHome(_ sender: Any?) { web.load(URLRequest(url: start)) }
+    @objc func zoomIn(_ sender: Any?) { web.pageZoom = min(web.pageZoom + 0.1, 3) }
+    @objc func zoomOut(_ sender: Any?) { web.pageZoom = max(web.pageZoom - 0.1, 0.5) }
+    @objc func actualSize(_ sender: Any?) { web.pageZoom = 1 }
+
+    func menu() -> NSMenu {
+        let name = ProcessInfo.processInfo.processName
+        func sub(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = NSMenu(title: title)
+            items.forEach { item.submenu!.addItem($0) }
+            return item
+        }
+        func it(_ title: String, _ action: Selector?, _ key: String = "",
+                _ mods: NSEvent.ModifierFlags = .command, target: AnyObject? = nil) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = mods
+            item.target = target
+            return item
+        }
+        let root = NSMenu()
+        root.addItem(sub(name, [
+            it("About \(name)", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            .separator(),
+            it("Open in Vane", #selector(openInVane(_:)), "o", [.command, .shift], target: self),
+            .separator(),
+            it("Hide \(name)", #selector(NSApplication.hide(_:)), "h"),
+            it("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            it("Show All", #selector(NSApplication.unhideAllApplications(_:))),
+            .separator(),
+            it("Quit \(name)", #selector(NSApplication.terminate(_:)), "q"),
+        ]))
+        root.addItem(sub("File", [
+            it("Close Window", #selector(NSWindow.performClose(_:)), "w"),
+            it("Print…", #selector(NSView.printView(_:)), "p"),
+        ]))
+        root.addItem(sub("Edit", [
+            it("Undo", Selector(("undo:")), "z"),
+            it("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            it("Cut", #selector(NSText.cut(_:)), "x"),
+            it("Copy", #selector(NSText.copy(_:)), "c"),
+            it("Paste", #selector(NSText.paste(_:)), "v"),
+            it("Select All", #selector(NSText.selectAll(_:)), "a"),
+        ]))
+        root.addItem(sub("View", [
+            it("Reload Page", #selector(WKWebView.reload(_:)), "r"),
+            .separator(),
+            it("Actual Size", #selector(actualSize(_:)), "0", target: self),
+            it("Zoom In", #selector(zoomIn(_:)), "+", target: self),
+            it("Zoom Out", #selector(zoomOut(_:)), "-", target: self),
+            .separator(),
+            it("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+        ]))
+        root.addItem(sub("History", [
+            it("Back", #selector(WKWebView.goBack(_:)), "["),
+            it("Forward", #selector(WKWebView.goForward(_:)), "]"),
+            it("Home", #selector(goHome(_:)), "h", [.command, .shift], target: self),
+        ]))
+        let window = sub("Window", [
+            it("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            it("Zoom", #selector(NSWindow.performZoom(_:))),
+        ])
+        NSApp.windowsMenu = window.submenu
+        root.addItem(window)
+        return root
+    }
+}
+
+let app = NSApplication.shared
+let delegate = WebApp()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

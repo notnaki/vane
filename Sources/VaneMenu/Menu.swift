@@ -697,6 +697,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         item(.savePageAs) { savePageAs() },
         item(.printPage) { printPage() },
         item(.sharePage) { sharePage() },
+        validated(item(.addToDock) { WebApps.addToDock(Windows.current?.active) }) {
+            WebApps.canAdd(Windows.current?.active)
+        },
     ]))
     // Every one of these is a standard selector with no target, which is what carries ⌘Z,
     // ⌘X, ⌘C, ⌘V and ⌘A down the responder chain into the address bar, a rename field and

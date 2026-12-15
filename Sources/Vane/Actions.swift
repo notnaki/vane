@@ -131,6 +131,7 @@ extension PaletteCommand {
                 // document. Restore this the day Print goes through
                 // `WKWebView.printOperation(with:)`, which is Menu.swift's fix to make.
                 PaletteCommand(.savePageAs, icon: "square.and.arrow.down"),
+                PaletteCommand(.addToDock, icon: "dock.rectangle"),
                 PaletteCommand("Rename Tab", icon: "pencil") { TabActions.renameTab(tab) },
                 PaletteCommand("Duplicate Tab", icon: "plus.square.on.square") {
                     TabActions.duplicate(tab, in: store)
