@@ -409,45 +409,7 @@ import WebKit
         ToolsHooks.httpsOnlyConfirm(url, profileID)
     }
 
-    static func interstitial(for url: URL, sentinel: URL) -> String {
-        ToolsHooks.httpsOnlyInterstitial(url, sentinel)
-    // MARK: - The interstitial
-
-    /// Same visual language as `ErrorPage.html` — same tokens, same type, same card — because
-    /// they are the same kind of moment and should not look like two different browsers.
-    /// The order of the actions is the message: Go Back is the button, continuing is a line
-    /// of muted text underneath it.
     package static func interstitial(for url: URL, sentinel: URL) -> String {
-        let host = url.host ?? url.absoluteString
-        let shown = url.absoluteString
-        let go = sentinel.absoluteString
-        return """
-        <!doctype html>
-        <html><head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>\(Export.escape(host)) doesn’t support https</title>
-        <style>
-        \(PageStyle.css)
-          .risky { display: block; margin-top: 1.5rem; font-size: 13px; color: var(--dim); }
-          .risky a { color: var(--dim); }
-          .code { margin-top: 1.75rem; font-size: 11px; color: var(--dim);
-                  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-        </style>
-        </head><body><main>
-          <h1>This site doesn’t support a secure connection</h1>
-          <p>Vane asked \(Export.escape(host)) for an encrypted connection and did not get one — it
-             either sent Vane back to plain http or never answered on the secure port.
-             Everything you send here, and everything you read here, would travel in the clear,
-             where anyone on the network between you and it can read it or change it on the
-             way.</p>
-          <code class="url">\(Export.escape(shown))</code>
-          <button onclick="history.back()">Go Back</button>
-          <span class="risky">Sure it’s safe?
-            <a href="\(Export.escape(go))">Continue to the insecure site</a> —
-            Vane will ask once more, and will remember your answer for \(Export.escape(host)) only.</span>
-          <div class="code">HTTPS-only mode</div>
-        </main></body></html>
-        """
+        ToolsHooks.httpsOnlyInterstitial(url, sentinel)
     }
 }
