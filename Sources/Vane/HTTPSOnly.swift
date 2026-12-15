@@ -382,15 +382,6 @@ import VaneCore
                profileID: profileID, portal: portal, now: now)
     }
 
-    /// A server redirect of the navigation before it: WebKit's `_isRedirect`, read like
-    /// `PopupPolicy.userInitiated` (never KVC).
-    nonisolated static func isRedirect(_ action: NSObject) -> Bool {
-        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
-        let sel = NSSelectorFromString("_isRedirect")
-        guard action.responds(to: sel), let imp = action.method(for: sel) else { return false }
-        return unsafeBitCast(imp, to: Getter.self)(action, sel)
-    }
-
     // MARK: - The way back out
 
     /// The interstitial has no script bridge — it is loaded with `loadSimulatedRequest` into

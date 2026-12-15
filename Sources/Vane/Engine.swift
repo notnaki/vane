@@ -1249,6 +1249,8 @@ package struct TitleReveal: Equatable, Sendable {
         generatedSubmission = nil
         guard !tornDown, !suspended, let url else { return }
         httpsOnlyContinuation = nil
+        // Anything you load yourself ends the way to a Wi-Fi login page; the check's own load doesn't.
+        if url.host != CaptivePortal.probe.host { portalChain = false }
         if committedURL == nil {
             initialRequestedURL = url
             if !editing { address = url.absoluteString }
@@ -2352,11 +2354,11 @@ package struct TitleReveal: Equatable, Sendable {
         // failed" offers none.
         let http = HTTPSOnly.downgradeOffer(after: error, url: failed, profileID: profileID)
         // A Wi-Fi network that wants a login first: this tab opens its login page. The check
-        // takes up to 5 s; if by then you've gone elsewhere, the tab is left alone.
+        // takes up to 5 s; if by then you've gone elsewhere (another site), the tab is left alone.
         let shown = (http ?? failed).host
         CaptivePortal.check(after: error) { [weak self, weak w] portal in
             guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended,
-                  !w.isLoading, w.url?.host == shown else { return }
+                  w.url?.host == shown else { return }
             self.portalChain = true
             w.load(URLRequest(url: portal))
         }
@@ -2731,11 +2733,8 @@ package struct TitleReveal: Equatable, Sendable {
             }
             return
         }
-        if navigationAction.targetFrame?.isMainFrame == true, !HTTPSOnly.isRedirect(navigationAction),
-           navigationAction.request.url?.host != CaptivePortal.probe.host {
-            portalChain = false
-        }
-        switch HTTPSOnly.decide(navigationAction, profileID: profileID, portal: portalChain) {
+        // The login page's own forms, links and script redirects stay on http until the network lets Apple answer.
+        switch HTTPSOnly.decide(navigationAction, profileID: profileID, portal: portalChain && CaptivePortal.active) {
         case .allow:
             if navigationAction.targetFrame?.isMainFrame == true {
                 if navigationAction.request.url != httpsOnlyContinuation?.target { httpsOnlyContinuation = nil }
