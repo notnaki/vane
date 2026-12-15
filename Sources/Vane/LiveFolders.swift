@@ -12,7 +12,12 @@ import SwiftUI
 /// `Folder`, the sidebar or the reconcile changes for it. A protocol here would be a
 /// dispatch table with one entry.
 package enum LiveSource: Codable, Equatable, Sendable {
+    /// GitHub pull requests. The only kind stored under `Folder`'s old `live` key.
     case github(GitHubQuery)
+    /// GitHub issues: the same query, searched with `is:issue`.
+    case issues(GitHubQuery)
+    /// An RSS or Atom feed.
+    case feed(FeedSource)
 
     /// The source with the check-dot switch left out: what the search itself asks.
     package var ignoringChecks: LiveSource {
@@ -24,9 +29,50 @@ package enum LiveSource: Codable, Equatable, Sendable {
     /// What the folder's "Edit…" sheet opens on, and what a nameless folder is called.
     package var title: String {
         switch self {
-        case .github(let q): q.filter.title
+        case .github(let q), .issues(let q): q.filter.title
+        case .feed(let f): f.site
         }
     }
+
+    /// What one row is, for announcements and menu wording.
+    package var noun: String {
+        switch self {
+        case .github: "pull request"
+        case .issues: "issue"
+        case .feed: "post"
+        }
+    }
+
+    /// The GitHub query behind a pull-request or issues folder.
+    package var query: GitHubQuery? {
+        switch self {
+        case .github(let q), .issues(let q): q
+        case .feed: nil
+        }
+    }
+
+    package var isIssues: Bool { if case .issues = self { true } else { false } }
+}
+
+/// What a feed folder follows: the resolved feed address (never the page it was found on)
+/// and the site's name, shown under each row.
+package struct FeedSource: Codable, Equatable, Sendable {
+    package var url: String
+    package var site: String
+
+    package init(url: String, site: String) {
+        self.url = url
+        self.site = site
+    }
+}
+
+/// `Folder.newLive`'s box: a kind this build does not know decodes as nil rather than
+/// throwing, so a folder made by a newer build still loads, as a plain folder.
+struct LenientLiveSource: Codable, Equatable, Sendable {
+    var source: LiveSource?
+    init(_ source: LiveSource) { self.source = source }
+    init(from decoder: Decoder) throws { source = try? LiveSource(from: decoder) }
+    func encode(to encoder: Encoder) throws { try source.encode(to: encoder) }
 }
 
 /// What a GitHub live folder tracks: one of Arc's four "about me" filters, optionally

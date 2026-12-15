@@ -21,7 +21,25 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
     /// ordinary folder and on every folder saved before Live Folders existed — which is why
     /// it is an Optional with a default rather than a `kind` every folder has to answer.
     /// See LiveFolders.swift.
-    package var live: LiveSource? = nil
+    ///
+    /// Stored under two keys. Pull requests stay under `live`, the one key every build reads.
+    /// Every newer kind goes under `liveSource`, which older builds ignore. An older build
+    /// decodes `live` with a plain enum, so an unknown case there would fail the folder and,
+    /// through `Pins`' `try?`, the whole Pinned section. Under its own key, the same folder
+    /// reaches an older build as a plain folder that keeps its rows. This build reads an
+    /// unknown kind under `liveSource` as nil for the same reason (`LenientLiveSource`).
+    package var live: LiveSource? {
+        get { legacyLive ?? newLive?.source }
+        set {
+            if case .github? = newValue {
+                legacyLive = newValue; newLive = nil
+            } else {
+                legacyLive = nil; newLive = newValue.map(LenientLiveSource.init)
+            }
+        }
+    }
+    var legacyLive: LiveSource? = nil
+    var newLive: LenientLiveSource? = nil
     /// The rows the live source put here, by the url each stands for. Written down with the
     /// folder, and the *only* thing that says which rows are the folder's own work: a page
     /// you dragged into a live folder is not in here, so a refresh never closes it, never
@@ -55,6 +73,13 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
     package var groupColor: String? = nil
 
     package static let defaultIcon = "folder"
+
+    // Spelled out only to put `legacyLive` and `newLive` under their keys (see `live`).
+    enum CodingKeys: String, CodingKey {
+        case id, name, icon, collapsed, requiresAuthentication, owned, dismissed
+        case extensionOwner, groupColor
+        case legacyLive = "live", newLive = "liveSource"
+    }
 
     /// True when `icon` is something to draw as text rather than to look up in SF Symbols.
     package var iconIsEmoji: Bool { !icon.allSatisfy(\.isASCII) }

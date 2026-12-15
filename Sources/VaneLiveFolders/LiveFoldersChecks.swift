@@ -631,6 +631,57 @@ extension GitHub {
                !ExternalApps.webSchemes.contains(ExternalApps.ownScheme))
 
         out += LiveCredentialCache.check()
+        out += LiveSource.storageCheck()
         return out
+    }
+}
+
+/// The shape an older build decodes a folder with: `live` is the only source it knows, and
+/// `.github` the only case. A new kind must come through it as a plain folder.
+private struct OldFolder: Codable {
+    enum OldSource: Codable { case github(GitHubQuery) }
+    var id: UUID
+    var name: String
+    var live: OldSource?
+}
+
+extension LiveSource {
+    static func storageCheck() -> [(String, Bool)] {
+        func json(_ source: LiveSource?) -> Data? {
+            var f = Folder(id: UUID(), name: "x")
+            f.live = source
+            return try? JSONEncoder().encode(f)
+        }
+        func old(_ source: LiveSource) -> OldFolder? {
+            json(source).flatMap { try? JSONDecoder().decode(OldFolder.self, from: $0) }
+        }
+        func roundTrip(_ source: LiveSource) -> LiveSource? {
+            json(source).flatMap { try? JSONDecoder().decode(Folder.self, from: $0) }?.live
+        }
+        let feed = LiveSource.feed(FeedSource(url: "https://ex.com/feed.xml", site: "Ex"))
+        let issues = LiveSource.issues(GitHubQuery(filter: .assigned))
+        var oldPR = false
+        if case .github? = old(.github(GitHubQuery()))?.live { oldPR = true }
+        let future = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"x","icon":"folder","collapsed":false,"liveSource":{"linear":{}}}"#
+        let futureFolder = try? JSONDecoder().decode(Folder.self, from: Data(future.utf8))
+        var switched = Folder(id: UUID(), name: "x")
+        switched.live = .github(GitHubQuery())
+        switched.live = issues
+        let switchedJSON = (try? JSONEncoder().encode(switched))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        return [
+            ("an issues folder reads as a plain folder on an older build",
+             old(issues) != nil && old(issues)?.live == nil),
+            ("a feed folder reads as a plain folder on an older build",
+             old(feed) != nil && old(feed)?.live == nil),
+            ("a pull-request folder keeps the key older builds read", oldPR),
+            ("new kinds round-trip", roundTrip(issues) == issues && roundTrip(feed) == feed
+                && roundTrip(.github(GitHubQuery())) == .github(GitHubQuery())),
+            ("an unknown future kind decodes as no source, not a failure",
+             futureFolder != nil && futureFolder?.live == nil),
+            ("switching pull requests to issues leaves no old key behind",
+             switchedJSON?["live"] == nil && switchedJSON?["liveSource"] != nil
+                && switched.live == issues),
+        ]
     }
 }
