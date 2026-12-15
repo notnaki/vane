@@ -34,4 +34,7 @@ import WebKit
     package static var openManagement: (ExtensionHost, _ selecting: String?, TabStore?) -> Void = { _, _, _ in }
     package static var showDetails: (_ detail: String, _ title: String) -> Void = { _, _ in }
     package static var managementPage: (ExtensionHost, _ openStore: @escaping () -> Void, _ pending: Binding<String?>) -> AnyView = { _, _, _ in AnyView(EmptyView()) }
+    // `chrome.debugger`'s commands (ExtensionDebuggerCommands); the sessions stay in `vane`.
+    package static var debuggerRequest: @MainActor (ExtensionDebugger, ExtensionDebuggerAPI.Request, ExtTab?, WKWebExtensionContext) async throws
+        -> ExtensionBridgeReply = { _, _, _, _ in throw ExtensionHost.Failure("Unknown bridge request.") }
 }

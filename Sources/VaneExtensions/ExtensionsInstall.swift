@@ -53,6 +53,7 @@ extension ExtensionHooks {
         openManagement = { ExtensionManagement.openPage(for: $0, selecting: $1, from: $2) }
         showDetails = { ExtensionManagement.showDetails($0, title: $1) }
         managementPage = { AnyView(ExtensionManagementView(host: $0, inTab: true, openStore: $1, pending: $2)) }
+        debuggerRequest = { try await $0.answer($1, tab: $2, for: $3) }
     }
 }
 
