@@ -11,7 +11,7 @@ import WebKit
 /// ponytail: Web Audio with no media element cannot be paused from here; the toast counts
 /// it as still playing rather than pretending. Add a TabAudio-level pause when someone
 /// hits that.
-@MainActor enum PauseAllMedia {
+@MainActor package enum PauseAllMedia {
     nonisolated static let command = MediaTray.Command.pauseAll
     /// A page's pause handler is page code and may never settle; the toast does not wait on it.
     static let patience: Duration = .seconds(1)
@@ -23,7 +23,7 @@ import WebKit
         init(_ left: Int) { self.left = left }
     }
 
-    static func run() {
+    package static func run() {
         let media = MediaState.shared
         let calls = Set(Suspension.allTabs.filter(\.inMeetCall).map(\.id))
         let frames = media.playingFrames.filter { $0.frame.webView != nil && !calls.contains($0.tab) }

@@ -568,7 +568,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
         }
 
         fileprivate typealias Table = [String: [String: Row]]
-        struct StagedSave: Sendable {
+        package struct StagedSave: Sendable {
             fileprivate let file: URL
             fileprivate let spaces: Set<UUID>
             fileprivate let beforeTable: Table
@@ -775,7 +775,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
                               profileID: UUID, in dir: URL) async -> (succeeded: Bool, change: StagedSave?) {
             await stageSave([space: parked], profileID: profileID, in: dir)
         }
-        static func stageSave(_ changes: [UUID: [String: Parked]],
+        package static func stageSave(_ changes: [UUID: [String: Parked]],
                               profileID: UUID, in dir: URL) async -> (succeeded: Bool, change: StagedSave?) {
             let file = url(for: profileID, in: dir)
             guard !retired.contains(file) else { return (false, nil) }
@@ -821,7 +821,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
 
         /// Repair only rows still owned by this staging receipt. A complete unchanged
         /// batch restores exact generation bytes; partial repairs preserve newer rows.
-        static func repair(_ change: StagedSave) async -> Bool {
+        package static func repair(_ change: StagedSave) async -> Bool {
             guard !retired.contains(change.file), let ownership = change.ownership else { return true }
             let empty: (succeeded: Bool, restored: Set<UUID>) = (true, [])
             let result = await SessionPersistence.shared.repair(ownership) { (ownsFile: Bool) -> ((succeeded: Bool, restored: Set<UUID>), SessionPersistence.RepairDisposition) in

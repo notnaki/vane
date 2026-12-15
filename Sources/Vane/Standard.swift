@@ -17,7 +17,7 @@ import AppKit
 /// shortcuts cannot quietly take ⌘M away.
 ///
 /// Everything here is a pure value — no window server.
-enum Standard {
+package enum Standard {
 
     /// What answers the chord.
     enum Answer: Equatable, Sendable {
@@ -136,7 +136,7 @@ enum Standard {
     /// A standard menu item: the selector from the table, no target, so AppKit dispatches it
     /// down the responder chain. A title the table does not know gets a dead item rather than
     /// a wrong one.
-    @MainActor static func item(_ title: String) -> NSMenuItem {
+    @MainActor package static func item(_ title: String) -> NSMenuItem {
         guard let row = row(title), let name = row.selectorName else {
             return NSMenuItem(title: title, action: nil, keyEquivalent: "")
         }
@@ -156,7 +156,7 @@ enum Standard {
     /// minimise button and the keystroke died there; the menu item greyed out for the same
     /// reason. A child window minimises with its parent anyway, so the parent is the honest
     /// answer.
-    enum MinimizeTarget: Equatable, Sendable {
+    package enum MinimizeTarget: Equatable, Sendable {
         /// The key window itself.
         case key
         /// The window the key one is a child of — a Peek.
@@ -168,7 +168,7 @@ enum Standard {
     }
 
     /// Pure, so `selfcheck --pure` proves the ladder without a window server.
-    nonisolated static func minimizeTarget(hasKey: Bool, keyMiniaturizable: Bool,
+    package nonisolated static func minimizeTarget(hasKey: Bool, keyMiniaturizable: Bool,
                                            keyHasParent: Bool, hasBrowser: Bool,
                                            modal: Bool) -> MinimizeTarget {
         // A modal session owns the app. The "Quit Vane?" card runs `NSApp.runModal(for:)` on

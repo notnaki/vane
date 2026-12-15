@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Transient feedback belongs to the window where the action happened.
-@MainActor final class InteractionFeedback: ObservableObject {
+@MainActor package final class InteractionFeedback: ObservableObject {
     @Published private(set) var copiedURL: String?
     @Published private(set) var copyStamp = UUID()
     @Published private(set) var arrivingTab: UUID?
@@ -34,7 +34,7 @@ import SwiftUI
         return try body()
     }
 
-    func copied(_ url: URL) {
+    package func copied(_ url: URL) {
         copyReset?.cancel()
         copiedURL = url.absoluteString
         copyStamp = UUID()

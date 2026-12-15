@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import vane
 
 struct TabOrganizationSheet: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme

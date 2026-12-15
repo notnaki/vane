@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneMenu
 
 @MainActor final class SpaceLayoutRestoreTests: XCTestCase {
     private func store() -> TabStore {

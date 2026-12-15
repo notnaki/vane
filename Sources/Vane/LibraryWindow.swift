@@ -83,7 +83,7 @@ package enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
 
     /// Never `.history`: that destination raises a window instead of changing the pane, so ⇧⌘L can
     /// never come back to a section that would raise it again.
-    private(set) var section: LibrarySection = .archived
+    package private(set) var section: LibrarySection = .archived
     /// The pane's search field, live as it is typed. One field for whichever section is
     /// showing: it is the same box in the same place, and a query left behind from the
     /// section before would silently hide rows.
@@ -185,7 +185,7 @@ package enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// ⇧⌘L and the footer glyph: the same keystroke that opened it closes it again.
-    static func toggle(_ section: LibrarySection, in store: TabStore?) {
+    package static func toggle(_ section: LibrarySection, in store: TabStore?) {
         guard let store else { return }
         if store.librarySwipeMonitor.intendsOpen(in: store) && shared.section == section {
             close(store, paintFirst: true, toggled: true)

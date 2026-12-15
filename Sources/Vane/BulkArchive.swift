@@ -3,7 +3,7 @@ import SwiftUI
 extension TabStore {
     /// Complete a bulk Today action on the input turn. Animation must not postpone
     /// model changes or select (and resume) a neighbour that is also being archived.
-    @discardableResult func archiveToday(_ ids: [Tab.ID]) -> Int {
+    @discardableResult package func archiveToday(_ ids: [Tab.ID]) -> Int {
         SharedTabs.flush()
         let eligible = Dictionary(accessibleTabs.filter { $0.kind == .today }.map { ($0.id, $0) },
                                   uniquingKeysWith: { first, _ in first })

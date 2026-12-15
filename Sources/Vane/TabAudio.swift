@@ -223,7 +223,7 @@ import WebKit
     /// ponytail: under the JS fallback a tab muted element-by-element reads as not playing,
     /// because that is all the page reports. Ceiling: a second flag in the payload; on the
     /// SPI path — every machine that has `_isPlayingAudio` — this is already right.
-    static func isPlaying(_ tab: Tab) -> Bool { playingIDs.contains(tab.id) }
+    package static func isPlaying(_ tab: Tab) -> Bool { playingIDs.contains(tab.id) }
 
     /// Anything that has to redraw when a tab it is *not* observing changes. The media tray
     /// draws the tab you left, whose row may be scrolled off or in another window's sidebar,
@@ -277,7 +277,7 @@ import WebKit
     }
 
     /// The tab is gone. Without this the maps grow by one entry per tab ever opened.
-    static func forget(_ id: UUID) {
+    package static func forget(_ id: UUID) {
         mutedIDs.remove(id)
         audibleIDs.remove(id)
         playingIDs.remove(id)
@@ -310,7 +310,7 @@ import WebKit
     static func isMuted(_ tab: Tab) -> Bool { mutedIDs.contains(tab.id) }
     static func isMuted(_ id: UUID) -> Bool { mutedIDs.contains(id) }
 
-    static func toggleMute(_ tab: Tab) { setMuted(tab, !isMuted(tab)) }
+    package static func toggleMute(_ tab: Tab) { setMuted(tab, !isMuted(tab)) }
 
     static func setMuted(_ tab: Tab, _ on: Bool) {
         guard tab.easelID == nil else { return }

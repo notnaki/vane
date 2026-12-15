@@ -148,12 +148,12 @@ import WebKit
 
     /// Step up, apply live, and remember it. The persist half is the whole point: without
     /// it these are the old menu items with rounder numbers.
-    static func zoomIn(_ tab: Tab)  { move(tab) { stepUp(from: $0) } }
-    static func zoomOut(_ tab: Tab) { move(tab) { stepDown(from: $0) } }
+    package static func zoomIn(_ tab: Tab)  { move(tab) { stepUp(from: $0) } }
+    package static func zoomOut(_ tab: Tab) { move(tab) { stepDown(from: $0) } }
 
     /// Actual Size. Persisting 100% is defined as *forgetting* the site (see `set`), so
     /// this is also how a user removes an entry without opening any list.
-    static func reset(_ tab: Tab)   { move(tab) { _ in normal } }
+    package static func reset(_ tab: Tab)   { move(tab) { _ in normal } }
 
     private static func move(_ tab: Tab, _ next: (Double) -> Double) {
         guard zoomable(tab), let web = tab.existingWeb else { return }

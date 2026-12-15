@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 import SwiftUI
 @testable import vane
+@testable import VaneMenu
 
 @MainActor final class TabOrganizationTests: XCTestCase {
     private func fixture() -> (TabStore, Space, Space) {

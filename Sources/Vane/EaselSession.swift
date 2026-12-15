@@ -120,13 +120,13 @@ import UniformTypeIdentifiers
 @MainActor package enum EaselWindow {
     private static var capturing: Set<UUID> = []
 
-    static var canOpen: Bool { Windows.current.map { !$0.isPrivate && !$0.isLittle } ?? false }
-    static func open(in store: TabStore?, create: Bool = false) {
+    package static var canOpen: Bool { Windows.current.map { !$0.isPrivate && !$0.isLittle } ?? false }
+    package static func open(in store: TabStore?, create: Bool = false) {
         guard let store, !store.isPrivate, !store.isLittle else { return }
         if create { store.openEasel(create: true) }
         else { Library.open(.easels, in: store) }
     }
-    static func canCapture(in store: TabStore?) -> Bool {
+    package static func canCapture(in store: TabStore?) -> Bool {
         guard let store, !store.isPrivate, store.window?.isKeyWindow == true,
               let source = store.active?.existingWeb?.url, store.active?.easelID == nil else { return false }
         return EaselItem.webURL(source.absoluteString) != nil
@@ -165,7 +165,7 @@ import UniformTypeIdentifiers
 
     /// Capture the page's visible viewport, using its existing authenticated WebKit view.
     /// Freeze the URL and profile before the async snapshot; never save private content.
-    static func capture(in store: TabStore?) {
+    package static func capture(in store: TabStore?) {
         guard canCapture(in: store), let store, let tab = store.active,
               let web = tab.existingWeb, let source = web.url,
               EaselItem.webURL(source.absoluteString) != nil,

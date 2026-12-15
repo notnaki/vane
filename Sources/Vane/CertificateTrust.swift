@@ -183,7 +183,7 @@ import WebKit
         }
     }
 
-    static func forgetAll() {
+    package static func forgetAll() {
         clientSession.forgetAll()
         for k in defaults.dictionaryRepresentation().keys
             where k.hasPrefix(prefix) || k.hasPrefix(legacyPrefix) {

@@ -253,7 +253,7 @@ import WebKit
 
     /// Elect one host per page. Different pages in background windows stay live; only
     /// another presentation of the same tab needs a snapshot.
-    static func refreshPresentation() {
+    package static func refreshPresentation() {
         refreshPresentation(only: nil)
     }
 
@@ -345,6 +345,6 @@ import WebKit
 }
 
 extension TabStore {
-    var sharesTabs: Bool { !isPrivate && !isLittle && currentSpaceID != nil }
+    package var sharesTabs: Bool { !isPrivate && !isLittle && currentSpaceID != nil }
     package func ownsPage(_ tab: Tab) -> Bool { tab.presentationOwner == windowID || !sharesTabs }
 }

@@ -431,8 +431,8 @@ package enum MediaTray {
 /// What the pages are saying, app-wide. One store rather than one per window: a tab belongs
 /// to exactly one window's strip, and the tray in that window is the only thing that reads
 /// its row.
-@MainActor final class MediaState: ObservableObject {
-    static let shared = MediaState()
+@MainActor package final class MediaState: ObservableObject {
+    package static let shared = MediaState()
 
     /// A document token distinguishes even same-origin sibling frames. The WKFrameInfo
     /// that delivered its latest report is also the destination for its controls.
@@ -577,7 +577,7 @@ package enum MediaTray {
         }
     }
 
-    func forget(_ id: UUID) {
+    package func forget(_ id: UUID) {
         // Each published write notifies every observer, even when nothing was removed.
         if reports[id] != nil { reports[id] = nil }
         buckets[id] = nil

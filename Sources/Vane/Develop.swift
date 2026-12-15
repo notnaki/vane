@@ -62,8 +62,8 @@ import WebKit
         _ = inspector.perform(NSSelectorFromString("hide"))
     }
 
-    static func show(_ web: WKWebView?)        { web.map { call($0, "show") } }
-    static func showConsole(_ web: WKWebView?) { web.map { call($0, "showConsole") } }
+    package static func show(_ web: WKWebView?)        { web.map { call($0, "show") } }
+    package static func showConsole(_ web: WKWebView?) { web.map { call($0, "showConsole") } }
 
     /// True when the SPI is actually there, so the menu can disable itself rather than
     /// silently doing nothing.
@@ -86,7 +86,7 @@ import WebKit
             + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"),
     ]
 
-    static var userAgent: String {
+    package static var userAgent: String {
         get { BrowserIdentity.resolve(UserDefaults.vane.string(forKey: "userAgent")) }
         set {
             // Persist the choice of default, rather than pinning a Safari version.

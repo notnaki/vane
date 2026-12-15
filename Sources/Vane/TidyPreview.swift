@@ -26,7 +26,7 @@ import SwiftUI
     }
 
     /// Complete a grouping request using its frozen tab and Space snapshot.
-    func finish(in store: TabStore) {
+    package func finish(in store: TabStore) {
         guard isCurrent(in: store) else {
             Toasts.show("Tabs changed. Run Tidy again to review a fresh proposal.", in: store)
             return

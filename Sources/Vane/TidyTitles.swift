@@ -287,7 +287,7 @@ import Foundation
     /// The url's name as a row carries it into a saved layout, a Space's records or iCloud:
     /// none while a locked row stands for that url, the same check `title(for:)` makes, so
     /// a row saved now does not keep that name as its own.
-    static func portableOverride(for url: URL, in profileID: UUID, besides tab: Tab?) -> String? {
+    package static func portableOverride(for url: URL, in profileID: UUID, besides tab: Tab?) -> String? {
         shadowsLockedRow(url, in: profileID, besides: tab) ? nil : override(for: url, in: profileID)
     }
 
@@ -449,7 +449,7 @@ import Foundation
     /// swipe is built from `spaces.json`, and for the width of that swipe it used to call
     /// every row by its host. Same ladder as `title(for:)`, with the sidecar's saved title
     /// standing in for the live one, and the host only when nothing has ever named the row.
-    static func previewName(for url: URL, in profileID: UUID, saved: String?, stays: Bool = true) -> String {
+    package static func previewName(for url: URL, in profileID: UUID, saved: String?, stays: Bool = true) -> String {
         let raw = previewRaw(saved: saved, url: url)
         if shadowsLockedRow(url, in: profileID, besides: nil) { return raw }
         return rowName(for: url, in: profileID, raw: raw, stays: stays)

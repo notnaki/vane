@@ -156,7 +156,7 @@ import Foundation
         enabled && offersHousekeeping(today: today, threshold: threshold)
     }
 
-    static func shouldOffer(_ store: TabStore) -> Bool {
+    package static func shouldOffer(_ store: TabStore) -> Bool {
         // The same windows `apply` refuses: a private window writes nothing down, so a
         // folder made in one would be a control that only ever says "Nothing to tidy".
         !store.isPrivate && !store.isLittle
@@ -449,7 +449,7 @@ import Foundation
         }
     }
 
-    static func canUndo(_ store: TabStore) -> Bool {
+    package static func canUndo(_ store: TabStore) -> Bool {
         guard let done = saved[ObjectIdentifier(store)]?.last,
               done.space == store.currentSpaceID else { return false }
         return done.folders.allSatisfy {
@@ -473,7 +473,7 @@ import Foundation
     /// where they are, because nothing ever left Today — and then the strip is put back in
     /// the order it had. Only the folders *this tidy* made: a folder the user made during
     /// the tidy, or before it, is not the tidy's to delete.
-    static func undo(_ store: TabStore) {
+    package static func undo(_ store: TabStore) {
         let key = ObjectIdentifier(store)
         guard canUndo(store), let done = saved[key]?.popLast() else { return }
         store.feedback.cancelTidy()
@@ -521,8 +521,8 @@ import Foundation
 /// ponytail: a stamp rather than a token type. Every start bumps it, and a finish that names
 /// an older stamp is a run that was cancelled and replaced — it does not get to put the
 /// spinner away for the run that is still going.
-@MainActor final class TidyProgress: ObservableObject {
-    static let shared = TidyProgress()
+@MainActor package final class TidyProgress: ObservableObject {
+    package static let shared = TidyProgress()
 
     /// The window whose tidy is running, or nil.
     @Published private(set) var running: ObjectIdentifier?
@@ -538,7 +538,7 @@ import Foundation
     /// Say a tidy has started, and get the stamp to hand back to `ended`. `onDeadline` is
     /// called if the run outlives `deadline`, so the caller can cancel its own task.
     @discardableResult
-    func began(_ store: TabStore, onDeadline: @escaping @MainActor () -> Void) -> Int {
+    package func began(_ store: TabStore, onDeadline: @escaping @MainActor () -> Void) -> Int {
         stamp += 1
         let mine = stamp
         running = ObjectIdentifier(store)
@@ -554,7 +554,7 @@ import Foundation
 
     /// A run finished or timed out. Ignored when a newer run has started since — see the
     /// note on the type.
-    func ended(_ mine: Int) {
+    package func ended(_ mine: Int) {
         guard mine == stamp else { return }
         stop()
     }
@@ -568,7 +568,7 @@ import Foundation
     /// Bumping the stamp is what makes that safe: the cancelled run's own `ended` names a
     /// stamp that is no longer current and is ignored, so it cannot put away the spinner of
     /// whatever the user starts next.
-    func cancelled() {
+    package func cancelled() {
         stamp += 1
         stop()
     }
@@ -579,5 +579,5 @@ import Foundation
         running = nil
     }
 
-    func isRunning(_ store: TabStore) -> Bool { running == ObjectIdentifier(store) }
+    package func isRunning(_ store: TabStore) -> Bool { running == ObjectIdentifier(store) }
 }

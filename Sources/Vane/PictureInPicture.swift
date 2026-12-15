@@ -277,7 +277,7 @@ extension WKContentWorld {
         }
     }
 
-    static func toggle(_ tab: Tab?) {
+    package static func toggle(_ tab: Tab?) {
         guard let tab else { return }
         if tab.inMeetCall { CallPopout.toggle(tab); return }
         if tab.pictureInPicture {

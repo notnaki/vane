@@ -71,12 +71,12 @@ import SwiftUI
 
     /// Serif by default — this is a reading view, and the point of it is to not look like a
     /// web page.
-    static var serif: Bool {
+    package static var serif: Bool {
         get { UserDefaults.vane.object(forKey: "readerSerif") as? Bool ?? true }
         set { UserDefaults.vane.set(newValue, forKey: "readerSerif") }
     }
 
-    static var lineSpacing: Double {
+    package static var lineSpacing: Double {
         get {
             let value = UserDefaults.vane.object(forKey: "readerLineSpacing") as? Double ?? 1.65
             return value.isFinite ? min(max(value, 1.35), 2.1) : 1.65
@@ -84,19 +84,19 @@ import SwiftUI
         set { UserDefaults.vane.set(newValue.isFinite ? min(max(newValue, 1.35), 2.1) : 1.65, forKey: "readerLineSpacing") }
     }
 
-    static var readingWidth: Int {
+    package static var readingWidth: Int {
         get { min(max(UserDefaults.vane.object(forKey: "readerWidth") as? Int ?? 68, 44), 90) }
         set { UserDefaults.vane.set(min(max(newValue, 44), 90), forKey: "readerWidth") }
     }
 
-    static let spacingChoices: [(String, Double)] = [("Compact", 1.4), ("Standard", 1.65), ("Relaxed", 1.9)]
-    static let widthChoices: [(String, Int)] = [("Narrow", 52), ("Standard", 68), ("Wide", 82)]
+    package static let spacingChoices: [(String, Double)] = [("Compact", 1.4), ("Standard", 1.65), ("Relaxed", 1.9)]
+    package static let widthChoices: [(String, Int)] = [("Narrow", 52), ("Standard", 68), ("Wide", 82)]
 
-    static func setLineSpacing(_ value: Double, in tab: Tab?) {
+    package static func setLineSpacing(_ value: Double, in tab: Tab?) {
         lineSpacing = value; applyPreferences(in: tab)
     }
 
-    static func setReadingWidth(_ value: Int, in tab: Tab?) {
+    package static func setReadingWidth(_ value: Int, in tab: Tab?) {
         readingWidth = value; applyPreferences(in: tab)
     }
 
@@ -130,12 +130,12 @@ import SwiftUI
     private static let sansStack =
         #"-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif"#
 
-    static func adjustFontSize(_ delta: Int, in tab: Tab?) {
+    package static func adjustFontSize(_ delta: Int, in tab: Tab?) {
         fontSize = fontSize + delta
         applyPreferences(in: tab)
     }
 
-    static func setSerif(_ on: Bool, in tab: Tab?) {
+    package static func setSerif(_ on: Bool, in tab: Tab?) {
         serif = on
         applyPreferences(in: tab)
     }
@@ -153,7 +153,7 @@ import SwiftUI
         return isEnough(words: p.words)
     }
 
-    static func toggle(_ tab: Tab) { isOn(tab) ? exit(tab) : enter(tab) }
+    package static func toggle(_ tab: Tab) { isOn(tab) ? exit(tab) : enter(tab) }
 
     static func enter(_ tab: Tab) {
         guard tab.easelID == nil, !isOn(tab), let web = tab.existingWeb,

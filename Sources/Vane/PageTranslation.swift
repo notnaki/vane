@@ -96,6 +96,60 @@ import VaneCore
     /// session from another tab. The work is VaneTranslation's (`TranslationHooks`).
     static func toggle(_ tab: Tab?, in store: TabStore? = Windows.current, automatic: Bool = false) {
         TranslationHooks.toggle(tab, store, automatic)
+    /// session from another tab.
+    package static func toggle(_ tab: Tab?, in store: TabStore? = Windows.current, automatic: Bool = false) {
+        guard let tab, tab.easelID == nil, let web = tab.existingWeb else { return }
+        shared.offers[tab.id] = nil
+        if isOn(tab) {
+            shared.tabs[tab.id] = nil
+            if let s = site(of: tab) { shared.answered[tab.id] = (s, false) }
+            web.evaluateJavaScript(restoreJS, in: nil, in: world) { _ in }
+            SiteChanges.shared.bump()
+            return
+        }
+        guard let store, !shared.collecting.contains(tab.id),
+              !shared.pending.values.contains(where: { $0.tab === tab }) else { return }
+        let generation = tab.readingDocumentGeneration
+        let id = UUID()
+        shared.collecting.insert(tab.id)
+        Task {
+            defer { shared.collecting.remove(tab.id) }
+            let result = try? await web.callAsyncJavaScript(collectJS, arguments: ["id": id.uuidString],
+                                                            contentWorld: world) as? [String: Any]
+            // A download or a 204 that began meanwhile is not "nothing to translate".
+            guard tab.readingDocumentGeneration == generation else { return }
+            guard let result, let texts = result["texts"] as? [String], !texts.isEmpty else {
+                if !automatic { Toasts.show("Nothing on this page to translate", in: store) }
+                return
+            }
+            let target = preferredLanguage()
+            let source = sourceLanguage(lang: result["lang"] as? String, sample: texts)
+            if let source, sameLanguage(source, target) {
+                if !automatic { Toasts.show("This page is already in \(name(of: target))", in: store) }
+                return
+            }
+            if let source, await LanguageAvailability().status(from: source, to: target) == .unsupported {
+                if !automatic { Toasts.show("Translation from \(name(of: source)) isn't available", in: store) }
+                return
+            }
+            // The awaits above can outlast a navigation; a job for the old text must not land.
+            guard tab.readingDocumentGeneration == generation else { return }
+            let window = ObjectIdentifier(store)
+            if automatic, busy(window, besides: tab) {
+                if let source, let host = web.url?.host() {
+                    shared.offers[tab.id] = Offer(host: host, language: name(of: source))
+                }
+                return
+            }
+            // A job still running in this window is cancelled by the new configuration
+            // below; `stopped` puts its page back and says so.
+            shared.pending[window] = Job(tab: tab, id: id, texts: texts)
+            if let s = site(of: tab) { shared.answered[tab.id] = (s, true) }
+            let config = TranslationSession.Configuration(source: source, target: target)
+            // An equal configuration would not restart the task; invalidating it does.
+            if shared.configs[window] == config { shared.configs[window]?.invalidate() }
+            else { shared.configs[window] = config }
+        }
     }
 
     /// Runs inside `.translationTask` for `window`; VaneTranslation sends batches back to

@@ -8,6 +8,7 @@ import VaneEasel
 import VaneCore
 import VaneUpdater
 import VaneExtensions
+import VaneMenu
 import SwiftUI
 
 // ponytail: no AppDelegate, no @main App struct — plain bootstrap, same shape as Vesta.

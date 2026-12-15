@@ -73,8 +73,8 @@ struct TabSwitcher: Equatable {
 /// first ⌃⇥ until ⌃ comes up, and owns the two event monitors that make that work: a
 /// `.flagsChanged` one to see ⌃ let go, and a `.keyDown` one for Escape and ⌃W. ⌃⇥ itself
 /// keeps arriving through the ordinary keybinding route (`Menu.swift` → `step`).
-@MainActor final class TabSwitching: ObservableObject {
-    static let shared = TabSwitching()
+@MainActor package final class TabSwitching: ObservableObject {
+    package static let shared = TabSwitching()
 
     @Published private(set) var state: TabSwitcher?
     /// The row is drawn only once ⌃ has been held past `Look.switcherDelay`. A tap that is
@@ -87,7 +87,7 @@ struct TabSwitcher: Equatable {
     private var reveal: Task<Void, Never>?
 
     /// ⌃⇥ (+1) and ⌃⇧⇥ (−1): open on the first press, move on every one after.
-    func step(_ delta: Int) {
+    package func step(_ delta: Int) {
         if state != nil { state?.advance(by: delta); return }
         // The switcher walks a window's strip, and a Little Arc has one page and no strip.
         guard let s = Windows.main else { return }
