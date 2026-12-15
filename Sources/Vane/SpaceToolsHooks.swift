@@ -8,7 +8,6 @@ import SwiftUI
     package static var templatesSheet: (_ store: TabStore, _ request: WorkspaceSheetRequest) -> AnyView = { _, _ in AnyView(EmptyView()) }
     package static var makeThemeEditor: (_ store: TabStore, _ space: Space, _ naming: Bool,
                                          _ canEdit: @escaping () -> Bool, _ saveSpace: ((Space) -> Void)?) -> AnyView = { _, _, _, _, _ in AnyView(EmptyView()) }
-    package static var iconPicker: (_ current: String, _ pick: @escaping (String) -> Void) -> AnyView = { _, _ in AnyView(EmptyView()) }
     package static var siteControls: (_ tab: Tab) -> AnyView = { _ in AnyView(EmptyView()) }
     /// The Space icon popover's content (VaneSpaceTools' `SpaceIcons`).
     package static var spaceIcons: (_ store: TabStore, _ space: Space) -> AnyView = { _, _ in AnyView(EmptyView()) }
