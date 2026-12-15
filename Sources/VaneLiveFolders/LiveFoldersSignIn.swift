@@ -141,7 +141,9 @@ extension LiveFolders {
             let retryAfter = http?.value(forHTTPHeaderField: "Retry-After")
             if let trouble = GitHub.trouble(status: status, remaining: remaining,
                                            retryAfter: retryAfter, message: message) {
-                if trouble == .rateLimited {
+                // GraphQL (the one request with a body) has its own allowance; running it
+                // out must not hold up the search.
+                if trouble == .rateLimited, body == nil {
                     let resume = GitHub.rateLimitResume(retryAfter: retryAfter,
                         reset: http?.value(forHTTPHeaderField: "X-RateLimit-Reset"),
                         remaining: remaining, now: .now)

@@ -14,6 +14,13 @@ import SwiftUI
 package enum LiveSource: Codable, Equatable, Sendable {
     case github(GitHubQuery)
 
+    /// The source with the check-dot switch left out: what the search itself asks.
+    package var ignoringChecks: LiveSource {
+        switch self {
+        case .github(var q): q.checks = true; return .github(q)
+        }
+    }
+
     /// What the folder's "Edit…" sheet opens on, and what a nameless folder is called.
     package var title: String {
         switch self {
@@ -192,7 +199,9 @@ package enum GitHub {
             switch rollup {
             case "SUCCESS": self = .passing
             case "FAILURE", "ERROR": self = .failing
-            case "PENDING", "EXPECTED": self = .pending
+            case "PENDING": self = .pending
+            // EXPECTED (a required status nobody has posted yet) can stay that way for good,
+            // and a pending dot would keep the folder on the one-minute clock forever.
             default: return nil
             }
         }
@@ -486,7 +495,8 @@ extension TabStore {
             // A different search is a different view, and what was hidden from the old one
             // has nothing to say about this one. A rename is not: the folder still shows the
             // same pull requests, minus the ones taken out of it.
-            if $0.live != source { $0.dismissed = nil }
+            // Neither is the check-dot switch.
+            if $0.live?.ignoringChecks != source.ignoringChecks { $0.dismissed = nil }
             $0.name = name
             $0.live = source
         }

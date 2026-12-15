@@ -957,7 +957,8 @@ package enum GitHubOAuth {
     /// tick so its dot turns when CI does; every other folder waits out `interval`.
     private func tick() {
         let due = live().filter { id, q in
-            q.checks && state.rows[id]?.values.contains { $0.checks == .pending } == true
+            // Only while Vane is in front: nobody is watching a dot turn from behind.
+            NSApp.isActive && q.checks && state.rows[id]?.values.contains { $0.checks == .pending } == true
                 || GitHub.due(last: last[id], now: .now, every: LiveFolders.interval - LiveFolders.minimum / 2)
         }
         requestRefresh(due)

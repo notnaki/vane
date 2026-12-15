@@ -92,6 +92,7 @@ private struct FolderHoverRow: View {
     let open: () -> Void
     @State private var hovered = false
     @Environment(\.spaceChromeTheme) private var theme
+    @Environment(\.livePR) private var pr
 
     var body: some View {
         Button(action: open) {
@@ -112,6 +113,7 @@ private struct FolderHoverRow: View {
             .background(hovered ? theme.bubbleHover : .clear, in: .rect(cornerRadius: 6))
         }
         .buttonStyle(.plain)
+        .accessibilityValue(pr.map { [$0.state.says, $0.checks?.says].compactMap(\.self).joined(separator: ", ") } ?? "")
         .onHover { hovered = $0 }
         .animation(Motion.reduced ? nil : Look.quick, value: hovered)
     }

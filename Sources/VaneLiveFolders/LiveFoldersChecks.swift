@@ -411,7 +411,7 @@ extension GitHub {
                rollups == ["https://github.com/a/b/pull/1": .pending])
         assert("check states fold to GitHub's three colours",
                GitHub.Checks(rollup: "ERROR") == .failing && GitHub.Checks(rollup: "SUCCESS") == .passing
-                   && GitHub.Checks(rollup: "EXPECTED") == .pending)
+                   && GitHub.Checks(rollup: "PENDING") == .pending && GitHub.Checks(rollup: "EXPECTED") == nil)
         assert("and so does the hidden list",
                (try? JSONDecoder().decode(Folder.self, from: JSONEncoder()
                    .encode(makeFolder("Live", dismissed: [a]))))?.dismissed == [a])
