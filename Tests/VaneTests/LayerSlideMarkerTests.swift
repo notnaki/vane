@@ -38,4 +38,32 @@ import XCTest
         XCTAssertTrue(host.hitTest(point) === covering, "got \(String(describing: host.hitTest(point)))")
         XCTAssertTrue(host.hitTest(NSPoint(x: 400, y: 200)) is PageView)
     }
+
+    /// The rule the sidebar's marker, rows and window-drag ground all ask at the click.
+    func testSidebarCountsAsHiddenOnlyWhenPutAwayOrUnderTheLibrary() {
+        TestEnvironment.prepare()
+        let store = TabStore(profileID: UUID(), session: [])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        store.window = window
+        defer {
+            store.libraryOpen = false
+            store.window = nil
+            TabStore.all.removeAll { $0 === store }
+            window.close()
+        }
+        var hidden: Bool { LibrarySidebarCover.hidesSidebar(in: window) }
+
+        store.sidebarShown = true
+        XCTAssertFalse(hidden, "docked")
+        store.sidebarShown = false
+        XCTAssertTrue(hidden, "hidden")
+        store.sidebarPeeking = true
+        XCTAssertFalse(hidden, "out over the page")
+        store.sidebarPeeking = false
+        store.sidebarShown = true
+        store.libraryOpen = true
+        XCTAssertTrue(hidden, "under the Library")
+    }
 }
