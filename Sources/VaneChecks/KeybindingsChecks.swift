@@ -225,6 +225,13 @@ extension Keybindings {
             // page in the app, because the monitor runs ahead of the menu.
             ("⌘C, ⌘V, ⌘X, ⌘Z and ⌘A are refused: they are the page's and the field's",
              ["c", "v", "x", "z", "a"].allSatisfy { reserved(Keybinding($0, .command)) != nil }),
+            ("⌘Z reopens a tab closed a moment ago when nothing is being typed or undone",
+             undoesClose(closedAgo: 2, typing: false, canUndo: false)),
+            ("…but never over a field, a page caret or an undo stack, nor long after the close",
+             !undoesClose(closedAgo: 2, typing: true, canUndo: false)
+                && !undoesClose(closedAgo: 2, typing: false, canUndo: true)
+                && !undoesClose(closedAgo: 30, typing: false, canUndo: false)
+                && !undoesClose(closedAgo: nil, typing: false, canUndo: false)),
             ("…and so is ⌥⇧⌘V",
              reserved(Keybinding("v", [.command, .option, .shift])) != nil),
             // ⇧⌘/ reaches the app as ⌘?, the shifted glyph carrying its own shift.

@@ -725,6 +725,38 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         return nil
     }
 
+    /// Arc's ⌘Z after a close: the tab closed a moment ago comes back, but only while ⌘Z
+    /// has nothing else to undo — no address bar or rename field, no caret in the page
+    /// (`PageFocus`), and nothing on the focused responder's undo stack. Anywhere else ⌘Z
+    /// is the field's and the page's, exactly as before. ⇧⌘T still reopens at any time.
+    ///
+    /// ponytail: a page that runs its own undo in JavaScript with no caret anywhere (a
+    /// canvas editor) loses ⌘Z for `Look.undoClose` seconds after a close. Ceiling: a JS
+    /// keydown listener reporting `defaultPrevented`, as `handle` notes below.
+    static let undoClose = Keybinding("z", .command)
+    package static func undoesClose(closedAgo: TimeInterval?, typing: Bool, canUndo: Bool) -> Bool {
+        guard let closedAgo else { return false }
+        return closedAgo >= 0 && closedAgo < Look.undoClose && !typing && !canUndo
+    }
+    private static func reopensJustClosed(in window: NSWindow?) -> Bool {
+        // The window's own sidebar store only: Little Vane and a Peek have no Reopen of their
+        // own and would hand the tab to some other window.
+        guard let store = Windows.main, let window, store.window === window else { return false }
+        let profileID = store.isPrivate ? nil : store.profileID
+        // The tab Reopen Closed Tab will actually pop: a close in Work is not undone in Personal.
+        let last = ClosedTabs.stack.last { profileID == nil || $0.profileID == profileID }
+        let responder = window.firstResponder
+        let tab = focusedTab(in: window)
+        // Zap mode keeps the page focused and spends ⌘Z on the last Zap in page script.
+        let zapping = tab.flatMap { SiteBoostEditor.sessions[$0.id]?.zapping } == true
+        guard undoesClose(closedAgo: last.map { Date.now.timeIntervalSince($0.closed) },
+                          typing: responder is NSText || tab?.editableFocused == true || zapping,
+                          canUndo: responder?.undoManager?.canUndo == true),
+              let closed = ClosedTabs.pop(profileID: profileID) else { return false }
+        closed.reopen(in: store)
+        return true
+    }
+
     /// Install with:
     ///   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { Keybindings.handle($0) ? nil : $0 }
     /// True means "consumed" — the caller must swallow the event.
@@ -732,6 +764,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         guard event.type == .keyDown, let b = Keybinding(event: event) else { return false }
         guard runs(modal: NSApp.modalWindow != nil, sheet: sheetIsUp) else { return false }
         if let duplicate = easelDuplicate(b, in: event.window ?? NSApp.keyWindow) { duplicate(); return true }
+        if b == undoClose, reopensJustClosed(in: event.window ?? NSApp.keyWindow) { return true }
         guard let cmd = command(for: b), let action = actions[cmd] else {
             return alias(b, in: event.window ?? NSApp.keyWindow)
         }

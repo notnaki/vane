@@ -860,6 +860,9 @@ package enum Look {
     /// How long after a Peek closes Archive ▸ Reopen Last Peek still offers it. Long
     /// enough for the Escape you did not mean, short enough that it is never a surprise.
     static let peekReopen: Double = 8
+    /// How long after a tab closes ⌘Z still reopens it (Arc's undo-close). See
+    /// `Keybindings.undoesClose`.
+    static let undoClose: Double = 10
 }
 
 extension Color {
