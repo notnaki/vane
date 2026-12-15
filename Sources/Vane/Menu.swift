@@ -309,9 +309,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     }
     blocking.state = Blocker.enabled(for: profileID) ? .on : .off
     let tidyDownloads = item("Tidy Download Filenames", "") {
-        TidyDownloads.enabled.toggle(); rebuild()
+        TidyHooks.setDownloadsEnabled(!TidyHooks.downloadsEnabled()); rebuild()
     }
-    tidyDownloads.state = TidyDownloads.enabled ? .on : .off
+    tidyDownloads.state = TidyHooks.downloadsEnabled() ? .on : .off
     let httpsOnly = item("HTTPS-Only Mode", "") { HTTPSOnly.enabled.toggle(); rebuild() }
     httpsOnly.state = HTTPSOnly.enabled ? .on : .off
     return [

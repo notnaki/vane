@@ -1,5 +1,6 @@
 import Foundation
 import WebKit
+import vane
 
 /// Arc's "Tidy Downloads": `887494876.pdf` lands in ~/Downloads and a moment later becomes
 /// `Navan Itinerary.pdf`, with an undo.
@@ -506,7 +507,7 @@ import WebKit
         func row(_ name: String, _ body: String) -> Downloads.Item {
             let at = dir.appendingPathComponent(name)
             try? Data(body.utf8).write(to: at)
-            return downloads.add(Downloads.Record(name: name, destination: at, source: navan,
+            return downloads.add(Downloads.Record.synthetic(name: name, destination: at, source: navan,
                                                   state: "done", completed: .now))
         }
 
@@ -553,7 +554,7 @@ import WebKit
         assert("a rename is a no-op when the file has gone",
                !apply("Better Name.pdf", to: moved, in: downloads)
                    && moved.name == "moved.pdf")
-        let ghost = downloads.add(Downloads.Record(name: "ghost.pdf", destination: nil, state: "done"))
+        let ghost = downloads.add(Downloads.Record.synthetic(name: "ghost.pdf", destination: nil, state: "done"))
         assert("a row with no destination is a no-op", !apply("x.pdf", to: ghost, in: downloads))
         let same = row("Keep This.pdf", "k")
         assert("renaming to the name it already has does nothing",

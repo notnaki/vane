@@ -632,7 +632,7 @@ private struct BrowserWindowContent: View {
             LiveFolderSheet(store: store, live: LiveFolders.shared(for: store.profileID))
         }
         .sheet(item: $store.tidyPreview.presented(when: store.profileVisible)) { preview in
-            TidyPreviewSheet(store: store, preview: preview)
+            TidyHooks.previewSheet(store, preview)
         }
         .sheet(item: $store.workspaceSheet.presented(when: store.profileVisible)) { request in
             SpaceTemplatesSheet(store: store, request: request)

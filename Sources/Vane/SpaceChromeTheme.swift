@@ -20,8 +20,8 @@ package struct SpaceChromeTheme: Equatable {
 
     var favoriteSelected: Color { Look.ink(0.32) }
     var pillFill: Color { Look.pillFill }
-    var controlFill: Color { Look.controlFill }
-    var cardFill: Color { Look.cardFill }
+    package var controlFill: Color { Look.controlFill }
+    package var cardFill: Color { Look.cardFill }
     package var barFill: Color { primary == nil ? Look.barFill : bubble }
     package var barSelected: Color { Look.barSelected }
     var barHovered: Color { Look.barHovered }

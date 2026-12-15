@@ -189,7 +189,7 @@ extension TabStore {
     var hasLockedRows: Bool { let access = folderAccess; return !access.blockedIDs.isEmpty || !access.canRejectUnblockedRows }
 
     func isFolderLocked(_ id: UUID) -> Bool { isTabLocked(id) }
-    func isTabLocked(_ id: UUID) -> Bool {
+    package func isTabLocked(_ id: UUID) -> Bool {
         let access = folderAccess
         if access.canRejectUnblockedRows, !access.blockedIDs.contains(id) { return false }
         // Keep the existing ancestor/reason semantics for malformed duplicate folder

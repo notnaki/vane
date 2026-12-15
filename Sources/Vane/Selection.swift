@@ -241,7 +241,7 @@ extension TabStore {
     /// The order to `move` a run of rows in so it lands in the order it was drawn. `move`
     /// puts a row at the head of Today and at the end of the other sections, so a run
     /// headed for Today goes last-first. Pure, so `selfcheck --pure` can prove it.
-    nonisolated static func bulkMoveOrder<T>(_ ids: [T], to kind: TabKind) -> [T] {
+    package nonisolated static func bulkMoveOrder<T>(_ ids: [T], to kind: TabKind) -> [T] {
         kind == .today ? ids.reversed() : ids
     }
 

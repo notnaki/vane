@@ -153,7 +153,7 @@ import Darwin
         fileprivate let scopeOwner = UUID()
         /// nil for a restored row and for anything interrupted — the WKDownload died with
         /// the process, or with the connection, that owned it.
-        private(set) var download: WKDownload?
+        package private(set) var download: WKDownload?
         @Published package var name: String
         /// Destination on disk. Kept spelled `url` because UI.swift and `reveal` read it.
         @Published package var url: URL?
@@ -356,6 +356,12 @@ import Darwin
         var transfer: URL?
         var screenshot: Bool?
         var replacesFile: URL?
+
+        /// A synthetic row for checks in feature modules, which cannot see the memberwise init.
+        package static func synthetic(name: String, destination: URL?, source: URL? = nil,
+                                      state: String, completed: Date? = nil) -> Record {
+            Record(name: name, destination: destination, source: source, state: state, completed: completed)
+        }
     }
 
     struct FileIdentity: Codable, Equatable, Sendable {
@@ -630,7 +636,7 @@ import Darwin
     /// Insert a row that has no WKDownload behind it — a seam for `check()`, and the only
     /// way to put a synthetic record into the list.
     @discardableResult
-    func add(_ record: Record) -> Item {
+    package func add(_ record: Record) -> Item {
         var record = record
         if record.started == nil { record.started = record.completed ?? .now }
         let item = Item(record: record)
@@ -1072,7 +1078,7 @@ import Darwin
     /// Never overwrite: "report.pdf", then "report 2.pdf". Unchanged behaviour, just lifted
     /// out of the delegate so `check()` can prove it against a temp directory instead of
     /// the user's real ~/Downloads.
-    nonisolated static func uniqueDestination(in dir: URL, suggested: String,
+    package nonisolated static func uniqueDestination(in dir: URL, suggested: String,
                                               fm: FileManager = .default, reserved: [URL] = []) -> URL {
         let safe = filenameWithoutBidiControls(suggested).replacingOccurrences(of: "/", with: ":")
         var target = dir.appendingPathComponent(safe.isEmpty ? "download" : safe)
@@ -1268,7 +1274,7 @@ import Darwin
         }
         Self.quarantine(destination, source: i.source, page: i.sourceWeb?.url,
                         isPrivate: profileID == Profile.incognito.id)
-        if !i.namedByExtension, i.destinationBookmarkIsFile != true { TidyDownloads.tidy(download, in: self) }     // before unwatch() nils out item.download
+        if !i.namedByExtension, i.destinationBookmarkIsFile != true { TidyHooks.tidyDownload(download, self) }     // before unwatch() nils out item.download
         i.unwatch()
         i.state = .done
         i.status = .done

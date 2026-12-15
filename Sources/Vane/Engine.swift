@@ -1036,7 +1036,7 @@ package struct TitleReveal: Equatable, Sendable {
                 let sourceWeb = web
                 let origin = DownloadFeedback.Origin(window: web.window)
                 sourceWeb.startDownload(using: HTTPSOnly.downloadRequest(url, profileID: profileID)) { download in
-                    TidyDownloads.remember(download, pageTitle: title)
+                    TidyHooks.rememberDownload(download, title)
                     manager.attach(download, alwaysAsk: true, suggestedFilename: filename, from: sourceWeb, in: origin.window)
                 }
             }
@@ -2754,7 +2754,7 @@ package struct TitleReveal: Equatable, Sendable {
                     guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else {
                         download.cancel { _ in }; return
                     }
-                    TidyDownloads.remember(download, pageTitle: w.title)
+                    TidyHooks.rememberDownload(download, w.title)
                     Downloads.manager(for: self.profileID).attach(download, from: w)
                 }
             }
@@ -2834,14 +2834,14 @@ package struct TitleReveal: Equatable, Sendable {
 
     package func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
-        TidyDownloads.remember(download, pageTitle: w.title)   // the page title only exists here
+        TidyHooks.rememberDownload(download, w.title)   // the page title only exists here
         Downloads.manager(for: profileID).attach(download, from: w)
         if navigationAction.targetFrame?.isMainFrame == true { dismissDownloadTabIfBlank(w) }
     }
 
     package func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
-        TidyDownloads.remember(download, pageTitle: w.title)   // the page title only exists here
+        TidyHooks.rememberDownload(download, w.title)   // the page title only exists here
         Downloads.manager(for: profileID).attach(download, from: w)
         if navigationResponse.isForMainFrame { dismissDownloadTabIfBlank(w) }
     }
@@ -2856,7 +2856,7 @@ package struct TitleReveal: Equatable, Sendable {
             download.cancel { _ in }
             return
         }
-        TidyDownloads.remember(download, pageTitle: w.title)
+        TidyHooks.rememberDownload(download, w.title)
         Downloads.manager(for: profileID).attach(download, from: w)
     }
 

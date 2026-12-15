@@ -1789,8 +1789,8 @@ private struct DownloadVerbs: View {
         if item.status == .done {
             Button("Open") { downloads.open(item) }
             Button("Show in Finder") { downloads.reveal(item) }
-            if TidyDownloads.canUndo(item) {
-                Button("Undo Rename") { _ = TidyDownloads.undo(item, in: downloads) }
+            if TidyHooks.canUndoDownloadRename(item) {
+                Button("Undo Rename") { _ = TidyHooks.undoDownloadRename(item, downloads) }
             }
         }
         if item.status == .running {
