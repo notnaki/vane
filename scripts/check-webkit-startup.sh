@@ -16,7 +16,7 @@ MODULE
 xcrun clang -fobjc-arc -fmodules -I "$fixture" -c \
   Sources/ExtensionResourceBridge/ExtensionResourceBridge.m \
   -o "$fixture/ExtensionResourceBridge.o"
-xcrun swiftc -swift-version 6 -parse-as-library \
+xcrun swiftc -package-name vane -swift-version 6 -parse-as-library \
   -I "$fixture" "$fixture/ExtensionResourceBridge.o" \
   Sources/Vane/WebKitStartup.swift Tests/WebKitStartup/ColdStartHarness.swift \
   -framework WebKit -framework Foundation \

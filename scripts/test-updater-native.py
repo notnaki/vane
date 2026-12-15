@@ -148,7 +148,7 @@ with tempfile.TemporaryDirectory(prefix='.vane-updater-native-', dir=pathlib.Pat
         'CFBundleIdentifier': identifier, 'CFBundleExecutable': 'Driver',
         'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.0.0',
         'CFBundleVersion': '1', 'CFBundleName': 'Updater Native Fixture'}))
-    subprocess.run(['xcrun', 'swiftc', str(ROOT / 'Sources/VaneUpdater/BundleReplacement.swift'),
+    subprocess.run(['xcrun', 'swiftc', '-package-name', 'vane', str(ROOT / 'Sources/VaneUpdater/BundleReplacement.swift'),
                     str(ROOT / 'Sources/VaneUpdater/UpdateInstaller.swift'), str(ROOT / 'Sources/VaneUpdater/UpdateRelaunch.swift'), str(ROOT / 'Tests/UpdaterNative/main.swift'), '-o', str(helper)], check=True)
     shutil.copy2(helper, sandboxed_helper)
     # Installation runs outside the sandbox, as XPC does. Only restart inherits

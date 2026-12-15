@@ -88,7 +88,7 @@ build_helper "$INSTALLER_BIN" -O -package-name vane Sources/VaneUpdater/BundleRe
 
 echo ">> building icon persistence service..."
 ICON_SERVICE_BIN=".build/$CONF/VaneIconService"
-build_helper "$ICON_SERVICE_BIN" -swift-version 6 -O Sources/Vane/AppIconPersistence.swift Sources/IconService/main.swift
+build_helper "$ICON_SERVICE_BIN" -swift-version 6 -O -package-name vane Sources/Vane/AppIconPersistence.swift Sources/IconService/main.swift
 
 echo ">> compiling app icon..."
 ICONOUT="$(mktemp -d)"
@@ -155,8 +155,8 @@ if TOOLCHAIN_SWIFTC="$(xcrun --find swiftc 2>/dev/null)" \
   OTHER_SOURCES=()
   while IFS= read -r source; do OTHER_SOURCES+=("$source"); done \
     < <(find "$(pwd)/Sources/Vane" -name '*.swift' ! -name Intents.swift | sort)
-  xcrun swiftc -frontend -typecheck -primary-file "$(pwd)/Sources/Vane/Intents.swift" "${OTHER_SOURCES[@]}" \
-    -module-name vane -target "$TRIPLE" -sdk "$SDK" -swift-version 6 "${DEFINES[@]}" -I "$INTENTS/bridge" \
+  xcrun swiftc -frontend -typecheck -package-name vane -primary-file "$(pwd)/Sources/Vane/Intents.swift" "${OTHER_SOURCES[@]}" \
+    -module-name vane -target "$TRIPLE" -sdk "$SDK" -swift-version 6 "${DEFINES[@]}" -I "$INTENTS/bridge" -I "$(pwd)/.build/$CONF" -I "$(pwd)/.build/$CONF/Modules" \
     -emit-const-values-path "$INTENTS/Intents.swiftconstvalues" -const-gather-protocols-file "$INTENTS/protocols.json"
   echo "$(pwd)/Sources/Vane/Intents.swift" > "$INTENTS/sources.txt"
   echo "$INTENTS/Intents.swiftconstvalues" > "$INTENTS/constvalues.txt"

@@ -18,7 +18,7 @@ CLIENT_SOURCE="$WORK/source/Vane.app"
 FIXTURE="$WORK/Installer Check.app"
 mkdir -p "$FIXTURE/Contents/MacOS" "$FIXTURE/Contents/XPCServices"
 cp -R "$APP/Contents/XPCServices/io.github.notnaki.vane.UpdateInstaller.xpc" "$FIXTURE/Contents/XPCServices/"
-xcrun swiftc Sources/VaneUpdater/UpdateInstaller.swift Tests/UpdateInstallerClient/main.swift \
+xcrun swiftc -package-name vane Sources/VaneUpdater/UpdateInstaller.swift Tests/UpdateInstallerClient/main.swift \
   -o "$FIXTURE/Contents/MacOS/Check"
 cat > "$FIXTURE/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

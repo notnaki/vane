@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 FIXTURE="$(mktemp -d -t vane-icon-check)"
 trap 'rm -rf "$FIXTURE"' EXIT
-xcrun swiftc -swift-version 6 Sources/Vane/AppIcon.swift Sources/Vane/RasterImage.swift Sources/Vane/MinimizedWindowIcon.swift Sources/Vane/AppIconPersistence.swift Tests/AppIcons/MigrationHarness.swift \
+xcrun swiftc -package-name vane -swift-version 6 Sources/Vane/AppIcon.swift Sources/Vane/RasterImage.swift Sources/Vane/MinimizedWindowIcon.swift Sources/Vane/AppIconPersistence.swift Tests/AppIcons/MigrationHarness.swift \
   -o "$FIXTURE/Check"
 "$FIXTURE/Check"
 # A translocation-shaped fixture path prevents Finder stamping during selections.
@@ -46,7 +46,7 @@ cp -R "$BUNDLE" "$SANDBOX"
 SERVICE="$SANDBOX/Contents/XPCServices/io.github.notnaki.vane.IconService.xpc"
 mkdir -p "$SERVICE/Contents/MacOS"
 cp installer/IconService-Info.plist "$SERVICE/Contents/Info.plist"
-xcrun swiftc -swift-version 6 Sources/Vane/AppIconPersistence.swift Sources/IconService/main.swift \
+xcrun swiftc -package-name vane -swift-version 6 Sources/Vane/AppIconPersistence.swift Sources/IconService/main.swift \
   -o "$SERVICE/Contents/MacOS/VaneIconService"
 codesign --force --sign - "$SERVICE"
 codesign --force --entitlements Vane.entitlements --sign - "$SANDBOX"
