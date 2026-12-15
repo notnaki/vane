@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import VaneCore
 
 /// HTTPS-only browsing. Every plain-http main-frame navigation is retried over https, and
 /// when https genuinely is not on offer the tab stops on an interstitial instead of quietly
@@ -348,15 +349,17 @@ import WebKit
 
     /// The whole policy, with the WebKit types factored out so it can be asserted offline.
     /// `now` is injected for the same reason.
+    /// `portal`: this tab is following the captive-portal check to the network's login page.
     package static func decide(url: URL?, isMainFrame: Bool,
                        profileID: UUID = ProfileManager.activeProfileID,
-                       now: Date = .now) -> Decision {
+                       portal: Bool = false, now: Date = .now) -> Decision {
         guard let url else { return .allow }
         // One shot, spent immediately: the interstitial we just asked for is allowed to load
         // at the url it is about, and nothing else is.
         if showing[profileID] == url.absoluteString { showing[profileID] = nil; return .allow }
-        // A Wi-Fi login page is http by nature, and the network answers every address with it.
-        guard enabled, isMainFrame, !CaptivePortal.active else { return .allow }
+        // A Wi-Fi login page is http by nature. Only the tab following the check gets it, so a
+        // network that fakes a portal can't turn HTTPS-Only off for everything else.
+        guard enabled, isMainFrame, !portal else { return .allow }
         guard let up = upgrade(url, profileID: profileID) else { return .allow }
         guard let host = url.host else { return .allow }
         // We already sent this host to https and here it is back on http. Stop.
@@ -373,10 +376,19 @@ import WebKit
     /// https page — which, once this is on, is every page.
     static func decide(_ action: WKNavigationAction,
                        profileID: UUID = ProfileManager.activeProfileID,
-                       now: Date = .now) -> Decision {
+                       portal: Bool = false, now: Date = .now) -> Decision {
         decide(url: action.request.url,
                isMainFrame: action.targetFrame?.isMainFrame ?? false,
-               profileID: profileID, now: now)
+               profileID: profileID, portal: portal, now: now)
+    }
+
+    /// A server redirect of the navigation before it: WebKit's `_isRedirect`, read like
+    /// `PopupPolicy.userInitiated` (never KVC).
+    nonisolated static func isRedirect(_ action: NSObject) -> Bool {
+        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+        let sel = NSSelectorFromString("_isRedirect")
+        guard action.responds(to: sel), let imp = action.method(for: sel) else { return false }
+        return unsafeBitCast(imp, to: Getter.self)(action, sel)
     }
 
     // MARK: - The way back out

@@ -4,6 +4,7 @@ import Observation
 import WebKit
 import Security
 import ExtensionResourceBridge
+import VaneCore
 
 /// Safari's UA string. WKWebView's own UA gets Netflix/Disney+ bounced on sight, and
 /// FairPlay is only offered to clients that look like Safari. Keep its version current
@@ -522,6 +523,9 @@ package struct TitleReveal: Equatable, Sendable {
     private var certificateDestinationURL: URL?
     private var certificateNavigation: WKNavigation?
     private var httpsOnlyContinuation: (target: URL, sentinel: URL)?
+    /// Following the captive-portal check to the network's login page: the check and its
+    /// redirects may use http. Anything else this tab loads ends it.
+    private var portalChain = false
     @Published package var canGoBack = false
     @Published var canGoForward = false
     /// A password the page just submitted, waiting on the user to approve saving it.
@@ -2343,15 +2347,20 @@ package struct TitleReveal: Equatable, Sendable {
         let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
             ?? URL(string: address)
         guard let failed else { return }
-        // A Wi-Fi network that wants a login first: this tab opens its login page.
-        CaptivePortal.check(after: error) { [weak self, weak w] portal in
-            guard let self, let w, w === self.existingWeb, !self.tornDown else { return }
-            w.load(URLRequest(url: portal))
-        }
         // An https attempt we made ourselves that never connected. The honest page is the
         // https-only interstitial, which offers a way through; "the secure connection
         // failed" offers none.
-        if let http = HTTPSOnly.downgradeOffer(after: error, url: failed, profileID: profileID) {
+        let http = HTTPSOnly.downgradeOffer(after: error, url: failed, profileID: profileID)
+        // A Wi-Fi network that wants a login first: this tab opens its login page. The check
+        // takes up to 5 s; if by then you've gone elsewhere, the tab is left alone.
+        let shown = (http ?? failed).host
+        CaptivePortal.check(after: error) { [weak self, weak w] portal in
+            guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended,
+                  !w.isLoading, w.url?.host == shown else { return }
+            self.portalChain = true
+            w.load(URLRequest(url: portal))
+        }
+        if let http {
             let sentinel = HTTPSOnly.sentinel(for: http)!
             navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: http),
                                    responseHTML: HTTPSOnly.interstitial(for: http, sentinel: sentinel))
@@ -2722,7 +2731,11 @@ package struct TitleReveal: Equatable, Sendable {
             }
             return
         }
-        switch HTTPSOnly.decide(navigationAction, profileID: profileID) {
+        if navigationAction.targetFrame?.isMainFrame == true, !HTTPSOnly.isRedirect(navigationAction),
+           navigationAction.request.url?.host != CaptivePortal.probe.host {
+            portalChain = false
+        }
+        switch HTTPSOnly.decide(navigationAction, profileID: profileID, portal: portalChain) {
         case .allow:
             if navigationAction.targetFrame?.isMainFrame == true {
                 if navigationAction.request.url != httpsOnlyContinuation?.target { httpsOnlyContinuation = nil }

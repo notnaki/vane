@@ -33,6 +33,12 @@ import XCTest
         [(normal, Profile.incognito.id), (Profile.incognito.id, normal), (normal, other)]
     }
 
+    func testOnlyTheTabFollowingAPortalCheckSkipsTheUpgrade() {
+        XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, portal: true, now: now), .allow)
+        XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, now: now), .upgrade(https),
+                       "every other tab keeps HTTPS-Only while a portal is suspected")
+    }
+
     func testUpgradeAttemptsStayWithinTheirBrowsingSession() {
         for (source, destination) in isolationPairs {
             HTTPSOnly.forgetLoopState()
