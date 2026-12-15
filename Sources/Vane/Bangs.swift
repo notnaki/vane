@@ -127,7 +127,7 @@ extension SearchEngine {
 
     /// The same defaults object `Search` uses, so `check()` swapping one swaps both and a
     /// bang assertion can never touch the user's real list.
-    static var defaults: UserDefaults {
+    package static var defaults: UserDefaults {
         get { Search.defaults }
         set { Search.defaults = newValue }
     }
@@ -198,7 +198,7 @@ extension SearchEngine {
     /// touches search engines, only the user's own bangs.
     package static func reset() { defaults.removeObject(forKey: "customBangs") }
 
-    private static func normalise(_ keyword: String) -> String {
+    package static func normalise(_ keyword: String) -> String {
         String(keyword.trimmingCharacters(in: .whitespacesAndNewlines)
             .drop { $0 == "!" }).lowercased()
     }
@@ -219,7 +219,7 @@ extension SearchEngine {
     ///
     /// A settings screen can render this list directly and get the real answer to "what
     /// does `!g` do", including overrides, without recomputing precedence.
-    static var all: [Bang] { custom + Search.custom + builtIn + Search.builtIn }
+    package static var all: [Bang] { custom + Search.custom + builtIn + Search.builtIn }
 
     /// Exact keywords, site names and aliases, then the legacy loose engine-id prefix
     /// (`!goo` → Google) last, where it cannot shadow anything specific.
@@ -305,7 +305,7 @@ extension SearchEngine {
     ///
     /// A recognised bang with nothing after it lands on that site's home page, which is the
     /// only useful reading of `!gh` on its own.
-    static func resolve(_ input: String) -> URL? {
+    package static func resolve(_ input: String) -> URL? {
         guard let (keyword, query) = split(input), let bang = lookup(keyword) else { return nil }
         return Search.search(query, using: bang) ?? bang.home
     }
@@ -333,170 +333,8 @@ extension SearchEngine {
     /// search box, and this function hands the address bar the keyword so it can offer
     /// "add !gh…" without guessing. That is the honest failure mode — visible, local, and
     /// one click from being fixed for good.
-    static func unknown(_ input: String) -> String? {
+    package static func unknown(_ input: String) -> String? {
         guard let (keyword, _) = split(input), lookup(keyword) == nil else { return nil }
         return keyword
-    }
-
-    // MARK: - check
-
-    /// Offline assertions. Runs against a throwaway defaults suite, so the user's engines
-    /// and bangs are neither read nor written. Called by `Search.check()`, which is already
-    /// registered in `SelfCheck.run`, so this needs no wiring of its own.
-    package static func check() -> [(String, Bool)] {
-        let suite = "vane.bangs.check.\(ProcessInfo.processInfo.processIdentifier)"
-        guard let scratch = UserDefaults(suiteName: suite) else {
-            return [("scratch defaults suite is available", false)]
-        }
-        let real = defaults
-        defaults = scratch
-        defer {
-            defaults = real
-            UserDefaults.dropScratchSuite(suite)
-        }
-        func str(_ input: String) -> String { Search.url(for: input)?.absoluteString ?? "<nil>" }
-
-        var results: [(String, Bool)] = [
-            ("every shipped template holds exactly one %s",
-             builtIn.allSatisfy { $0.queryTemplate.components(separatedBy: "%s").count == 2 }),
-            ("every shipped bang keyword is lowercase and bare",
-             builtIn.allSatisfy { $0.keyword == normalise($0.keyword) }),
-            ("no shipped bang keyword is defined twice",
-             Set(builtIn.map(\.keyword)).count == builtIn.count),
-            ("the table is the promised size", builtIn.count >= 35),
-
-            ("a bang at the start routes",
-             str("!gh swift concurrency") == "https://github.com/search?q=swift%20concurrency"),
-            ("a bang at the end routes to the same place",
-             str("swift concurrency !gh") == "https://github.com/search?q=swift%20concurrency"),
-            ("a bang in the middle is not a bang",
-             str("swift !gh concurrency").hasPrefix("https://www.google.com/search?q=swift%20%21gh")),
-            ("a ! glued to a word is punctuation, not a bang", str("wow! neat").contains("wow%21%20neat")),
-            ("a ! inside a word is punctuation, not a bang", str("a!b c").contains("a%21b%20c")),
-
-            ("a bare ! is not a bang and still searches", str("!") == "https://www.google.com/search?q=%21"),
-            ("a lone ! at the end is not a bang", str("hello !").contains("q=hello")),
-            ("a bang with no query lands on the site home", str("!gh") == "https://github.com"),
-            ("a trailing-only bang with no query is still the start case", str("  !yt  ") == "https://www.youtube.com"),
-
-            ("a bang keyword is case-insensitive",
-             str("!GH swift") == "https://github.com/search?q=swift"),
-            ("a bang template with its own parameters keeps them",
-             str("!arxiv transformer")
-                == "https://arxiv.org/search/?query=transformer&searchtype=all"),
-            ("a bang whose %s sits in the path substitutes there",
-             str("!cheat tar") == "https://cheat.sh/tar"),
-        ]
-
-        // Encoding through a bang template. Spaces, &, #, = and non-ASCII in one query:
-        // none of them may reach the site as anything but an escape, or the query could
-        // rewrite the template's own parameters.
-        let nasty = "a b & c # d = e — ünicode"
-        let escaped = "a%20b%20%26%20c%20%23%20d%20%3D%20e%20%E2%80%94%20%C3%BCnicode"
-        results += [
-            ("a query with spaces, &, # and non-ASCII is fully escaped through a bang",
-             str("!gh " + nasty) == "https://github.com/search?q=" + escaped),
-            ("the same is true for a trailing bang",
-             str(nasty + " !gh") == "https://github.com/search?q=" + escaped),
-            ("an escaped query cannot rewrite a template's own parameters",
-             str("!arxiv " + nasty)
-                == "https://arxiv.org/search/?query=" + escaped + "&searchtype=all"),
-        ]
-
-        // The unknown-bang policy, asserted rather than described.
-        results += [
-            ("an unknown bang is not resolved", resolve("!zzq swift") == nil),
-            ("an unknown bang searches the current engine verbatim, ! included",
-             str("!zzq swift") == "https://www.google.com/search?q=%21zzq%20swift"),
-            ("an unknown bang is never re-routed to another engine",
-             !str("!zzq swift").contains("duckduckgo")),
-            ("an unknown bang is reported so it can be offered as an addition",
-             unknown("!zzq swift") == "zzq"),
-            ("a known bang reports nothing to add", unknown("!gh swift") == nil),
-            ("ordinary text reports nothing to add", unknown("swift concurrency") == nil),
-        ]
-
-        // "claude …" must keep routing to the assistant. Bangs need a !, assistants must
-        // not, so the two triggers cannot collide — but assert it rather than assume it.
-        results += [
-            ("an assistant prefix is untouched by bangs", resolve("claude how do actors work") == nil),
-            ("the assistant matcher still claims it", AIChat.match("claude how do actors work") != nil),
-            ("no shipped bang keyword collides with an assistant id",
-             builtIn.allSatisfy { b in !AIChat.all.contains { $0.id == b.keyword } }),
-        ]
-
-        // User-defined bangs: CRUD, validation, precedence.
-        let mine = Bang(bang: "mine", "Mine", "https://s.example/find/%s?ui=1")
-        results += [
-            ("a user bang is added", add(mine) == .accepted(replaced: false, shadows: false)),
-            ("it is listed", custom == [mine]),
-            ("it resolves", str("!mine x") == "https://s.example/find/x?ui=1"),
-            ("it resolves at the end too", str("x !mine") == "https://s.example/find/x?ui=1"),
-            ("re-adding the same keyword replaces rather than duplicates",
-             add(Bang(bang: "mine", "Mine 2", "https://s.example/find/%s?ui=2"))
-                == .accepted(replaced: true, shadows: false) && custom.count == 1),
-            ("the replacement is what resolves", str("!mine x") == "https://s.example/find/x?ui=2"),
-            ("a leading ! is accepted and stored without one",
-             { add(Bang(bang: "!banged", "Banged", "https://s.example/b/%s"))
-               return custom.contains { $0.keyword == "banged" } }()),
-            ("a user bang decodes back identically across a defaults round-trip",
-             custom == custom.map { $0 }),
-            ("removing takes the ! too",
-             { remove("!banged"); return !custom.contains { $0.keyword == "banged" } }()),
-        ]
-
-        // Validation, one assertion per reason.
-        func rejected(_ b: Bang) -> Bool { if case .rejected = add(b) { return true }; return false }
-        results += [
-            ("an empty keyword is rejected", rejected(.init(bang: "  ", "X", "https://e.example/%s"))),
-            ("a keyword with a space is rejected", rejected(.init(bang: "a b", "X", "https://e.example/%s"))),
-            ("a template with no %s is rejected", rejected(.init(bang: "k", "X", "https://e.example/"))),
-            ("a template with two %s is rejected", rejected(.init(bang: "k", "X", "https://e.example/%s/%s"))),
-            ("a template that cannot parse is rejected", rejected(.init(bang: "k", "X", "not a url %s"))),
-            ("a javascript: template is rejected", rejected(.init(bang: "k", "X", "javascript:alert(%s)"))),
-            ("a rejected bang is not stored", !custom.contains { $0.keyword == "k" }),
-            ("a rejection says why",
-             { if case .rejected(let why) = add(Bang(bang: "k", "X", "https://e.example/")) {
-                 return why.contains("%s") }
-               return false }()),
-        ]
-
-        // Precedence: user bang > user engine > built-in bang > built-in engine.
-        results += [
-            ("overriding a built-in bang is allowed and reported",
-             add(Bang(bang: "gh", "Not GitHub", "https://mine.example/?q=%s"))
-                == .accepted(replaced: false, shadows: true)),
-            ("a user bang beats the built-in table at resolution time",
-             str("!gh swift") == "https://mine.example/?q=swift"),
-            ("removing the override restores the built-in",
-             { remove("gh"); return str("!gh swift") == "https://github.com/search?q=swift" }()),
-            ("a user bang beats a custom engine of the same name",
-             { Search.add(SearchEngine(id: "dup", name: "Engine", queryTemplate: "https://engine.example/?q=%s"))
-               add(Bang(bang: "dup", "Bang", "https://bang.example/?q=%s"))
-               return str("!dup x") == "https://bang.example/?q=x" }()),
-            ("a custom engine beats the built-in table",
-             { Search.add(SearchEngine(id: "yt", name: "My Tube", queryTemplate: "https://mytube.example/?q=%s"))
-               return str("!yt x") == "https://mytube.example/?q=x" }()),
-            ("a built-in bang beats a built-in engine id",
-             // "b" is a prefix of both "bing" and "brave"; the table settles it.
-             { Search.remove(SearchEngine(id: "yt", name: "", queryTemplate: ""))
-               return str("!b x") == "https://www.bing.com/search?q=x" }()),
-            ("a built-in engine id still resolves as a bang",
-             str("!kagi x") == "https://kagi.com/search?q=x"),
-            ("a loose engine-id prefix still resolves, last",
-             str("!eco x") == "https://www.ecosia.org/search?q=x"),
-            ("precedence order is the order of `all`",
-             all.prefix(custom.count) == ArraySlice(custom)),
-        ]
-
-        // reset() restores the shipped table and nothing else.
-        let engines = Search.custom.count
-        reset()
-        results += [
-            ("reset drops every user bang", custom.isEmpty),
-            ("reset restores the built-in resolution", str("!gh x") == "https://github.com/search?q=x"),
-            ("reset leaves search engines alone", Search.custom.count == engines),
-        ]
-        return results
     }
 }

@@ -161,12 +161,13 @@ package enum MediaTray {
     /// per `setActionHandler`, one for the metadata, one for `play` — and dropping those
     /// keeps the *first*, which is the empty one. A bucket passes the burst and still cuts a
     /// page posting in a loop down to `refill` a second.
-    struct Bucket {
-        static let burst = 12.0
-        static let refill = 8.0
+    package struct Bucket {
+        package static let burst = 12.0
+        package static let refill = 8.0
 
         var tokens = Bucket.burst
         var at: Date
+        package init(tokens: Double = Bucket.burst, at: Date) { self.tokens = tokens; self.at = at }
 
         /// The tokens there would be at `now`, without spending one.
         func level(at now: Date) -> Double {
@@ -174,7 +175,7 @@ package enum MediaTray {
         }
 
         /// True if this message is allowed through.
-        mutating func take(_ now: Date) -> Bool {
+        package mutating func take(_ now: Date) -> Bool {
             tokens = level(at: now)
             at = now
             guard tokens >= 1 else { return false }
@@ -185,7 +186,7 @@ package enum MediaTray {
         /// The buckets still worth remembering at `now`. One that has refilled completely
         /// admits exactly what a new one would, so forgetting it never lifts a limit — which
         /// is what lets a page whose adverts have come and gone go on hearing new frames.
-        static func pruned<Key: Hashable>(_ buckets: [Key: Bucket], at now: Date) -> [Key: Bucket] {
+        package static func pruned<Key: Hashable>(_ buckets: [Key: Bucket], at now: Date) -> [Key: Bucket] {
             buckets.filter { $0.value.level(at: now) < Bucket.burst }
         }
     }
@@ -197,42 +198,10 @@ package enum MediaTray {
     /// that says nothing has nothing to add, and a goodbye has nothing to remove: every
     /// advert frame says goodbye as it unloads, and admitting those would spend the tab's
     /// buckets on documents that never showed anything.
-    static func admitsNewSource(_ d: [String: Any]) -> Bool {
+    package static func admitsNewSource(_ d: [String: Any]) -> Bool {
         d["gone"] as? Bool != true
             && (d["hasMedia"] as? Bool == true || d["playing"] as? Bool == true
                 || !(d["title"] as? String ?? "").isEmpty || !(d["artist"] as? String ?? "").isEmpty)
-    }
-
-    /// Offline checks for the report gate and the rate limit's memory.
-    package static func check() -> [(String, Bool)] {
-        let t0 = Date(timeIntervalSince1970: 1_000_000)
-        var spent = Bucket(at: t0)
-        _ = spent.take(t0)
-        var drained = Bucket(at: t0)
-        for _ in 0..<Int(Bucket.burst) { _ = drained.take(t0) }
-        let buckets = ["fresh": Bucket(at: t0), "spent": spent, "drained": drained]
-        let soon = Bucket.pruned(buckets, at: t0)
-        let later = Bucket.pruned(buckets, at: t0 + Bucket.burst / Bucket.refill)
-        return [
-            ("a goodbye from a document with no row is dropped before the rate limit",
-             !admitsNewSource(["source": "a", "playing": false, "gone": true])),
-            ("a goodbye from a playing document is still not a new source",
-             !admitsNewSource(["source": "a", "playing": true, "gone": true])),
-            ("an empty report from a new document is dropped",
-             !admitsNewSource(["source": "a", "playing": false, "hasMedia": false, "title": "", "artist": ""])),
-            ("a new document with a player is admitted",
-             admitsNewSource(["source": "a", "playing": false, "hasMedia": true])),
-            ("a new document with a title is admitted",
-             admitsNewSource(["source": "a", "playing": false, "title": "Song"])),
-            ("a full bucket is forgotten: it limits nothing a new one would not",
-             soon["fresh"] == nil),
-            ("a bucket still refilling is kept, so going quiet never resets a limit",
-             soon["spent"] != nil && soon["drained"] != nil),
-            ("a bucket is forgotten once it has refilled",
-             later.isEmpty),
-            ("a drained bucket still refuses after pruning",
-             { var b = soon["drained"]!; return !b.take(t0) }()),
-        ]
     }
 
     static func command(_ c: Command) -> String {

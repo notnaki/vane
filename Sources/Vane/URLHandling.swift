@@ -75,7 +75,7 @@ import AppKit
     /// (any process can send one), so nothing but real page loads gets through — a
     /// `javascript:` or `data:` url handed straight to the front tab would run in whatever
     /// origin happened to be there.
-    static func normalize(_ raw: String) -> URL? {
+    package static func normalize(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
               ["http", "https", "file"].contains(scheme)
@@ -162,32 +162,5 @@ import AppKit
         alert.addButton(withTitle: "Make Default")
         alert.addButton(withTitle: "Not Now")
         if alert.runModal() == .alertFirstButtonReturn { makeDefaultBrowser() }
-    }
-
-    // MARK: - check
-
-    /// Pure url-vetting assertions; nothing here touches LaunchServices or the network.
-    package static func check() -> [(String, Bool)] {
-        [
-            ("https url from another app is accepted",
-             normalize("https://example.com/a?b=c#d")?.absoluteString == "https://example.com/a?b=c#d"),
-            ("http url is accepted", normalize("http://example.com") != nil),
-            ("file url is accepted (Open With on a .html file)", normalize("file:///tmp/x.html") != nil),
-            ("surrounding whitespace is tolerated", normalize("  https://example.com \n") != nil),
-            ("javascript: url is refused", normalize("javascript:alert(1)") == nil),
-            ("data: url is refused", normalize("data:text/html,<h1>hi") == nil),
-            ("scheme match is case-insensitive", normalize("HTTPS://example.com") != nil),
-            ("a bare hostname is refused (GetURL always carries a scheme)",
-             normalize("example.com") == nil),
-            ("empty input is refused", normalize("") == nil),
-            // Vane's own scheme is read inside a page, in `decidePolicyFor`, and nowhere
-            // else. A GetURL event is attacker-reachable, and the bundle deliberately
-            // declares no `vane:` handler, precisely so this can never be how a live
-            // folder's sign-in "comes back" — see `ExternalApps.ownScheme`.
-            ("vane: from another app is refused, sign-in redirect and all",
-             normalize("vane://oauth/github?code=abc&state=xyz") == nil),
-            ("percent-escapes survive normalization",
-             normalize("https://example.com/a%20b")?.absoluteString == "https://example.com/a%20b"),
-        ]
     }
 }

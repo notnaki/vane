@@ -88,7 +88,7 @@ extension Prefs {
     /// Public https origins only. A page can post any "hovered link" it likes, so a link to
     /// a router, a `.local` printer or an IP literal must never turn into a connection the
     /// page could not have made itself.
-    nonisolated static func origin(_ url: URL?) -> URL? {
+    package nonisolated static func origin(_ url: URL?) -> URL? {
         guard let url, url.scheme?.lowercased() == "https", url.user == nil,
               var host = url.host?.lowercased(), !host.isEmpty else { return nil }
         while host.hasSuffix(".") { host.removeLast() }
@@ -138,24 +138,5 @@ extension Prefs {
             tab.lastActive = .now
             tab.resume()
         }
-    }
-
-    package static func check() -> [(String, Bool)] {
-        func o(_ s: String) -> String? { origin(URL(string: s))?.absoluteString }
-        return [
-            ("a public https link warms its origin only", o("https://Example.com/a/b?q=secret#x") == "https://example.com"),
-            ("the default port is warmed", o("https://example.com:443/x") == "https://example.com"),
-            ("another port is not", o("https://example.com:8443/x") == nil),
-            ("a hex IPv4 host is not warmed", o("https://0x7f.1/") == nil && o("https://0xc0.0xa8.1.1/") == nil),
-            ("a host ending in a number is not warmed", o("https://127.0.0.0x1/") == nil && o("https://10.0.0.010/") == nil),
-            ("plain http is not warmed", o("http://example.com/") == nil),
-            ("an IP literal is not warmed", o("https://192.168.1.1/") == nil),
-            ("an IPv6 literal is not warmed", o("https://[::1]/") == nil),
-            ("localhost is not warmed", o("https://localhost/") == nil),
-            ("a .local host is not warmed", o("https://printer.local/") == nil),
-            ("a single-label intranet host is not warmed", o("https://intranet/") == nil),
-            ("credentials in a link are not warmed", o("https://user:pw@example.com/") == nil),
-            ("a non-web scheme is not warmed", o("file:///etc/passwd") == nil),
-        ]
     }
 }

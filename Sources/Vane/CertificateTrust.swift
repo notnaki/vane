@@ -33,16 +33,16 @@ import WebKit
     }
 
     /// Swapped out under `check()` so assertions never touch the user's real preferences.
-    private static var defaults: UserDefaults = .vane
+    package static var defaults: UserDefaults = .vane
 
     /// v1 keys contained only a hostname and fingerprint. They are deliberately never read:
     /// treating one as a v2 decision would silently spread it to every profile and port.
-    private static let legacyPrefix = "certException."
+    package static let legacyPrefix = "certException."
     /// v3 values are sealed (see `seal`); v2's plain `true` is never read either.
     private static let prefix = "certException.v3."
     /// As in Chrome: "visit anyway" lasts a week, then the warning comes back.
-    static let lifetime: TimeInterval = 7 * 24 * 3600
-    static var now: () -> Date = Date.init
+    package static let lifetime: TimeInterval = 7 * 24 * 3600
+    package static var now: () -> Date = Date.init
 
     /// "expiry|HMAC" with a key only this app's keychain holds: an entry written into
     /// Vane's preferences by anything else is not an exception Vane made, and is ignored.
@@ -62,7 +62,7 @@ import WebKit
         let host: String
         let port: Int
 
-        init?(profileID: UUID, host: String, port: Int) {
+        package init?(profileID: UUID, host: String, port: Int) {
             let host = host.lowercased()
             guard !host.isEmpty else { return nil }
             self.profileID = profileID
@@ -73,8 +73,8 @@ import WebKit
         var display: String { port == 443 ? host : "\(host):\(port)" }
     }
 
-    @MainActor private final class Memory: NSObject {
-        var exceptions: Set<String> = []
+    @MainActor package final class Memory: NSObject {
+        package var exceptions: Set<String> = []
         var generation = UUID()
         var clientChallenge: UUID?
         /// What this tab let through on a certificate exception. A frame from one of these is
@@ -86,6 +86,7 @@ import WebKit
         /// and server, with the input they were answered with. A page that requests or
         /// navigates there again on its own gets no sheet; your next click or key press does.
         var refused: [String: TimeInterval] = [:]
+        package override init() { super.init() }
     }
     private static let memories = NSMapTable<Tab, Memory>.weakToStrongObjects()
     private static let clientSession = ClientCertificates.Session()
@@ -101,7 +102,7 @@ import WebKit
         return hasException(scope)
     }
 
-    static func hasException(_ scope: Scope) -> Bool {
+    package static func hasException(_ scope: Scope) -> Bool {
         let memories = memories.objectEnumerator()?.allObjects as? [Memory] ?? []
         if memories.contains(where: { $0.excepted.contains(scope) }) { return true }
         if memories.contains(where: { $0.exceptions.contains { scopeMatches($0, scope) } }) { return true }
@@ -122,7 +123,7 @@ import WebKit
 
     /// The fault is part of the decision: accepting an expired certificate is not accepting
     /// the same certificate once it is revoked or presented for the wrong name.
-    private static func key(scope: Scope, fingerprint: String, fault: Fault) -> String {
+    package static func key(scope: Scope, fingerprint: String, fault: Fault) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         guard let data = try? encoder.encode(scope) else { return "" }
@@ -144,7 +145,7 @@ import WebKit
     /// Keyed on the certificate too, not just the host: an exception for one certificate
     /// must not silently cover whatever certificate shows up tomorrow. Swapping the cert is
     /// exactly what an interception looks like, so it has to ask again.
-    static func trusted(scope: Scope, fingerprint: String, fault: Fault,
+    package static func trusted(scope: Scope, fingerprint: String, fault: Fault,
                         privateMemory: Set<String>? = nil) -> Bool {
         let key = key(scope: scope, fingerprint: fingerprint, fault: fault)
         if let privateMemory { return privateMemory.contains(key) }
@@ -152,13 +153,13 @@ import WebKit
     }
 
     /// Only ever called from the branch where the user clicked through both alerts.
-    private static func remember(scope: Scope, fingerprint: String, fault: Fault, memory: Memory?) {
+    package static func remember(scope: Scope, fingerprint: String, fault: Fault, memory: Memory?) {
         let key = key(scope: scope, fingerprint: fingerprint, fault: fault)
         if let memory { memory.exceptions.insert(key) }
         else { defaults.set(seal(key, until: Int(now().timeIntervalSince1970 + lifetime)), forKey: key) }
     }
 
-    static func forget(host: String, profileID: UUID) {
+    package static func forget(host: String, profileID: UUID) {
         clientSession.forget(host: host, profileID: profileID)
         let host = host.lowercased()
         for key in defaults.dictionaryRepresentation().keys {
@@ -183,7 +184,7 @@ import WebKit
         }
     }
 
-    static func forgetAll() {
+    package static func forgetAll() {
         clientSession.forgetAll()
         for k in defaults.dictionaryRepresentation().keys
             where k.hasPrefix(prefix) || k.hasPrefix(legacyPrefix) {
@@ -210,9 +211,12 @@ import WebKit
         var notYetValid = false
         var selfSigned = false
         package var notAfter: Date?
+        package init(expired: Bool = false, notYetValid: Bool = false, selfSigned: Bool = false, notAfter: Date? = nil) {
+            self.expired = expired; self.notYetValid = notYetValid; self.selfSigned = selfSigned; self.notAfter = notAfter
+        }
     }
 
-    static func fault(status: OSStatus, hints: Hints = Hints()) -> Fault {
+    package static func fault(status: OSStatus, hints: Hints = Hints()) -> Fault {
         // A specific status beats anything we worked out ourselves.
         switch status {
         case errSecCertificateExpired:     return .expired
@@ -493,11 +497,11 @@ import WebKit
         return line.count > 40 ? String(line.prefix(40)) + "…" : line
     }
 
-    private static func loginCredential(user: String, password: String) -> URLCredential {
+    package static func loginCredential(user: String, password: String) -> URLCredential {
         URLCredential(user: user, password: password, persistence: .none)
     }
 
-    private static func stillCurrent(generation: UUID, currentGeneration: UUID,
+    package static func stillCurrent(generation: UUID, currentGeneration: UUID,
                                      sameWeb: Bool, sameWindow: Bool, visible: Bool) -> Bool {
         generation == currentGeneration && sameWeb && sameWindow && visible
     }
@@ -538,174 +542,5 @@ import WebKit
         if let prompt = memory.prompt, let window = memory.window {
             window.endSheet(prompt.window, returnCode: .abort)
         }
-    }
-
-    // MARK: - check
-
-    /// Runs against a throwaway defaults suite that is deleted afterwards; the user's real
-    /// preferences are never read or written, and nothing here opens a socket or an alert.
-    package static func check() -> [(String, Bool)] {
-        let suite = "vane.certcheck.\(ProcessInfo.processInfo.processIdentifier)"
-        guard let scratch = UserDefaults(suiteName: suite) else {
-            return [("scratch defaults suite is available", false)]
-        }
-        let real = defaults
-        defaults = scratch
-        defer {
-            defaults = real
-            UserDefaults.dropScratchSuite(suite)
-        }
-
-        let profile = UUID(), otherProfile = UUID()
-        let example = Scope(profileID: profile, host: "example.com", port: 443)!
-        let otherPort = Scope(profileID: profile, host: "example.com", port: 8443)!
-        let otherProfileScope = Scope(profileID: otherProfile, host: "example.com", port: 443)!
-        let other = Scope(profileID: profile, host: "other.example", port: 443)!
-        let neighbour = Scope(profileID: profile, host: "other.example.au", port: 443)!
-        let subdomain = Scope(profileID: profile, host: "sub.other.example", port: 443)!
-        let a = String(repeating: "a1", count: 32)   // stand-in fingerprints, 64 hex chars
-        let b = String(repeating: "b2", count: 32)
-        var out: [(String, Bool)] = []
-
-        out.append(("an unvisited host is not trusted", !trusted(scope: example, fingerprint: a, fault: .selfSigned)))
-        remember(scope: example, fingerprint: a, fault: .selfSigned, memory: nil)
-        out.append(("a remembered exception reads back", trusted(scope: example, fingerprint: a, fault: .selfSigned)))
-        out.append(("any remembered exception marks its scope for passwords, whatever it pins",
-                    hasException(example) && !hasException(otherPort) && !hasException(otherProfileScope)))
-        out.append(("host matching is case-insensitive",
-                    Scope(profileID: profile, host: "EXAMPLE.com", port: 443) == example))
-        // The whole point of pinning the fingerprint: a swapped certificate re-prompts.
-        out.append(("the same certificate failing differently re-prompts",
-                    !trusted(scope: example, fingerprint: a, fault: .revoked)
-                    && !trusted(scope: example, fingerprint: a, fault: .hostname)))
-        out.append(("a different certificate for the same host is NOT trusted",
-                    !trusted(scope: example, fingerprint: b, fault: .selfSigned)))
-        out.append(("an exception does not cross ports", !trusted(scope: otherPort, fingerprint: a, fault: .selfSigned)))
-        out.append(("an exception does not cross profiles", !trusted(scope: otherProfileScope, fingerprint: a, fault: .selfSigned)))
-        scratch.set(true, forKey: legacyPrefix + "example.com|" + a)
-        out.append(("a legacy global exception fails closed", !trusted(scope: otherProfileScope, fingerprint: a, fault: .selfSigned)))
-        let otherKey = key(scope: other, fingerprint: a, fault: .selfSigned)
-        scratch.set(true, forKey: otherKey)
-        out.append(("an unsealed exception written into preferences is ignored", !trusted(scope: other, fingerprint: a, fault: .selfSigned)))
-        scratch.set(scratch.string(forKey: key(scope: example, fingerprint: a, fault: .selfSigned)), forKey: otherKey)
-        out.append(("a seal copied to another site's key is ignored", !trusted(scope: other, fingerprint: a, fault: .selfSigned)))
-        scratch.removeObject(forKey: otherKey)
-        let realNow = now
-        now = { realNow().addingTimeInterval(lifetime + 1) }
-        out.append(("an exception lapses after a week", !trusted(scope: example, fingerprint: a, fault: .selfSigned)))
-        now = realNow
-
-        let privateMemory = Memory()
-        remember(scope: example, fingerprint: b, fault: .selfSigned, memory: privateMemory)
-        out.append(("a private exception stays out of persistent preferences",
-                    trusted(scope: example, fingerprint: b, fault: .selfSigned, privateMemory: privateMemory.exceptions)
-                    && !trusted(scope: example, fingerprint: b, fault: .selfSigned)))
-        out.append(("a private exception does not cross tabs",
-                    !trusted(scope: example, fingerprint: b, fault: .selfSigned, privateMemory: [])))
-
-        remember(scope: other, fingerprint: b, fault: .selfSigned, memory: nil)
-        remember(scope: Scope(profileID: otherProfile, host: "other.example", port: 443)!,
-                 fingerprint: b, fault: .selfSigned, memory: nil)
-        remember(scope: neighbour, fingerprint: a, fault: .selfSigned, memory: nil)
-        remember(scope: subdomain, fingerprint: a, fault: .selfSigned, memory: nil)
-        forget(host: "other.example", profileID: profile)
-        out.append(("forget(host:) drops that profile's host exception", !trusted(scope: other, fingerprint: b, fault: .selfSigned)))
-        out.append(("forget(host:) leaves another profile's decision alone",
-                    trusted(scope: Scope(profileID: otherProfile, host: "other.example", port: 443)!,
-                            fingerprint: b, fault: .selfSigned)))
-        out.append(("forget(host:) does not eat a host that merely starts the same way",
-                    trusted(scope: neighbour, fingerprint: a, fault: .selfSigned)))
-        out.append(("forget(host:) does not eat a subdomain",
-                    trusted(scope: subdomain, fingerprint: a, fault: .selfSigned)))
-        out.append(("forget(host:) leaves unrelated hosts alone", trusted(scope: example, fingerprint: a, fault: .selfSigned)))
-        forget(profile: otherProfile)
-        out.append(("deleting a profile drops only that profile's certificate decisions",
-                    !trusted(scope: Scope(profileID: otherProfile, host: "other.example", port: 443)!,
-                             fingerprint: b, fault: .selfSigned)
-                    && trusted(scope: example, fingerprint: a, fault: .selfSigned)))
-        forgetAll()
-        out.append(("a forgotten exception no longer marks its scope", !hasException(example)))
-        out.append(("forgetAll drops everything",
-                    !trusted(scope: example, fingerprint: a, fault: .selfSigned)
-                    && !trusted(scope: subdomain, fingerprint: a, fault: .selfSigned)))
-
-        let generation = UUID()
-        out.append(("a newer navigation rejects a stale prompt answer",
-                    !stillCurrent(generation: generation, currentGeneration: UUID(),
-                                  sameWeb: true, sameWindow: true, visible: true)))
-        out.append(("a replacement web view rejects a stale prompt answer",
-                    !stillCurrent(generation: generation, currentGeneration: generation,
-                                  sameWeb: false, sameWindow: true, visible: true)))
-        out.append(("a moved or closed window rejects a stale prompt answer",
-                    !stillCurrent(generation: generation, currentGeneration: generation,
-                                  sameWeb: true, sameWindow: false, visible: true)))
-        out.append(("a hidden requesting tab cannot accept a prompt answer",
-                    !stillCurrent(generation: generation, currentGeneration: generation,
-                                  sameWeb: true, sameWindow: true, visible: false)))
-        out.append(("an unchanged visible request can accept its prompt answer",
-                    stillCurrent(generation: generation, currentGeneration: generation,
-                                 sameWeb: true, sameWindow: true, visible: true)))
-        out.append(("HTTP auth credentials are never put in session credential storage",
-                    loginCredential(user: "alice", password: "secret").persistence == .none))
-
-        // Reason mapping: every status we claim to handle, and the generic ones that only
-        // become specific once the leaf certificate is read.
-        let expiredCert = Hints(expired: true)
-        let futureCert = Hints(notYetValid: true)
-        let selfSigned = Hints(selfSigned: true)
-        out.append(("errSecCertificateExpired reads as expired",
-                    fault(status: errSecCertificateExpired) == .expired))
-        out.append(("errSecCertificateNotValidYet reads as not yet valid",
-                    fault(status: errSecCertificateNotValidYet) == .notYetValid))
-        out.append(("errSecHostNameMismatch reads as a hostname mismatch",
-                    fault(status: errSecHostNameMismatch) == .hostname))
-        out.append(("errSecCertificateRevoked reads as revoked",
-                    fault(status: errSecCertificateRevoked) == .revoked))
-        out.append(("errSecNotTrusted with a clean leaf reads as an unknown root",
-                    fault(status: errSecNotTrusted) == .unknownRoot))
-        out.append(("errSecCreateChainFailed reads as an unknown root",
-                    fault(status: errSecCreateChainFailed) == .unknownRoot))
-        out.append(("errSecNotTrusted on a self-signed leaf says self-signed, not unknown root",
-                    fault(status: errSecNotTrusted, hints: selfSigned) == .selfSigned))
-        out.append(("errSecNotTrusted on an expired leaf says expired",
-                    fault(status: errSecNotTrusted, hints: expiredCert) == .expired))
-        out.append(("errSecNotTrusted on a not-yet-valid leaf says not yet valid",
-                    fault(status: errSecNotTrusted, hints: futureCert) == .notYetValid))
-        // A specific status must not be overruled by a hint that also applies.
-        out.append(("a hostname mismatch stays a hostname mismatch even on a self-signed leaf",
-                    fault(status: errSecHostNameMismatch, hints: selfSigned) == .hostname))
-        out.append(("an unrecognised status with nothing to go on admits it doesn’t know",
-                    fault(status: -12345) == .unknown))
-
-        out.append(("every fault gets its own wording",
-                    Set(Fault.allCases.map(detail)).count == Fault.allCases.count))
-        out.append(("no fault falls back to a generic “something is wrong”",
-                    Fault.allCases.allSatisfy { detail($0).count > 40 }))
-        out.append(("the expired message says expired", detail(.expired).contains("expired")))
-        out.append(("the hostname message says it was issued for a different site",
-                    detail(.hostname).contains("different site")))
-        out.append(("the self-signed message says it signed itself",
-                    detail(.selfSigned).contains("signed itself")))
-        out.append(("the unknown-root message names interception",
-                    detail(.unknownRoot).contains("intercepting")))
-        out.append(("the revoked message says revoked", detail(.revoked).contains("revoked")))
-
-        // Fingerprints of two different certificates must not collide, and the displayed
-        // form has to be the same bytes the user can read off another tool.
-        let der1 = Data([0x30, 0x01, 0x02]), der2 = Data([0x30, 0x01, 0x03])
-        let f1 = SHA256.hash(data: der1).map { String(format: "%02x", $0) }.joined()
-        let f2 = SHA256.hash(data: der2).map { String(format: "%02x", $0) }.joined()
-        out.append(("a fingerprint is 64 hex characters", f1.count == 64))
-        out.append(("different certificates fingerprint differently", f1 != f2))
-        out.append(("the shown fingerprint is the same bytes, grouped",
-                    spaced(f1).replacingOccurrences(of: " ", with: "") == f1
-                    && spaced(f1).split(separator: " ").count == 32))
-        // The whole file is dead code unless WebKit can find the delegate method. The Swift
-        // async spelling of this requirement is `respondTo:`, not `didReceive:` — the wrong
-        // name compiles, satisfies nothing, and WebKit then fails every bad certificate and
-        // every HTTP login itself. This is the assertion that would have caught it.
-        out.append(("Tab answers WebKit's authentication-challenge selector",
-                    Tab.instancesRespond(to: NSSelectorFromString("webView:didReceiveAuthenticationChallenge:completionHandler:"))))
-        return out
     }
 }

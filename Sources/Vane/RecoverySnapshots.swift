@@ -2,7 +2,7 @@ import Foundation
 
 /// Session generations are published atomically. Damaged or unsupported originals are
 /// evidence, never an empty session: preserve them before publishing replacement bytes.
-enum RecoverySnapshots {
+package enum RecoverySnapshots {
     struct Generations: Equatable, Sendable {
         let current: Data?
         let previous: Data?
@@ -82,7 +82,7 @@ enum RecoverySnapshots {
     /// Runs before profile/session restoration can mutate any saved state. Each unclean
     /// launch gets an independent directory, including the launch after another failed
     /// restore. Failure aborts startup rather than risking the originals.
-    static func preserveLaunch(in directory: URL) throws {
+    package static func preserveLaunch(in directory: URL) throws {
         let fm = FileManager.default
         let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter {
             let name = $0.lastPathComponent
@@ -101,7 +101,7 @@ enum RecoverySnapshots {
 
     /// How many unclean launches keep their copies. Each holds a full set of session
     /// files, and a crash loop would otherwise add one per launch forever.
-    static let keptLaunches = 3
+    package static let keptLaunches = 3
 
     /// Removes all but the newest `count` launch folders in `root`. Only after the new
     /// copy is complete, so the newest originals are never the ones at risk.

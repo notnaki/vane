@@ -16,6 +16,9 @@ package struct Suggestion: Identifiable, Equatable, Sendable {
     /// url, because it is a search that has not happened yet rather than a place. This is
     /// the field `SearchSuggestions.merge` said to add when a list wanted to tell them apart.
     var completion = false
+    package init(url: String, title: String, bookmarked: Bool, completion: Bool = false) {
+        self.url = url; self.title = title; self.bookmarked = bookmarked; self.completion = completion
+    }
 }
 
 /// One visit, as the History window lists it: every row, with its own time, rather than the
@@ -72,6 +75,7 @@ package struct BookmarkImportItem: Sendable {
 package struct BookmarkImportResult: Equatable, Sendable {
     package let imported: Int
     package let folders: Int
+    package init(imported: Int, folders: Int) { self.imported = imported; self.folders = folders }
 }
 
 /// History and bookmarks in one SQLite file.
@@ -1471,7 +1475,7 @@ extension UserDefaults {
 
     /// The file `UserDefaults` keeps a suite in. Pure, so `selfcheck --pure` can prove the
     /// arithmetic without deleting anything.
-    nonisolated static func suitePlist(_ suite: String, home: String) -> String {
+    package nonisolated static func suitePlist(_ suite: String, home: String) -> String {
         home + "/Library/Preferences/" + suite + ".plist"
     }
 

@@ -145,7 +145,7 @@ package enum Look {
     ///
     /// A count, not a size, but it is a rule about what the bar *shows* — and it has to be
     /// read against the row count above, which is the only reason either number is a number.
-    static let barEmptyTabs = 5
+    package static let barEmptyTabs = 5
     /// The text field's row, which is deliberately taller than any result row.
     package static let barFieldHeight: CGFloat = streamlined ? 52 : 62
     /// From the bar's edge to a row's fill, and to the ends of the field's divider.
@@ -247,8 +247,8 @@ package enum Look {
     ///
     /// Preserve the established dialog-versus-page threshold. Website dialog windows
     /// honor their requested dimensions, clamped to the visible screen.
-    static let popupWidth: CGFloat = 800
-    static let popupHeight: CGFloat = littleHeight
+    package static let popupWidth: CGFloat = 800
+    package static let popupHeight: CGFloat = littleHeight
     /// Above Little Arc's bar. Its row is the address pill's own height rather than the
     /// sidebar's `topRow`, so the padding that puts that row's centre on the traffic
     /// lights' line is a different number — the same line, arrived at from a taller row.

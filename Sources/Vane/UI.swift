@@ -6750,7 +6750,7 @@ package enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// pin off. Its glyph is the minus every unload draws, not the × that would promise to
     /// take the pin off. A row with no home to go back to — one pinned while it was still
     /// blank — is `atHome` by definition and is the two-step it always was.
-    static func decide(kind: TabKind, suspended: Bool, pane: Bool,
+    package static func decide(kind: TabKind, suspended: Bool, pane: Bool,
                        atHome: Bool = true) -> TabRowGlyph {
         guard !pane, kind == .pinned else { return .close }
         return suspended && atHome ? .unpin : .unload
@@ -6763,7 +6763,7 @@ package enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// pane. A pinned last pane read that as an ordinary pinned row and unloaded — or, if it
     /// was parked, unpinned itself with a toast — instead of leaving the split the way the
     /// two before it did. See `TabStore.closeSplit`.
-    static func isPane(inSplit: Bool, forced: Bool) -> Bool { inSplit || forced }
+    package static func isPane(inSplit: Bool, forced: Bool) -> Bool { inSplit || forced }
 
     /// The second half of the unload step. `suspend` parks a *page*, so it declines a tab
     /// whose web view has no url — and that is two different tabs wearing one face. A pinned
@@ -6772,7 +6772,7 @@ package enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// between `resume` handing the view a load and `WKWebView.url` catching up with it — has
     /// very much got one, and unpinning *that* loses a row the user had only just clicked
     /// awake to a press that asked to unload. `Tab.hasEverLoaded` tells the two apart.
-    static func unpinsWithNothingParked(hasEverLoaded: Bool) -> Bool { !hasEverLoaded }
+    package static func unpinsWithNothingParked(hasEverLoaded: Bool) -> Bool { !hasEverLoaded }
 
     /// Whether a wandered favourite tile shows its corner button. The menu and
     /// accessibility actions offer going back either way.
@@ -6785,11 +6785,11 @@ package enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     /// than in the view because it is the same question `decide` asks with `atHome`, and
     /// two places disagreeing about "has this row wandered" is a row offering to go home
     /// while its × says there is nowhere to go.
-    static func showsGoHome(stays: Bool, atHome: Bool, hovering: Bool) -> Bool {
+    package static func showsGoHome(stays: Bool, atHome: Bool, hovering: Bool) -> Bool {
         stays && !atHome && hovering
     }
 
-    var symbol: String {
+    package var symbol: String {
         switch self {
         case .close, .unpin: "xmark"
         // Not "xmark": the × on a pinned row would be promising to close something, and a
@@ -6799,7 +6799,7 @@ package enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     }
 
     /// The tooltip and the menu wording, in Arc's words.
-    var verb: String {
+    package var verb: String {
         switch self {
         case .close:  "Close Tab"
         case .unload: "Unload Tab"
@@ -6808,134 +6808,12 @@ package enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     }
 
     /// What VoiceOver says, in front of the tab's name.
-    var spoken: String {
+    package var spoken: String {
         switch self {
         case .close:  "Close "
         case .unload: "Unload "
         case .unpin:  "Unpin "
         }
-    }
-
-    package static func check() -> [(String, Bool)] {
-        var out: [(String, Bool)] = []
-        func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
-
-        assert("a Today tab's × closes it, loaded or not",
-               decide(kind: .today, suspended: false, pane: false) == .close
-                   && decide(kind: .today, suspended: true, pane: false) == .close)
-        assert("a favourite keeps the tile behaviour it had",
-               decide(kind: .favourite, suspended: false, pane: false) == .close
-                   && decide(kind: .favourite, suspended: true, pane: false) == .close)
-        assert("a loaded pinned tab unloads rather than closing",
-               decide(kind: .pinned, suspended: false, pane: false) == .unload)
-        assert("a pinned tab with nothing loaded unpins",
-               decide(kind: .pinned, suspended: true, pane: false) == .unpin)
-        assert("no state of a pinned row closes it",
-               ![true, false].map { decide(kind: .pinned, suspended: $0, pane: false) }
-                   .contains(.close))
-        assert("only a pinned tab is ever unloaded or unpinned",
-               TabKind.allCases.filter { $0 != .pinned }.allSatisfy { k in
-                   [true, false].allSatisfy { decide(kind: k, suspended: $0, pane: false) == .close }
-               })
-        assert("unloading is offered exactly once, and only while there is a page",
-               decide(kind: .pinned, suspended: false, pane: false) == .unload
-                   && decide(kind: .pinned, suspended: true, pane: false) != .unload)
-
-        // --- A pane closes as a pane, whatever it is a pane of ---
-        assert("a pinned tab used as a pane closes, rather than unloading",
-               decide(kind: .pinned, suspended: false, pane: true) == .close)
-        assert("…and a parked one closes rather than unpinning",
-               decide(kind: .pinned, suspended: true, pane: true) == .close)
-        assert("no pane of any kind, in any state, is a two-step",
-               TabKind.allCases.allSatisfy { k in
-                   [true, false].allSatisfy { decide(kind: k, suspended: $0, pane: true) == .close }
-               })
-
-        // --- The state a × meets right after a parked pinned row is clicked ---
-        // `resume` clears `parkedURL` before `WKWebView.url` has caught up with the load it
-        // was just handed, so for the width of that gap the tab has no url at all. It is not
-        // suspended, so it is a page being loaded and the press unloads it — the old input,
-        // "suspended *or* it has no url", read the same instant as "nothing left to unload"
-        // and took the pin off in one click.
-        assert("a pinned tab that has just resumed and has no url yet still unloads",
-               decide(kind: .pinned, suspended: false, pane: false) == .unload)
-        // …and the unload it asked for finds nothing to park, because `WKWebView.url` has
-        // not caught up. That must not fall through to taking the pin off.
-        assert("an unload with a page on its way in does not go on to unpin",
-               !unpinsWithNothingParked(hasEverLoaded: true))
-        assert("an unload on a pinned row that never held a page takes the pin off instead",
-               unpinsWithNothingParked(hasEverLoaded: false))
-
-        // --- The last pane of a split being dissolved is still a pane ---
-        // "Close Split View" archives the split's tabs one at a time, and `dropPane` folds a
-        // split back into a plain tab at two panes — so `splits` says the last id is no pane
-        // at all by the time it is closed. Both halves have to read as a pane, or that last
-        // one unloads, or unpins itself, instead of leaving the split.
-        assert("a pane the splits still know about is a pane", isPane(inSplit: true, forced: false))
-        assert("…and so is one a dissolving split has already let go of",
-               isPane(inSplit: false, forced: true))
-        assert("an ordinary close is no pane close", !isPane(inSplit: false, forced: false))
-        assert("the last pane of a dissolving split closes, parked or not",
-               [true, false].allSatisfy { parked in
-                   decide(kind: .pinned, suspended: parked,
-                          pane: isPane(inSplit: false, forced: true)) == .close
-               })
-        assert("…while the same pinned row closed on its own is still the two-step",
-               decide(kind: .pinned, suspended: true,
-                      pane: isPane(inSplit: false, forced: false)) == .unpin)
-        // --- A row that has wandered off its own page: page → home → unpin ---
-        // `atHome` is the only new input, and it only ever speaks about a *parked* pinned
-        // row: one with a page still loaded already unloads, and every other row closes.
-        assert("a parked pinned row browsed away from its page goes home, not out of Pinned",
-               decide(kind: .pinned, suspended: true, pane: false, atHome: false) == .unload)
-        assert("…and the press after that, on a row back on its own page, takes the pin off",
-               decide(kind: .pinned, suspended: true, pane: false, atHome: true) == .unpin)
-        assert("a loaded pinned row unloads whether it has wandered or not",
-               [true, false].allSatisfy {
-                   decide(kind: .pinned, suspended: false, pane: false, atHome: $0) == .unload
-               })
-        assert("the × on a wandered parked row draws the minus, not the × that would unpin",
-               decide(kind: .pinned, suspended: true, pane: false, atHome: false).symbol == "minus")
-        assert("a wandered row is never closed, and never a two-step twice over",
-               [true, false].allSatisfy {
-                   decide(kind: .pinned, suspended: $0, pane: false, atHome: false) == .unload
-               })
-        assert("a pane is a pane wherever its tab has been",
-               TabKind.allCases.allSatisfy { k in
-                   decide(kind: k, suspended: true, pane: true, atHome: false) == .close
-               })
-        assert("nothing outside Pinned reads home at all",
-               TabKind.allCases.filter { $0 != .pinned }.allSatisfy { k in
-                   decide(kind: k, suspended: true, pane: false, atHome: false) == .close
-               })
-        // A row with no home — pinned while it was still blank — is at home by definition,
-        // so `Tab.atHome` hands `true` in and the whole table is the one it always was.
-        assert("with no home to go back to, every answer is the one from before",
-               TabKind.allCases.allSatisfy { k in
-                   [true, false].allSatisfy { s in
-                       [true, false].allSatisfy { p in
-                           decide(kind: k, suspended: s, pane: p)
-                               == decide(kind: k, suspended: s, pane: p, atHome: true)
-                       }
-                   }
-               })
-
-        // --- The favicon's return arrow, at the other end of the same row ---
-        assert("a wandered row offers to go home under the pointer",
-               showsGoHome(stays: true, atHome: false, hovering: true))
-        assert("a row at home keeps its favicon, and so does every Today tab",
-               !showsGoHome(stays: true, atHome: true, hovering: true)
-                   && !showsGoHome(stays: false, atHome: false, hovering: true))
-        assert("nothing swaps a favicon out from under a pointer that is not there",
-               ![true, false].contains { showsGoHome(stays: true, atHome: $0, hovering: false) })
-
-        assert("the minus is only ever the unload glyph",
-               TabRowGlyph.allCases.filter { $0.symbol == "minus" } == [.unload])
-        assert("every state says out loud what it will do",
-               TabRowGlyph.allCases.allSatisfy {
-                   !$0.verb.isEmpty && !$0.spoken.isEmpty && $0.verb.hasSuffix("Tab")
-               })
-        return out
     }
 }
 

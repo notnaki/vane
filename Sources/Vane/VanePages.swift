@@ -12,10 +12,10 @@ package enum VaneSettingsSection: String, CaseIterable, Identifiable, Sendable {
 
     package var id: String { rawValue }
     /// The sections with a row of their own in the page's left nav.
-    static let navigable: [VaneSettingsSection] = [.passwords, .privacy, .search, .extensions]
+    package static let navigable: [VaneSettingsSection] = [.passwords, .privacy, .search, .extensions]
     /// The pane that draws it.
-    var pane: VaneSettingsSection { self == .clearBrowserData || self == .siteData ? .privacy : self }
-    var privacyRequest: SettingsSelection.PrivacyRequest? {
+    package var pane: VaneSettingsSection { self == .clearBrowserData || self == .siteData ? .privacy : self }
+    package var privacyRequest: SettingsSelection.PrivacyRequest? {
         switch self {
         case .clearBrowserData: .clearData
         case .siteData: .websiteData
@@ -40,7 +40,7 @@ package enum VaneSettingsSection: String, CaseIterable, Identifiable, Sendable {
         }
     }
     /// Search preferences are app-wide; every other section belongs to one profile.
-    var perProfile: Bool { pane != .search }
+    package var perProfile: Bool { pane != .search }
 
     nonisolated init?(path: String) {
         let match = Self.allCases.first { $0.rawValue.lowercased() == path.lowercased() }
@@ -62,7 +62,7 @@ package enum VanePage: Equatable, Sendable {
 
     /// Strict, like `EaselAddress`: no credentials, port, query or fragment, and at most one
     /// path component. An unknown settings section opens the first one, as Chromium does.
-    nonisolated init?(_ url: URL?) {
+    package nonisolated init?(_ url: URL?) {
         guard let url, url.scheme?.lowercased() == "vane",
               url.user == nil, url.password == nil, url.port == nil,
               url.query == nil, url.fragment == nil else { return nil }
@@ -78,28 +78,28 @@ package enum VanePage: Equatable, Sendable {
         }
     }
 
-    var url: URL { URL(string: "vane://settings/\(section.pane.rawValue)")! }
+    package var url: URL { URL(string: "vane://settings/\(section.pane.rawValue)")! }
     var title: String { "Settings" }
     var icon: String { "gearshape" }
 
     /// Who is asking. Typed addresses, the command bar, menus, Settings and Vane's own saved
     /// session are `.app`; anything a page can put a URL into — a link, a redirect, a
     /// `window.open`, a dragged or context-menu link, an extension — is `.web`.
-    enum Origin: Sendable { case app, web }
-    enum Route: Equatable, Sendable {
+    package enum Origin: Sendable { case app, web }
+    package enum Route: Equatable, Sendable {
         case page(VanePage)
         /// An internal page the asker may not open. Dropped without loading anything.
         case refuse
         case notInternal
     }
 
-    nonisolated static func route(_ url: URL, from origin: Origin) -> Route {
+    package nonisolated static func route(_ url: URL, from origin: Origin) -> Route {
         guard let page = VanePage(url) else { return .notInternal }
         return origin == .app ? .page(page) : .refuse
     }
 
     /// What the command bar offers for `vane://` and for the sections' names.
-    static let catalog: [(title: String, page: VanePage)] = [
+    package static let catalog: [(title: String, page: VanePage)] = [
         ("Passwords", .settings(.passwords)),
         ("Privacy and Security", .settings(.privacy)),
         ("Search Engines", .settings(.search)),
@@ -113,7 +113,7 @@ package enum VanePage: Equatable, Sendable {
 
     /// The catalog rows the command bar ranks for `typed`. A page an action covers stays in
     /// the list only while the query is an address — `vane://` lists every page.
-    static func catalog(for typed: String) -> [(title: String, page: VanePage)] {
+    package static func catalog(for typed: String) -> [(title: String, page: VanePage)] {
         let address = typed.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("vane:")
         return catalog.filter { address || !reachedByCommand.contains($0.page) }
     }
@@ -206,68 +206,6 @@ package enum VanePage: Equatable, Sendable {
     package static func profile(_ id: UUID?, fallback: UUID) -> Profile {
         let profiles = ProfileManager.shared.profiles
         return profiles.first { $0.id == id } ?? profiles.first { $0.id == fallback } ?? ProfileManager.shared.active
-    }
-
-    // MARK: check
-
-    package static func check() -> [(String, Bool)] {
-        func url(_ s: String) -> URL { URL(string: s)! }
-        let settings = url("vane://settings"), extensions = url("vane://extensions")
-        return [
-            ("vane://settings opens the first section", VanePage(settings) == .settings(.passwords)),
-            ("a section is read from the path", VanePage(url("vane://settings/privacy")) == .settings(.privacy)
-                && VanePage(url("vane://settings/search")) == .settings(.search)
-                && VanePage(url("vane://Settings/Passwords")) == .settings(.passwords)),
-            ("an unknown section opens the first one", VanePage(url("vane://settings/nope")) == .settings(.passwords)),
-            ("clear browsing data is Privacy with its dialog",
-             VanePage(url("vane://settings/clearBrowserData")) == .settings(.clearBrowserData)
-                && VaneSettingsSection.clearBrowserData.pane == .privacy
-                && VaneSettingsSection.clearBrowserData.privacyRequest == .clearData
-                && VanePage.settings(.siteData).url.absoluteString == "vane://settings/privacy"),
-            ("vane://extensions is an alias of the Extensions section",
-             VanePage(extensions) == .settings(.extensions) && VanePage(url("vane://Extensions")) == .extensions
-                && VanePage(url("vane://settings/extensions")) == .extensions),
-            ("addresses are canonical", VanePage.settings(.search).url.absoluteString == "vane://settings/search"
-                && VanePage.extensions.url.absoluteString == "vane://settings/extensions"),
-            ("query, fragment, port, credentials and deeper paths are refused",
-             [url("vane://settings/passwords?profile=x"), url("vane://settings#passwords"),
-              url("vane://settings:80"), url("vane://me@settings"), url("vane://settings/passwords/x"),
-              url("vane://extensions/abc")].allSatisfy { VanePage($0) == nil }),
-            ("other schemes and Vane's other addresses are not internal pages",
-             [url("https://settings"), url("vane://easel/\(UUID().uuidString)"),
-              url("vane://oauth/github")].allSatisfy { VanePage($0) == nil }),
-            ("web content can never open an internal page",
-             VanePage.route(settings, from: .web) == .refuse
-                && VanePage.route(extensions, from: .web) == .refuse
-                && VanePage.route(url("vane://settings/extensions"), from: .web) == .refuse
-                && VanePage.route(url("vane://settings/clearBrowserData"), from: .web) == .refuse),
-            ("…and WebKit cancels every vane: navigation before that",
-             ExternalApps.isOwn(settings.scheme) && ExternalApps.isOwn("VANE")),
-            ("…and another app's GetURL event is refused", URLHandling.normalize("vane://settings") == nil),
-            ("app code and typed addresses open them",
-             VanePage.route(settings, from: .app) == .page(.settings(.passwords))
-                && VanePage.route(extensions, from: .app) == .page(.settings(.extensions))),
-            ("web addresses are not routed", VanePage.route(url("https://example.com"), from: .web) == .notInternal),
-            ("the address bar resolves vane://settings to the page",
-             VanePage(Search.url(for: "vane://settings/privacy")) == .settings(.privacy)
-                && VanePage(Search.url(for: "  vane://extensions ")) == .settings(.extensions)),
-            ("typing a section's name searches rather than opening a page",
-             VanePage(Search.url(for: "passwords")) == nil),
-            ("internal pages restore after relaunch, old vane://extensions tabs too", TabAddress.restorable(settings)
-                && TabAddress.restorable(url("vane://settings/search")) && TabAddress.restorable(extensions)
-                && TabAddress.restorable(url("vane://settings/extensions"))),
-            ("…but not malformed ones", !TabAddress.restorable(url("vane://settings/passwords?x=1"))),
-            ("search settings are app-wide; the rest follow the profile menu",
-             !VaneSettingsSection.search.perProfile && VaneSettingsSection.passwords.perProfile
-                && VaneSettingsSection.siteData.perProfile && VaneSettingsSection.extensions.perProfile),
-            ("the command bar lists every section",
-             Set(VanePage.catalog.map(\.page.url)) == Set(VaneSettingsSection.navigable.map { VanePage.settings($0).url })),
-            ("…under vane://, all of them", VanePage.catalog(for: "vane://").count == VanePage.catalog.count
-                && VanePage.catalog(for: "Vane://ext").contains { $0.page == .extensions }),
-            ("…but by name, extensions is left to the Manage Extensions action",
-             !VanePage.catalog(for: "extensions").contains { $0.page == .extensions }
-                && VanePage.catalog(for: "passwords").contains { $0.page == .settings(.passwords) }),
-        ]
     }
 }
 

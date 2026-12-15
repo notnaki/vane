@@ -384,7 +384,7 @@ import WebKit
     /// an ordinary web view. So "continue" is a navigation to a scheme nothing else claims,
     /// which comes straight back through `decide`.
     ///
-    nonisolated static let insecureScheme = "x-vane-insecure"
+    package nonisolated static let insecureScheme = "x-vane-insecure"
 
     /// A fresh capability for this rendering, retained only by its tab.
     static func sentinel(for url: URL) -> URL? {

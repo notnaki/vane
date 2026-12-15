@@ -159,7 +159,7 @@ package enum Export {
 
     package static func parseNetscape(_ html: String) -> [Row] { parseNetscapeEntries(html).map(\.row) }
 
-    static func parseNetscapeEntries(_ html: String) -> [BookmarkEntry] {
+    package static func parseNetscapeEntries(_ html: String) -> [BookmarkEntry] {
         (try? netscapeEntries(html, validate: false)) ?? []
     }
 

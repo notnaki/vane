@@ -57,7 +57,7 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
     package static let defaultEngine: SearchEngine = builtIn.first { $0.id == "google" } ?? builtIn[0]
 
     /// Swapped out by `check()` so the assertions never touch the user's real preferences.
-    static var defaults = UserDefaults.vane
+    package static var defaults = UserDefaults.vane
 
     /// The search bar reads the custom lists several times per keystroke. Each stored value
     /// is decoded once; the cache is keyed by its bytes, so any write decodes afresh.
@@ -259,97 +259,5 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
         // ponytail: no IANA TLD list, so "notes.txt" navigates. Ceiling: ship the list.
         guard labels.count > 1, let tld = labels.last else { return false }
         return tld.count >= 2 && tld.allSatisfy(\.isLetter)
-    }
-
-    // MARK: - check
-
-    /// Offline assertions for the decision table above. Runs against a throwaway defaults
-    /// suite, so the user's engine and custom engines are neither read nor written.
-    package static func check() -> [(String, Bool)] {
-        let suite = "vane.search.check.\(ProcessInfo.processInfo.processIdentifier)"
-        guard let scratch = UserDefaults(suiteName: suite) else {
-            return [("scratch defaults suite is available", false)]
-        }
-        let real = defaults
-        defaults = scratch
-        defer {
-            defaults = real
-            UserDefaults.dropScratchSuite(suite)
-        }
-        func str(_ input: String) -> String { url(for: input)?.absoluteString ?? "<nil>" }
-        func isSearch(_ input: String) -> Bool { str(input).hasPrefix("https://www.google.com/search?q=") }
-
-        // The default, and the promise that changing it never moves anyone who chose.
-        var results: [(String, Bool)] = [
-            ("with nothing stored the default engine is Google", current.id == "google"),
-            ("the default is not merely whatever is first in the list",
-             defaultEngine.id == "google"),
-            ("an engine the user already chose survives the default changing",
-             { defaults.set("duckduckgo", forKey: "searchEngine"); return current.id == "duckduckgo" }()),
-            ("a stored engine is what a search actually uses",
-             str("hello") == "https://duckduckgo.com/?q=hello"),
-        ]
-        defaults.removeObject(forKey: "searchEngine")          // back to the default for the rest
-        results.append(("clearing the stored engine returns to the default", current == defaultEngine))
-
-        results += [
-            ("a bare host becomes https", str("example.com") == "https://example.com"),
-            ("a host with a path keeps the path", str("example.com/a?b=1") == "https://example.com/a?b=1"),
-            ("localhost:3000 is a url over http, not a search", str("localhost:3000") == "http://localhost:3000"),
-            ("an ipv4 literal is a url", str("192.168.1.1") == "http://192.168.1.1"),
-            ("an ipv4 literal with a port is a url", str("127.0.0.1:8080") == "http://127.0.0.1:8080"),
-            ("an ipv6 literal is a url", str("[::1]:8080") == "http://[::1]:8080"),
-            ("an mDNS .local host is a url over http", str("printer.local") == "http://printer.local"),
-            ("…with a port and a path too", str("nas.local:5000/admin") == "http://nas.local:5000/admin"),
-            ("…in any case", str("Printer.LOCAL") == "http://Printer.LOCAL"),
-            ("a .localhost dev host is http in any case", str("App.Localhost:3000") == "http://App.Localhost:3000"),
-            ("a public host ending in local-ish letters stays https", str("example.locale") == "https://example.locale"),
-            ("an explicit scheme is left alone", str("http://example.com") == "http://example.com"),
-            ("a url with a space is encoded, not searched", str("https://x.com/a b") == "https://x.com/a%20b"),
-            ("mailto: survives without slashes", str("mailto:ada@example.com") == "mailto:ada@example.com"),
-            ("about:blank survives without slashes", str("about:blank") == "about:blank"),
-            ("a phrase containing a dot searches", isSearch("swift 6.2 concurrency")),
-            ("that phrase is percent-encoded", str("swift 6.2 concurrency").hasSuffix("swift%206.2%20concurrency")),
-            ("a single word searches", isSearch("hello")),
-            ("a bare number searches", isSearch("3000")),
-            ("a dotted version number searches", isSearch("6.2")),
-            ("a leading ? forces a search", isSearch("?example.com")),
-            ("the ? is not part of the query", str("?example.com").hasSuffix("q=example.com")),
-            ("an empty input is nil", url(for: "") == nil),
-            ("a whitespace-only input is nil", url(for: "   \n ") == nil),
-            ("query characters cannot rewrite the engine url",
-             str("a&b=c#d").hasSuffix("q=a%26b%3Dc%23d")),
-            ("an existing file path opens as a file url",
-             str(NSTemporaryDirectory()).hasPrefix("file:///")),
-            ("a path that is not a file searches", isSearch("/r/swift")),
-            ("!g routes to google", str("!g swift").hasPrefix("https://www.google.com/search?q=swift")),
-            ("!kagi routes by full id", str("!kagi swift").hasPrefix("https://kagi.com/search?q=swift")),
-            ("a bang with no query lands on the engine home", str("!g") == "https://www.google.com"),
-            // Was "an unknown bang goes to the current engine intact" and only worked
-            // because the engine was DuckDuckGo. Same behaviour, now a stated policy — see
-            // `Bangs.unknown`. !gh is no longer unknown, so this uses a keyword nothing owns.
-            ("an unknown bang goes to the current engine intact",
-             str("!zzq swift").hasSuffix("q=%21zzq%20swift")),
-        ]
-
-        // Custom engine round-trip.
-        let mine = SearchEngine(id: "mine", name: "Mine", queryTemplate: "https://s.example/find/%s?ui=1")
-        add(mine)
-        results.append(("a custom engine is added once", custom.count == 1))
-        results.append(("a custom engine decodes back identically", custom.first == mine))
-        results.append(("re-adding the same id replaces rather than duplicates",
-                        { add(mine); return custom.count == 1 }()))
-        results.append(("a custom engine appears in all", all.contains(mine)))
-        current = mine
-        results.append(("the chosen engine persists by id", current == mine))
-        results.append(("%s is substituted mid-template",
-                        str("a b") == "https://s.example/find/a%20b?ui=1"))
-        results.append(("a bang can name a custom engine",
-                        str("!mine x") == "https://s.example/find/x?ui=1"))
-        remove(mine)
-        results.append(("removing a custom engine drops it", custom.isEmpty))
-        results.append(("removing the chosen engine falls back to the default",
-                        current == defaultEngine))
-        return results + Bangs.check()
     }
 }
