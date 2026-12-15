@@ -77,7 +77,7 @@ package struct WorkspaceSheetRequest: Identifiable {
 }
 
 extension TabStore {
-    func showWorkspaceTemplates(saving: Bool = false, for profileID: UUID? = nil,
+    package func showWorkspaceTemplates(saving: Bool = false, for profileID: UUID? = nil,
                                 creatingSpace: Bool = false, creationName: String? = nil) {
         guard !isPrivate, !isLittle, !saving || currentSpaceID != nil else { return }
         DispatchQueue.main.async { [weak self] in
