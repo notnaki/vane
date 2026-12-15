@@ -226,7 +226,7 @@ import XCTest
         }
         XCTAssertEqual(inPage["badgeTextColor"], "255,0,0,255")
         XCTAssertEqual(inWorker["badgeTextColor"], "0,0,255,255")
-        XCTAssertFalse(window.isVisible, "Nothing came on screen")
+        XCTAssertEqual(window.fronted, 0, "No probe tried to bring a window forward")
         XCTAssertTrue(inPage["userScripts"]?.hasPrefix("off: ") == true, "page: \(inPage["userScripts"] ?? "nil")")
         XCTAssertEqual(inPage["userScripts"], inWorker["userScripts"])
         XCTAssertEqual(store.tabs.count, 1, "Bridge requests never become tabs")
