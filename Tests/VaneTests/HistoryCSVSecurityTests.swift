@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneTools
 
 final class HistoryCSVSecurityTests: XCTestCase {
     func testUntrustedHistoryTextCannotStartSpreadsheetFormulas() throws {

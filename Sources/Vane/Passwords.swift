@@ -318,7 +318,7 @@ package enum Passwords {
 
     /// Export bypasses the metadata cache and reads owned persistent references. A failed
     /// enumeration or secret read must not publish an empty or incomplete password file.
-    static func exportEntries(profileID: UUID,
+    package static func exportEntries(profileID: UUID,
                               copyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching)
         throws -> [PasswordImport.Entry] {
         return try serviceLane.sync {
@@ -831,7 +831,7 @@ package enum Passwords {
 
     /// Erasing one instance must leave every other data directory's credentials alone.
     /// Enumerate metadata first, then delete exact owned references, including legacy tokens.
-    @discardableResult static func deleteEverything(dataDir: String? = Store.overrideDirectory,
+    @discardableResult package static func deleteEverything(dataDir: String? = Store.overrideDirectory,
                                  keychain: IntegrationTokens.Keychain = .system) -> Bool {
         return serialized {
             defer { invalidate() }

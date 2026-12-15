@@ -294,7 +294,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         },
         item(.importPasswords) { ImportHooks.choosePasswords(ProfileManager.activeProfileID) },
         .separator(),
-        item("Export Passwords…", "") { Export.chooseAndExport(.passwords) },
+        item("Export Passwords…", "") { ToolsHooks.export(.passwords, ProfileManager.activeProfileID) },
         item(.manageSavedPasswords) {
             VanePages.open(.settings(.passwords), profileID: Windows.current?.profileID, from: Windows.current)
         },
@@ -904,8 +904,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         // ours to take. Settings ▸ Shortcuts can bind one. See Peek.swift.
         peekAgain(),
         .separator(),
-        item("Export History (JSON)…", "") { Export.chooseAndExport(.historyJSON) },
-        item("Export History (CSV)…", "") { Export.chooseAndExport(.historyCSV) },
+        item("Export History (JSON)…", "") { ToolsHooks.export(.historyJSON, ProfileManager.activeProfileID) },
+        item("Export History (CSV)…", "") { ToolsHooks.export(.historyCSV, ProfileManager.activeProfileID) },
         .separator(),
         item(.clearArchive) {
             guard let store = Windows.main else { return }
@@ -940,7 +940,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             },
             item("Manage Bookmarks…", "") { BookmarkManager.show(profileID: BookmarkManager.currentActionProfile) },
             item("Import Bookmarks…", "") { ImportHooks.chooseBookmarks(BookmarkManager.currentActionProfile) },
-            item("Export Bookmarks…", "") { Export.chooseAndExport(.bookmarks, profileID: BookmarkManager.currentActionProfile) },
+            item("Export Bookmarks…", "") { ToolsHooks.export(.bookmarks, BookmarkManager.currentActionProfile) },
             .separator(),
         ] + Store.store(for: bookmarkProfileID).bookmarks(limit: 15).map { b in
             item(b.title.isEmpty ? b.url : b.title, "") {

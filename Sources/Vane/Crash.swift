@@ -108,8 +108,8 @@ import AppKit
     private static let cleanSavesSkipped = 9
     private static var cleanSkips = 0
 
-    static func stopAutosave() { timer?.invalidate(); timer = nil }
-    static func resumeAutosave() {
+    package static func stopAutosave() { timer?.invalidate(); timer = nil }
+    package static func resumeAutosave() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
             Task { @MainActor in _ = await autosavePersisted() }

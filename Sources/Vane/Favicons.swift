@@ -94,7 +94,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     }
 
     @discardableResult
-    static func forget(_ profileID: UUID, retiring: Bool = false, keeping: Set<String> = []) -> Task<Void, Never> {
+    package static func forget(_ profileID: UUID, retiring: Bool = false, keeping: Set<String> = []) -> Task<Void, Never> {
         if retiring { retiredProfiles.insert(profileID) }
         let directory = ProfileManager.faviconDir(for: profileID, in: Store.directory)
         if let running = retirements[profileID] {
@@ -133,7 +133,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     /// The file names a profile's pinned and favourite rows keep their icons under.
     /// ponytail: open windows only (their stores and stashed Spaces); a Space no window has
     /// loaded this session loses its rows' files and refetches them on the next visit.
-    static func kept(for profileID: UUID) -> Set<String> {
+    package static func kept(for profileID: UUID) -> Set<String> {
         let homes = TabStore.all.filter { $0.profileID == profileID }.flatMap(\.everyTab)
             .filter { $0.stays && !$0.isPrivate }.compactMap(\.homeURL)
         return Set(homes.flatMap { [pageKey(for: $0), key(for: $0)].compactMap { $0 } })

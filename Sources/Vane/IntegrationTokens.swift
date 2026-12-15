@@ -11,7 +11,7 @@ package struct IntegrationTokens: Sendable {
         var add: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
         var delete: (CFDictionary) -> OSStatus
         var update: (CFDictionary, CFDictionary) -> OSStatus
-        static var system: Self {
+        package static var system: Self {
             Self(copy: SecItemCopyMatching, add: SecItemAdd, delete: SecItemDelete, update: SecItemUpdate)
         }
     }

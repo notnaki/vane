@@ -1,6 +1,7 @@
 import XCTest
 import SQLite3
 @testable import vane
+@testable import VaneTools
 @testable import VaneImport
 
 @MainActor final class BrowserDataFidelityTests: XCTestCase {

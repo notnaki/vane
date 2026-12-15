@@ -7,6 +7,7 @@ import VaneImport
 import VanePasswords
 import VaneSync
 import VaneUpdater
+import VaneTools
 import AppKit
 import LocalAuthentication
 import Security

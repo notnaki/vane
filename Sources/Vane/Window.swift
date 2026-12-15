@@ -3005,5 +3005,5 @@ extension TabStore {
         return stack.lastIndex { $0.profileID == profileID }.map { stack.remove(at: $0) }
     }
     package static func take(_ id: Int) -> Entry? { stack.firstIndex { $0.id == id }.map { stack.remove(at: $0) } }
-    static func forget(profileID: UUID) { stack.removeAll { $0.profileID == profileID } }
+    package static func forget(profileID: UUID) { stack.removeAll { $0.profileID == profileID } }
 }

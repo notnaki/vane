@@ -244,7 +244,7 @@ import WebKit
         invalidate(profileID: profileID)
         observers[profileID]?.detach(); observers[profileID] = nil
     }
-    func preferencesChanged() {
+    package func preferencesChanged() {
         stop(); owner = nil; context = nil; state = .loading
         cache.removeAll(); attempts.removeAll()
     }
