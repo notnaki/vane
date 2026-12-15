@@ -2452,6 +2452,7 @@ private struct SpaceSwipe: ViewModifier {
         // that drift is enough to lose the toss.
         claim = travelled.h > travelled.v * 1.5 ? .mine : .theirs
         guard claim == .mine else { return false }
+        NativeSidebarLiveScroll.end(in: window)
         // A momentum tail is claimed only to be consumed: no fingers are down to carry a
         // caught slide on. Catching the return of a short flick with it stopped that
         // return where it was, with nothing left to restart it.

@@ -529,6 +529,13 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
         scrolling.removeAll { $0.scroll == nil || $0.scroll === scroll }
         release()
     }
+    /// A Space or Library swipe that claims a gesture the list had already begun swallows the
+    /// rest of it, so the list never posts its end: hover stayed off until something else did.
+    static func end(in window: NSWindow?) {
+        guard let window, scrolling.contains(where: { $0.scroll?.window === window }) else { return }
+        scrolling.removeAll { $0.scroll == nil || $0.scroll?.window === window }
+        release()
+    }
     private static func release() {
         let views = held.compactMap(\.view)
         held.removeAll()
