@@ -2,8 +2,8 @@ import Foundation
 import SQLite3
 
 /// Reads and cancellable scans own a connection away from the input actor.
-actor LocalSuggestionReader {
-    static let debounce = Duration.milliseconds(75)
+package actor LocalSuggestionReader {
+    package static let debounce = Duration.milliseconds(75)
     private let path: String
     private nonisolated(unsafe) var db: OpaquePointer?
 

@@ -2385,7 +2385,7 @@ extension TabStore {
     /// into rather than one hidden behind Settings. A passive query (which page is playing,
     /// what the zoom is) still reads `Windows.current` and moves nothing. The rule is
     /// `Windows.raises`, proved offline.
-    var shown: TabStore {
+    package var shown: TabStore {
         let key = NSApp.keyWindow
         guard let window,
               Windows.raises(hasKey: key != nil, targetIsKey: window.isKeyWindow,

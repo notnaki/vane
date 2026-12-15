@@ -2161,7 +2161,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         return PaletteRow(id: "report", icon: "bubble.left", title: "Report a Problem",
                           detail: "Describe an issue · optionally include recent logs",
                           chip: true, kind: "Feedback") { [weak store] _ in
-            IssueReportWindow.show(in: store)
+            WindowsHooks.showIssueReport(store)
         }
     }
 

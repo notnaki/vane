@@ -552,6 +552,7 @@ package struct SettingsSearchField: View {
 
 /// The same NSAlert shape the menus use, so a destructive settings button asks the same way.
 /// Package: the Library and Settings panes (VaneSettings) ask with it too.
+/// Internal: ShortcutsPane's Reset All asks with it too.
 @MainActor package func confirm(_ message: String, _ verb: String, _ detail: String = "") -> Bool {
     let a = NSAlert()
     a.messageText = message

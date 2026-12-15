@@ -51,7 +51,7 @@ package struct SpaceChromeTheme: Equatable {
         primary.bounded(luminance: 0.16...0.22).color
     }
     package var hovered: Color { Look.hovered }
-    var selected: Color { Look.selected }
+    package var selected: Color { Look.selected }
     var selectedEdge: Color { primary == nil ? Look.selectedEdge : tone(0.62).opacity(0.65) }
     // Keep floating surfaces near black in lighter spaces, while allowing dark
     // primaries to take them all the way to black without a brightness floor.

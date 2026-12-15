@@ -26,12 +26,18 @@ import SwiftUI
     }
 }
 
-struct SecondaryWindowHeader: View {
+package struct SecondaryWindowHeader: View {
     let title: String
     let subtitle: String
     let icon: String
 
-    var body: some View {
+    package init(title: String, subtitle: String, icon: String) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+    }
+
+    package var body: some View {
         HStack(alignment: .top, spacing: Look.cardInset) {
             Image(systemName: icon)
                 .font(Look.icon)
@@ -49,12 +55,18 @@ struct SecondaryWindowHeader: View {
     }
 }
 
-struct SecondaryWindowEmptyState: View {
+package struct SecondaryWindowEmptyState: View {
     let title: String
     let subtitle: String
     let icon: String
 
-    var body: some View {
+    package init(title: String, subtitle: String, icon: String) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+    }
+
+    package var body: some View {
         VStack(spacing: Look.cardInset) {
             Image(systemName: icon).font(Look.icon).foregroundStyle(Look.inkTertiary)
                 .frame(width: Look.tileHeight, height: Look.tileHeight)
@@ -72,13 +84,13 @@ struct SecondaryWindowEmptyState: View {
 }
 
 extension View {
-    func secondaryWindowCard() -> some View {
+    package func secondaryWindowCard() -> some View {
         background(Look.cardFill)
             .clipShape(.rect(cornerRadius: Look.pillRadius))
             .hairline(radius: Look.pillRadius)
     }
 
-    func secondaryWindowSearchField() -> some View {
+    package func secondaryWindowSearchField() -> some View {
         padding(.horizontal, Look.pillInset)
             .frame(height: Look.pillHeight)
             .background(Look.controlFill, in: .rect(cornerRadius: Look.pillRadius))

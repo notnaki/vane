@@ -1,4 +1,5 @@
 import AppKit
+import vane
 import SwiftUI
 
 /// Vane's About window, in place of the stock panel: icon, name, tagline, Version / Build /

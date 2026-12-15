@@ -87,7 +87,7 @@ package enum QuitAsk {
     package static let shared = AppLifecycle()
 
     /// Vane › About Vane. The delegate is in the responder chain whatever window is key.
-    @objc func showAboutVane(_ sender: Any?) { AboutWindow.show() }
+    @objc func showAboutVane(_ sender: Any?) { WindowsHooks.showAbout() }
 
     package func applicationWillTerminate(_ notification: Notification) {
         PasswordsHooks.clearClipboardOnTerminate()
