@@ -180,26 +180,29 @@ import SwiftUI
         return answer
     }
 
-    static func shortTitle(for title: String, url: URL, isPrivate: Bool = false,
+    static func shortTitle(for title: String, url: URL, isPrivate: Bool = false, vary: Bool = false,
                            isCurrent: @escaping @MainActor () -> Bool = { true }) async -> String? {
         guard isCurrent() else { return nil }
-        if state.connection(for: .tabTitles) == nil { return await localReply(feature: .tabTitles) { await AppleAI.shortTitle(for: title, url: url) } }
+        if state.connection(for: .tabTitles) == nil { return await localReply(feature: .tabTitles) { await AppleAI.shortTitle(for: title, url: url, vary: vary) } }
         guard !isPrivate else { return nil }
         struct Title: Decodable { let text: String }
-        let prompt = AppleAI.prompt("Host: \(url.host() ?? "")\nTitle: \(title)", ask:
-            #"Return JSON {"text":"short title"}. Consider titles of any length. Use at most four words and 32 characters, selected from the original title. Keep the specific subject; omit site names and marketing text. Finish at a whole word."#, limit: 700)
+        let prompt = AppleAI.prompt(AppleAI.titleContext(url) + "Title: \(title)", ask:
+            #"Return JSON {"text":"label"}. Label this pinned tab the way a person would name a bookmark: one to four words and at most 32 characters, taken from the title with its own capitalization. A site's home page is labelled with the product name; an article, document, issue or question with its subject. Drop unread counts, email addresses, taglines and marketing."#, limit: 700)
         return await reply(Title.self, feature: .tabTitles, isPrivate: isPrivate, prompt: prompt, tokens: 512, isCurrent: isCurrent)?.text
     }
 
+    /// `content` (the file's own text) only ever goes to the on-device model. A cloud
+    /// connection gets the page and the url, as before: bank statements and tax forms are
+    /// exactly the files this renames, and they do not leave the Mac for a filename.
     static func filename(for suggested: String, pageTitle: String?, sourceURL: URL,
-                         isPrivate: Bool = false) async -> String? {
-        if state.connection(for: .downloads) == nil { return await localReply(feature: .downloads) { await AppleAI.filename(for: suggested, pageTitle: pageTitle, sourceURL: sourceURL) } }
+                         isPrivate: Bool = false, content: String? = nil) async -> String? {
+        if state.connection(for: .downloads) == nil { return await localReply(feature: .downloads) { await AppleAI.filename(for: suggested, pageTitle: pageTitle, sourceURL: sourceURL, content: content) } }
         guard !isPrivate else { return nil }
         struct Stem: Decodable { let stem: String }
         // URLs are minimized: query strings and fragments can contain tokens or search terms.
         let source = (sourceURL.host() ?? "") + sourceURL.path
         let prompt = AppleAI.prompt("Page: \(pageTitle ?? "")\nSource: \(source)\nFile: \(suggested)", ask:
-            #"Return JSON {"stem":"descriptive-file-name"}. Use at most six lowercase words joined by hyphens. No extension, paths or invented details."#, limit: 1000)
+            #"Return JSON {"stem":"Descriptive File Name"}. Use two to six words in Title Case separated by spaces: what the file is, and who it is from or its date when shown. No extension, paths or invented details."#, limit: 1000)
         guard let stem = await reply(Stem.self, feature: .downloads, isPrivate: isPrivate, prompt: prompt, tokens: 512)?.stem else { return nil }
         return AppleAI.safeFilename(stem, extension: (suggested as NSString).pathExtension)
     }

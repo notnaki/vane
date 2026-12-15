@@ -39,7 +39,11 @@ extension TidyTitles {
         var terms = all.filter { $0.count >= 3 }
         if terms.isEmpty { terms = all }
         guard !terms.isEmpty, terms.allSatisfy(vocabulary.contains) else { return nil }
-        return a
+        // The model re-cases ("chatgpt", "Apollo Program"); every word it kept is the
+        // title's word, so put the title's spelling back.
+        let spelled = Dictionary(original.split(whereSeparator: \.isWhitespace).map { (String($0).lowercased(), String($0)) },
+                                 uniquingKeysWith: { first, _ in first })
+        return a.split(separator: " ").map { spelled[$0.lowercased()] ?? String($0) }.joined(separator: " ")
     }
 
     /// What `tidy` came back with, and which half of it answered. `fromModel` is the whole
@@ -53,8 +57,11 @@ extension TidyTitles {
     }
 
     /// Ask for a concise name even when the page title or deterministic label is short.
-    static func tidy(title: String, url: URL,
-                     generate: (String, URL) async -> String? = { await AIHooks.shortTitle($0, $1, { true }) }) async -> Tidied? {
+    /// A home page is the exception: its name is the site's, and no model is asked
+    /// (`homeName`). `home: false` is Regenerate, which asked for the model by name.
+    static func tidy(title: String, url: URL, home: Bool = true,
+                     generate: (String, URL) async -> String? = { await AIHooks.shortTitle($0, $1, { true }, false) }) async -> Tidied? {
+        if home, let name = homeName(title, url: url) { return Tidied(text: name, fromModel: false) }
         let host = url.host()
         let cleaned = clean(title, host: host)
         // AppleAI returns nil for every kind of "no answer" — unavailable, off, refused,
@@ -69,7 +76,7 @@ extension TidyTitles {
     /// An explicit request bypasses the cache. Keep the old name until a valid model
     /// answer arrives, then replace any manual name and use the normal AI title reveal.
     static func regenerate(_ tab: Tab,
-                           generate: (String, URL) async -> String? = { await AIHooks.shortTitle($0, $1, { true }) }) async {
+                           generate: (String, URL) async -> String? = { await AIHooks.shortTitle($0, $1, { true }, true) }) async {
         guard canRegenerate(tab), let url = key(for: tab) else { return }
         let profileID = tab.profileID
         let raw = pinnedName(for: url, in: profileID) ?? tab.title
@@ -81,7 +88,7 @@ extension TidyTitles {
         defer {
             if regenerations[requestKey] == request { regenerations[requestKey] = nil }
         }
-        guard let out = await tidy(title: raw, url: url, generate: generate), out.fromModel,
+        guard let out = await tidy(title: raw, url: url, home: false, generate: generate), out.fromModel,
               !Task.isCancelled, regenerations[requestKey] == request,
               revision == UserDefaults.vane.integer(forKey: "aiSettingsRevision"),
               canRegenerate(tab), key(for: tab) == url,
@@ -130,7 +137,7 @@ extension TidyTitles {
                 await AIHooks.shortTitle(title, url, {
                     guard let tab else { return false }
                     return !isLocked(tab)
-                })
+                }, false)
             }
             guard let out = await tidy(title: raw, url: url, generate: generation),
                   !isLocked(tab),
@@ -272,6 +279,17 @@ extension TidyTitles {
         enabled = true
         assert("tidying is on unless it was turned off", byDefault == true)
         assert("the switch round-trips through UserDefaults", offRoundTrip == false && enabled == true)
+
+        // --- What the model's answer becomes ---
+        assert("a home page is called by the site, not its strapline",
+               homeName("Linear - Plan and build products", url: URL(string: "https://linear.app/")!) == "Linear")
+        assert("…with its unread count gone",
+               homeName("(12) YouTube", url: URL(string: "https://www.youtube.com/")!) == "YouTube")
+        assert("a page under the home page is not a home page",
+               homeName("Linear - Issues", url: URL(string: "https://linear.app/acme/issues")!) == nil)
+        assert("the model's casing gives way to the title's",
+               validate("chatgpt", original: "ChatGPT") == "ChatGPT"
+                   && validate("Apollo Program", original: "Apollo program - Wikipedia") == "Apollo program")
 
         return out
     }

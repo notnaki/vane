@@ -210,6 +210,18 @@ import Foundation
         return out
     }
 
+    /// A site's home page is called by the site's own name: "Linear - Plan and build
+    /// products" at linear.app/ is "Linear", "(12) YouTube" is "YouTube". `clean` cannot do
+    /// this — it drops a leading site name, which on a home page leaves only the strapline —
+    /// and the model was measured doing the same. nil off the home page, or when no segment
+    /// of the title is the site's name.
+    package static func homeName(_ title: String, url: URL) -> String? {
+        guard (url.path.isEmpty || url.path == "/"), url.query == nil else { return nil }
+        let tokens = hostTokens(url.host())
+        return segments(trimmed(collapse(stripCounts(title))))
+            .first { tokens.contains(squash($0.text)) }?.text
+    }
+
     // MARK: - Storage
     //
     // Three dictionaries per profile, all url → string, and they are separate because their
