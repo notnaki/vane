@@ -10,7 +10,6 @@ import VaneCore
 import VaneUpdater
 import VaneExtensions
 import VaneMenu
-import VanePasswords
 import VaneLinks
 import SwiftUI
 
