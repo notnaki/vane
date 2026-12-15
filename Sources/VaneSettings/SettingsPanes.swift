@@ -1328,4 +1328,3 @@ struct PrivacyPane: View {
         deviceGrants = DevicesHooks.listed(profile.id)
     }
 }
-
