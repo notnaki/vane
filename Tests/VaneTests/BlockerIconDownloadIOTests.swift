@@ -3,6 +3,7 @@ import Foundation
 import Combine
 import XCTest
 @testable import vane
+@testable import VaneBlocker
 import VaneCore
 
 

@@ -3677,10 +3677,10 @@ package struct Stash {
     /// and as one sidebar row. Ids, not tabs, so a split survives its panes moving section,
     /// being renamed or being suspended. Everything done to them is in SplitView.swift.
     @Published package var splits: [Split] = [] { didSet { SharedTabs.schedule(from: self) } }
-    var folderAuthentication = FolderAuthentication.shared
+    package var folderAuthentication = FolderAuthentication.shared
     let folderAccessIndex = FolderAccessIndex()
-    @Published var lockedFolderBackdrop: NSImage?
-    @Published var folderUnlockRequest: FolderUnlockRequest?
+    @Published package var lockedFolderBackdrop: NSImage?
+    @Published package var folderUnlockRequest: FolderUnlockRequest?
     @Published package var current: Tab.ID? {
         willSet { selectionPublications += 1 }
         didSet {

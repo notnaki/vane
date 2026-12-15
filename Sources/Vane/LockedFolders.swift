@@ -21,7 +21,7 @@ import LocalAuthentication
     var inlineAvailable: @MainActor () -> Bool = {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
-    var systemAuthenticator: Authenticator = FolderAuthentication.systemAuthentication
+    package var systemAuthenticator: Authenticator = FolderAuthentication.systemAuthentication
     private var observers: [NSObjectProtocol] = []
 
     init(observingSession: Bool = false,
@@ -74,7 +74,7 @@ import LocalAuthentication
         if pending[key]?.token == token { pending[key]?.context = context }
     }
 
-    func lock(_ folder: UUID, profile: UUID) {
+    package func lock(_ folder: UUID, profile: UUID) {
         let key = Key(profile: profile, folder: folder)
         unlocked.remove(key)
         let request = pending.removeValue(forKey: key)
@@ -121,7 +121,7 @@ extension Pins {
 }
 
 /// A sidebar unlock request is presented inside the page card, never in a Vane popup.
-@MainActor final class FolderUnlockRequest {
+@MainActor package final class FolderUnlockRequest {
     let target: UUID
     var replies: [FolderAuthentication.Reply]
     init(target: UUID, reply: @escaping FolderAuthentication.Reply) {
@@ -131,7 +131,7 @@ extension Pins {
 }
 
 extension TabStore {
-    var usesInlineFolderUnlock: Bool {
+    package var usesInlineFolderUnlock: Bool {
         Prefs.folderUnlockMethod == .touchID && folderAuthentication.inlineAvailable()
     }
 
@@ -144,7 +144,7 @@ extension TabStore {
         return lockedPageFolder
     }
 
-    func cancelFolderUnlock() {
+    package func cancelFolderUnlock() {
         guard let request = folderUnlockRequest else { return }
         folderUnlockRequest = nil
         for folder in lockedFolders(for: request.target.uuidString) {
@@ -153,7 +153,7 @@ extension TabStore {
         request.replies.forEach { $0(false) }
     }
 
-    func runFolderUnlock(using authenticate: @escaping FolderAuthentication.Authenticator,
+    package func runFolderUnlock(using authenticate: @escaping FolderAuthentication.Authenticator,
                          then done: @escaping FolderAuthentication.Reply) {
         guard let request = folderUnlockRequest else { done(false); return }
         unlockFolder(request.target, using: authenticate) { [weak self] success in
@@ -222,7 +222,7 @@ extension TabStore {
     }
 
     /// Called before a locked page can wake or acquire a live presentation.
-    func unlockFolder(_ id: UUID, then done: @escaping FolderAuthentication.Reply = { _ in }) {
+    package func unlockFolder(_ id: UUID, then done: @escaping FolderAuthentication.Reply = { _ in }) {
         unlockFolder(id, using: nil, then: done)
     }
 

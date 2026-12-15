@@ -3,6 +3,7 @@ import Combine
 import Darwin
 import Foundation
 import VaneCore
+import vane
 
 /// Portable, owned last-good text only. Bookmarks/path grants never enter preferences
 /// (and therefore never enter BackupLibrary's portable preferences or owned files).

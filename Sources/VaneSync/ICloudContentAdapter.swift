@@ -1,4 +1,5 @@
 import vane
+import VaneBlocker
 import VaneAI
 import VaneCore
 import VanePasswords

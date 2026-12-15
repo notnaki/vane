@@ -509,7 +509,7 @@ package enum Look {
     /// the moment it paints, so anything translucent under it would be a frame of one thing
     /// and then another; and the colour goes onto the web view itself, which has no Space to
     /// ask. Ceiling: a heavily tinted Space shows a hair of neutral for that one frame.
-    static let pageGround = NSColor(name: nil) { appearance in
+    package static let pageGround = NSColor(name: nil) { appearance in
         let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         return NSColor(white: dark ? 0.14 : 0.96, alpha: 1)
     }

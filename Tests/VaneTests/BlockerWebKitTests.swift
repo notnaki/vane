@@ -3,6 +3,7 @@ import Network
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneBlocker
 import VaneCore
 
 @MainActor final class BlockerWebKitTests: XCTestCase {

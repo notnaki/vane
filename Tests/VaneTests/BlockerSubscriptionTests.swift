@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneBlocker
 import VaneCore
 
 @MainActor final class BlockerSubscriptionTests: XCTestCase {
