@@ -7,7 +7,17 @@ extension ExtensionHooks {
     /// Connects `vane`'s extension hooks to the APIs and manager here. Called by `installFeatures()`.
     package static func install() {
         restoreSettings = { ExtensionChromeSettings.restore(profileID: $0) }
-        configure = { ExtensionChromiumGaps.configure($0) }
+        configure = {
+            // In this order: the tab groups script runs ahead of the stand-ins, which leave a
+            // namespace that is already there alone.
+            ExtensionMV2Compatibility.configure($0)
+            ExtensionIdentityAPI.configure($0)
+            ExtensionDebuggerAPI.configure($0)
+            ExtensionTabGroupsAPI.configure($0)
+            ExtensionChromiumGaps.configure($0)
+        }
+        adoptDelegate = { $0.controller.delegate = $0 }
+        openOptions = { try await $0.webExtensionController($0.controller, openOptionsPageFor: $1) }
         loaded = { host, context in
             // Settings it set apply again; an engine's voices are offered (ExtensionChromeSettings, ExtensionSpeech).
             ExtensionChromeSettings.loaded(owner: context.uniqueIdentifier, profileID: host.profileID)
@@ -53,7 +63,6 @@ extension ExtensionHooks {
         openManagement = { ExtensionManagement.openPage(for: $0, selecting: $1, from: $2) }
         showDetails = { ExtensionManagement.showDetails($0, title: $1) }
         managementPage = { AnyView(ExtensionManagementView(host: $0, inTab: true, openStore: $1, pending: $2)) }
-        debuggerRequest = { try await $0.answer($1, tab: $2, for: $3) }
         begin = { $0.begin($1) }
         scheduleStoreUpdates = { $0.scheduleStoreUpdates() }
         restartStaleWorkers = { $0.restartStaleWorkers() }

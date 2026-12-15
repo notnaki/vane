@@ -8,6 +8,7 @@ import WebKit
 @MainActor package enum ExtensionHooks {
     // The Chromium API stand-ins (ExtensionChromiumGaps and the APIs it answers).
     package static var restoreSettings: (_ profileID: UUID) -> Void = { _ in }
+    /// Every extension page's scripts: MV2 compatibility, `identity`, `debugger`, `tabGroups`, the stand-ins.
     package static var configure: (WKWebViewConfiguration) -> Void = { _ in }
     package static var loaded: (ExtensionHost, WKWebExtensionContext) -> Void = { _, _ in }
     package static var unloaded: (ExtensionHost, WKWebExtensionContext) -> Void = { _, _ in }
@@ -34,9 +35,11 @@ import WebKit
     package static var openManagement: (ExtensionHost, _ selecting: String?, TabStore?) -> Void = { _, _, _ in }
     package static var showDetails: (_ detail: String, _ title: String) -> Void = { _, _ in }
     package static var managementPage: (ExtensionHost, _ openStore: @escaping () -> Void, _ pending: Binding<String?>) -> AnyView = { _, _, _ in AnyView(EmptyView()) }
-    // `chrome.debugger`'s commands (ExtensionDebuggerCommands); the sessions stay in `vane`.
-    package static var debuggerRequest: @MainActor (ExtensionDebugger, ExtensionDebuggerAPI.Request, ExtTab?, WKWebExtensionContext) async throws
-        -> ExtensionBridgeReply = { _, _, _, _ in throw ExtensionHost.Failure("Unknown bridge request.") }
+    // The controller's delegate (ExtensionControllerDelegate); `ExtensionHost` keeps the state.
+    /// Makes a new host its controller's delegate.
+    package static var adoptDelegate: (ExtensionHost) -> Void = { _ in }
+    /// An extension's options page, from the Site Control Center's menu.
+    package static var openOptions: @MainActor (ExtensionHost, WKWebExtensionContext) async throws -> Void = { _, _ in }
     // Installing, updating, restoring and removing (ExtensionInstallFlow); `ExtensionHost` keeps the state.
     /// Restore one saved installation at launch.
     package static var begin: (ExtensionHost, _ path: String) -> Void = { _, _ in }

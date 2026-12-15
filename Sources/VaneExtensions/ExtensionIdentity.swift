@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import WebKit
+import vane
 
 /// `chrome.identity`'s web sign-in for system WebKit, which has no such API:
 /// `getRedirectURL()` and `launchWebAuthFlow()`. The flow runs in a Vane window with
