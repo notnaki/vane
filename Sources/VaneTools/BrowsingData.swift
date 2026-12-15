@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
+import vane
 
 // MARK: - What "Clear Browsing Data" means
 

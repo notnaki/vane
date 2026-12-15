@@ -5,6 +5,8 @@ import SwiftUI
 /// loading history or switching profiles must never replay the arrival animation.
 @MainActor package final class DownloadFeedback: ObservableObject {
     package static let started = Notification.Name("VaneDownloadStarted")
+    /// Explicit so VaneWindows' welcome preview can own an idle one.
+    package init() {}
     static let flightSeconds = 1.1
 
     struct Origin { weak var window: NSWindow? }
@@ -182,11 +184,13 @@ private struct PageSlide: ViewModifier {
     }
 }
 
-struct LibraryDownloadGlyph: View {
+package struct LibraryDownloadGlyph: View {
     let filled: Bool
     let hovered: Bool
 
-    var body: some View {
+    package init(filled: Bool, hovered: Bool) { self.filled = filled; self.hovered = hovered }
+
+    package var body: some View {
         // The bucket itself never changes: the landed arrow sits on its corner instead.
         LibraryBucket(filled: filled, hovered: hovered)
     }

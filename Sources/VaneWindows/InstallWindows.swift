@@ -8,5 +8,6 @@ extension WindowsHooks {
         showBookmarks = { BookmarkManager.present(profileID: $0) }
         refreshBookmarks = { BookmarkManager.refreshVisible(profileID: $0) }
         showIssueReport = { IssueReportWindow.show(in: $0) }
+        presentWelcome = { FirstLaunchFlow.present() }
     }
 }

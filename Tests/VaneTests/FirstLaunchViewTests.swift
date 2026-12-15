@@ -3,6 +3,7 @@ import SwiftUI
 import Vision
 import XCTest
 @testable import vane
+@testable import VaneWindows
 
 @MainActor final class FirstLaunchViewTests: XCTestCase {
     func testSetupStartsWithoutChromeAndCompletesOnlyOnAnExplicitFinish() {

@@ -159,7 +159,7 @@ extension Look {
     /// Returning from a canceled drag keeps its gentler timing.
     static let spaceReturn = Animation.spring(response: 0.16, dampingFraction: 0.9)
     /// A footer-height target leaves room for a rounded hover fill around the glyph.
-    static let spaceDotHit: CGFloat = Look.footer
+    package static let spaceDotHit: CGFloat = Look.footer
 }
 
 // MARK: - The Space's name

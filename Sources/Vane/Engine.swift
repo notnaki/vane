@@ -4331,7 +4331,7 @@ package struct Stash {
 
     /// ⌘T, ⌘L and the pill: opening the bar over a bar that is already up closes it instead
     /// (Arc v0.107). `Palette.toggled` is where that decision is written down.
-    func openPalette(_ mode: PaletteMode) {
+    package func openPalette(_ mode: PaletteMode) {
         palette = Palette.toggled(current: palette, pressed: mode)
         // ⌘L over an open bar closes it, and the page has to get the keyboard back with it.
         if palette == nil { focusPage() }
@@ -5432,7 +5432,7 @@ package struct Stash {
     }
 
     /// The one way the chrome edits a space: save it, tell the views, and re-apply the look.
-    func update(space: Space) {
+    package func update(space: Space) {
         // Whatever a drag was previewing has just been written down, or superseded.
         if previewSpace?.id == space.id { previewSpace = nil }
         ProfileManager.shared.updateSpace(space)

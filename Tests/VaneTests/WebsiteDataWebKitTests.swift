@@ -4,6 +4,7 @@ import WebKit
 import XCTest
 @testable import vane
 @testable import VaneTools
+@testable import VaneSettings
 
 @MainActor final class WebsiteDataWebKitTests: XCTestCase {
     private var identifiers: [UUID] = []

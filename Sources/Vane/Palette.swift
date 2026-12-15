@@ -603,8 +603,8 @@ private struct PaletteScrimSurface: NSViewRepresentable {
 ///
 /// `detail` is matched against and spoken, but never drawn: Arc's rows are a title and a
 /// verb. `subtitle` draws a tab's actual origin and window, or a history item's host.
-struct PaletteRow: Identifiable {
-    let id: String
+package struct PaletteRow: Identifiable {
+    package let id: String
     let icon: String
     var image: NSImage? = nil
     let title: String
@@ -636,6 +636,17 @@ struct PaletteRow: Identifiable {
     /// same row a fresh tab: a row's closure is built when the list is, which is before the
     /// user has pressed anything.
     let run: @MainActor (_ target: () -> Tab) -> Void
+
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can build rows.
+    package init(id: String, icon: String, image: NSImage? = nil, title: String, detail: String = "",
+                 matchURL: String = "", subtitle: String = "", trailing: String = "", chip: Bool = false,
+                 shortcut: String = "", forget: String? = nil, preconnect: URL? = nil, kind: String,
+                 run: @escaping @MainActor (_ target: () -> Tab) -> Void) {
+        self.id = id; self.icon = icon; self.image = image; self.title = title; self.detail = detail
+        self.matchURL = matchURL; self.subtitle = subtitle; self.trailing = trailing; self.chip = chip
+        self.shortcut = shortcut; self.forget = forget; self.preconnect = preconnect; self.kind = kind
+        self.run = run
+    }
 }
 
 /// The command bar's text field.
@@ -649,7 +660,7 @@ struct PaletteRow: Identifiable {
 ///
 /// Internal, not private: the find bar needs the same three things (selected on open, Return
 /// and Shift-Return seen first, focus that stays put), only smaller.
-struct CommandField: NSViewRepresentable {
+package struct CommandField: NSViewRepresentable {
     package enum Key {
         case up, down, enter, shiftEnter, commandEnter, tab, escape, forget, backspace
         /// A delete removed only the highlighted inline completion; what was typed is unchanged.
@@ -678,6 +689,19 @@ struct CommandField: NSViewRepresentable {
     var closedKeyLoop = false
     /// Return true to swallow the key; false lets the field editor have it.
     let onKey: (Key) -> Bool
+
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can place one.
+    package init(text: Binding<String>, prompt: String, selectAll: Bool, label: String, hint: String,
+                 font: NSFont = Look.Typography.input.native, textColor: NSColor? = nil,
+                 focusRequest: Int = 0, canFocus: @escaping () -> Bool = { true },
+                 completion: String? = nil, closedKeyLoop: Bool = false,
+                 onKey: @escaping (Key) -> Bool) {
+        _text = text
+        self.prompt = prompt; self.selectAll = selectAll; self.label = label; self.hint = hint
+        self.font = font; self.textColor = textColor; self.focusRequest = focusRequest
+        self.canFocus = canFocus; self.completion = completion; self.closedKeyLoop = closedKeyLoop
+        self.onKey = onKey
+    }
 
     /// ⌥⌘⌫ never reaches `doCommandBySelector`: the field editor has no action bound to that
     /// combination, so AppKit drops it before the delegate is asked. Anything carrying ⌘ is
@@ -729,7 +753,7 @@ struct CommandField: NSViewRepresentable {
         }
     }
 
-    func makeNSView(context: Context) -> NSTextField {
+    package func makeNSView(context: Context) -> NSTextField {
         let f = BarField(string: text)
         f.closedKeyLoop = closedKeyLoop
         context.coordinator.watchSelection(of: f)
@@ -750,7 +774,7 @@ struct CommandField: NSViewRepresentable {
         return f
     }
 
-    func updateNSView(_ f: NSTextField, context: Context) {
+    package func updateNSView(_ f: NSTextField, context: Context) {
         // The coordinator holds a copy of this struct, so refresh it or the callbacks below
         // keep calling into the state the view had when it was first made.
         context.coordinator.parent = self
@@ -781,15 +805,15 @@ struct CommandField: NSViewRepresentable {
         context.coordinator.take(f, selectAll: selectAll)
     }
 
-    static func dismantleNSView(_ nsView: NSTextField, coordinator: Coordinator) {
+    package static func dismantleNSView(_ nsView: NSTextField, coordinator: Coordinator) {
         coordinator.invalidate()
         nsView.delegate = nil
         (nsView as? BarField)?.onMount = nil
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    package func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+    @MainActor package final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: CommandField
         var focusRequest: Int?
         /// The field holds `parent.text` plus a selected completion tail.
@@ -864,7 +888,7 @@ struct CommandField: NSViewRepresentable {
             pendingField = nil
         }
 
-        func controlTextDidChange(_ note: Notification) {
+        package func controlTextDidChange(_ note: Notification) {
             guard let f = note.object as? NSTextField else { return }
             let hadCompletion = showsCompletion
             showsCompletion = false
@@ -877,7 +901,7 @@ struct CommandField: NSViewRepresentable {
             parent.text = f.stringValue
         }
 
-        func control(_ control: NSControl, textView: NSTextView,
+        package func control(_ control: NSControl, textView: NSTextView,
                      doCommandBy selector: Selector) -> Bool {
             // Shift-Return arrives as an ordinary insertNewline:, so the modifier has to be
             // read off the event that caused it.
@@ -917,7 +941,7 @@ struct CommandField: NSViewRepresentable {
 
 /// A result slot owns its pointer state. Hovering must not invalidate the field,
 /// tab snapshots, or neighboring results while the user scrolls through search.
-@MainActor struct PaletteResultRow: View {
+@MainActor package struct PaletteResultRow: View {
     let row: PaletteRow
     let index: Int
     let rowCount: Int
@@ -932,7 +956,15 @@ struct CommandField: NSViewRepresentable {
     @State private var hovering = false
     @State private var nativeHover = PaletteNativeHoverExperiment.enabled
 
-    var body: some View {
+    package init(row: PaletteRow, index: Int, rowCount: Int, selected: Bool, selectionColor: Color,
+                 favicons: Favicons, animations: Bool, activate: @escaping () -> Void,
+                 forget: @escaping () -> Void) {
+        self.row = row; self.index = index; self.rowCount = rowCount; self.selected = selected
+        self.selectionColor = selectionColor; self.favicons = favicons; self.animations = animations
+        self.activate = activate; self.forget = forget
+    }
+
+    package var body: some View {
         let on = selected
         let lit = hovering
         HStack(spacing: Look.barRowSpacing) {

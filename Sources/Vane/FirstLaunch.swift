@@ -31,12 +31,15 @@ import SwiftUI
     }
 }
 
-/// Keep incoming links in the real browser while setup fills its window.
+/// Keep incoming links in the real browser while setup fills its window. The welcome
+/// itself (its window content, steps and artwork) is VaneWindows' `FirstLaunchFlow`,
+/// reached through `WindowsHooks.presentWelcome`; vane keeps whether it is needed and
+/// whether it is up, which menus, window events and incoming links read.
 @MainActor package enum FirstLaunch {
     private static let state = FirstLaunchState(defaults: .vane)
     package private(set) static var needed = false
-    private static var presentation: FirstLaunchPresentation?
-    package static var isPresenting: Bool { presentation != nil }
+    /// Set by VaneWindows while the welcome fills the browser window.
+    package static var isPresenting = false
 
     package static func prepare() {
         needed = state.prepare(directory: Store.directory)
@@ -44,46 +47,12 @@ import SwiftUI
 
     @discardableResult package static func presentIfNeeded() -> Bool {
         guard needed, !isPresenting else { return false }
-        let store = Windows.main ?? Windows.open()
-        guard let host = store.window else { return false }
-        let setup = FirstLaunchSetup(store: store, finish: { finish(store: store, host: host) })
-        let welcome = FirstLaunchPresentation(host: host, content: AnyView(
-            FirstLaunchView(setup: setup)
-        ), onHostClose: { finish(store: store, host: host, showBrowser: false) })
-        presentation = welcome
-        welcome.show()
-        return true
+        return WindowsHooks.presentWelcome()
     }
 
-    private static func finish(store: TabStore, host: NSWindow, showBrowser: Bool = true) {
-        guard let welcome = presentation else { return }
-        guard showBrowser else {
-            welcome.close()
-            presentation = nil
-            return
-        }
+    /// Setup finished: the welcome is not shown again.
+    package static func complete() {
         state.complete()
         needed = false
-        welcome.closeAndContinue {
-            host.makeKeyAndOrderFront(nil)
-            URLHandling.promptIfNotDefaultOnce()
-            if store.current == nil, store.palette == nil { store.openPalette(.newTab) }
-        }
-        presentation = nil
-    }
-}
-
-/// Bundled onboarding artwork: the app icon and the search engines' icons.
-@MainActor enum WelcomeArtwork {
-    static let icon = load("WelcomeIcon", extension: "png")
-
-    static func engineIcon(_ engine: SearchEngine) -> NSImage {
-        load("Search-" + engine.id, extension: "png")
-    }
-
-    private static func load(_ name: String, extension ext: String) -> NSImage {
-        guard let url = AppResources.bundle.url(forResource: name, withExtension: ext, subdirectory: "WelcomeAssets"),
-              let image = NSImage(contentsOf: url) else { return NSImage(size: .zero) }
-        return image
     }
 }

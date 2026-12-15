@@ -17,7 +17,7 @@ import WebKit
 /// ponytail: a value built fresh on every render out of the statics that already own each
 /// setting (`SitePermissions`, `Zoom`, `Blocker`, `Reader`, `ExtensionHost`), not a store of
 /// its own. There is nothing here to persist that those files do not already persist better.
-struct SiteControlModel: Equatable, Sendable {
+package struct SiteControlModel: Equatable, Sendable {
     /// One extension, as this site sees it.
     struct Ext: Equatable, Sendable {
         let name: String
@@ -366,7 +366,7 @@ extension SiteControlModel {
     /// `news.example.com` is called `example.com`. Clearing one site's data has to match
     /// that — and must never be a bare suffix test, which would take `notexample.com` down
     /// with `example.com`.
-    nonisolated static func covers(record: String, host: String) -> Bool {
+    package nonisolated static func covers(record: String, host: String) -> Bool {
         let r = record.lowercased(), h = host.lowercased()
         guard !r.isEmpty, !h.isEmpty else { return false }
         return h == r || h.hasSuffix("." + r)
@@ -588,7 +588,7 @@ extension SiteControlModel {
     /// Inspect the exact tab's store before choosing which website data to clear.
     static func clearSiteData(host: String, tab: Tab) {
         guard !host.isEmpty else { return }
-        WebsiteDataWindow.show(host: host, tab: tab)
+        SettingsHooks.showWebsiteData(host, tab)
     }
 }
 

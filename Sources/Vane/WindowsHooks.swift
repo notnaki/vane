@@ -9,4 +9,6 @@ import Foundation
     package static var showBookmarks: (_ profileID: UUID) -> Void = { _ in }
     package static var refreshBookmarks: (_ profileID: UUID) -> Void = { _ in }
     package static var showIssueReport: (_ origin: TabStore?) -> Void = { _ in }
+    /// The first-launch welcome, in the main window. False when nothing was shown.
+    package static var presentWelcome: () -> Bool = { false }
 }

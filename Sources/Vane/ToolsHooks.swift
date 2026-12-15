@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import WebKit
 
 /// Data export, Clear Browsing Data and Erase Everything live in VaneTools, which vane
 /// cannot import; `ToolsHooks.install()` there fills these at launch. All are menu items or
@@ -7,4 +9,23 @@ import SwiftUI
     package static var export: (_ kind: Export.Kind, _ profileID: UUID) -> Void = { _, _ in }
     package static var eraseEverything: () -> Void = {}
     package static var clearDataSheet: (_ profileID: UUID, _ profileName: String) -> AnyView = { _, _ in AnyView(EmptyView()) }
+    /// File ▸ Print… and the page menu's Print (VaneTools' `PagePrinting`).
+    package static var printPage: (_ web: WKWebView) -> Void = { _ in }
+    /// ⌘Q's "Quit Vane?" card (VaneTools' `QuitPrompt`). `QuitDialog.ask` keeps `isUp`
+    /// around it. Without VaneTools nothing asks, and the quit goes ahead.
+    package static var quitDialog: (_ host: NSWindow?) -> QuitDialog.Answer = { _ in .quit }
+
+    // The authentication-challenge dialogs (VaneTools' `CertificatePrompts`). Once per
+    // challenge, never per frame; `CertificateTrust` keeps the evaluation and the per-tab
+    // memory, and passes `present`. The defaults refuse, which cancels the challenge.
+    package static var certificateWarning: @MainActor (_ host: String, _ fault: CertificateTrust.Fault,
+        _ hints: CertificateTrust.Hints, _ fingerprint: String,
+        _ present: @MainActor (StyledAlert) async -> NSApplication.ModalResponse,
+        _ refuse: @MainActor () -> Void) async -> Bool = { _, _, _, _, _, _ in false }
+    package static var signIn: @MainActor (_ site: String, _ realm: String?, _ insecure: Bool, _ retry: Bool,
+        _ present: @MainActor (StyledAlert) async -> NSApplication.ModalResponse) async
+        -> (response: NSApplication.ModalResponse, user: String, password: String) = { _, _, _, _, _ in (.abort, "", "") }
+    package static var chooseClientCertificate: @MainActor (_ display: String, _ isPrivate: Bool, _ titles: [String],
+        _ present: @MainActor (StyledAlert) async -> NSApplication.ModalResponse?) async
+        -> (response: NSApplication.ModalResponse, index: Int)? = { _, _, _, _ in nil }
 }

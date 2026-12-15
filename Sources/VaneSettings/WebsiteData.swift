@@ -1,6 +1,8 @@
 import Foundation
 import WebKit
 import SwiftUI
+import vane
+import VaneTools
 
 /// Records remain attached to the store which fetched them. Names are WebKit's site groups,
 /// not origins; neither filesystem inspection nor private size APIs belong in this view.

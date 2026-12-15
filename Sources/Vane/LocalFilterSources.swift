@@ -6,17 +6,17 @@ import VaneCore
 
 /// Portable, owned last-good text only. Bookmarks/path grants never enter preferences
 /// (and therefore never enter BackupLibrary's portable preferences or owned files).
-struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
-    var id = UUID()
-    var name: String
+package struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
+    package var id = UUID()
+    package var name: String
     var grantID = UUID()
     var text: String
-    var enabled = true
-    var automaticUpdates = true
-    var report: BlockerReport
+    package var enabled = true
+    package var automaticUpdates = true
+    package var report: BlockerReport
     var lastAttempt: Date?
-    var lastSuccess: Date?
-    var lastError: String?
+    package var lastSuccess: Date?
+    package var lastError: String?
 }
 
 @MainActor package final class LocalFilterSources: ObservableObject {
@@ -30,9 +30,9 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
     // Sendable. Only its documented concurrent read/set/synchronize API crosses here.
     private struct Preferences: @unchecked Sendable { let defaults: UserDefaults }
 
-    @Published private(set) var items: [LocalFilterSource] = []
-    @Published private(set) var updating: Set<UUID> = []
-    @Published private(set) var storageError: String?
+    @Published package private(set) var items: [LocalFilterSource] = []
+    @Published package private(set) var updating: Set<UUID> = []
+    @Published package private(set) var storageError: String?
     private let loading: Task<[LocalFilterSource], Error>
     private var loaded = false
     private var loadFailed = false
@@ -74,7 +74,7 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
         catch { storageError = error.localizedDescription; loadFailed = true }
         loaded = true
     }
-    func load() async {
+    package func load() async {
         await gate.acquire(); defer { gate.release() }
         await finishLoading()
     }
@@ -99,7 +99,7 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    func link(_ file: URL, replacing id: UUID? = nil) async throws {
+    package func link(_ file: URL, replacing id: UUID? = nil) async throws {
         await gate.acquire(); defer { gate.release() }
         await finishLoading()
         try requireStorage()
@@ -143,7 +143,7 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
             await refreshLocked(id, automatic: true)
         }
     }
-    func refresh(_ id: UUID) async {
+    package func refresh(_ id: UUID) async {
         await gate.acquire(); defer { gate.release() }
         await finishLoading()
         await refreshLocked(id)
@@ -190,10 +190,10 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    func setAutomaticUpdates(_ id: UUID, enabled: Bool) async {
+    package func setAutomaticUpdates(_ id: UUID, enabled: Bool) async {
         await change(id, compiles: false) { $0.automaticUpdates = enabled }
     }
-    func setEnabled(_ id: UUID, enabled: Bool) async {
+    package func setEnabled(_ id: UUID, enabled: Bool) async {
         await change(id) { $0.enabled = enabled }
     }
     private func change(_ id: UUID, compiles: Bool = true, update: (inout LocalFilterSource) -> Void) async {
@@ -207,7 +207,7 @@ struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
             if compiles { changed() }
         } catch { storageError = error.localizedDescription }
     }
-    func remove(_ id: UUID) async {
+    package func remove(_ id: UUID) async {
         await gate.acquire(); defer { gate.release() }
         await finishLoading()
         guard !loadFailed, let item = items.first(where: { $0.id == id }) else { return }

@@ -45,9 +45,10 @@ struct AIFeatureSettings: View {
     }
 }
 
-struct OnboardingAIChoices: View {
+package struct OnboardingAIChoices: View {
     @AppStorage("appleAI", store: .vane) private var enabled = false
-    var body: some View {
+    package init() {}
+    package var body: some View {
         VStack(spacing: 16) {
             AIFeatureSettings()
             if enabled {

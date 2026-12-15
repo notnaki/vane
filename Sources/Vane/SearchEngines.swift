@@ -39,7 +39,7 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
     // MARK: - Engines
 
     /// Google first, because it is the default and the picker should open on it.
-    static let builtIn: [SearchEngine] = [
+    package static let builtIn: [SearchEngine] = [
         .init(id: "google",     name: "Google",     queryTemplate: "https://www.google.com/search?q=%s"),
         .init(id: "duckduckgo", name: "DuckDuckGo", queryTemplate: "https://duckduckgo.com/?q=%s"),
         .init(id: "bing",       name: "Bing",       queryTemplate: "https://www.bing.com/search?q=%s"),

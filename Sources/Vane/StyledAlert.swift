@@ -365,10 +365,11 @@ package struct StyledAlertScroll<Content: View>: View {
 }
 
 /// A small uppercase section heading inside a `StyledAlert` accessory.
-struct StyledAlertHeading: View {
+package struct StyledAlertHeading: View {
     let title: String
     var warning = false
-    var body: some View {
+    package init(title: String, warning: Bool = false) { self.title = title; self.warning = warning }
+    package var body: some View {
         Text(title.uppercased())
             .font(.system(size: 10.5, weight: .semibold))
             .tracking(0.4)

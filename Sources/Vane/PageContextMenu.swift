@@ -116,7 +116,7 @@ import WebKit
         case .forward: tab.forward()
         case .reload: tab.reload()
         case .save: PageSaving.save(tab)
-        case .printPage: PagePrinting.run(for: web)
+        case .printPage: ToolsHooks.printPage(web)
         case .copyAddress:
             guard let url else { return }
             NSPasteboard.general.clearContents()

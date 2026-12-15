@@ -87,7 +87,7 @@ private struct SpaceChromeModifier: ViewModifier {
 }
 
 extension View {
-    func spaceChrome(_ store: TabStore) -> some View {
+    package func spaceChrome(_ store: TabStore) -> some View {
         modifier(SpaceChromeModifier(store: store))
     }
 }
