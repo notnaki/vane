@@ -6956,18 +6956,30 @@ struct SidebarPageIcon: View {
             else { FaviconPlaceholder(size: size) }
         }
         .frame(width: size, height: size)
+        // The mark is cut out of the glyph under it, so it reads on any sidebar colour
+        // instead of getting lost in the octocat.
+        .mask {
+            if pr?.checks != nil {
+                Rectangle().overlay(alignment: .bottomTrailing) {
+                    Circle().frame(width: size * 0.8, height: size * 0.8)
+                        .offset(x: size * 0.25, y: size * 0.25).blendMode(.destinationOut)
+                }
+                .compositingGroup()
+            } else { Rectangle() }
+        }
         .overlay(alignment: .bottomTrailing) {
             if let checks = pr?.checks {
                 // GitHub's own marks, from the API rather than a page load: a dot while
                 // running, a tick when passed, a cross when failed.
                 Group {
-                    if checks == .pending { Circle().fill(checks.colour).frame(width: size * 0.4, height: size * 0.4) }
+                    if checks == .pending { Circle().fill(checks.colour).frame(width: size * 0.45, height: size * 0.45) }
                     else {
                         Image(systemName: checks == .passing ? "checkmark" : "xmark")
-                            .font(.system(size: size * 0.6, weight: .heavy))
+                            .font(.system(size: size * 0.55, weight: .heavy))
                             .foregroundStyle(checks.colour)
                     }
                 }
+                .frame(width: size * 0.6, height: size * 0.6)
                 .offset(x: size * 0.15, y: size * 0.15)
             }
         }
