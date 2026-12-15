@@ -128,9 +128,9 @@ appearance.
 
 **Interface style.** **Settings → Appearance → Interface style** offers **Default**,
 **Streamlined**, and **Mac**. Streamlined tightens the sidebar and command bar. Mac gives
-the chrome a look closer to Safari's. The sidebar's buttons, address field, favourites
-and selected tab sit on Liquid Glass, with **+** beside the sidebar toggle (or beside the
-address field in a narrow sidebar). The Spaces sit in a glass dock at the bottom with the
+the chrome a look closer to Safari's. The sidebar's buttons and selected
+tab sit on Liquid Glass, the address field and favourites on a quieter pale fill, with **+**
+beside the sidebar toggle (or beside the address field in a narrow sidebar). The Spaces sit in a glass dock at the bottom with the
 current one in a lighter bubble; the Library opens with ⇧⌘L or the Archive menu, and its
 button appears in the dock only while something downloads. Rows are roomier, folders use
 Finder's folder, the command bar and the sidebar's menus use the system's material and

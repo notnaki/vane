@@ -153,16 +153,40 @@ extension View {
 
 // MARK: - Address field
 
-/// The sidebar's address pill in Mac style: a capsule of Liquid Glass, as Safari draws its
-/// address field, a shade lighter under the pointer.
-struct MacAddressGlass: View {
+/// The quiet ground the address pill and the favourite tiles share in Mac style: a pale
+/// wash of the sidebar with a faint hairline. Not Liquid Glass — its bright rims, repeated
+/// on every one of these, drew the eye from the buttons and the tabs.
+private struct MacQuietFill<S: InsettableShape>: View {
+    let shape: S
+    var selected = false
+    let hovering: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var wash: Double {
+        let dark = colorScheme == .dark
+        if selected { return dark ? 0.24 : 0.7 }
+        if hovering { return dark ? 0.15 : 0.5 }
+        return dark ? 0.1 : 0.35
+    }
+
+    var body: some View {
+        shape
+            .fill(Color.white.opacity(wash))
+            .overlay {
+                shape.strokeBorder(Color(nsColor: .labelColor).opacity(0.07), lineWidth: 0.5)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The sidebar's address pill in Mac style: Safari's capsule, a shade lighter under the
+/// pointer.
+struct MacAddressFill: View {
     let hovering: Bool
 
     var body: some View {
-        Capsule()
-            .fill(Color(nsColor: .labelColor).opacity(hovering ? 0.06 : 0))
-            .glassEffect(.regular, in: .capsule)
-            .allowsHitTesting(false)
+        MacQuietFill(shape: Capsule(), hovering: hovering)
     }
 }
 
@@ -182,26 +206,15 @@ struct MacSpaceSelection: View {
 
 // MARK: - Favourites
 
-/// A favourite tile in Mac style: a pane of Liquid Glass, and the open one a step lighter,
-/// like the selected Space in the dock, rather than Arc's dark fill and favicon-coloured
-/// outline.
+/// A favourite tile in Mac style: the address pill's quiet ground, and the open one a step
+/// lighter, like the selected Space in the dock, rather than Arc's dark fill and
+/// favicon-coloured outline.
 struct MacFavoriteTile: View {
     let selected: Bool
     let hovering: Bool
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var lift: Double {
-        let dark = colorScheme == .dark
-        if selected { return dark ? 0.18 : 0.55 }
-        return hovering ? (dark ? 0.08 : 0.2) : 0
-    }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Look.pillRadius, style: .continuous)
-        shape
-            .fill(Color.white.opacity(lift))
-            .glassEffect(.regular, in: shape)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        MacQuietFill(shape: RoundedRectangle(cornerRadius: Look.pillRadius, style: .continuous),
+                     selected: selected, hovering: hovering)
     }
 }

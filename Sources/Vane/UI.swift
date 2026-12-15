@@ -2104,8 +2104,8 @@ private struct PillBody: View {
                 RoundedRectangle(cornerRadius: Look.cardRadius)
                     .fill(hovering ? Look.hairline : .clear)
             } else if Look.mac {
-                // Mac style: Safari's address field, a capsule of Liquid Glass.
-                MacAddressGlass(hovering: hovering)
+                // Mac style: Safari's address field, a quiet capsule.
+                MacAddressFill(hovering: hovering)
             } else {
                 RoundedRectangle(cornerRadius: Look.pillRadius)
                     .fill(hovering ? chromeTheme.selected : chromeTheme.pillFill)
