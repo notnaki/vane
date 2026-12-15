@@ -52,6 +52,7 @@ package enum LiveSource: Codable, Equatable, Sendable {
     }
 
     package var isIssues: Bool { if case .issues = self { true } else { false } }
+    package var isFeed: Bool { if case .feed = self { true } else { false } }
 }
 
 /// Which GitHub folder "New Live Folder" makes, carried through a sign-in.
@@ -202,19 +203,28 @@ package enum GitHub {
 
     /// Presentation metadata belongs to the PR, even when its parked tab has never loaded.
     package struct Row: Equatable, Sendable {
+        /// The pull request's author, or for a feed row the feed's name.
         package var author: String
         package var state: State
         /// The head commit's CI rollup; nil when unknown, switched off, or not open.
         package var checks: Checks? = nil
+        /// When a feed entry was published. Nil for GitHub rows.
+        package var date: Date? = nil
+        /// A feed row: drawn with its own favicon, not GitHub's mark.
+        package var feed = false
 
-        package init(author: String, state: State, checks: Checks? = nil) {
+        package init(author: String, state: State, checks: Checks? = nil, date: Date? = nil, feed: Bool = false) {
             self.author = author
             self.state = state
             self.checks = checks
+            self.date = date
+            self.feed = feed
         }
 
         package var subtitle: String {
-            [author, state.badge].filter { !$0.isEmpty }.joined(separator: " · ")
+            [author, state.badge,
+             date.map { $0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)) } ?? ""]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }
 
@@ -229,12 +239,13 @@ package enum GitHub {
             }
         }
 
-        package var says: String {
+        /// `noun` is the folder's (`LiveSource.noun`): "pull request", "issue" or "post".
+        package func says(_ noun: String = "pull request") -> String {
             switch self {
-            case .open: "Open pull request"
-            case .draft: "Draft pull request"
-            case .merged: "Merged pull request"
-            case .closed: "Closed pull request"
+            case .open: "Open " + noun
+            case .draft: "Draft " + noun
+            case .merged: "Merged " + noun
+            case .closed: "Closed " + noun
             case .unavailable: "No longer in this view"
             }
         }
@@ -322,8 +333,10 @@ package enum GitHub {
     /// moment you clicked "Files changed" inside its row, and the next refresh would close
     /// the tab out from under you. A prefix is all it takes, and it costs no extra state:
     /// the row's url is written down as it always was.
-    package static func row(_ url: String, isFor pr: String) -> Bool {
-        url == pr || url.hasPrefix(pr + "/") || url.hasPrefix(pr + "#") || url.hasPrefix(pr + "?")
+    /// `exact` for feed folders: a feed's urls are anybody's, and a site-wide entry link must
+    /// not claim every page under it.
+    package static func row(_ url: String, isFor pr: String, exact: Bool = false) -> Bool {
+        url == pr || !exact && url.hasPrefix(pr + "/") || url.hasPrefix(pr + "#") || url.hasPrefix(pr + "?")
     }
 
     /// Which of the rows sitting directly in a live folder are the folder's own work, in
@@ -348,10 +361,10 @@ package enum GitHub {
     /// its × sends it back to the pull request rather than parking it on the link. Only a
     /// row *taken out* of the folder — unpinned, dragged away, archived — stops matching,
     /// and that is what `GitHub.dismissed` reads as the user's hand.
-    package static func mine(_ here: [String], owned: [String]) -> [String] {
+    package static func mine(_ here: [String], owned: [String], exact: Bool = false) -> [String] {
         var seen = Set<String>()
         return here.filter { r in
-            owned.contains { row(r, isFor: $0) } && seen.insert(r).inserted
+            owned.contains { row(r, isFor: $0, exact: exact) } && seen.insert(r).inserted
         }
     }
 
@@ -435,9 +448,10 @@ package enum GitHub {
     }
 
     package func row(of row: String, in folder: Folder) -> GitHub.Row? {
+        let exact = folder.live?.isFeed == true
         guard let values = rows[folder.id],
-              !GitHub.mine([row], owned: folder.owned ?? []).isEmpty else { return nil }
-        return values[row] ?? values.first { GitHub.row(row, isFor: $0.key) }?.value
+              !GitHub.mine([row], owned: folder.owned ?? [], exact: exact).isEmpty else { return nil }
+        return values[row] ?? values.first { GitHub.row(row, isFor: $0.key, exact: exact) }?.value
     }
 }
 

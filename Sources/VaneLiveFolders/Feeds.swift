@@ -94,6 +94,84 @@ package enum Feeds {
         return Array(entries.prefix(cap))
     }
 
+    // MARK: The wire
+
+    /// Follows redirects only to web schemes.
+    private final class Redirects: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection
+                        response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
+            request.url.flatMap { web($0.absoluteString) } != nil ? request : nil
+        }
+    }
+
+    /// GET a feed or page: an ephemeral session with no cookies, no credentials and no shared
+    /// cache, so a feed folder tells the site nothing about who is reading it. Capped at
+    /// `maxBytes`. Returns the body and the url it finally came from.
+    package static func get(_ url: URL) async -> Result<(Data, URL), GitHub.Trouble> {
+        guard web(url.absoluteString) != nil else { return .failure(.badQuery) }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 20
+        let session = URLSession(configuration: config, delegate: Redirects(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: url)
+        request.setValue("Vane", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/rss+xml, application/atom+xml, application/xml;q=0.9, text/html;q=0.8, */*;q=0.5",
+                         forHTTPHeaderField: "Accept")
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else { return .failure(.offline) }
+            guard (200..<300).contains(http.statusCode) else { return .failure(.refused(http.statusCode)) }
+            if http.expectedContentLength > maxBytes { return .failure(.refused(413)) }
+            var data = Data()
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > maxBytes { return .failure(.refused(413)) }
+            }
+            return .success((data, http.url ?? url))
+        } catch {
+            return .failure(.offline)
+        }
+    }
+
+    /// A feed folder's refresh: the feed, parsed. A body that is not a feed is `.badQuery`.
+    package static func fetch(_ url: URL) async -> Result<Parsed, GitHub.Trouble> {
+        switch await get(url) {
+        case .failure(let trouble): return .failure(trouble)
+        case .success(let (data, _)): return parse(data).map { .success($0) } ?? .failure(.badQuery)
+        }
+    }
+
+    /// What the user typed, made into a feed: the address itself if it is one, else the feed
+    /// its page advertises. `https://` is assumed when no scheme is given.
+    package static func resolve(_ raw: String) async -> Result<(FeedSource, Parsed), GitHub.Trouble> {
+        let typed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: typed.contains("://") ? typed : "https://" + typed) else {
+            return .failure(.badQuery)
+        }
+        switch await get(url) {
+        case .failure(let trouble): return .failure(trouble)
+        case .success(let (data, final)):
+            if let parsed = parse(data) { return .success((source(final, parsed), parsed)) }
+            guard let found = discover(data, base: final) else { return .failure(.badQuery) }
+            switch await get(found) {
+            case .failure(let trouble): return .failure(trouble)
+            case .success(let (data, final)):
+                guard let parsed = parse(data) else { return .failure(.badQuery) }
+                return .success((source(final, parsed), parsed))
+            }
+        }
+    }
+
+    private static func source(_ url: URL, _ parsed: Parsed) -> FeedSource {
+        let name = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return FeedSource(url: url.absoluteString,
+                          site: name.isEmpty ? (url.host ?? url.absoluteString) : name)
+    }
+
     // MARK: Dates
 
     package static func date(_ raw: String) -> Date? {

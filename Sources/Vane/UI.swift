@@ -3074,7 +3074,7 @@ private struct FavoriteTile: View {
             if folder.live != nil, let url = store.rowURL(tab.id.uuidString),
                let pr = LiveFoldersState.shared(for: store.profileID).row(of: url, in: folder) {
                 if !pr.author.isEmpty { bits.append("by " + pr.author) }
-                bits.append(pr.state.says.lowercased())
+                bits.append(pr.state.says(folder.live?.noun ?? "pull request").lowercased())
                 if let checks = pr.checks { bits.append(checks.says) }
             }
         }
@@ -6997,7 +6997,7 @@ struct SidebarPageIcon: View {
 
     var body: some View {
         Group {
-            if pr != nil { GitHubMark().fill(Look.inkPrimary) }
+            if let pr, !pr.feed { GitHubMark().fill(Look.inkPrimary) }
             else if easel { EaselIcon().frame(width: 16, height: 16) }
             else if let icon {
                 SiteIcon(icon: icon,

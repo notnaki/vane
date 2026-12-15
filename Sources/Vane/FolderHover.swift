@@ -50,7 +50,7 @@ struct FolderHoverList: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(shown) { tab in
-                        FolderHoverRow(tab: tab, date: visited[tab.id]) { open(tab) }
+                        FolderHoverRow(tab: tab, date: visited[tab.id], noun: folder.live?.noun ?? "pull request") { open(tab) }
                             .environment(\.livePR, folder.live == nil ? nil
                                 : store.rowURL(tab.id.uuidString).flatMap { live.row(of: $0, in: folder) })
                     }
@@ -89,6 +89,7 @@ struct FolderHoverList: View {
 private struct FolderHoverRow: View {
     @ObservedObject var tab: Tab
     let date: Date?
+    let noun: String
     let open: () -> Void
     @State private var hovered = false
     @Environment(\.spaceChromeTheme) private var theme
@@ -113,7 +114,7 @@ private struct FolderHoverRow: View {
             .background(hovered ? theme.bubbleHover : .clear, in: .rect(cornerRadius: 6))
         }
         .buttonStyle(.plain)
-        .accessibilityValue(pr.map { [$0.state.says, $0.checks?.says].compactMap(\.self).joined(separator: ", ") } ?? "")
+        .accessibilityValue(pr.map { [$0.state.says(noun), $0.checks?.says].compactMap(\.self).joined(separator: ", ") } ?? "")
         .onHover { hovered = $0 }
         .animation(Motion.reduced ? nil : Look.quick, value: hovered)
     }

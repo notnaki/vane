@@ -95,6 +95,25 @@ extension Feeds {
         assert("a duplicated entry is one row",
                newest(Parsed(title: "D", site: nil, entries: [Entry(url: "https://ex.com/x", title: "1", date: nil),
                                                               Entry(url: "https://ex.com/x", title: "2", date: nil)])).count == 1)
+        // The reconcile, matching feed rows by exact url: a site-wide link must never claim
+        // pages under it (a page dragged in by hand, say).
+        assert("with exact matching a page under an entry is not that entry",
+               GitHub.plan(have: ["https://ex.com/a/b"], want: ["https://ex.com/a"], closing: [],
+                           exact: true).add == ["https://ex.com/a"])
+        assert("…a row under an owned url is not the folder's",
+               GitHub.mine(["https://ex.com/x"], owned: ["https://ex.com/"], exact: true).isEmpty)
+        assert("…while prefix matching, for GitHub, still claims it",
+               GitHub.mine(["https://ex.com/x"], owned: ["https://ex.com"]) == ["https://ex.com/x"])
+        assert("an entry taken out stays out",
+               GitHub.dismissed(previous: [], owned: ["https://ex.com/1"], have: [],
+                                want: ["https://ex.com/1"], exact: true) == ["https://ex.com/1"])
+        let row = GitHub.Row(author: "The Verge", state: .open, date: Date().addingTimeInterval(-7200), feed: true)
+        assert("a feed row says its site and how long ago",
+               row.subtitle.hasPrefix("The Verge · ") && row.subtitle.count > "The Verge · ".count)
+        assert("a feed row's goodbye adds no badge",
+               GitHub.Row(author: "Ex", state: .unavailable, feed: true).subtitle == "Ex")
+        assert("a closed issue reads as an issue",
+               GitHub.State.closed.says("issue") == "Closed issue")
         return out
     }
 }
