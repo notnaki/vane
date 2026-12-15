@@ -91,23 +91,6 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
         set { defaults.set(newValue.id, forKey: "searchEngine") }
     }
 
-    /// Same id replaces rather than duplicates, so editing a custom engine is add-again.
-    package static func add(_ engine: SearchEngine) {
-        guard validTemplate(engine.queryTemplate),
-              !builtIn.contains(where: { $0.id == engine.id }) else { return }
-        var list = custom
-        list.removeAll { $0.id == engine.id }
-        list.append(engine)
-        custom = list
-    }
-
-    package static func remove(_ engine: SearchEngine) {
-        custom = custom.filter { $0.id != engine.id }
-        if defaults.string(forKey: "searchEngine") == engine.id {
-            defaults.removeObject(forKey: "searchEngine")
-        }
-    }
-
     // MARK: - The address bar decision
 
     /// A URL or search destination; empty input and executable JavaScript URLs are refused.

@@ -1,4 +1,5 @@
 import vane
+import VaneCommands
 import VaneCore
 import AppKit
 import SwiftUI

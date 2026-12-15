@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import vane
+import VaneCommands
 import VaneCore
 import VaneUpdater
 
