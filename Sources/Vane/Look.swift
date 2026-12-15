@@ -47,7 +47,7 @@ package enum Look {
     /// is the 41pt pitch the whole sidebar is laid out on (Vesta 474 → NoNote 556 → … every
     /// row 82px apart in ref 1).
     package static let rowGap: CGFloat = streamlined ? 2 : 5
-    static let pillHeight: CGFloat = 36
+    package static let pillHeight: CGFloat = 36
     static let tileHeight: CGFloat = 46
     /// The go-home badge in a favourite tile's top-right corner: disc, glyph, and inset.
     static let goHomeBadge: CGFloat = 16
@@ -61,7 +61,7 @@ package enum Look {
     static let cardGap: CGFloat = 10
     /// Inside a row: from its fill to the favicon, and from the favicon to the title.
     package static let rowInset: CGFloat = 10
-    static let rowSpacing: CGFloat = streamlined ? 9 : 11
+    package static let rowSpacing: CGFloat = streamlined ? 9 : 11
     /// A wandered pin's Return tile draws around the ordinary favicon slot.
     static let returnTileSize: CGFloat = rowHeight
     static let returnMarkerGap: CGFloat = 3
@@ -103,7 +103,7 @@ package enum Look {
     ///
     /// A count, not a size, but it lives here because it is a rule about what the sidebar
     /// *shows* — the row's height above is meaningless without it.
-    static let tidyThreshold = 6
+    package static let tidyThreshold = 6
     /// The spinner that stands in for the word "Tidy" while the model is grouping. AppKit's
     /// smallest indeterminate spinner is 16pt across and this row is 13pt tall, so it is
     /// scaled to sit inside the line rather than pushing the list down by three points.
@@ -381,20 +381,20 @@ package enum Look {
     package static let rowTitle = Typography.sidebar.font
     /// Space headers are compact; folder names keep the row size. Both are semibold.
     static let spaceTitle = Typography.heading.font
-    static let folderTitle = Typography.sidebarHeading.font
+    package static let folderTitle = Typography.sidebarHeading.font
     package static let caption = Typography.caption.font
     /// Tidy | Clear: a point under caption, heavy, so the pair stays narrow.
     static let sectionCaption = Typography.compactCaption.font
     /// A settings footnote. Arc's are 12, a step under the rows they explain.
     package static let footnote = Typography.secondary.font
     package static let heading = Typography.heading.font
-    static let dialogTitle = Typography.dialog.font
+    package static let dialogTitle = Typography.dialog.font
     static let shortcut = Typography.shortcut.font
     /// Secondary type: the find field, a download's name, the current space's dot.
     package static let small = Typography.secondary.font
     /// The sidebar's symbol buttons: the top row and the footer (16 medium: sidebar.left
     /// 37×29px, arrow.left 30×24, plus 28×28).
-    static let icon = Font.system(size: 16, weight: .medium)
+    package static let icon = Font.system(size: 16, weight: .medium)
     /// The address pill's two glyphs, a step smaller than the top row's (link 29×29px).
     static let pillGlyph = Font.system(size: 14, weight: .medium)
     /// A split's row: one row-height container with a pill per pane in it. The inset is what

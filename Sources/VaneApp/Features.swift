@@ -18,6 +18,7 @@ import VaneWindows
     Updater.install()
     DeviceAccess.install()
     AIHooks.install()
+    TidyHooks.install()
     ImportHooks.install()
     EaselHooks.install()
     PasswordsHooks.install()

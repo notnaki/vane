@@ -224,7 +224,7 @@ package struct Pins: Codable, Equatable, Sendable {
     /// the section. What "already tidy" means to `TidyTabs.candidates`, which is the one
     /// caller: a tab the shape has never heard of is not in a folder either, so the question
     /// is asked this way round rather than as "which rows are loose".
-    var filed: Set<String> { Set(entries.filter { $0.parent != nil }.compactMap(\.tab)) }
+    package var filed: Set<String> { Set(entries.filter { $0.parent != nil }.compactMap(\.tab)) }
 
     /// One drawable row: the entry and how far to indent it.
     struct Visible: Identifiable {
@@ -388,7 +388,7 @@ package struct Pins: Codable, Equatable, Sendable {
     }
 
     /// A drop on the middle of a folder row: in it, at the end, which is where Arc puts one.
-    mutating func move(_ id: String, into folder: UUID) {
+    package mutating func move(_ id: String, into folder: UUID) {
         guard let f = index(of: folder), let s = index(of: id),
               !subtree(at: s).contains(f) else { return }
         relocate(id, to: subtree(at: f).upperBound, parent: folder)
@@ -534,7 +534,7 @@ package struct Pins: Codable, Equatable, Sendable {
     ///
     /// A folder `order` names no tab for is dropped, which is `removeEmptyFolders` said as a
     /// side effect rather than as a second pass.
-    mutating func relay(_ order: [String]) {
+    package mutating func relay(_ order: [String]) {
         var out: [Entry] = []
         var placed = Set<String>()
         for id in order {
@@ -1137,7 +1137,7 @@ extension TabStore {
     /// A key path rather than a `switch` at every call site: the folder row, its menu, its
     /// drop target and every store action below are written once and told which instance to
     /// read and write.
-    static func shape(of kind: TabKind) -> ReferenceWritableKeyPath<TabStore, Pins>? {
+    package static func shape(of kind: TabKind) -> ReferenceWritableKeyPath<TabStore, Pins>? {
         switch kind {
         case .pinned:    \.pins
         case .today:     \.todayShape
