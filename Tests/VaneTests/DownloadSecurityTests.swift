@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 @testable import vane
 @testable import VaneAI
+@testable import VaneDownloads
 
 @MainActor final class DownloadSecurityTests: XCTestCase {
     override func setUp() async throws { TestEnvironment.prepare() }

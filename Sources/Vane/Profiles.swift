@@ -87,7 +87,7 @@ import VaneCore
         return url
     }
 
-    static func releaseBookmark(owner: UUID) {
+    package static func releaseBookmark(owner: UUID) {
         release(.download(owner))
     }
 

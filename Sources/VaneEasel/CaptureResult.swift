@@ -1,5 +1,6 @@
 import AppKit
 import vane
+import VaneDownloads
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
