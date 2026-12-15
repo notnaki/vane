@@ -15,6 +15,12 @@ import WebKit
     /// around it. Without VaneTools nothing asks, and the quit goes ahead.
     package static var quitDialog: (_ host: NSWindow?) -> QuitDialog.Answer = { _ in .quit }
 
+    // HTTPS-only's interstitial page and its "Load Insecurely" alert (VaneTools'
+    // `HTTPSOnlyPrompts`). Only after an https attempt failed or the user clicked through,
+    // never per frame. The defaults refuse: a blank stop page and no exception written.
+    package static var httpsOnlyConfirm: (_ url: URL, _ profileID: UUID) -> Bool = { _, _ in false }
+    package static var httpsOnlyInterstitial: (_ url: URL, _ sentinel: URL) -> String = { _, _ in "" }
+
     // The authentication-challenge dialogs (VaneTools' `CertificatePrompts`). Once per
     // challenge, never per frame; `CertificateTrust` keeps the evaluation and the per-tab
     // memory, and passes `present`. The defaults refuse, which cancels the challenge.

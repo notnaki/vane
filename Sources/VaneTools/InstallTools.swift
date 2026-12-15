@@ -9,6 +9,8 @@ extension ToolsHooks {
         clearDataSheet = { AnyView(ClearDataSheet(profileID: $0, profileName: $1)) }
         quitDialog = { QuitPrompt.ask(over: $0) }
         printPage = { PagePrinting.run(for: $0) }
+        httpsOnlyConfirm = { HTTPSOnlyPrompts.confirmAndRemember($0, profileID: $1) }
+        httpsOnlyInterstitial = { HTTPSOnlyPrompts.interstitial(for: $0, sentinel: $1) }
         certificateWarning = { await CertificatePrompts.warning(host: $0, fault: $1, hints: $2, fingerprint: $3,
                                                                 present: $4, refuse: $5) }
         signIn = { await CertificatePrompts.signIn(site: $0, realm: $1, insecure: $2, retry: $3, present: $4) }

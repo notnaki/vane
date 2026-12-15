@@ -29,5 +29,6 @@ import VaneReader
     LiveFoldersHooks.install()
     WindowsHooks.install()
     ToolsHooks.install()
+    StorageHooks.install()
     ReaderHooks.install()
 }
