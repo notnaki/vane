@@ -97,7 +97,7 @@ extension TabStore {
     }
 
     /// Local canvases use AppKit's native responder chain, not a dummy WKWebView.
-    var activePageResponder: NSView? {
+    package var activePageResponder: NSView? {
         guard let tab = active, ownsPage(tab), !tab.needsRecovery else { return nil }
         if tab.vanePage != nil { return nil }
         if let session = tab.easelSession {

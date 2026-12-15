@@ -78,7 +78,7 @@ import WebKit
     }
 
     /// nil profile means every profile — what the "forget everything" menu item wants.
-    static func forgetAll(profileID: UUID? = nil) {
+    package static func forgetAll(profileID: UUID? = nil) {
         guard let profileID else {
             incognitoExceptions = []
             for k in defaults.dictionaryRepresentation().keys where k.hasPrefix(exceptionsKey) {

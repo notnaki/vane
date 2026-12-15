@@ -196,7 +196,7 @@ package enum Spaces {
     /// The profile's Favourites, migrating any per-space grids into them the first time. The
     /// migration is idempotent because it clears `pinnedURLs` as it goes: a second call sees
     /// nothing left to merge.
-    @MainActor static func favourites(for profileID: UUID) -> [URL] {
+    @MainActor package static func favourites(for profileID: UUID) -> [URL] {
         let key = TabStore.defaultsKey(.favourite, profileID)
         let existing = (UserDefaults.vane.stringArray(forKey: key) ?? [])
             .compactMap(URL.init(string:))

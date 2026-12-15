@@ -963,7 +963,7 @@ final class TrafficLightRest: NSView {
     // MARK: ⌘W
 
     /// What ⌘W closes.
-    enum CloseTarget: Equatable, Sendable {
+    package enum CloseTarget: Equatable, Sendable {
         /// A tab in the window the keystroke was aimed at — `current`.
         case tab
         /// The key window itself, because it holds no tabs to close.
@@ -987,7 +987,7 @@ final class TrafficLightRest: NSView {
     /// The Library is a panel *in* the window, not a window of its own, so the key window
     /// holds tabs while it is up and ⌘W archived a tab behind it — a tab the user could not
     /// even see go. Arc's ⌘W there shuts the Library, which is the thing in front.
-    nonisolated static func closeTarget(hasKey: Bool, keyHoldsTabs: Bool,
+    package nonisolated static func closeTarget(hasKey: Bool, keyHoldsTabs: Bool,
                                         keyIsAttached: Bool,
                                         libraryOpen: Bool) -> CloseTarget {
         guard !hasKey || keyHoldsTabs || keyIsAttached else { return .window }
@@ -2441,7 +2441,7 @@ extension TabStore {
     }
 
     /// F6 crosses the page/chrome boundary even when WebKit keeps Tab inside its document.
-    func focusNextArea() {
+    package func focusNextArea() {
         guard let window, palette == nil, window.attachedSheet == nil,
               NSApp.modalWindow == nil else { return }
         let holder = window.firstResponder
@@ -2737,7 +2737,7 @@ extension TabStore {
     /// `save()` only rewrites profiles with live stores, so it cannot clear a closed
     /// profile's prior crash snapshot. Keep every other window and its aligned metadata.
     @discardableResult
-    static func forget(space id: UUID, in profileID: UUID) -> Bool {
+    package static func forget(space id: UUID, in profileID: UUID) -> Bool {
         let destination = file(profileID)
         return SessionPersistence.shared.sync(file: destination, requiresPendingWrite: true) { forgetFile(space: id, file: destination) }
     }
@@ -2748,7 +2748,7 @@ extension TabStore {
         return await SessionPersistence.shared.perform(file: destination, requiresPendingWrite: true) { forgetFile(space: id, file: destination) }
     }
 
-    struct StagedForget: Sendable {
+    package struct StagedForget: Sendable {
         fileprivate let file: URL
         fileprivate let before: RecoverySnapshots.Generations
         fileprivate let after: RecoverySnapshots.Generations
@@ -2757,7 +2757,7 @@ extension TabStore {
     static func stageForget(space id: UUID, in profileID: UUID) async -> (succeeded: Bool, change: StagedForget?) {
         await stageForget(spaces: [id], in: profileID)
     }
-    static func stageForget(spaces: Set<UUID>, in profileID: UUID) async -> (succeeded: Bool, change: StagedForget?) {
+    package static func stageForget(spaces: Set<UUID>, in profileID: UUID) async -> (succeeded: Bool, change: StagedForget?) {
         let destination = file(profileID)
         let edit = await SessionPersistence.shared.mutate(file: destination, requiresPendingWrite: true, ownsResult: { $0.1 != nil && $0.2 != nil }) {
             () -> (Bool, RecoverySnapshots.Generations?, RecoverySnapshots.Generations?) in
@@ -2770,7 +2770,7 @@ extension TabStore {
         return (edit.value.0, StagedForget(file: destination, before: before, after: after,
             ownership: edit.ownership))
     }
-    static func repair(_ change: StagedForget) async -> Bool {
+    package static func repair(_ change: StagedForget) async -> Bool {
         await SessionPersistence.shared.repair(change.ownership) { ownsFile in
             guard ownsFile else { return (true, .unchanged) }
             guard let current = try? RecoverySnapshots.Generations.capture(change.file) else { return (false, .failed) }
@@ -3006,7 +3006,7 @@ extension TabStore {
     }
     /// The last page closed in `profileID`'s windows, or in any when nil: a page closed in
     /// Work does not come back in Personal.
-    static func pop(profileID: UUID? = nil) -> Entry? {
+    package static func pop(profileID: UUID? = nil) -> Entry? {
         guard let profileID else { return stack.popLast() }
         return stack.lastIndex { $0.profileID == profileID }.map { stack.remove(at: $0) }
     }

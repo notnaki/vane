@@ -431,7 +431,7 @@ import WebKit
 
     /// Whether Archive ▸ Reopen Last Peek has anything to do: one was closed a moment
     /// ago, none is up now, and the window and tab it belongs to are both still there.
-    static var canReopen: Bool { recoverable != nil }
+    package static var canReopen: Bool { recoverable != nil }
 
     /// The record, if it is still good for anything — and dropped where it is not, so a
     /// stale one never sits there holding on to a window it can no longer use.
@@ -454,7 +454,7 @@ import WebKit
     /// draft anyone was writing. Ceiling: it stays a menu item until something tracks the
     /// page's own editing focus; Settings ▸ Shortcuts can bind a key to it meanwhile.
     @discardableResult
-    static func reopen() -> Bool {
+    package static func reopen() -> Bool {
         guard let (last, parent, source) = recoverable else { return false }
         lastClosed = nil
         open(last.url, from: source, in: parent, parked: last.page)

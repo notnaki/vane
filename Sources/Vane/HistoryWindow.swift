@@ -45,7 +45,7 @@ import SwiftUI
     }
 
     /// The window itself lives in VaneWindows.
-    static func show(profileID: UUID = Windows.current?.profileID ?? ProfileManager.activeProfileID) {
+    package static func show(profileID: UUID = Windows.current?.profileID ?? ProfileManager.activeProfileID) {
         WindowsHooks.showHistory(profileID)
     }
 }

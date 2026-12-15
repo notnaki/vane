@@ -105,7 +105,7 @@ package enum LinkTarget {
     private static let selection = SettingsSelection()
     private static let tabs = SettingsToolbar(selection)
 
-    static func show() {
+    package static func show() {
         if let w = window {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate()

@@ -41,7 +41,7 @@ import SwiftUI
     }
 
     /// The window lives in VaneWindows.
-    static func show(profileID requested: UUID = ProfileManager.activeProfileID) {
+    package static func show(profileID requested: UUID = ProfileManager.activeProfileID) {
         WindowsHooks.showBookmarks(requested)
     }
 

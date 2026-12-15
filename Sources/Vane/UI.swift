@@ -638,7 +638,7 @@ private struct BrowserWindowContent: View {
             SpaceTemplatesSheet(store: store, request: request)
         }
         .sheet(isPresented: $store.organizationSheet.presented(when: store.profileVisible)) {
-            TabOrganizationSheet(store: store)
+            MenuHooks.organizationSheet(store)
         }
         .onGeometryChange(for: CGFloat.self) {
             chromeLayout.chromeWidth(at: $0.size.width)
@@ -1846,7 +1846,7 @@ private struct NavigationTarget: ViewModifier {
 /// card with the page's back, forward and reload, its host, and its page actions. One
 /// app-wide setting that outlives the window, like the sidebar's width. Little Vane and
 /// Peek keep their own bar.
-@MainActor enum MainToolbar {
+@MainActor package enum MainToolbar {
     static let prefKey = "mainWindowShowsToolbar"
     /// The strip's height, which is also how far the page's top edge moves.
     static let height = Look.pillHeight
@@ -1855,7 +1855,7 @@ private struct NavigationTarget: ViewModifier {
     static func lightsShift(pageGap: CGFloat) -> CGSize {
         CGSize(width: pageGap, height: pageGap + height / 2 - Look.lightsCentre)
     }
-    static var shown: Bool { setting.shown }
+    package static var shown: Bool { setting.shown }
     /// The setting as the views read it. Not `@AppStorage`: that read delivers every defaults
     /// change made through `UserDefaults.vaneState` since the last one, and each such change
     /// re-ran the window's root view. A folder fold, which writes its shape there, paid about
@@ -1866,7 +1866,7 @@ private struct NavigationTarget: ViewModifier {
     }
     /// The front window's page is painted at its new height first, the way a sidebar
     /// close is, so the slide moves a finished page rather than reflowing it every frame.
-    static func toggle(in store: TabStore? = nil) {
+    package static func toggle(in store: TabStore? = nil) {
         let store = store ?? TabStore.all.first { $0.window === NSApp.keyWindow && $0.profileVisible }
         if let store, let window = store.window as? VaneWindow,
            window.prepareToolbarToggle(store, commit: flip) { return }
@@ -6403,11 +6403,11 @@ struct SidebarTabContextMenu: View {
 /// there is a crash rather than a blank menu.
 /// The names are Arc's, in the repo's spelling: Arc writes "Favorite", Vane writes
 /// "Favourite" everywhere else and one menu is not the place to start spelling it two ways.
-struct TabMenu: View {
+package struct TabMenu: View {
     let store: TabStore
     @ObservedObject var tab: Tab
 
-    var body: some View {
+    package var body: some View {
         if let pr = store.livePullRequest(tab.id) {
             LivePullRequestMenu(store: store, tab: tab, pr: pr)
         } else {
@@ -6488,7 +6488,7 @@ struct TabMenu: View {
     }
 
     /// What a section is called in a menu. The sidebar's own headings are the same words.
-    static func name(_ kind: TabKind) -> String {
+    package static func name(_ kind: TabKind) -> String {
         switch kind {
         case .favourite: "Favourites"
         case .pinned:    "Pinned"

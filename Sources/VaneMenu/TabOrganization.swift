@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import vane
 
 /// A profile-scoped review session. Reads live strips first, valid stashes second, and
 /// saved Spaces last. Saved rows never need a WebKit page just to be reviewed.

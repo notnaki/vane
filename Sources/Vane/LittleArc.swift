@@ -167,14 +167,14 @@ import SwiftUI
 
     /// True while every Little Arc is up and on screen — which is what makes the menu item
     /// say "Hide" rather than "Show". False with none open, so the item reads "Show".
-    static var allShowing: Bool {
+    package static var allShowing: Bool {
         let all = windows
         return !all.isEmpty && all.allSatisfy { $0.isVisible && !$0.isMiniaturized }
     }
 
     /// Window ▸ Show / Hide All Little Arc Windows. Arc's item is a toggle, and so is this:
     /// they come to the front together, or they all get out of the way together.
-    static func toggleAll() {
+    package static func toggleAll() {
         let all = windows
         guard !all.isEmpty else { return }
         if allShowing {
@@ -473,7 +473,7 @@ extension TabStore {
     /// ⌘W and File ▸ Archive Tab. Arc archives the tab into the sidebar; a Little Arc has no
     /// sidebar to archive into and no second tab to fall back on, so the window goes instead.
     /// One definition, so the menu item and the key equivalent cannot disagree about it.
-    func closeOrArchive() {
+    package func closeOrArchive() {
         // ⌘W with rows ticked archives all of them — the selection is what "the tab" means
         // while it stands. See Selection.swift.
         if !selection.isEmpty { archiveSelection(); return }

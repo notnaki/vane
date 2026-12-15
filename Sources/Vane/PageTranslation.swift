@@ -16,7 +16,7 @@ import VaneCore
 /// ponytail: text the page adds after the walk stays as it came (a long feed keeps its new
 /// items in the original language) — upgrade path is a MutationObserver feeding the same
 /// batches.
-@MainActor final class PageTranslation: ObservableObject, PageTranslating {
+@MainActor package final class PageTranslation: ObservableObject, PageTranslating {
     static let shared = PageTranslation()
     /// Tabs showing a translation, each with the job filling it in. Cleared when a new
     /// document commits (`forget`), so a link that turns into a download leaves it alone.
@@ -67,7 +67,7 @@ import VaneCore
     struct Offer: Equatable { let id = UUID(); let host: String; let language: String }
 
     static func isOn(_ tab: Tab?) -> Bool { tab.map { shared.tabs[$0.id] != nil } ?? false }
-    static func title(for tab: Tab?) -> String { isOn(tab) ? "Show Original" : "Translate Page" }
+    package static func title(for tab: Tab?) -> String { isOn(tab) ? "Show Original" : "Translate Page" }
     /// On main-frame commit and on release: the new document is untranslated and unoffered.
     /// Release also forgets the site answered in the tab.
     static func forget(tab: Tab, released: Bool = false) {
@@ -88,7 +88,7 @@ import VaneCore
     /// `automatic` is a later page of a site the user chose to translate: it never toasts
     /// "nothing to translate" or "already in", and offers instead of taking a window's
     /// session from another tab.
-    static func toggle(_ tab: Tab?, in store: TabStore? = Windows.current, automatic: Bool = false) {
+    package static func toggle(_ tab: Tab?, in store: TabStore? = Windows.current, automatic: Bool = false) {
         guard let tab, tab.easelID == nil, let web = tab.existingWeb else { return }
         shared.offers[tab.id] = nil
         if isOn(tab) {

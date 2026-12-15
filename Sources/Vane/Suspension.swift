@@ -88,7 +88,7 @@ package struct Parked: Equatable, Sendable {
     ///
     /// nil means "the key is the page", which is every Today tab, every row that never
     /// wandered, and every row written down before this field existed.
-    var page: URL?
+    package var page: URL?
     var needsRecovery: Bool
 
     package init(title: String = "", state: Data? = nil, page: URL? = nil, needsRecovery: Bool = false) {
@@ -572,7 +572,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
         }
 
         fileprivate typealias Table = [String: [String: Row]]
-        struct StagedSave: Sendable {
+        package struct StagedSave: Sendable {
             fileprivate let file: URL
             fileprivate let spaces: Set<UUID>
             fileprivate let beforeTable: Table
@@ -779,7 +779,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
                               profileID: UUID, in dir: URL) async -> (succeeded: Bool, change: StagedSave?) {
             await stageSave([space: parked], profileID: profileID, in: dir)
         }
-        static func stageSave(_ changes: [UUID: [String: Parked]],
+        package static func stageSave(_ changes: [UUID: [String: Parked]],
                               profileID: UUID, in dir: URL) async -> (succeeded: Bool, change: StagedSave?) {
             let file = url(for: profileID, in: dir)
             guard !retired.contains(file) else { return (false, nil) }
@@ -825,7 +825,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
 
         /// Repair only rows still owned by this staging receipt. A complete unchanged
         /// batch restores exact generation bytes; partial repairs preserve newer rows.
-        static func repair(_ change: StagedSave) async -> Bool {
+        package static func repair(_ change: StagedSave) async -> Bool {
             guard !retired.contains(change.file), let ownership = change.ownership else { return true }
             let empty: (succeeded: Bool, restored: Set<UUID>) = (true, [])
             let result = await SessionPersistence.shared.repair(ownership) { (ownsFile: Bool) -> ((succeeded: Bool, restored: Set<UUID>), SessionPersistence.RepairDisposition) in
@@ -870,7 +870,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
         /// Durable compatibility boundary for move/delete transactions. Normal UI
         /// autosaves use enqueueSave, and backups/quit await the shared lane's flush.
         @discardableResult
-        static func save(_ parked: [String: Parked], space: UUID,
+        package static func save(_ parked: [String: Parked], space: UUID,
                          profileID: UUID, in dir: URL) -> Bool {
             let file = url(for: profileID, in: dir)
             guard !retired.contains(file) else { return false }

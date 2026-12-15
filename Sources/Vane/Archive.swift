@@ -48,9 +48,9 @@ extension Prefs {
         package var space: UUID?
         /// Archived out of a Little Vane window (Arc's Little Arc), which is what the
         /// Library's "Little Vane only" filter sorts on.
-        var littleArc: Bool?
+        package var littleArc: Bool?
         package var id: String { url }
-        var isLittleArc: Bool { littleArc == true }
+        package var isLittleArc: Bool { littleArc == true }
     }
 
     /// Older entries fall off the end. Arc keeps every archived tab.
@@ -123,7 +123,7 @@ extension Prefs {
         UserDefaults.vane.set(data, forKey: ProfileManager.defaultsKey("archivedTabs", profileID))
     }
 
-    func add(url: URL, title: String, at: Date = .now,
+    package func add(url: URL, title: String, at: Date = .now,
              space: UUID? = nil, littleArc: Bool = false) {
         entries = Archive.merged(entries, adding: Entry(url: url.absoluteString,
                                                         title: title.isEmpty ? url.absoluteString : title,
@@ -148,12 +148,12 @@ extension Prefs {
     }
 
     /// Taking a tab back out: the entry goes, because it is open again.
-    func remove(_ id: Entry.ID) {
+    package func remove(_ id: Entry.ID) {
         entries.removeAll { $0.id == id }
         save()
     }
 
-    func clear() {
+    package func clear() {
         entries = []
         save()
     }

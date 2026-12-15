@@ -241,7 +241,7 @@ import WebKit
 
     /// ⌘G and ⇧⌘G, from the menu or the key. With the bar closed but a query remembered
     /// they bring it back rather than doing nothing, which is what every other browser does.
-    static func advance(forward: Bool) {
+    package static func advance(forward: Bool) {
         guard let store = Windows.current, let tab = store.active else { return }
         let session = session(for: store)
         // Like ⌘F, ⌘G goes back to find: stepping matches behind the Ask panel shows nothing.
@@ -430,7 +430,7 @@ extension TabStore {
     /// Library open at all. It means the Library's *own* field only when the keyboard is
     /// already in the panel and that section has a field: on Spaces there is nothing to type
     /// into, and sending ⌘F there would be a dead key.
-    func openFind() {
+    package func openFind() {
         if librarySwipeMonitor.intendsOpen(in: self),
            (!libraryOpen || !keyboardOnPage), Library.shared.section.searchable {
             Library.focusSearch()

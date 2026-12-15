@@ -111,11 +111,11 @@ package struct Keybinding: Codable, Hashable, Sendable {
 
     /// What `NSMenuItem.keyEquivalent` wants. Shift-tab goes back to being backtab, which
     /// is the spelling AppKit matches on.
-    var menuKeyEquivalent: String {
+    package var menuKeyEquivalent: String {
         key == "\t" && mods.contains(.shift) ? "\u{19}" : key
     }
 
-    var menuModifierMask: NSEvent.ModifierFlags {
+    package var menuModifierMask: NSEvent.ModifierFlags {
         var f: NSEvent.ModifierFlags = []
         if mods.contains(.control) { f.insert(.control) }
         if mods.contains(.option)  { f.insert(.option) }

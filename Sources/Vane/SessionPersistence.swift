@@ -163,8 +163,8 @@ package final class SessionPersistence: @unchecked Sendable {
 @MainActor package enum PendingSessionTransactions {
     private static var count = 0
     private static var waiters: [CheckedContinuation<Void, Never>] = []
-    static func begin() { count += 1 }
-    static func end() {
+    package static func begin() { count += 1 }
+    package static func end() {
         count -= 1
         if count == 0 {
             let pending = waiters; waiters.removeAll()

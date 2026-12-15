@@ -1702,7 +1702,7 @@ nonisolated static func pinOrder(shape: Pins?, urls: [URL]) -> [URL] {
     /// nothing and dropped every folder in the section, on every launch.
     ///
     /// Pure, over strings, so `selfcheck --pure` can prove that without a window or a `Tab`.
-    nonisolated static func adopted(_ saved: Pins?, opened: [(url: String, id: String)]) -> Pins {
+    package nonisolated static func adopted(_ saved: Pins?, opened: [(url: String, id: String)]) -> Pins {
         var byURL: [String: [String]] = [:]
         for o in opened { byURL[o.url, default: []].append(o.id) }
         // Counted off one at a time, so two tabs on the same page land in the folders they
