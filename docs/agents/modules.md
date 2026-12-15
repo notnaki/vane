@@ -46,6 +46,14 @@ compiled differently, to explain a timing difference; it is not a pass/fail gate
 - A class that becomes `package` and has no subclasses gets `final`. Otherwise the
   optimizer must assume another module may subclass it and stops devirtualizing calls.
 - `VaneCore` stays `public` (the iOS app compiles it into its own module).
+- A struct's synthesized memberwise initializer is never `package`. If a feature module
+  needs to construct a `vane` struct, write a `package init` with the same labels and
+  defaults (an Optional `var` defaults to `nil`) inside the struct, so `vane`'s own calls
+  keep working; or, for a shorter signature, put it in an extension so the memberwise one
+  stays. A call that can't see the initializer reports "missing argument for parameter
+  'from'": it fell through to `Decodable`'s `init(from:)`.
+- A SwiftUI body that "cannot be type-checked in reasonable time" after a move usually hides
+  an inaccessible member; check each `vane` member the view uses.
 
 ## When `vane` needs a feature
 
