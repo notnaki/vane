@@ -50,7 +50,7 @@ let package = Package(
         .target(name: "VaneWindows", dependencies: ["vane", "VaneCore", "VaneSpaceTools", "VaneLinks"]),
         .target(name: "VaneExtensions", dependencies: ["vane", "VaneCore", "ExtensionResourceBridge", "VaneUpdater"]),
         .target(name: "VaneAI", dependencies: ["vane", "VaneCore"]),
-        .target(name: "VaneChecks", dependencies: ["vane", "VaneCore", "VaneAI", "VaneDevices", "VaneEasel", "VaneImport", "VaneLiveFolders", "VanePasswords", "VaneSync", "VaneUpdater", "VaneTools", "VaneExtensions", "VaneBlocker", "VaneCommands", "VaneLinks"]),
+        .target(name: "VaneChecks", dependencies: ["vane", "VaneCore", "VaneAI", "VaneDevices", "VaneEasel", "VaneImport", "VaneLiveFolders", "VanePasswords", "VaneSync", "VaneUpdater", "VaneTools", "VaneExtensions", "VaneBlocker", "VaneCommands", "VaneLinks", "VaneDownloads"]),
         .target(name: "VaneTools", dependencies: ["vane", "VaneCore", "VanePasswords"]),
         .target(name: "VaneDevices", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneEasel", dependencies: ["vane", "VaneCore", "VaneDownloads"]),

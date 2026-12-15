@@ -17,7 +17,7 @@ import SwiftUI
         package let profileID: UUID
         package weak var window: NSWindow?
 
-        init(name: String, profileID: UUID, window: NSWindow?) {
+        package init(name: String, profileID: UUID, window: NSWindow?) {
             self.name = name
             self.profileID = profileID
             self.window = window

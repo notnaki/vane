@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneDownloads
 @testable import VaneExtensions
 
 /// What an extension may name and how Vane's rows read to it: no WebKit, no window.

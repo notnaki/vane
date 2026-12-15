@@ -4,9 +4,9 @@ import Foundation
 /// access; a published row retains the lease until replacement/removal. Unpublished late
 /// results release their lease without touching UI or another row's grant.
 package final class DownloadDestinationLease: @unchecked Sendable {
-    let url: URL
+    package let url: URL
     private let started: Bool
-    init?(_ bookmark: Data) {
+    package init?(_ bookmark: Data) {
         var stale = false
         guard let resolved = (try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI], bookmarkDataIsStale: &stale))
             ?? (try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], bookmarkDataIsStale: &stale)) else { return nil }

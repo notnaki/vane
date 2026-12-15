@@ -1,4 +1,5 @@
 import vane
+import VaneDownloads
 import VaneCore
 import AppKit
 import WebKit
