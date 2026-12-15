@@ -327,7 +327,7 @@ package struct ExtensionMenu: View {
                 Trace.note("options chosen")
                 ExtensionMenu.afterMenu {
                     Task { @MainActor in
-                        do { try await host.webExtensionController(host.controller, openOptionsPageFor: context) }
+                        do { try await ExtensionHooks.openOptions(host, context) }
                         catch { NSLog("[vane] extension options did not open: %@", error.localizedDescription) }
                     }
                 }

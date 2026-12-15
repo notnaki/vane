@@ -14,7 +14,7 @@ import WebKit
     /// Full Firefox/iPhone/custom identities require this guarded WebKit preference.
     /// If it disappears, default Safari identity still works through the public suffix;
     /// the extension manager explicitly discloses the loss of custom identity support.
-    var limitation: String? {
+    package var limitation: String? {
         preferences.responds(to: Self.setter) ? nil
             : "This WebKit version does not support custom user agents for extension pages. Extension pages use the default Safari identity."
     }

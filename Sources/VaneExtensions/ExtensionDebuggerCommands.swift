@@ -270,7 +270,7 @@ extension ExtensionDebuggerAPI {
 extension ExtensionDebugger {
     // MARK: Requests
 
-    /// Every bridge call but `contexts`, which `handle` answers in `vane`.
+    /// Every bridge call but `contexts`, which `handle` answers (ExtensionDebuggerBridge).
     func answer(_ request: ExtensionDebuggerAPI.Request, tab shim: ExtTab?,
                 for context: WKWebExtensionContext) async throws -> ExtensionBridgeReply {
         let key = ObjectIdentifier(context)

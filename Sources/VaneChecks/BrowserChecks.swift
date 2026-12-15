@@ -3,6 +3,7 @@ import VaneAI
 import VaneCore
 import VaneDevices
 import VaneEasel
+import VaneExtensions
 import VaneImport
 import VanePasswords
 import VaneSync

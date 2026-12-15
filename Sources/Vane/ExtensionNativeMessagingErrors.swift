@@ -11,7 +11,7 @@ package enum ExtensionNativeMessagingErrors {
     package static let disabledVersion = 0
     package static let apiNames: Set<String> = ["browser.runtime.sendNativeMessage", "browser.runtime.connectNative"]
 
-    static func unavailable() -> NSError {
+    package static func unavailable() -> NSError {
         NSError(domain: "VaneNativeMessagingUnavailable", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "Specified native messaging host not found."])
     }
@@ -34,7 +34,7 @@ package enum ExtensionNativeMessagingErrors {
     }
 }
 
-@MainActor final class ExtensionNativeMessagingDenial {
+@MainActor package final class ExtensionNativeMessagingDenial {
     static let perContextLimit = 32
     static let totalLimit = 128
     private var pending: [ObjectIdentifier: [UUID: Task<Void, any Error>]] = [:]
@@ -44,7 +44,7 @@ package enum ExtensionNativeMessagingErrors {
     init(sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.sleep = sleep
     }
-    func wait(contextID: ObjectIdentifier) async throws {
+    package func wait(contextID: ObjectIdentifier) async throws {
         try Task.checkCancellation()
         requestCount += 1
         guard (pending[contextID]?.count ?? 0) < Self.perContextLimit, pendingCount < Self.totalLimit else {

@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 final class ExtensionWorkerResourceTests: XCTestCase {
     private func fixture(_ body: (ExtensionCodeStore, URL) throws -> Void) throws {
