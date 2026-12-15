@@ -20,7 +20,7 @@ package enum SnapshotPersistence {
 
     /// A regular file is there. Anything else (missing, a directory) is a write failure
     /// to report, not data to keep.
-    static func isFile(_ url: URL) -> Bool {
+    package static func isFile(_ url: URL) -> Bool {
         var directory: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && !directory.boolValue
     }
@@ -28,7 +28,7 @@ package enum SnapshotPersistence {
     /// Copies a file this build could not read beside itself before anything replaces it.
     /// A downgrade (a newer Vane's enum case) or a damaged write must never cost the
     /// user's data silently. nil: the copy failed, so the caller must not overwrite.
-    static func keepUnreadable(_ url: URL) -> URL? {
+    package static func keepUnreadable(_ url: URL) -> URL? {
         let copy = url.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8))")
         do {
             try FileManager.default.copyItem(at: url, to: copy)
@@ -41,7 +41,7 @@ package enum SnapshotPersistence {
     }
 
     /// Deleting a profile deletes the copies `keepUnreadable` kept of its files too.
-    static func removeUnreadableCopies(of url: URL) {
+    package static func removeUnreadableCopies(of url: URL) {
         let directory = url.deletingLastPathComponent(), prefix = url.lastPathComponent + ".unreadable-"
         for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] where name.hasPrefix(prefix) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))

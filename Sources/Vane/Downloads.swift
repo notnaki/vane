@@ -68,37 +68,42 @@ import Darwin
     package static let historyLimit = 200
 
     package let profileID: UUID
-    let directory: URL
+    package let directory: URL
     /// A sandboxed instance never registers for app notifications and never builds a
     /// WKWebView. `check()` uses one.
-    private let sandboxed: Bool
+    package let sandboxed: Bool
     /// Nil for ordinary isolated checks; production uses .vane and a focused check can
     /// supply a throwaway suite to exercise preference migration.
-    private let locationDefaults: UserDefaults?
+    package let locationDefaults: UserDefaults?
     private var privateResumeData: [UUID: Data] = [:]
-    private var invalidated = false
-    private var destinationRefresh: Task<Void, Never>?
-    private var destinationRefreshGeneration: UInt64 = 0
-    private var destinationRefreshRequested = false
-    private let destinationProbe: @Sendable (DestinationRequest) -> DestinationResult
-    private let asynchronousDestinationInspection: Bool
+    package var invalidated = false
+    package var destinationRefresh: Task<Void, Never>?
+    package var destinationRefreshGeneration: UInt64 = 0
+    package var destinationRefreshRequested = false
+    package let destinationProbe: @Sendable (DestinationRequest) -> DestinationResult
+    package let asynchronousDestinationInspection: Bool
     private var pendingDownloads: [ObjectIdentifier: WKDownload] = [:]
     /// Reservations span profiles until WebKit creates a file that the filesystem can
     /// protect. They never create placeholder files, which WKDownload rejects.
     private static var pendingDestinations: [UUID: URL] = [:]
 
     #if DEBUG
-    enum NativeCallbackKind: Hashable { case retry, resume }
-    struct NativeCallbackIdentity: Hashable {
-        let kind: NativeCallbackKind
-        let itemID: UUID
-        let operation: UUID
+    package enum NativeCallbackKind: Hashable { case retry, resume }
+    package struct NativeCallbackIdentity: Hashable {
+        package let kind: NativeCallbackKind
+        package let itemID: UUID
+        package let operation: UUID
+        package init(kind: NativeCallbackKind, itemID: UUID, operation: UUID) {
+            self.kind = kind
+            self.itemID = itemID
+            self.operation = operation
+        }
     }
-    enum NativeCallbackPhase { case arrived, cancelled }
+    package enum NativeCallbackPhase { case arrived, cancelled }
     // Fixtures may delay the real SDK callback, and observe its native cancel ack.
     // Only primitive operation metadata is exposed; the default delivery is immediate.
-    var nativeCallbackGate: ((NativeCallbackIdentity, @escaping @MainActor () -> Void) -> Void)?
-    var nativeCallbackObserver: ((NativeCallbackIdentity, NativeCallbackPhase) -> Void)?
+    package var nativeCallbackGate: ((NativeCallbackIdentity, @escaping @MainActor () -> Void) -> Void)?
+    package var nativeCallbackObserver: ((NativeCallbackIdentity, NativeCallbackPhase) -> Void)?
     #endif
 
     @Published package var items: [Item] = []
@@ -150,7 +155,7 @@ import Darwin
         package let started: Date
         /// Distinct per loaded instance, since a check or another manager can open the
         /// same record ID while this manager still holds its grant.
-        fileprivate let scopeOwner = UUID()
+        package let scopeOwner = UUID()
         /// nil for a restored row and for anything interrupted — the WKDownload died with
         /// the process, or with the connection, that owned it.
         package private(set) var download: WKDownload?
@@ -173,14 +178,14 @@ import Darwin
         /// The extension gave the path, so Tidy Downloads leaves the name alone.
         fileprivate var namedByExtension = false
         /// A paused row's reason the destination check's own covers for now.
-        fileprivate var reasonBeforeCheck: String?
+        package var reasonBeforeCheck: String?
         fileprivate var sourceMethod: String?
-        @Published fileprivate(set) var retryPending = false
+        @Published package var retryPending = false
         fileprivate weak var sourceWeb: WKWebView?
         fileprivate var privateStore: WKWebsiteDataStore?
         fileprivate var privateResumer: WKWebView?
-        fileprivate var resumePending = false
-        fileprivate var destinationResumeOperation: UUID?
+        package var resumePending = false
+        package var destinationResumeOperation: UUID?
         fileprivate var partialIdentity: FileIdentity?
         @Published var fraction = 0.0
         @Published package var state: State = .running
@@ -203,20 +208,20 @@ import Darwin
         /// The profile may choose a different folder before this row is opened or resumed.
         package var destinationBookmark: Data?
         /// Save panels grant the selected file, not its containing directory.
-        fileprivate var destinationBookmarkIsFile: Bool?
+        package var destinationBookmarkIsFile: Bool?
         /// A screenshot listed in Media, not something Vane downloaded.
         package fileprivate(set) var screenshot = false
-        fileprivate var destinationLease: DownloadDestinationLease?
-        @Published fileprivate(set) var inspectedDestination: DestinationRequest?
-        @Published fileprivate(set) var resumeEligibility = ResumeEligibility.pending
+        package var destinationLease: DownloadDestinationLease?
+        @Published package var inspectedDestination: DestinationRequest?
+        @Published package var resumeEligibility = ResumeEligibility.pending
         /// Distinguishes "the user pressed pause" from "the network fell over" — the two
         /// need different words when the resume data turns out not to exist.
-        fileprivate var pausedByUser = false
-        fileprivate var operation = UUID()
-        fileprivate var onProgress: (() -> Void)?
+        package var pausedByUser = false
+        package var operation = UUID()
+        package var onProgress: (() -> Void)?
         private var obs: [NSKeyValueObservation] = []
 
-        enum ResumeEligibility: Equatable { case pending, available, unavailable }
+        package enum ResumeEligibility: Equatable { case pending, available, unavailable }
         package enum State: Equatable { case running, done, failed(String) }
         package enum Status: Equatable {
             case running, paused, done, missing, failed
@@ -231,7 +236,7 @@ import Darwin
             watch(download)
         }
 
-        fileprivate init(record: Record) {
+        package init(record: Record) {
             id = record.id
             started = record.started ?? record.completed ?? .distantPast
             name = Downloads.filenameWithoutBidiControls(record.name)
@@ -259,7 +264,7 @@ import Darwin
             }
         }
 
-        fileprivate var record: Record {
+        package var record: Record {
             var reason = ""
             if case .failed(let why) = state { reason = why }
             let name: String
@@ -280,7 +285,7 @@ import Darwin
                           replacesFile: replacesFile)
         }
 
-        fileprivate func watch(_ d: WKDownload) {
+        package func watch(_ d: WKDownload) {
             download = d
             obs = [
                 d.progress.observe(\.fractionCompleted, options: [.new]) { [weak self] p, _ in
@@ -325,7 +330,7 @@ import Darwin
 
         /// Stop observing and forget the WKDownload. Anything that ends a transfer calls
         /// this, so `items.first { $0.download === d }` can never match a dead download.
-        fileprivate func unwatch() {
+        package func unwatch() {
             obs = []
             download = nil
         }
@@ -384,6 +389,34 @@ import Darwin
             self.replacesFile = replacesFile
         }
 
+        /// The memberwise init, visible to VaneDownloads (`saveCapture`).
+        package init(id: UUID = UUID(), name: String, destination: URL? = nil, source: URL? = nil,
+                     total: Int64 = 0, received: Int64 = 0, state: String, reason: String = "",
+                     completed: Date? = nil, resumeFile: String? = nil, destinationBookmark: Data? = nil,
+                     destinationBookmarkIsFile: Bool? = nil, started: Date? = nil, sourceMethod: String? = nil,
+                     partialIdentity: FileIdentity? = nil, resumeChecksum: String? = nil, transfer: URL? = nil,
+                     screenshot: Bool? = nil, replacesFile: URL? = nil) {
+            self.id = id
+            self.name = name
+            self.destination = destination
+            self.source = source
+            self.total = total
+            self.received = received
+            self.state = state
+            self.reason = reason
+            self.completed = completed
+            self.resumeFile = resumeFile
+            self.destinationBookmark = destinationBookmark
+            self.destinationBookmarkIsFile = destinationBookmarkIsFile
+            self.started = started
+            self.sourceMethod = sourceMethod
+            self.partialIdentity = partialIdentity
+            self.resumeChecksum = resumeChecksum
+            self.transfer = transfer
+            self.screenshot = screenshot
+            self.replacesFile = replacesFile
+        }
+
         /// A synthetic row for checks in feature modules, which cannot see the memberwise init.
         package static func synthetic(name: String, destination: URL?, source: URL? = nil,
                                       state: String, completed: Date? = nil) -> Record {
@@ -403,11 +436,11 @@ import Darwin
         }
     }
 
-    static let missingText = "The file was moved or deleted."
+    package static let missingText = "The file was moved or deleted."
 
     /// A path existing is insufficient: a folder, unreadable file, or truncated finished
     /// file cannot be opened as a successful download.
-    nonisolated static func validFileSize(_ url: URL, expected: Int64? = nil) -> Int64? {
+    package nonisolated static func validFileSize(_ url: URL, expected: Int64? = nil) -> Int64? {
         guard url.isFileURL,
               let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
               values.isRegularFile == true, let size = values.fileSize,
@@ -436,86 +469,20 @@ import Darwin
     // MARK: Load and save
 
     /// The index exists but could not be read; the first save copies it aside first.
-    private var listUnreadable = false
+    package var listUnreadable = false
 
-    private func load() {
-        guard profileID != Profile.incognito.id else { return }
-        let url = Self.listURL(for: profileID, in: directory)
-        guard let data = try? Data(contentsOf: url),
-              let records = try? JSONDecoder().decode([Record].self, from: data) else {
-            listUnreadable = SnapshotPersistence.isFile(url)
-            return
-        }
-        var upgraded = false
-        items = records.map { r in
-            var r = r
-            // "running" on disk means the process died mid-transfer. There is no WKDownload
-            // to adopt, so it is interrupted: resumable if a blob survived, dead if not.
-            if r.state == "running" {
-                r.state = r.resumeFile == nil ? "failed" : "paused"
-                if r.reason.isEmpty { r.reason = r.resumeFile == nil ? "Interrupted by quitting" : "Paused" }
-            }
-            // History whose file the user has since deleted or moved must not offer a
-            // broken "Show in Finder".
-            let item = Item(record: r)
-            if !sandboxed { return item }
-            // Older indexes have no row bookmark. While the current folder's grant is
-            // still available, give those rows their own copy before the user changes it.
-            if item.destinationBookmark == nil, item.destinationBookmarkIsFile != true,
-               let target = item.url,
-               let locationDefaults,
-               let grant = DownloadLocation.bookmark(for: target, profileID: profileID,
-                                                     defaults: locationDefaults) {
-                item.destinationBookmark = grant
-                upgraded = true
-            }
-            let destination = restoredDestination(item)
-            if item.status == .paused {
-                if item.destinationBookmark != nil && destination == nil {
-                    item.state = .failed("Download folder unavailable. Reconnect it to resume.")
-                } else if let why = resumeProblem(item) {
-                    item.status = .failed
-                    item.state = .failed(why)
-                    deleteResume(item)
-                    removePartial(item)
-                    upgraded = true
-                }
-            }
-            if r.state == "done", let d = destination,
-               Self.validFileSize(d) != nil { return item }
-            if r.state == "done" {
-                item.status = .missing
-                item.state = .failed(Self.missingText)
-            }
-            return item
-        }
-        for i in items {
-            i.onProgress = { [weak self, weak i] in
-                if let i { self?.capturePartialIdentity(i) }
-                self?.throttledSave()
-            }
-        }
-        if !sandboxed {
-            refreshMissing()
-            return
-        }
-        if backfillPendingRows() {
-            upgraded = true
-            for item in items where item.status == .missing {
-                if let destination = restoredDestination(item),
-                   Self.validFileSize(destination) != nil {
-                    item.status = .done
-                    item.state = .done
-                }
-            }
-        }
-        if upgraded { save() }
+    private func load() { DownloadsHooks.load(self) }
+
+    /// A legacy row's grant from the folder chosen today, for `loadList` in VaneDownloads.
+    package func currentFolderGrant(for target: URL) -> Data? {
+        guard let locationDefaults else { return nil }
+        return DownloadLocation.bookmark(for: target, profileID: profileID, defaults: locationDefaults)
     }
 
     /// A previous preference bookmark can be kept here when its volume is absent and
     /// even its path cannot be resolved during a Settings change. Try again on load and
     /// whenever the downloads list refreshes after a volume returns.
-    private func backfillPendingRows() -> Bool {
+    package func backfillPendingRows() -> Bool {
         guard let defaults = locationDefaults else { return false }
         let key = DownloadLocation.pendingDirectoryKey(profileID)
         let pending = (defaults.array(forKey: key) as? [Data]) ?? []
@@ -588,42 +555,14 @@ import Darwin
 
     /// Trims to the cap and writes the index. Called on every state change and, throttled,
     /// while bytes are arriving.
-    package func save() {
-        guard !invalidated else { return }
-        changed()
-        lastSave = .now
-        lastIndexWrite = .now
-        var keep: [Item] = []
-        var evicted: [Item] = []
-        var finished = 0
-        for i in items {
-            if i.status.isLive { keep.append(i); continue }
-            finished += 1
-            if finished <= Self.historyLimit { keep.append(i) } else { evicted.append(i) }
-        }
-        for e in evicted {
-            deleteResume(e)
-            ScopedPaths.releaseBookmark(owner: e.scopeOwner)
-            e.destinationLease = nil
-        }
-        if !evicted.isEmpty { items = keep }
-        guard profileID != Profile.incognito.id else { return }
-        guard let data = try? JSONEncoder().encode(keep.map(\.record)) else { return }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = Self.listURL(for: profileID, in: directory)
-        if listUnreadable {
-            guard SnapshotPersistence.keepUnreadable(url) != nil else { return }
-            listUnreadable = false
-        }
-        try? data.write(to: url, options: .atomic)
-    }
+    package func save() { DownloadsHooks.save(self) }
 
-    private var lastSave = Date.distantPast
+    package var lastSave = Date.distantPast
     /// Whoever waits in `nextChange`, woken on every save, so `chrome.downloads` hears
     /// of changes without a clock.
     private var changeWaiters: [UUID: (waiter: CheckedContinuation<Void, Never>, timer: Task<Void, Never>)] = [:]
 
-    private func changed() {
+    package func changed() {
         let waiters = changeWaiters.values
         changeWaiters = [:]
         for waiter in waiters { waiter.timer.cancel(); waiter.waiter.resume() }
@@ -647,7 +586,7 @@ import Darwin
     /// Byte counts alone (nothing resumes from them) reach the index every 30 s at most;
     /// `chrome.downloads` still hears of them every second. State changes save at once, and
     /// so does a newly captured file identity or grant: a crash must not orphan the partial.
-    private func throttledSave() {
+    package func throttledSave() {
         guard Date.now.timeIntervalSince(lastSave) > 1 else { return }
         guard identityPending || Date.now.timeIntervalSince(lastIndexWrite) > 30 else {
             lastSave = .now
@@ -657,7 +596,7 @@ import Darwin
         identityPending = false
         save()
     }
-    private var lastIndexWrite = Date.distantPast
+    package var lastIndexWrite = Date.distantPast
     private var identityPending = false
 
     /// Insert a row that has no WKDownload behind it — a seam for `check()`, and the only
@@ -679,17 +618,7 @@ import Darwin
         return item
     }
 
-    enum CaptureSaveError: LocalizedError {
-        case unavailable, invalid
-        var errorDescription: String? {
-            switch self {
-            case .unavailable: "This capture cannot be saved to Media right now. Private captures stay temporary."
-            case .invalid: "The captured image is invalid or too large. Try capturing a smaller region."
-            }
-        }
-    }
-
-    nonisolated static func captureDirectory(for id: UUID, in directory: URL) -> URL {
+    package nonisolated static func captureDirectory(for id: UUID, in directory: URL) -> URL {
         directory.appendingPathComponent("captures-\(id.uuidString)", isDirectory: true)
     }
 
@@ -762,27 +691,29 @@ import Darwin
         guard profileID != Profile.incognito.id else { return }
         SnapshotPersistence.removeUnreadableCopies(of: Self.listURL(for: profileID, in: directory))
     }
+    /// Clears the history. Running and paused rows stay (VaneDownloads).
+    func clear() { DownloadsHooks.clear(self) }
 
     package struct DestinationRequest: Sendable, Equatable {
-        var id: UUID
-        var operation: UUID
+        package var id: UUID
+        package var operation: UUID
         var record: Record
         var resumeDirectory: URL
         var fallbackGrants: [Data]
         var inMemoryResumeData: Data? = nil
     }
     package struct DestinationResult: Sendable {
-        var request: DestinationRequest
+        package var request: DestinationRequest
         package var url: URL?
-        var bookmark: Data?
-        var lease: DownloadDestinationLease?
-        var readable = false
-        var unavailable = false
-        var resumeIssue: String?
-        var resumeData: Data?
+        package var bookmark: Data?
+        package var lease: DownloadDestinationLease?
+        package var readable = false
+        package var unavailable = false
+        package var resumeIssue: String?
+        package var resumeData: Data?
     }
 
-    private func destinationRequest(_ item: Item) -> DestinationRequest {
+    package func destinationRequest(_ item: Item) -> DestinationRequest {
         var grants: [Data] = []
         if let defaults = locationDefaults {
             grants = (defaults.array(forKey: DownloadLocation.pendingDirectoryKey(profileID)) as? [Data]) ?? []
@@ -914,6 +845,8 @@ import Darwin
         }
         if changed { save() }
     }
+    /// external metadata/readability and paused-blob checks all run on the worker (VaneDownloads).
+    func refreshMissing() { DownloadsHooks.refreshMissing(self) }
 
     /// Durability/test seam: wait for the current inspection; no filesystem work on UI.
     package func waitForDestinationRefresh() async { await destinationRefresh?.value }
@@ -924,7 +857,7 @@ import Darwin
 
     /// Reopen the grant attached to this row, then follow the bookmark if the folder was
     /// moved. A temporarily disconnected volume returns nil without discarding the grant.
-    private func restoredDestination(_ item: Item) -> URL? {
+    package func restoredDestination(_ item: Item) -> URL? {
         if !sandboxed, item.inspectedDestination == destinationRequest(item) { return item.destinationLease == nil && item.destinationBookmark != nil ? nil : item.url }
         guard let saved = item.url else { return nil }
         guard let bookmark = item.destinationBookmark else {
@@ -1349,7 +1282,7 @@ import Darwin
 
     /// One place decides what an interrupted transfer becomes: resumable if WebKit handed
     /// back resume data, dead otherwise.
-    private func finish(_ i: Item, error: String, resumeData: Data?) {
+    package func finish(_ i: Item, error: String, resumeData: Data?) {
         Self.pendingDestinations[i.scopeOwner] = nil
         captureFileGrant(i)
         if let data = resumeData, !data.isEmpty, writeResume(data, for: i) {
@@ -1379,7 +1312,7 @@ import Darwin
         if item.destinationBookmark != nil { identityPending = true }
     }
 
-    private func capturePartialIdentity(_ item: Item) {
+    package func capturePartialIdentity(_ item: Item) {
         // A chosen path (including progress.fileURL) precedes WebKit's exclusive file
         // creation. Wait for written bytes; polling an empty path can adopt a user file
         // that WebKit subsequently rejects. Preserve unverified zero-byte destinations.
@@ -1388,7 +1321,7 @@ import Darwin
         if item.partialIdentity != nil { Self.pendingDestinations[item.scopeOwner] = nil; identityPending = true }
     }
 
-    private func removePartial(_ item: Item) {
+    package func removePartial(_ item: Item) {
         // A Replace's stand-in folder goes with its partial file; rmdir leaves a full one.
         defer { if item.replacesFile != nil, let url = item.url { _ = rmdir(url.deletingLastPathComponent().path) } }
         guard let identity = item.partialIdentity, let url = restoredDestination(item),
@@ -1396,11 +1329,15 @@ import Darwin
         try? FileManager.default.removeItem(at: url)
     }
 
-    private struct RetryOrigin {
-        let item: Item
-        let operation: UUID
+    package struct RetryOrigin {
+        package let item: Item
+        package let operation: UUID
+        package init(item: Item, operation: UUID) {
+            self.item = item
+            self.operation = operation
+        }
     }
-    private var retryOrigins: [ObjectIdentifier: RetryOrigin] = [:]
+    package var retryOrigins: [ObjectIdentifier: RetryOrigin] = [:]
 
     private func acceptsRetryOrigin(_ download: WKDownload) -> Bool {
         guard !invalidated else { return false }
@@ -1409,7 +1346,7 @@ import Darwin
             && items.contains(where: { $0 === origin.item })
     }
 
-    func canRetry(_ item: Item) -> Bool {
+    package func canRetry(_ item: Item) -> Bool {
         guard !invalidated, items.contains(where: { $0 === item }), !item.retryPending, !item.resumePending,
               item.download == nil, item.completed == nil,
               item.status == .failed || (item.status == .paused && resumeEligibility(for: item) == .unavailable),
@@ -1419,77 +1356,17 @@ import Darwin
         return true
     }
 
-    /// Retry is a new WebKit request and a new row. It uses today's folder choice (or a
-    /// new Save panel for a file-specific grant), and never hands WebKit an existing file.
+    /// Retry is a new WebKit request and a new row (VaneDownloads).
     @discardableResult
-    func retry(_ item: Item) -> Bool {
-        guard canRetry(item), let source = item.source else { return false }
-        item.operation = UUID()
-        let operation = item.operation
-        #if DEBUG
-        let itemID = item.id
-        #endif
-        item.retryPending = true
-        deleteResume(item)
-        removePartial(item)
-        resumeWebView(for: item).startDownload(using: HTTPSOnly.downloadRequest(source, profileID: profileID)) { [weak self, weak item] download in
-            #if DEBUG
-            let identity = NativeCallbackIdentity(kind: .retry, itemID: itemID, operation: operation)
-            #endif
-            let deliver: @MainActor () -> Void = { [weak self, weak item] in
-                guard let self, let item, !self.invalidated, item.retryPending,
-                      item.operation == operation, self.items.contains(where: { $0 === item }) else {
-                    download.cancel { _ in
-                        #if DEBUG
-                        self?.nativeCallbackObserver?(identity, .cancelled)
-                        #endif
-                    }
-                    return
-                }
-                self.retryOrigins[ObjectIdentifier(download)] = RetryOrigin(item: item, operation: operation)
-                self.attach(download, alwaysAsk: item.destinationBookmarkIsFile == true,
-                            suggestedFilename: item.name, from: self.resumeWebView(for: item))
-            }
-            #if DEBUG
-            self?.nativeCallbackObserver?(identity, .arrived)
-            if let gate = self?.nativeCallbackGate { gate(identity, deliver); return }
-            #endif
-            deliver()
-        }
-        return true
-    }
+    func retry(_ item: Item) -> Bool { DownloadsHooks.retry(self, item) }
 
     // MARK: Pause and resume
 
     /// Items awaiting their `decideDestinationUsing` callback after a resume, keyed by the
     /// fresh WKDownload WebKit handed back.
-    private var resuming: [ObjectIdentifier: Item] = [:]
+    package var resuming: [ObjectIdentifier: Item] = [:]
 
-    package func pause(_ item: Item) {
-        guard items.contains(where: { $0 === item }), item.status == .running else { return }
-        if item.resumePending {
-            item.pausedByUser = true
-            item.status = .paused
-            item.state = .failed("Pausing…")
-            save()
-            return
-        }
-        guard let d = item.download else { return }
-        item.operation = UUID()
-        let operation = item.operation
-        item.pausedByUser = true
-        item.status = .paused
-        item.state = .failed("Pausing…")
-        d.cancel { [weak self] data in
-            guard let self, item.operation == operation,
-                  self.items.contains(where: { $0 === item }), item.download === d else { return }
-            self.resuming.removeValue(forKey: ObjectIdentifier(d))
-            self.retryOrigins.removeValue(forKey: ObjectIdentifier(d))?.item.retryPending = false
-            d.delegate = nil
-            item.unwatch()
-            self.finish(item, error: "Paused", resumeData: data)
-        }
-    }
+    package func pause(_ item: Item) { DownloadsHooks.pause(self, item) }
 
     /// Anything the user could still finish: paused, or interrupted with a blob on disk.
     package func canResume(_ item: Item) -> Bool {
@@ -1507,7 +1384,7 @@ import Darwin
         return resumeProblem(item) == nil ? .available : .unavailable
     }
 
-    private func resumeProblem(_ item: Item) -> String? {
+    package func resumeProblem(_ item: Item) -> String? {
         if let identity = item.partialIdentity, let destination = restoredDestination(item),
            FileIdentity.at(destination) != identity {
             return "Cannot resume: the partial file was moved or replaced. Retry starts from the beginning."
@@ -1550,133 +1427,14 @@ import Darwin
     /// Restarts a paused or interrupted transfer. Returns false — and says why on the row —
     /// when it cannot, rather than starting over from zero.
     @discardableResult
-    package func resume(_ item: Item) -> Bool {
-        guard !invalidated, items.contains(where: { $0 === item }), item.status == .paused,
-              item.download == nil, !item.resumePending else { return false }
-        if asynchronousDestinationInspection {
-            item.resumePending = true
-            item.operation = UUID()
-            let request = destinationRequest(item)
-            item.destinationResumeOperation = request.operation
-            let probe = destinationProbe
-            Task {
-                let result = await Task.detached(priority: .utility) { probe(request) }.value
-                guard !invalidated, items.contains(where: { $0 === item }),
-                      item.resumePending, destinationRequest(item) == request else {
-                    if item.destinationResumeOperation == request.operation {
-                        item.destinationResumeOperation = nil
-                        item.resumePending = false
-                    }
-                    return
-                }
-                item.destinationResumeOperation = nil
-                item.resumePending = false
-                if result.unavailable {
-                    item.state = .failed("Download folder unavailable. Reconnect it to resume.")
-                    save()
-                    return
-                }
-                guard result.resumeIssue == nil, let data = result.resumeData else {
-                    deleteResume(item)
-                    item.status = .failed
-                    item.state = .failed(result.resumeIssue ?? "Cannot resume: saved resume data is unavailable.")
-                    save()
-                    return
-                }
-                if let url = result.url { item.url = url }
-                if let bookmark = result.bookmark { item.destinationBookmark = bookmark }
-                item.destinationLease = result.lease
-                startResume(item, data: data, operation: request.operation)
-            }
-            return true
-        }
-        if item.destinationBookmark != nil && restoredDestination(item) == nil {
-            item.status = .paused
-            item.state = .failed("Download folder unavailable. Reconnect it to resume.")
-            save()
-            return false
-        }
-        let data = readResume(item)
-        if let why = resumeProblem(item) {
-            deleteResume(item)
-            item.status = .failed
-            item.state = .failed(why)
-            save()
-            return false
-        }
-        item.operation = UUID()
-        startResume(item, data: data!, operation: item.operation)
-        return true
-    }
+    package func resume(_ item: Item) -> Bool { DownloadsHooks.resume(self, item) }
 
-    /// Resume data replays the transfer's last request (after any redirect) without
-    /// navigation or redirect policy, so both it and the original source must pass.
-    static func resumeBlocked(source: URL?, transfer: URL?, profileID: UUID) -> Bool {
-        [source, transfer].compactMap { $0 }.contains { HTTPSOnly.blocksDownload($0, profileID: profileID) }
-    }
-
-    private func startResume(_ item: Item, data: Data, operation: UUID) {
-        if Self.resumeBlocked(source: item.source, transfer: item.transfer, profileID: profileID) {
-            item.status = .failed
-            item.state = .failed("HTTPS-Only blocks resuming this download over HTTP. Download it again.")
-            save()
-            return
-        }
-        item.status = .running
-        item.state = .running
-        item.pausedByUser = false
-        save()
-        item.resumePending = true
-        resumeWebView(for: item).resumeDownload(fromResumeData: data) { [weak self] d in
-            #if DEBUG
-            let identity = NativeCallbackIdentity(kind: .resume, itemID: item.id, operation: operation)
-            #endif
-            let deliver: @MainActor () -> Void = { [weak self] in
-                item.resumePending = false
-                guard let self, item.operation == operation, item.status.isLive,
-                      self.items.contains(where: { $0 === item }) else {
-                    d.cancel { [weak self] _ in
-                        self?.removePartial(item)
-                        #if DEBUG
-                        self?.nativeCallbackObserver?(identity, .cancelled)
-                        #endif
-                    }
-                    return
-                }
-                self.resuming[ObjectIdentifier(d)] = item
-                item.watch(d)
-                d.delegate = self
-                if item.pausedByUser {
-                    item.status = .running
-                    self.pause(item)
-                }
-            }
-            #if DEBUG
-            self?.nativeCallbackObserver?(identity, .arrived)
-            if let gate = self?.nativeCallbackGate { gate(identity, deliver); return }
-            #endif
-            deliver()
-        }
-    }
-
-    /// Quit is the common interruption, and `cancel` hands back its resume data
-    /// asynchronously — after the process would already be gone. So spin the main runloop
-    /// for up to two seconds. Ugly, and the only difference between a resumable download
-    /// and a dead one on ⌘Q.
-    func pauseAll() {
-        let pending = items.filter { $0.status == .running || ($0.pausedByUser && $0.status == .paused) }
-        guard !pending.isEmpty else { return }
-        for i in pending where i.status == .running { pause(i) }
-        let deadline = Date.now.addingTimeInterval(2)
-        while Date.now < deadline && pending.contains(where: { ($0.download != nil || $0.resumePending) && $0.pausedByUser }) {
-            RunLoop.current.run(mode: .default, before: Date.now.addingTimeInterval(0.05))
-        }
-        save()
-    }
+    /// Quit is the common interruption; see `pauseAllDownloads` in VaneDownloads.
+    func pauseAll() { DownloadsHooks.pauseAll(self) }
 
     /// A private WKWebView purely to own `resumeDownload`. It is not displayed; the
     /// profile's data store is what carries the cookies the range request needs.
-    private func resumeWebView(for item: Item) -> WKWebView {
+    package func resumeWebView(for item: Item) -> WKWebView {
         if let source = item.sourceWeb { return source }
         guard profileID == Profile.incognito.id, let store = item.privateStore else { return profileResumer() }
         if let web = item.privateResumer { return web }
@@ -1794,52 +1552,10 @@ import Darwin
 
     // MARK: Finder
 
-    private func markMissing(_ item: Item) {
-        item.status = .missing
-        item.state = .failed(Self.missingText)
-        save()
-    }
-
     /// Clicking a finished download opens it, the way it does in Arc's Library.
-    package func open(_ item: Item) {
-        if asynchronousDestinationInspection { inspectForFileAction(item, reveal: false); return }
-        guard let url = restoredDestination(item),
-              FileManager.default.fileExists(atPath: url.path) else {
-            markMissing(item)
-            return
-        }
-        NSWorkspace.shared.open(url)
-    }
+    package func open(_ item: Item) { DownloadsHooks.open(self, item) }
 
-    package func reveal(_ item: Item) {
-        if asynchronousDestinationInspection { inspectForFileAction(item, reveal: true); return }
-        // The row may have been finished weeks ago; do not open Finder onto nothing.
-        guard let url = restoredDestination(item),
-              FileManager.default.fileExists(atPath: url.path) else {
-            markMissing(item)
-            return
-        }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
-
-    private func inspectForFileAction(_ item: Item, reveal: Bool) {
-        guard !invalidated, items.contains(where: { $0 === item }) else { return }
-        let request = destinationRequest(item)
-        let probe = destinationProbe
-        Task {
-            let result = await Task.detached(priority: .utility) { probe(request) }.value
-            guard !invalidated, items.contains(where: { $0 === item }),
-                  destinationRequest(item) == request else { return }
-            guard result.readable, let url = result.url else { markMissing(item); return }
-            item.url = url
-            if let bookmark = result.bookmark { item.destinationBookmark = bookmark }
-            item.destinationLease = result.lease
-            item.inspectedDestination = destinationRequest(item)
-            save()
-            if reveal { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            else { NSWorkspace.shared.open(url) }
-        }
-    }
+    package func reveal(_ item: Item) { DownloadsHooks.reveal(self, item) }
 
     // MARK: Words
 

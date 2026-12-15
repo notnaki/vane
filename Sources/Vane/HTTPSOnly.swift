@@ -259,7 +259,7 @@ import WebKit
     /// Explicit downloads bypass navigation policy. Upgrade before WebKit sends either
     /// the initial request or a fresh retry, with the same local and profile exceptions.
     /// An HTTP download this profile's HTTPS-Only policy would upgrade, so must not fetch as-is.
-    static func blocksDownload(_ url: URL, profileID: UUID) -> Bool {
+    package static func blocksDownload(_ url: URL, profileID: UUID) -> Bool {
         enabled && upgrade(url, profileID: profileID) != nil
     }
 

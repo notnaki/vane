@@ -3,7 +3,7 @@ import Foundation
 /// One scope start balanced with its exact URL. A worker resolves bookmarks and starts
 /// access; a published row retains the lease until replacement/removal. Unpublished late
 /// results release their lease without touching UI or another row's grant.
-final class DownloadDestinationLease: @unchecked Sendable {
+package final class DownloadDestinationLease: @unchecked Sendable {
     let url: URL
     private let started: Bool
     init?(_ bookmark: Data) {
