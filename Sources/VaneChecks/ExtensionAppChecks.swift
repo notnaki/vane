@@ -664,6 +664,34 @@ import WebKit
                            "Manual test (input source unknown): both expected test values observed=\(matched). No form data recorded.")
                     return
                 }
+                if let check = parts.dropFirst().first, ["/cookie-check", "/writing-check", "/style-check"].contains(check) {
+                    guard storeItems.count == 1, store.extensions.installed.count == 1 else {
+                        throw Failure("Run this page check with only the package under test installed.")
+                    }
+                }
+                if parts.dropFirst().first == "/writing-check" {
+                    let editor = store.newBlankTab(loading: URL(string: base + "/writing-check")!)
+                    try await wait("writing fixture is active") {
+                        store.active === editor && !editor.web.isLoading && editor.web.title == "Writing fixture"
+                    }
+                    try await waitJavaScript("writing assistant on a focused editor", in: editor.web, script: """
+                        document.activeElement === document.querySelector('textarea') &&
+                        document.querySelector('grammarly-extension') !== null
+                        """, seconds: 25)
+                    record(label + " writing", .verified, "Writing assistant DOM attached on a page with a focused textarea.")
+                    guard let panel = await popup(context, tab: editor, label: label + " editor popup",
+                        expected: """
+                            [...document.querySelectorAll('button,input,a[href],[role=button]')].some(e =>
+                              !e.matches(':disabled,[aria-disabled=true]') && e.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+                              e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0)
+                            """)
+                    else { throw Failure("No usable editor popup controls.") }
+                    let summary = try await evaluate("return document.body.innerText.slice(0, 180)", in: panel)
+                    record(label + " editor controls", .verified, summary)
+                    record(label + " errors after page", context.errors.isEmpty ? .verified : .unavailable,
+                           context.errors.isEmpty ? "None." : ExtensionDiagnostics.describe(context.errors))
+                    return
+                }
                 let actionPage = await popup(context, tab: tab, label: label + " popup",
                                              expected: "[...document.querySelectorAll('button,input,a,h1,h2,p,img,svg')].some(e => e.getClientRects().length > 0)")
                 if let web = actionPage {
@@ -740,6 +768,13 @@ import WebKit
                 let injected = context.hasInjectedContent(for: url)
                 let requests = server?.requests.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ") ?? ""
                 record(label + " content page", .verified, "\(url.absoluteString): WebKit injected content=\(injected); page probe \(probe); loopback requests [\(requests)]")
+                if parts[1] == "/cookie-check" {
+                    try await waitJavaScript("only the cookie notice is hidden", in: tab.web, script: """
+                        document.title === 'Banner fixture' && document.querySelector('main')?.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+                        document.querySelector('#cookie-notice')?.getClientRects().length === 0
+                        """)
+                    record(label + " cookie notice", .verified, "Banner hidden; unrelated main content remained visible.")
+                }
                 if parts[1] == "/ad-check" {
                     let allowed = try await tab.web.evaluateJavaScript("window.fixtureAllowed === true") as? Bool == true
                     let blocked = try await tab.web.evaluateJavaScript("window.fixtureBlocked !== true") as? Bool == true
@@ -795,11 +830,14 @@ import WebKit
             do {
                 guard let profileID, let window = store?.window, let content = window.contentView else { throw Failure("No browser anchor window.") }
                 let host = ExtensionHost.host(for: profileID)
+                window.makeKeyAndOrderFront(nil)
+                try await wait(label + " parent foreground") {
+                    if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+                    if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+                    return NSApp.isActive && window.isVisible && window.isKeyWindow
+                }
                 guard let action = host.action(context, for: tab),
                       let web = host.popupWebView(for: action) else { throw Failure("WebKit exposes no action popup for this context.") }
-                window.makeKeyAndOrderFront(nil)
-                NSApp.activate()
-                try await wait(label + " parent foreground") { NSApp.isActive && window.isVisible && window.isKeyWindow }
                 let anchor = NSView(frame: NSRect(x: content.bounds.maxX - 48, y: content.bounds.maxY - 44, width: 28, height: 28))
                 content.addSubview(anchor)
                 popupAnchors.append(anchor)
@@ -966,6 +1004,13 @@ import WebKit
                     body = "<title>Vane playback fixture</title><body><video muted controls width='320' height='180' src='data:video/mp4;base64,\(payload)'></video></body>"
                 } else if path == "/capture-check" {
                     body = "<title>Vane capture fixture</title><body><div style='height:2400px;background:linear-gradient(white,teal)'>Tall page</div><p>End of page</p></body>"
+                } else if path == "/cookie-check" {
+                    body = "<title>Banner fixture</title><body><main>Control</main><aside id='cookie-notice'>Cookie notice</aside></body>"
+                } else if path == "/writing-check" {
+                    body = """
+                    <!doctype html><title>Writing fixture</title>
+                    <textarea autofocus spellcheck="true" rows="12" cols="64">This are a example sentence with a mistake.</textarea>
+                    """
                 } else if path == "/test-form" {
                     body = """
                     <!doctype html><title>Vane test form</title>

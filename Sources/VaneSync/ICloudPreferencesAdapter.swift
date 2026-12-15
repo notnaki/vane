@@ -594,6 +594,7 @@ import WebKit
             safari: safari, iCloudIdentity: package.identity, iCloudStoreID: package.storeID)
         // The receiving device owns the web origin and installation order, not the sender.
         record.usesSafariWebExtensionScheme = existing == nil ? safari == nil : existing?.value.usesSafariWebExtensionScheme
+        record.storeHostSuffix = existing?.value.storeHostSuffix
         record.installedAt = existing == nil ? Date() : existing?.value.installedAt
         if let existing, existing.key != path {
             records.removeValue(forKey: existing.key)
@@ -610,6 +611,9 @@ import WebKit
         try checkProfile(profile)
         try store.save(records)
         committed = true
+        if let existing, existing.key != path {
+            ExtensionHost.retireICloudPath(existing.key, replacingWith: path, identity: record.identity, profile: profile, defaults: defaults)
+        }
         if updatesOwners { try ExtensionHost.reloadICloudInstallations(profileID: profile) }
     }
 
@@ -633,9 +637,7 @@ import WebKit
         try checkProfile(profile)
         try store.save(records)
         ExtensionConsent.remove(for: URL(fileURLWithPath: existing.key), profileID: profile, in: defaults)
-        var names = defaults.dictionary(forKey: ProfileManager.defaultsKey(ExtensionHost.namesKey, profile)) ?? [:]
-        names.removeValue(forKey: existing.key)
-        defaults.set(names, forKey: ProfileManager.defaultsKey(ExtensionHost.namesKey, profile))
+        ExtensionHost.retireICloudPath(existing.key, replacingWith: nil, identity: existing.value.identity, profile: profile, defaults: defaults)
         if updatesOwners { try ExtensionHost.reloadICloudInstallations(profileID: profile) }
     }
 }

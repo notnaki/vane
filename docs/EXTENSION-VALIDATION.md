@@ -4,6 +4,39 @@
 
 This record separates implementation, automated regressions, metadata parsing, and assembled-app observations. A successful manifest parse does not establish that background code, website injection, blocking, autofill, or every declared API works. No Chrome Web Store installation or full Chromium compatibility is claimed.
 
+## Store audit — 2026-12-15
+
+22 downloads attempted; 21 packages activated in separate sandboxed debug profiles. Bitwarden was deliberately excluded. These are individual observations, not a pass rate. Startup means the package activated and the background was checked for reported errors; it does not establish that the main feature works. The first sweep preceded the compatibility changes. Focused checks followed for Stylus, Grammarly, the cookie banner, Wappalyzer and uBlock Origin Lite.
+
+New store installations keep a unique host prefix and use the verified store ID as its suffix so extensions can recognize their own popup URLs. Updates preserve existing origins, including UUID-only hosts. The Grammarly popup result applies to fresh installations. Stylus used the worker messaging fallback after a missing generated startup script; this does not add general service-worker fetch interception.
+
+To reproduce, use a fresh extensioncheck directory under Downloads per row and run `VANE_DATA_DIR="$dir" Vane.app/Contents/MacOS/Vane extensioncheck --store '<argument>'`. The three playback rows require a silent 12-second `fixtures/playback.mp4` under 1 MB. All test pages and text are synthetic. Optional runtime prompts are denied by unattended checks.
+
+| Package | Argument | Observation |
+| --- | --- | --- |
+| Stylus 2.4.18 | `clngdbkpkpeebahjckkjfobafhncgmne,/style-check` | Popup rendered. Saved a URL-specific style via the extension's messaging API. CSS appeared, disappeared on pushState, and returned on replaceState. Missing generated data resource still reported. |
+| I still don't care about cookies 1.1.9 | `edibdbjcniadpccecjdfdjjppcpchdlm,/cookie-check` | Popup opened. A matching cookie notice was hidden while the main text remained visible. No real consent choice was made. |
+| Grammarly 14.1356.0 | `kbfnbcaeplbcioakkpcpgfkobkghlhen,/writing-check` | Writing assistant DOM attached to a focused textarea; popup reached signed-out controls. Accepting a correction not verified. Logged a missing cheetah stylesheet, a window query with ID -1 and unauthenticated service errors. |
+| Dark Reader 4.9.135 | `eimadpbcbfnmbkopoojfekhnkhdbieeh,/page,style.darkreader` | Ten darkreader styles appeared on the test page. Popup initially showed loading. |
+| SponsorBlock 6.1.6 | `mnjggcdmjocbbbhaepdhchncahnbgone,/segment-check` | Injected controls and sought to 8 seconds on the 3–8 second synthetic segment. |
+| Video Speed Controller 0.11.2 | `nffaoalbilbmmfgbnbgppjihopabppdk,/speed-check` | Faster button changed playback to 1.1×. |
+| Picture-in-Picture by Google 1.14 | `hkgfoiooedgoejojocmhlaklaeopbecg,/pip-check` | Toolbar action put the local video in PiP. Automatic entry handler unsupported. |
+| GoFullPage 8.13 | `fdpohaocaechififmbbbbbknoalclacl,/capture-check` | Capture page opened but no image taller than the viewport was verified before timeout. |
+| OneTab 2.24 | `chphlpgkkbolifaimnlloiipkdnihall` | Startup without reported errors. No action popup exposed; tab collection not exercised. |
+| uBlock Origin Lite 2026.1214.1444 | `ddkjiahejlhfcafbddmgiahcphecmpfh,/ad-check` | Immediate run failed: the ad script reached the server. With `VANE_EXTENSIONCHECK_SETTLE=120`, the control ran and the server received zero ad requests. Cold-start protection remains unverified. |
+| Google Translate 2.0.18 | `aapbdbdomjkkjkaonfhkkikfgjllcleb` | Popup showed translate and options controls. Page translation not tested. |
+| Google Keep 4.26501.600.1 | `lpcaedmchfhocbbapmcbpinfpgnhiddi` | Startup without reported errors. No action popup exposed; saving not tested. |
+| JSON Formatter | `bcjindcccaagfpapjjmafapmmgkkhgoa` | Store download failed; excluded from activated count. |
+| React Developer Tools 8.0.1 | `fmkadmapgofadopljbjfkapdkoienihi` | Popup correctly reported no React on the plain fixture. Inspector not tested. |
+| Vue.js devtools 8.2.1 | `nhdogjmejiglipccpnnnanhbledajbpd` | Popup correctly reported no Vue on the plain fixture. Inspector not tested. |
+| Wappalyzer 6.12.11 | `gppongmhjkpfnbhagpmjfkannfbllamg` | After foreground readiness fix, popup rendered technology and privacy controls. No consent given. |
+| ColorZilla 4.1 | `bhlhnicpbhignbdhedgjhgdocnmhomnp` | Startup succeeded. Popup failed the usable DOM deadline. |
+| WhatFont 3.3.0 | `jabopobgcpjmedljpbcaablpmlmfcogm` | Startup without reported errors. No action popup exposed; picking not tested. |
+| AdBlock 6.58.0 | `gighmmpiobklfepjocnamgkkbiglidom` | Popup displayed page counters. Remote configuration error; no blocking verdict. |
+| Decentraleyes 3.0.3 | `ldpochfccmkkmhdbclfhpagapcfdljkj` | Popup displayed resource counter. Network prediction setting unavailable; no CDN replacement verdict. |
+| Privacy Badger 2026.9.15.2 | `pkehgijcmpdhfbdbbnkijodmdjhbjlgp` | Welcome popup displayed. No tracking verdict. |
+| Vimium 2.4.2 | `dbepggeogbaibhgnhhndojpepiihcmeb` | Popup displayed key status and exclusion controls. Keyboard navigation not exercised. |
+
 ## Embedded menus, login writes and playback — 2026-12-15
 
 Fresh, isolated sandboxed Vane installs, unmodified store packages. New Chromium extension installs use a registered `safari-web-extension:` URL with their own host. Existing installs retain their origin to preserve local data. The generic fetch wrapper now forwards the constructed Request instead of reusing an input whose POST body was transferred.

@@ -177,6 +177,7 @@ import vane
           const define = (owner, key, value) => {
             if (owner && owner[key] === undefined) Object.defineProperty(owner, key, {configurable: true, value});
           };
+          const seenCookieEvents = new WeakSet();
           for (const api of new Set([globalThis.chrome, globalThis.browser])) {
             try {
               if (!api?.runtime?.getManifest) continue;
@@ -205,6 +206,46 @@ import vane
               const owners = ['runtime', 'storage', 'permissions', 'tabs', 'declarativeNetRequest', 'webRequest', 'scripting', 'webNavigation', 'alarms', 'action']
                 .map(key => api[key]).filter(Boolean);
               if (!safari && declared.has('storage')) owners.push(provideStorage(api.storage));
+              // WebKit can signal a cookie-store invalidation without a change record.
+              // Preserve that notification without inventing cookie data or a cause.
+              const changed = !safari && declared.has('cookies') && api.cookies?.onChanged;
+              if (changed && !seenCookieEvents.has(changed) && Object.isExtensible(changed) &&
+                  ['addListener', 'removeListener', 'hasListener'].every(key => typeof changed[key] === 'function')) {
+                seenCookieEvents.add(changed);
+                owners.push(api.cookies, changed);
+                const listeners = new WeakMap();
+                for (const key of ['addListener', 'removeListener', 'hasListener']) {
+                  const call = changed[key].bind(changed);
+                  Object.defineProperty(changed, key, {configurable: true, value: (listener, ...args) => {
+                    if (typeof listener !== 'function') return call(listener, ...args);
+                    if (key === 'addListener' && !listeners.has(listener))
+                      listeners.set(listener, info => listener(info ?? {}));
+                    return call(listeners.get(listener) ?? listener, ...args);
+                  }});
+                }
+              }
+              // A WebKit extension worker can be active without serving generated
+              // package scripts. After a failed same-origin script load, let startup
+              // code fall back to ready.active messaging until parsing completes.
+              if (!safari && globalThis.document && manifest.background?.service_worker &&
+                  globalThis.navigator?.serviceWorker?.controller && location.origin === new URL(runtime.getURL('')).origin) {
+                const sw = navigator.serviceWorker;
+                let masked = false;
+                const failed = event => {
+                  if (!event.isTrusted) return;
+                  const script = event.target;
+                  if (!(script instanceof HTMLScriptElement) || !script.src || document.readyState !== 'loading') return;
+                  const url = new URL(script.src);
+                  if (url.origin !== location.origin || !url.search || Object.hasOwn(sw, 'controller')) return;
+                  Object.defineProperty(sw, 'controller', {configurable: true, value: null});
+                  masked = true;
+                };
+                addEventListener('error', failed, true);
+                addEventListener('DOMContentLoaded', () => {
+                  removeEventListener('error', failed, true);
+                  if (masked && Object.getOwnPropertyDescriptor(sw, 'controller')?.value === null) delete sw.controller;
+                }, {once: true});
+              }
               const marker = '\#(marker)';
               // `tabId`: a tab WebKit resolves for the host, which it refuses if the extension may not see it.
               const ask = (op, args = {}, tabId) => api.tabs.create({url: api.runtime.getURL('\#(bridgePath)?' + new URLSearchParams({op, args: JSON.stringify(args)})), active: false,

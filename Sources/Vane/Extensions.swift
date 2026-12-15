@@ -145,6 +145,27 @@ import VaneCore
         host.saveManagement()
     }
 
+    /// Update recovery metadata only after committing the inactive package index.
+    /// A leftover identifier alone would recreate the old installation on startup.
+    package static func retireICloudPath(_ old: String, replacingWith path: String?, identity: String,
+                                         profile: UUID, defaults: UserDefaults) {
+        let idsKey = ProfileManager.defaultsKey(identifiersKey, profile)
+        var ids = defaults.dictionary(forKey: idsKey) as? [String: String] ?? [:]
+        if ids.removeValue(forKey: old) != nil {
+            if let path { ids[path] = identity }
+            defaults.set(ids, forKey: idsKey)
+        }
+        let labelsKey = ProfileManager.defaultsKey(namesKey, profile)
+        var names = defaults.dictionary(forKey: labelsKey) ?? [:]
+        names.removeValue(forKey: old)
+        defaults.set(names, forKey: labelsKey)
+        if path == nil {
+            let key = ProfileManager.defaultsKey(schemeIDsKey, profile)
+            let hosts = defaults.stringArray(forKey: key) ?? []
+            defaults.set(hosts.filter { $0 != identity && !$0.hasPrefix(identity + ".") }, forKey: key)
+        }
+    }
+
     /// Do not create a host here: import must never start an extension or initialize
     /// WebKit for an otherwise unopened profile. Normal startup observes disabled keys.
     package static func reloadICloudInstallations(profileID: UUID) throws {
@@ -858,7 +879,7 @@ import VaneCore
     }
 
     /// Every installed extension's page host in this profile, running or not.
-    package var extensionHosts: Set<String> { Set(records.values.map { $0.identity.lowercased() }) }
+    package var extensionHosts: Set<String> { Set(records.values.map(\.pageHost)) }
 
     package func path(of context: WKWebExtensionContext) -> String? {
         loaded.first { $0.context === context }?.path

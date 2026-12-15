@@ -49,6 +49,9 @@ import XCTest
         XCTAssertTrue(accepted)
         XCTAssertEqual(host.installed.first?.uniqueIdentifier, source.id)
         let origin = try XCTUnwrap(host.installed.first?.baseURL)
+        let uuid = try XCTUnwrap(host.records[source.key]?.identity)
+        XCTAssertEqual(origin.host, uuid.lowercased() + "." + source.id)
+        XCTAssertTrue(host.extensionHosts.contains(try XCTUnwrap(origin.host)))
         host.togglePin(source.key)
         try write(version: "2.0")
         let updated = try await install(host)
@@ -65,6 +68,25 @@ import XCTest
         while restored.entries.contains(where: \.busy), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(restored.installed.first?.webExtension.version, "2.0")
         XCTAssertEqual(restored.installed.first?.uniqueIdentifier, source.id)
+    }
+
+    func testStoreUpdatePreservesAnExistingUUIDOnlyHost() async throws {
+        let host = ExtensionHost.host(for: profile)
+        _ = try await install(host)
+        try await host.setEnabled(false, for: source.key)
+        var legacy = try XCTUnwrap(host.records[source.key])
+        legacy.storeHostSuffix = nil
+        host.safariSchemeIDs = [legacy.identity]
+        ExtensionHost.forget(profile)
+        try ExtensionCodeStore(profileID: profile).save([source.key: legacy])
+        let restored = ExtensionHost.host(for: profile)
+        let origin = try XCTUnwrap(restored.baseURL(of: source.key))
+        XCTAssertEqual(origin.host, legacy.identity.lowercased())
+        try write(version: "2.0")
+        _ = try await install(restored, automatic: true)
+        XCTAssertEqual(restored.baseURL(of: source.key), origin)
+        try await restored.setEnabled(true, for: source.key)
+        XCTAssertEqual(restored.installed.first?.baseURL, origin)
     }
 
     func testAutomaticUpdateDoesNotGrantAddedAccess() async throws {

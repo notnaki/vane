@@ -25,6 +25,54 @@ import XCTest
         XCTAssertEqual(ExtensionChromiumGaps.reply(.failure(ExtensionHost.Failure("No."))), #"[vane-gaps] {"error":"No."}"#)
     }
 
+    func testCookieInvalidationKeepsListenerIdentityAndRealChangeRecords() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail(error?.toString() ?? "JS exception") }
+        js.evaluateScript("""
+            const listeners = new Set(), changes = [];
+            const onChanged = {addListener(f){listeners.add(f)}, removeListener(f){listeners.delete(f)},
+                               hasListener(f){return listeners.has(f)}};
+            globalThis.chrome = {runtime:{getManifest:()=>({manifest_version:3, permissions:['cookies']})},cookies:{onChanged}};
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        let result = js.evaluateScript("""
+            const receive = ({cookie}) => changes.push(cookie?.name ?? 'invalidate');
+            onChanged.addListener(receive);
+            onChanged.addListener(receive);
+            const registered = onChanged.hasListener(receive);
+            for (const listener of listeners) { listener(); listener({cookie:{name:'example'}}); }
+            onChanged.removeListener(receive);
+            [registered, ...changes, onChanged.hasListener(receive), listeners.size].join(',')
+            """)?.toString()
+        XCTAssertEqual(result, "true,invalidate,example,false,0")
+    }
+
+    func testWorkerFallbackIsLimitedToFailedLocalBootstrapScripts() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail(error?.toString() ?? "JS exception") }
+        js.evaluateScript("""
+            const events = {}, controller = {}, sw = Object.create({controller, ready: {active:controller}});
+            globalThis.navigator = {serviceWorker:sw};
+            globalThis.location = {origin:'safari-web-extension://abc'};
+            globalThis.document = {readyState:'loading', vaneClaudeFrame:true};
+            globalThis.addEventListener = (name, f) => events[name] = f;
+            globalThis.removeEventListener = name => delete events[name];
+            globalThis.HTMLScriptElement = class {constructor(src){this.src=src}};
+            globalThis.URL = class {constructor(src){this.origin=src.split('/').slice(0,3).join('/');this.search=src.split('?')[1]}};
+            globalThis.chrome = {runtime:{getManifest:()=>({manifest_version:3,background:{service_worker:'worker.js'}}),
+                                         getURL:path=>location.origin+'/'+path}};
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        let result = js.evaluateScript("""
+            const fail = src => {events.error({target:new HTMLScriptElement(src),isTrusted:true});return sw.controller===controller};
+            const states = [fail('https://other.example/file?q'),fail(location.origin+'/static.js'),
+                            fail(location.origin+'/data?q'),sw.ready.active===controller];
+            events.DOMContentLoaded();
+            [...states,sw.controller===controller,!events.error].join(',')
+            """)?.toString()
+        XCTAssertEqual(result, "true,true,false,true,true,true")
+    }
+
     func testNativeFetchReceivesTheBodyOfAPreconstructedRequest() async throws {
         TestEnvironment.prepare()
         let web = WKWebView()

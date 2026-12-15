@@ -458,8 +458,13 @@ extension ExtensionHost {
     /// The base URL an installation's pages have, running or not: `makeContext`'s.
     package func baseURL(of path: String) -> URL? {
         if let context = loaded.first(where: { $0.path == path })?.context { return context.baseURL }
-        guard let identity = records[path]?.identity ?? contextIdentifiers[path] else { return nil }
-        return Self.extensionBaseURL(identity: identity, safariScheme: records[path]?.usesSafariWebExtensionScheme ?? safariSchemeIDs.contains(identity))
+        if let record = records[path] {
+            return Self.extensionBaseURL(identity: record.pageHost, safariScheme: record.usesSafariWebExtensionScheme == true)
+        }
+        guard let identity = contextIdentifiers[path] else { return nil }
+        let suffix = recoveredStoreSuffix(identity: identity, path: path)
+        return Self.extensionBaseURL(identity: identity + (suffix.map { "." + $0 } ?? ""),
+                                     safariScheme: suffix != nil || safariSchemeIDs.contains(identity))
     }
 
     /// The accepted manifest of an installation, running or not. A stopped one's is read from
