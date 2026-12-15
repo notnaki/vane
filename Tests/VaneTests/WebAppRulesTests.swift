@@ -17,6 +17,12 @@ final class WebAppRulesTests: XCTestCase {
         let app = u("https://example.com/app/")
         XCTAssertTrue(WebAppRules.inScope(u("https://example.com/app/inbox"), scope: app))
         XCTAssertFalse(WebAppRules.inScope(u("https://example.com/other"), scope: app))
+        XCTAssertFalse(WebAppRules.inScope(u("https://example.com/apple"), scope: app))
+        XCTAssertFalse(WebAppRules.inScope(u("https://example.com/app-store"), scope: app))
+        XCTAssertFalse(WebAppRules.inScope(u("https://example.com/app/../admin"), scope: app))
+        XCTAssertTrue(WebAppRules.inScope(u("https://example.com/app"), scope: u("https://example.com/app")))
+        XCTAssertTrue(WebAppRules.inScope(u("https://example.com/app/x"), scope: u("https://example.com/app")))
+        XCTAssertFalse(WebAppRules.inScope(u("https://example.com/apple"), scope: u("https://example.com/app")))
     }
 
     func testScopeFromManifestStaysOnTheStartOrigin() {
@@ -24,6 +30,11 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.scope(start: start, manifestScope: "/app/"), u("https://mail.example.com/app/"))
         XCTAssertEqual(WebAppRules.scope(start: start, manifestScope: "https://evil.com/"), u("https://mail.example.com/"))
         XCTAssertEqual(WebAppRules.scope(start: start, manifestScope: nil), u("https://mail.example.com/"))
+        // Relative scopes resolve against the manifest, not the start url.
+        XCTAssertEqual(WebAppRules.scope(start: u("https://x.com/app/home/"), manifestScope: "./",
+                                         manifestURL: u("https://x.com/app/manifest.json")), u("https://x.com/app/"))
+        // A scope that does not contain the start url falls back to the origin.
+        XCTAssertEqual(WebAppRules.scope(start: start, manifestScope: "/elsewhere/"), u("https://mail.example.com/"))
     }
 
     func testBundleIDIsStablePerSiteAndProfile() {
@@ -58,9 +69,12 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.route(u("https://example.com/app/x"), apps: apps), "app")
         XCTAssertEqual(WebAppRules.route(u("https://example.com/blog"), apps: apps), "root")
         XCTAssertNil(WebAppRules.route(u("https://other.com/"), apps: apps))
+        let twins = [(scope: u("https://yt.com/"), id: "personal"), (scope: u("https://yt.com/"), id: "work")]
+        XCTAssertEqual(WebAppRules.route(u("https://yt.com/x"), apps: twins, prefer: "work"), "work")
+        XCTAssertEqual(WebAppRules.route(u("https://yt.com/x"), apps: twins, prefer: "personal"), "personal")
     }
 
-    func testCookiesRoundTripThroughTheEnvironmentFormat() throws {
+    func testCookiesRoundTripThroughTheHandOffFormat() throws {
         // Within the 400-day cap Foundation puts on cookie lifetimes.
         let expires = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + 30 * 86_400).rounded())
         let cookie = try XCTUnwrap(HTTPCookie(properties: [.name: "SID", .value: "abc", .domain: ".google.com",

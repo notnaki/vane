@@ -12,7 +12,7 @@ import VaneCore
 ///
 /// The service is unsandboxed so the app it writes to ~/Applications carries no quarantine
 /// and can be ad-hoc signed. Everything it is sent is checked here as untrusted input.
-@objc protocol VaneWebAppInstalling {
+@objc package protocol VaneWebAppInstalling {
     /// `request` keys: name, bundleID, startURL, scope. `icon` is raw 1024² premultiplied sRGB
     /// RGBA (AppIconPersistence's wire format), never an encoded image. Replies with the
     /// installed app's path, or nil and an error message.
@@ -20,8 +20,8 @@ import VaneCore
                  withReply reply: @escaping @Sendable (String?, String?) -> Void)
 }
 
-enum WebAppBundle {
-    static let serviceName = "io.github.notnaki.vane.WebAppInstaller"
+package enum WebAppBundle {
+    package static let serviceName = "io.github.notnaki.vane.WebAppInstaller"
 
     struct Failure: Error, CustomStringConvertible { let description: String }
 
@@ -64,6 +64,10 @@ enum WebAppBundle {
         defer { try? fm.removeItem(at: scratch) }
         let app = scratch.appendingPathComponent(name + ".app")
         try fm.copyItem(at: template, to: app)
+        // copyItem keeps extended attributes: a Vane.app dragged out of a downloaded disk
+        // image would pass its quarantine to every file here, and Gatekeeper would then block
+        // this ad-hoc signed app on first launch.
+        removeQuarantine(app)
 
         let plistURL = app.appendingPathComponent("Contents/Info.plist")
         guard var plist = NSDictionary(contentsOf: plistURL) as? [String: Any] else {
@@ -100,6 +104,14 @@ enum WebAppBundle {
             try? fm.trashItem(at: other, resultingItemURL: nil)
         }
         return target
+    }
+
+    static func removeQuarantine(_ root: URL) {
+        var paths = [root.path]
+        if let walk = FileManager.default.enumerator(atPath: root.path) {
+            for case let rel as String in walk { paths.append(root.appendingPathComponent(rel).path) }
+        }
+        for path in paths { removexattr(path, "com.apple.quarantine", XATTR_NOFOLLOW) }
     }
 
     static func destination(for name: String, bundleID: String, in folder: URL) -> URL {

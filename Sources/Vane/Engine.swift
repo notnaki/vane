@@ -2667,7 +2667,8 @@ package struct TitleReveal: Equatable, Sendable {
         // A plain click from another site into an installed site web app (Add to Dock)
         // opens that app, as Safari does with its web apps. Never in a private tab.
         if !isPrivate, let url = navigationAction.request.url,
-           WebApps.shouldRoute(navigationAction, from: currentURL), WebApps.open(url) {
+           WebApps.shouldRoute(navigationAction, from: currentURL, profile: profileID),
+           WebApps.open(url, profile: profileID) {
             decisionHandler(.cancel)
             return
         }

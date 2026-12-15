@@ -95,7 +95,7 @@ WEBAPP_HOST_BIN=".build/$CONF/VaneWebApp"
 build_helper "$WEBAPP_HOST_BIN" -swift-version 6 -O Sources/VaneCore/WebApps.swift Sources/VaneWebApp/main.swift
 WEBAPP_INSTALLER_BIN=".build/$CONF/VaneWebAppInstaller"
 build_helper "$WEBAPP_INSTALLER_BIN" -O -package-name vane Sources/VaneCore/WebApps.swift Sources/Vane/AppIconPersistence.swift \
-  Sources/Vane/WebAppInstalling.swift Sources/WebAppInstaller/main.swift
+  Sources/VaneMenu/WebAppInstalling.swift Sources/WebAppInstaller/main.swift
 
 echo ">> compiling app icon..."
 ICONOUT="$(mktemp -d)"

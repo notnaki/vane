@@ -10,28 +10,40 @@ public enum WebAppRules {
     public static let startKey = "VaneWebAppStartURL"
     public static let scopeKey = "VaneWebAppScope"
     public static let versionKey = "VaneWebAppVersion"
-    /// The one-shot cookie hand-off at first launch. Environment only, never a file.
-    public static let cookiesEnv = "VANE_WEBAPP_COOKIES"
+    /// The one-shot cookie hand-off: a file in Vane's own (App Data–protected) temporary
+    /// folder, opened in the new app so macOS lends it read access. Never in the environment
+    /// or argv, which any same-user process can read for the app's whole life.
+    public static let cookiesExtension = "vanewebappcookies"
 
-    /// The manifest's scope when it is on the start url's origin, else the origin itself.
-    public static func scope(start: URL, manifestScope: String?) -> URL {
+    /// The manifest's scope (resolved against the manifest's own url, as the Web App
+    /// Manifest spec does) when it is on the start url's origin and contains the start url;
+    /// else the start url's origin.
+    public static func scope(start: URL, manifestScope: String?, manifestURL: URL? = nil) -> URL {
         let origin = origin(of: start)
-        if let manifestScope, let resolved = URL(string: manifestScope, relativeTo: start)?.absoluteURL,
-           Self.origin(of: resolved) == origin {
+        if let manifestScope, let resolved = URL(string: manifestScope, relativeTo: manifestURL ?? start)?.absoluteURL,
+           Self.origin(of: resolved) == origin, inScope(start, scope: resolved) {
             return resolved
         }
         return origin
     }
 
-    /// Same scheme, host and port, and the path starts with the scope's path. The host is
-    /// compared whole, so `youtube.com.evil.com` never matches `youtube.com`.
+    /// Same scheme, host and port, and the path is inside the scope's path at a `/`
+    /// boundary (`/app/` holds `/app/x` but not `/apple`). The host is compared whole, so
+    /// `youtube.com.evil.com` never matches `youtube.com`; `..` is resolved first.
     public static func inScope(_ url: URL, scope: URL) -> Bool {
         guard let s = url.scheme?.lowercased(), s == scope.scheme?.lowercased(),
               let h = url.host?.lowercased(), h == scope.host?.lowercased(),
               effectivePort(url) == effectivePort(scope) else { return false }
-        let path = url.path.isEmpty ? "/" : url.path
-        let prefix = scope.path.isEmpty ? "/" : scope.path
-        return path.hasPrefix(prefix)
+        let path = rawPath(url), prefix = rawPath(scope)
+        if prefix.hasSuffix("/") { return path.hasPrefix(prefix) }
+        return path == prefix || path.hasPrefix(prefix + "/")
+    }
+
+    /// The percent-encoded path with its trailing slash kept (URL.path drops it) and dot
+    /// segments removed.
+    static func rawPath(_ url: URL) -> String {
+        let path = URLComponents(url: url.standardized, resolvingAgainstBaseURL: true)?.percentEncodedPath ?? ""
+        return path.isEmpty ? "/" : path
     }
 
     /// Same site from the same profile → same app, so a reinstall keeps its data.
@@ -74,10 +86,14 @@ public enum WebAppRules {
         return domains.contains { d == $0 || d.hasSuffix("." + $0) }
     }
 
-    /// The installed app whose scope matches, longest scope first.
-    public static func route(_ url: URL, apps: [(scope: URL, id: String)]) -> String? {
+    /// The installed app whose scope matches, longest scope first; between equal scopes
+    /// (the same site from two profiles) the one listed in `prefer`.
+    public static func route(_ url: URL, apps: [(scope: URL, id: String)], prefer: String? = nil) -> String? {
         apps.filter { inScope(url, scope: $0.scope) }
-            .max { $0.scope.absoluteString.count < $1.scope.absoluteString.count }?.id
+            .max { a, b in
+                let la = rawPath(a.scope).count, lb = rawPath(b.scope).count
+                return la != lb ? la < lb : (b.id == prefer && a.id != prefer)
+            }?.id
     }
 
     // ponytail: a two-level heuristic with the common second-level suffixes, not the full
@@ -103,7 +119,7 @@ public enum WebAppRules {
 
     // MARK: Cookie hand-off
 
-    /// Cookies as JSON for the environment: each a dictionary of HTTPCookie property keys,
+    /// Cookies as JSON for the hand-off file: each a dictionary of HTTPCookie property keys,
     /// with dates as epoch seconds.
     public static func encodeCookies(_ cookies: [HTTPCookie]) -> String? {
         let list: [[String: String]] = cookies.map { cookie in

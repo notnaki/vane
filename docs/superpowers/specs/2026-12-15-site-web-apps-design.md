@@ -146,14 +146,16 @@ living inside Vane.
     Microsoft sites; `apple.com` for Apple sites; `github.com` for GitHub.
   - Detection and the list are pure functions with unit tests.
 
-  **Transport (my call, from the builder check):** there's no cookie file. The host's sandbox
-  can't delete a file from its own bundle, and a file inside the bundle would break its
-  signature. Instead Vane launches the new app once with
-  `NSWorkspace.OpenConfiguration.environment["VANE_WEBAPP_COOKIES"]` (JSON of
-  name/value/domain/path/expiry/flags). The host imports the cookies into its own store before
-  its first navigation, then `unsetenv`s the variable. The secret only exists in that process's
-  memory for the moment of launch. The payload is small because it's limited to the two domains.
-  It's never logged. A reinstall (same bundle id) sends the cookies again, which refreshes the login.
+  **Transport (revised after code review):** there's no cookie file in the bundle and nothing
+  in the environment. The environment stays readable through `ps -E` for the app's whole life,
+  even after `unsetenv`. Vane writes the cookies (JSON) to a 0600 file
+  `*.vanewebappcookies` in its own temporary folder, which sits inside its App Data–protected
+  container. It then opens the new app *with that file* (`NSWorkspace.open([file], withApplicationAt:)`),
+  so Launch Services lends the sandboxed app read access. The host declares the extension
+  with `LSHandlerRank None`, so it never handles such files otherwise. The host imports the
+  cookies before its first load (the file can arrive before `applicationDidFinishLaunching`).
+  Vane deletes the file 30 s later, and clears leftovers at the next Add to Dock. Adding the
+  same site again sends the login again, which refreshes it.
 
 ### Link routing (user's choice: links open in the installed app)
 

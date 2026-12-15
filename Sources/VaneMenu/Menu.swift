@@ -697,8 +697,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         item(.savePageAs) { savePageAs() },
         item(.printPage) { printPage() },
         item(.sharePage) { sharePage() },
-        validated(item(.addToDock) { WebApps.addToDock(Windows.current?.active) }) {
-            WebApps.canAdd(Windows.current?.active)
+        validated(item(.addToDock) { AddToDock.addToDock(Windows.current?.active) }) {
+            AddToDock.canAdd(Windows.current?.active)
         },
     ]))
     // Every one of these is a standard selector with no target, which is what carries ⌘Z,

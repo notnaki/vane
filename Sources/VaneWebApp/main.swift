@@ -16,6 +16,12 @@ import WebKit
     var web: WKWebView!
     /// Popups the page opened (sign-in windows). They go wherever they are sent.
     var popups: [NSWindow: WKWebView] = [:]
+    /// Until launch finishes: a url to open instead of the start page, and the login Vane
+    /// handed over. Both arrive through `application(_:open:)`, which AppKit calls *before*
+    /// `applicationDidFinishLaunching` when a link or Add to Dock launched the app.
+    var launched = false
+    var launchURL: URL?
+    var launchCookies: [HTTPCookie] = []
 
     override init() {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -23,7 +29,8 @@ import WebKit
         scope = (info[WebAppRules.scopeKey] as? String).flatMap(URL.init(string:)) ?? start
     }
 
-    func applicationDidFinishLaunching(_ note: Notification) {
+    /// The window and page exist before any `application(_:open:)` can arrive.
+    func applicationWillFinishLaunching(_ note: Notification) {
         NSApp.mainMenu = menu()
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
@@ -44,18 +51,20 @@ import WebKit
         window.center()
         window.setFrameAutosaveName("main")
         window.delegate = self
-        window.makeKeyAndOrderFront(nil)
+    }
 
-        // The login Vane hands over once, at the first launch after Add to Dock. Imported
-        // before the first load, then dropped from the environment.
-        let pending = ProcessInfo.processInfo.environment[WebAppRules.cookiesEnv]
-        unsetenv(WebAppRules.cookiesEnv)
-        let cookies = pending.map(WebAppRules.decodeCookies) ?? []
-        Task {
-            let store = web.configuration.websiteDataStore.httpCookieStore
-            for cookie in cookies { await store.setCookie(cookie) }
-            if web.url == nil { web.load(URLRequest(url: start)) }
-        }
+    func applicationDidFinishLaunching(_ note: Notification) {
+        launched = true
+        window.makeKeyAndOrderFront(nil)
+        let first = launchURL ?? start, cookies = launchCookies
+        launchCookies = []
+        // The login goes in before the first load, so the page opens signed in.
+        Task { await importCookies(cookies); web.load(URLRequest(url: first)) }
+    }
+
+    func importCookies(_ cookies: [HTTPCookie]) async {
+        let store = web.configuration.websiteDataStore.httpCookieStore
+        for cookie in cookies { await store.setCookie(cookie) }
     }
 
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -65,9 +74,19 @@ import WebKit
 
     func application(_ app: NSApplication, open urls: [URL]) {
         for url in urls {
-            if WebAppRules.inScope(url, scope: scope) {
-                web.load(URLRequest(url: url)); window.makeKeyAndOrderFront(nil)
-            } else { NSWorkspace.shared.open(url) }
+            if url.isFileURL, url.pathExtension == WebAppRules.cookiesExtension {
+                // Vane's login hand-off (Add to Dock, or adding the same site again). Read
+                // once; Vane deletes the file. Nothing else that is a file is opened.
+                let json = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+                let cookies = WebAppRules.decodeCookies(json)
+                if !launched { launchCookies += cookies }
+                else { Task { await importCookies(cookies); web.load(URLRequest(url: start)) } }
+            } else if WebAppRules.inScope(url, scope: scope) {
+                if !launched { launchURL = url }
+                else { web.load(URLRequest(url: url)); window.makeKeyAndOrderFront(nil) }
+            } else if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                NSWorkspace.shared.open(url)
+            }
         }
     }
 
@@ -83,8 +102,12 @@ import WebKit
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         let scheme = url.scheme?.lowercased() ?? ""
         if !["http", "https", "about", "blob", "data"].contains(scheme) {
-            // mailto:, tel:, zoommtg: … belong to other apps.
-            decisionHandler(.cancel); NSWorkspace.shared.open(url); return
+            // mailto:, zoommtg: … belong to other apps. Only a click in the page itself
+            // may ask, and the user decides; a frame or script never opens one (smb:, a
+            // stream of facetime: links).
+            decisionHandler(.cancel)
+            if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame { askToOpen(url) }
+            return
         }
         if action.shouldPerformDownload { decisionHandler(.download); return }
         // Popups are sign-in hops; they may go anywhere. The app's own window stays in scope.
@@ -178,8 +201,21 @@ import WebKit
         return panel.runModal() == .OK ? panel.urls : nil
     }
 
+    func askToOpen(_ url: URL) {
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
+        let name = FileManager.default.displayName(atPath: app.path)
+        let alert = NSAlert()
+        alert.messageText = "Open “\((name as NSString).deletingPathExtension)”?"
+        alert.informativeText = "This page wants to open a link in another app."
+        alert.addButton(withTitle: "Open")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { NSWorkspace.shared.open(url) } }
+    }
+
     // MARK: Menu
 
+    /// Vane would route the page straight back here (it is in this app's scope), so it
+    /// skips routing for urls a web app sends to itself; see URLHandling.
     @objc func openInVane(_ sender: Any?) {
         guard let url = web.url,
               let vane = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.notnaki.vane")
