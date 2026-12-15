@@ -2591,7 +2591,7 @@ extension TabStore {
 
     /// Recover damaged optional identity metadata one row at a time. Healthy rows keep
     /// their state and identity; duplicate identifiers keep their first unambiguous use.
-    static func normalizedEntries(_ entries: [Entry]) -> [Entry] {
+    package static func normalizedEntries(_ entries: [Entry]) -> [Entry] {
         var seen = Set<UUID>()
         return entries.map { entry in
             var result = entry
@@ -2724,7 +2724,7 @@ extension TabStore {
     /// exactly as they do today.
     /// ponytail: keyed by url, so the same page open in two tabs of one window comes back
     /// twice on the same scroll position. Nobody has ever noticed.
-    static func parked(_ entries: [Entry]) -> [String: Parked] {
+    package static func parked(_ entries: [Entry]) -> [String: Parked] {
         var out: [String: Parked] = [:]
         for e in entries where e.title != nil || e.state != nil || e.needsRecovery == true {
             out[e.url] = Parked(title: e.title ?? "",
