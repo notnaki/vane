@@ -285,6 +285,8 @@ extension TidyTitles {
                homeName("Linear - Plan and build products", url: URL(string: "https://linear.app/")!) == "Linear")
         assert("…with its unread count gone",
                homeName("(12) YouTube", url: URL(string: "https://www.youtube.com/")!) == "YouTube")
+        assert("a tenant's home page is not named after the platform",
+               homeName("Ada's Notes | Substack", url: URL(string: "https://ada.substack.com/")!) == nil)
         assert("a page under the home page is not a home page",
                homeName("Linear - Issues", url: URL(string: "https://linear.app/acme/issues")!) == nil)
         assert("the model's casing gives way to the title's",

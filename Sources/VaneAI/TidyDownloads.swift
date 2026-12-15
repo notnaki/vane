@@ -121,7 +121,7 @@ import vane
         // An address in the title is a webmail page ("Inbox (3) - ada@example.com - Gmail"):
         // it is where the attachment was, not what it is.
         guard var t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty,
-              !t.contains("@") else { return nil }
+              t.range(of: #"\S+@\S+\.\S+"#, options: .regularExpression) == nil else { return nil }
         for sep in [" | ", " · ", " — ", " – ", " :: "] {
             if let r = t.range(of: sep) { t = String(t[..<r.lowerBound]); break }
         }

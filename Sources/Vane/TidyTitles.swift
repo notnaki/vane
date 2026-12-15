@@ -215,9 +215,16 @@ import Foundation
     /// this — it drops a leading site name, which on a home page leaves only the strapline —
     /// and the model was measured doing the same. nil off the home page, or when no segment
     /// of the title is the site's name.
+    ///
+    /// Not on a tenant subdomain: ada.substack.com's home page is Ada's, not Substack's.
     package static func homeName(_ title: String, url: URL) -> String? {
-        guard (url.path.isEmpty || url.path == "/"), url.query == nil else { return nil }
-        let tokens = hostTokens(url.host())
+        guard url.path.isEmpty || url.path == "/", url.query == nil, url.fragment == nil,
+              var host = url.host()?.lowercased() else { return nil }
+        for p in ["www.", "m."] where host.hasPrefix(p) { host.removeFirst(p.count) }
+        let labels = host.split(separator: ".")
+        let suffix = labels.count >= 3 && ["co", "com", "org", "net", "gov", "ac", "edu"].contains(labels[labels.count - 2])
+        guard labels.count <= (suffix ? 3 : 2) else { return nil }
+        let tokens = hostTokens(host)
         return segments(trimmed(collapse(stripCounts(title))))
             .first { tokens.contains(squash($0.text)) }?.text
     }

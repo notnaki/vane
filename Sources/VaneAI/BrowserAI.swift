@@ -197,7 +197,9 @@ import SwiftUI
     static func filename(for suggested: String, pageTitle: String?, sourceURL: URL,
                          isPrivate: Bool = false, content: String? = nil) async -> String? {
         if state.connection(for: .downloads) == nil { return await localReply(feature: .downloads) { await AppleAI.filename(for: suggested, pageTitle: pageTitle, sourceURL: sourceURL, content: content) } }
-        guard !isPrivate else { return nil }
+        // The read-the-file ask is on-device only; a cloud route waits for the metadata ask
+        // that comes after the deterministic namer, as it always has.
+        guard !isPrivate, content == nil else { return nil }
         struct Stem: Decodable { let stem: String }
         // URLs are minimized: query strings and fragments can contain tokens or search terms.
         let source = (sourceURL.host() ?? "") + sourceURL.path

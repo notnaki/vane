@@ -676,7 +676,9 @@ import FoundationModels
         guard ready, isOpaque(stem) || content != nil,
               !(title.isEmpty && sourceURL.lastPathComponent.isEmpty && content == nil) else { return nil }
         let text = content.map { "\nfile text:\n" + $0 } ?? ""
-        let p = prompt("page title: \(title)\nurl: \(sourceURL.absoluteString)\nserver name: \(name)" + text,
+        // Host and path only: a signed download url's query runs to a kilobyte and would
+        // push the file's text out of the prompt.
+        let p = prompt("page title: \(title)\nurl: \((sourceURL.host() ?? "") + sourceURL.path)\nserver name: \(name)" + text,
                        ask: "Name this downloaded file, without an extension.", limit: 2400)
         guard let out = await run(.filename, p, as: FileStem.self,
                                   tokens: 24, timeout: .seconds(10)) else { return nil }
