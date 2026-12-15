@@ -282,6 +282,42 @@ import XCTest
                        #"[["callback",false],["native","Unsupported permission name"],["privacy",false],["promise",false]]"#)
     }
 
+    func testSearchCapturesDestinationAndRejectsBadTargetsBeforeNavigation() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            const declared = new Set(['search']), calls = [];
+            const define = (obj, key, value) => obj[key] = value;
+            const answer = promise => promise;
+            const ask = async (op, {text}) => text;
+            const api = {
+              tabs: {
+                query: async info => info.active && info.currentWindow ? [{id: 7}] : [],
+                update: (id, {url}) => calls.push([id, url]),
+                create: ({url}) => calls.push(['tab', url])
+              },
+              windows: {create: ({url}) => calls.push(['window', url])}
+            };
+            \(ExtensionBrowsingAPIs.script)
+            let rejected = 0;
+            (async () => {
+              const options = {text:'first', tabId:3};
+              const pending = api.search.query(options);
+              options.tabId = 4;
+              await pending;
+              await api.search.query({text:'current'});
+              await api.search.query({text:'new', disposition:'NEW_TAB'});
+              await api.search.query({text:'other', disposition:'NEW_WINDOW'});
+              for (const bad of [{disposition:'UNKNOWN'}, {tabId:-1}, {tabId:'2'}, {disposition:'NEW_TAB', tabId:2}]) {
+                try { await api.search.query({text:'bad', ...bad}); } catch { rejected++; }
+              }
+            })();
+            """)
+        XCTAssertEqual(js.evaluateScript("rejected")?.toInt32(), 4)
+        XCTAssertEqual(js.evaluateScript("JSON.stringify(calls)")?.toString(),
+                       #"[[3,"first"],[7,"current"],["tab","new"],["window","other"]]"#)
+    }
+
     func testMissingRuleIDsNeverReturnUnrelatedRules() throws {
         let js = try XCTUnwrap(JSContext())
         js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
