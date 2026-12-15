@@ -160,7 +160,9 @@ struct LiveFolderCallout: ViewModifier {
                         .frame(width: Look.tileIcon, height: Look.tileIcon)
                     Text("Live Folder Created").font(Look.heading)
                 }
-                Text("Pull requests from you and your team will show up here automatically")
+                Text(folder.live?.isIssues == true
+                     ? "Issues involving you will show up here automatically"
+                     : "Pull requests from you and your team will show up here automatically")
                     .font(Look.footnote).foregroundStyle(Look.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

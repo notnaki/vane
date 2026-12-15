@@ -6363,7 +6363,9 @@ private struct LivePullRequestMenu: View {
 
     var body: some View {
         Button("Copy Link") { copy(pr.url.absoluteString, announcement: "Link copied.") }
-        Button("Copy PR #") { copy(String(pr.number), announcement: "PR number copied.") }
+        Button(pr.issue ? "Copy Issue #" : "Copy PR #") {
+            copy(String(pr.number), announcement: pr.issue ? "Issue number copied." : "PR number copied.")
+        }
         ShareLink(item: pr.url) { Text("Share") }
         RegenerateTitleItem(tab: tab)
         Divider()
@@ -6376,7 +6378,7 @@ private struct LivePullRequestMenu: View {
                                     && store.activeSplit?.contains(tab.id) != true)
                   || (store.current == tab.id && store.activeSplit?.isFull == true))
         Divider()
-        Button("Archive Pull Request") { store.archivePullRequest(tab.id) }
+        Button(pr.issue ? "Archive Issue" : "Archive Pull Request") { store.archivePullRequest(tab.id) }
     }
 
     private func copy(_ value: String, announcement: String) {

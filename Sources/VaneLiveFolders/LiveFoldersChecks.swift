@@ -62,6 +62,24 @@ extension GitHub {
                    == ["involves:@me", "review-requested:@me", "assignee:@me", "author:@me", "mentions:@me", "user:@me"])
         assert("a repository narrows it",
                terms(GitHubQuery(repo: "apple/swift")) == "is:pr is:open involves:@me repo:apple/swift")
+        // Issues: the same search, `is:issue`, and no "Review Requested" (issues have no reviews).
+        assert("an issues folder asks for open issues",
+               terms(GitHubQuery(), issues: true) == "is:issue is:open involves:@me")
+        assert("…and reads Review Requested as Involving Me",
+               terms(GitHubQuery(filter: .reviewRequested), issues: true) == "is:issue is:open involves:@me")
+        assert("…and narrows to a repository the same way",
+               terms(GitHubQuery(repo: "apple/swift"), issues: true)
+                   == "is:issue is:open involves:@me repo:apple/swift")
+        assert("an issue page has a detail endpoint",
+               detailURL("https://github.com/a/b/issues/7")?.absoluteString
+                   == "https://api.github.com/repos/a/b/issues/7")
+        let mixed = Data(#"{"items":[{"html_url":"https://github.com/a/b/issues/1","title":"I","number":1},{"html_url":"https://github.com/a/b/pull/2","title":"P","number":2}]}"#.utf8)
+        assert("an issues folder keeps only issue pages",
+               decode(mixed, issues: true)?.map(\.url) == ["https://github.com/a/b/issues/1"])
+        assert("…and a pull-request folder only pull-request pages",
+               decode(mixed)?.map(\.url) == ["https://github.com/a/b/pull/2"])
+        assert("a closed issue says Closed",
+               detail(Data(#"{"state":"closed","user":{"login":"x"}}"#.utf8))?.state == .closed)
         assert("the search url escapes the spaces rather than sending them",
                search(GitHubQuery())?.absoluteString
                    == "https://api.github.com/search/issues?q=is:pr%20is:open%20involves:@me&per_page=100")

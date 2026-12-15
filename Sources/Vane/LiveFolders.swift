@@ -54,6 +54,9 @@ package enum LiveSource: Codable, Equatable, Sendable {
     package var isIssues: Bool { if case .issues = self { true } else { false } }
 }
 
+/// Which GitHub folder "New Live Folder" makes, carried through a sign-in.
+package enum LiveKind: Sendable { case pullRequests, issues }
+
 /// What a feed folder follows: the resolved feed address (never the page it was found on)
 /// and the site's name, shown under each row.
 package struct FeedSource: Codable, Equatable, Sendable {
@@ -278,32 +281,36 @@ package enum GitHub {
         return parts.joined(separator: "/")
     }
 
-    /// Construct credentialed requests only for validated GitHub PR paths.
+    /// Construct credentialed requests only for validated GitHub pull-request or issue paths.
     package static func detailURL(_ row: String) -> URL? {
         guard let url = URL(string: row), url.scheme == "https", url.host == "github.com",
               url.user == nil, url.password == nil, url.port == nil else { return nil }
         let parts = url.pathComponents
-        guard parts.count >= 5, parts[3] == "pull",
+        guard parts.count >= 5, parts[3] == "pull" || parts[3] == "issues",
               let repo = repository(parts[1] + "/" + parts[2]),
               let number = Int(parts[4]), number > 0 else { return nil }
-        return URL(string: api + "/repos/" + repo + "/pulls/" + String(number))
+        return URL(string: api + "/repos/" + repo + (parts[3] == "pull" ? "/pulls/" : "/issues/")
+                   + String(number))
     }
 
     struct MenuPR: Equatable, Sendable {
         package let url: URL
         let number: Int
+        /// An issue rather than a pull request: the menu says "Issue".
+        var issue = false
     }
 
     /// Resolve the folder's PR, independently of refresh metadata or the tab's live page.
     static func menuPR(row: String, in folder: Folder) -> MenuPR? {
-        guard case .github = folder.live,
+        guard let source = folder.live, source.query != nil,
               let owned = folder.owned?.first(where: { GitHub.row(row, isFor: $0) }),
               let detail = detailURL(owned),
               let number = Int(detail.lastPathComponent),
               let url = URL(string: "https://github.com/" + detail.pathComponents[2]
-                            + "/" + detail.pathComponents[3] + "/pull/" + String(number))
+                            + "/" + detail.pathComponents[3]
+                            + (source.isIssues ? "/issues/" : "/pull/") + String(number))
         else { return nil }
-        return MenuPR(url: url, number: number)
+        return MenuPR(url: url, number: number, issue: source.isIssues)
     }
 
     // MARK: Reconciling
@@ -398,6 +405,7 @@ package enum GitHub {
     /// narrowing to one is a thing you discover you want later, in "Edit Live Folder…",
     /// not a question to be asked first.
     package nonisolated static let pullRequests = "Pull Requests"
+    package nonisolated static let issues = "Issues"
     package nonisolated static let defaultQuery = GitHubQuery(filter: .involved, repo: nil)
 
     private static var byProfile: [UUID: LiveFoldersState] = [:]
@@ -469,7 +477,7 @@ extension TabStore {
         }
         move(id, to: .today)
         close(id)
-        axAnnounce("Pull request archived.")
+        axAnnounce(pr.issue ? "Issue archived." : "Pull request archived.")
     }
 
     /// "New Live Folder…", the whole of it. Arc has one kind of live folder and asks nothing
@@ -480,17 +488,18 @@ extension TabStore {
     /// `sheet` is the way in for a build with no client secret compiled in: there is no
     /// consent page to send anyone to, so the old sheet asks for a personal access token
     /// instead. See `OAuthSecret` and `LiveFolders.route`.
-    func askForLiveFolder(orShow sheet: () -> Void) {
-        LiveFoldersHooks.askForLiveFolder(self, sheet)
+    func askForLiveFolder(_ kind: LiveKind = .pullRequests, orShow sheet: () -> Void) {
+        LiveFoldersHooks.askForLiveFolder(self, kind, sheet)
     }
 
     /// The one live folder there is, made: Arc's name, Arc's contents, every repository the
     /// account can see. "Edit Live Folder…" is where any of that is changed afterwards —
     /// which is the point of not asking first.
     @discardableResult
-    package func newPullRequestsFolder() -> Folder? {
-        let made = newLiveFolder(named: LiveFoldersState.pullRequests,
-                                 source: .github(LiveFoldersState.defaultQuery))
+    package func newGitHubFolder(_ kind: LiveKind = .pullRequests) -> Folder? {
+        let made = kind == .issues
+            ? newLiveFolder(named: LiveFoldersState.issues, source: .issues(LiveFoldersState.defaultQuery))
+            : newLiveFolder(named: LiveFoldersState.pullRequests, source: .github(LiveFoldersState.defaultQuery))
         // The callout is Arc's: a card hanging off the folder that was just made, saying
         // what it is going to do, gone on the next click or after `Look.calloutDuration`.
         // Per window, because the folder was made in this one.

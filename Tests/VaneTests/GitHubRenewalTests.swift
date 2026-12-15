@@ -151,7 +151,7 @@ import XCTest
     }
 
     private func live(_ fixture: RenewalFixture,
-                      fetch: @escaping (GitHubQuery, String) async -> Result<[GitHub.PR], GitHub.Trouble>) -> LiveFolders {
+                      fetch: @escaping (LiveSource, String) async -> Result<[GitHub.PR], GitHub.Trouble>) -> LiveFolders {
         TestEnvironment.prepare()
         return LiveFolders(profileID: UUID(), readCredential: { fixture.read() },
                            deleteCredential: { _ in fixture.stored = nil; return true },
@@ -165,7 +165,7 @@ import XCTest
         var sent: [String] = []
         let live = live(fixture) { _, token in sent.append(token); return .success([]) }
         let old = live.signIn!.token
-        let response = await live.fetchAuthorized(GitHubQuery(), token: old)
+        let response = await live.fetchAuthorized(.github(GitHubQuery()), token: old)
         live.receive(response.answer, for: UUID(), token: response.token)
         XCTAssertEqual(sent, ["new-fixture"])
         XCTAssertEqual(live.connectedLogin, "fixture")
@@ -181,7 +181,7 @@ import XCTest
             sent.append(token)
             return token == "old-fixture" ? .failure(.unauthorised) : .success([])
         }
-        let response = await live.fetchAuthorized(GitHubQuery(), token: live.signIn!.token)
+        let response = await live.fetchAuthorized(.github(GitHubQuery()), token: live.signIn!.token)
         live.receive(response.answer, for: UUID(), token: response.token)
         XCTAssertEqual(sent, ["old-fixture", "new-fixture"])
         XCTAssertEqual(fixture.calls, 1)
@@ -193,7 +193,7 @@ import XCTest
         let live = live(fixture) { _, _ in .success([]) }
         let old = live.signIn!.token
         fixture.duringRequest = { [unowned live] in live.signOut() }
-        let response = await live.fetchAuthorized(GitHubQuery(), token: old)
+        let response = await live.fetchAuthorized(.github(GitHubQuery()), token: old)
         live.receive(response.answer, for: UUID(), token: response.token)
         // Sign-out waits for the refresh lock asynchronously. Observe completion rather
         // than assume its retry and deletion have run within 100 ms on a loaded runner.
