@@ -4948,6 +4948,9 @@ struct FolderGlyph: View {
                         .modifier(FolderFaceProjection(openness: openness))
                         .id(reduced)
                         .animation(reduced ? nil : FolderMotion.animation(opening: iconOpen), value: iconOpen)
+                        // The arrival dots and the GitHub mark swap with a small spring, not a cut.
+                        .animation(reduced ? nil : .spring(duration: UIAnimation.feedback.duration(0.35),
+                                                           bounce: 0.3), value: arrivalMark)
                 } else {
                     LiveBadge(live: live, folder: folder.id)
                         .offset(x: Look.sourceBadgeOffset, y: Look.sourceBadgeOffset)

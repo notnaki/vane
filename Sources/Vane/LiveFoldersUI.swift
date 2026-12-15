@@ -87,15 +87,18 @@ struct LiveBadge: View {
     var body: some View {
         Group {
             if showsArrivals {
-                FolderArrivalDots()
+                FolderArrivalDots().transition(Self.swap)
             } else {
-                GitHubMark().fill(.foreground)
+                GitHubMark().fill(.foreground).transition(Self.swap)
             }
         }
         .foregroundStyle(live.failing.contains(folder) ? Look.warning : Look.inkSecondary)
         .frame(width: Look.sourceBadge, height: Look.sourceBadge)
         .accessibilityHidden(true)       // the folder's value already says it is live
     }
+
+    /// The dots and the mark shrink out and spring in, so the swap reads at badge size.
+    private static let swap = AnyTransition.opacity.combined(with: .scale(scale: 0.5))
 }
 
 /// Arc's "Live Folder Created": a card hanging off the folder the click just made, saying
