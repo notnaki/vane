@@ -18,6 +18,9 @@ import WebKit
     /// populate step, which retains the menu's page identity; nil keeps WebKit's own items.
     package static var pageMenu: (_ originals: [NSMenuItem], _ tab: Tab, _ web: WKWebView)
         -> ((NSMenu, [NSMenuItem]) -> Void)? = { _, _, _ in nil }
+    /// The paused page shown after a content-process crash (VaneTools' `PageRecoveryView`).
+    /// Only while a tab needs recovery, never per frame.
+    package static var pageRecovery: (_ tab: Tab) -> AnyView = { _ in AnyView(EmptyView()) }
     /// ⌘Q's "Quit Vane?" card (VaneTools' `QuitPrompt`). `QuitDialog.ask` keeps `isUp`
     /// around it. Without VaneTools nothing asks, and the quit goes ahead.
     package static var quitDialog: (_ host: NSWindow?) -> QuitDialog.Answer = { _ in .quit }

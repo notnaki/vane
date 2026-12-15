@@ -505,7 +505,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// own `<title>` is not a rename, and the row must not shimmer for it. See
     /// `ShimmerTitle` in UI.swift.
     @Published private(set) var titleReveal = TitleReveal()
-    @Published var address = ""          // what the URL field shows
+    @Published package var address = ""          // what the URL field shows
     /// Read only by the loading bar, and set on every progress tick: kept off this object's
     /// publisher so a load in progress does not redraw every view observing the tab.
     var progress: Double {
@@ -5472,7 +5472,7 @@ package struct Stash {
     /// cross-profile move releases that stash, write its live tabs and folder shapes to the
     /// old profile, where the transfer reads them. A stash whose fingerprint changed under
     /// another window is already superseded by disk and must not overwrite that edit.
-    func saveStashedSpace(_ id: UUID) -> Bool {
+    package func saveStashedSpace(_ id: UUID) -> Bool {
         guard let stash = stashes[id] else { return true }
         guard stash.fingerprint == fingerprint(of: id) else { return true }
         guard var space = spaces.first(where: { $0.id == id }) else { return false }
@@ -5506,7 +5506,7 @@ package struct Stash {
         return true
     }
 
-    func saveStashedSpaceAsync(_ id: UUID) async -> Bool {
+    package func saveStashedSpaceAsync(_ id: UUID) async -> Bool {
         guard let stash = stashes[id] else { return true }
         guard stash.fingerprint == fingerprint(of: id) else { return true }
         guard let original = ProfileManager.shared.spaces(for: profileID).first(where: { $0.id == id }) else { return false }

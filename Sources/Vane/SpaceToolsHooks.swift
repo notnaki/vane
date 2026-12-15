@@ -10,6 +10,15 @@ import SwiftUI
                                          _ canEdit: @escaping () -> Bool, _ saveSpace: ((Space) -> Void)?) -> AnyView = { _, _, _, _, _ in AnyView(EmptyView()) }
     package static var iconPicker: (_ current: String, _ pick: @escaping (String) -> Void) -> AnyView = { _, _ in AnyView(EmptyView()) }
     package static var siteControls: (_ tab: Tab) -> AnyView = { _ in AnyView(EmptyView()) }
+    /// The Space icon popover's content (VaneSpaceTools' `SpaceIcons`).
+    package static var spaceIcons: (_ store: TabStore, _ space: Space) -> AnyView = { _, _ in AnyView(EmptyView()) }
+
+    // Delete Space and Set Profile (VaneSpaceTools' `SpaceActions`): menu actions and the
+    // browser smoke only. The defaults do nothing and report failure.
+    package static var deleteSpace: (_ space: Space, _ store: TabStore) -> Void = { _, _ in }
+    package static var deleteSpaceConfirmed: (_ space: Space, _ store: TabStore) -> Bool = { _, _ in false }
+    package static var moveSpace: (_ space: Space, _ profile: Profile, _ store: TabStore) -> Void = { _, _, _ in }
+    package static var moveSpaceAsync: @MainActor (_ space: Space, _ profile: Profile, _ store: TabStore) async -> Void = { _, _, _ in }
 
     /// `ThemeEditor`'s own defaults, so call sites read as they did.
     package static func themeEditor(store: TabStore, space: Space, naming: Bool = false,

@@ -1042,7 +1042,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// first; a failed write leaves the source intact, where its windows can still find it.
     /// Easel documents belong to their profile. Moving only their addresses would strand
     /// the tabs in another repository, so those tabs must be removed before this operation.
-    func spaceContainsEasels(_ space: Space) -> Bool {
+    package func spaceContainsEasels(_ space: Space) -> Bool {
         let urls = space.tabURLs + (space.pinnedTabURLs ?? [])
         if urls.contains(where: { EaselAddress.boardID($0) != nil }) { return true }
         let state = Suspension.SpaceState.load(space: space.id, profileID: space.profileID, in: directory)
@@ -1099,7 +1099,7 @@ package struct Space: Identifiable, Codable, Equatable {
     }
     private var movingSpace = false
     @discardableResult
-    func moveSpaceAsync(_ id: UUID, from source: UUID, to destination: UUID,
+    package func moveSpaceAsync(_ id: UUID, from source: UUID, to destination: UUID,
                    defaults: UserDefaults = .vane) async -> Space? {
         guard !movingSpace, !AppLifecycle.shared.persistenceExitInProgress else { return nil }
         activeTransactions += 1; defer { finishTransaction() }
