@@ -650,6 +650,7 @@ extension GitHub {
 
         out += LiveCredentialCache.check()
         out += LiveSource.storageCheck()
+        out += Feeds.check()
         return out
     }
 }

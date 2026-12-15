@@ -1,0 +1,198 @@
+import Foundation
+import vane
+
+/// Feed folders: an RSS or Atom feed's newest entries as rows. Everything here that does not
+/// touch the network is pure, so `selfcheck` proves it with inline fixtures.
+///
+/// ponytail: Foundation's `XMLParser` and one regex for discovery, no feed or HTML library.
+/// A row needs a link, a title and a date; discovery needs one `<link rel=alternate>`.
+package enum Feeds {
+    package struct Entry: Equatable, Sendable {
+        package let url: String
+        package let title: String
+        package let date: Date?
+
+        package init(url: String, title: String, date: Date?) {
+            self.url = url
+            self.title = title
+            self.date = date
+        }
+    }
+
+    package struct Parsed: Equatable, Sendable {
+        /// The feed's own title: the folder's default name and each row's subtitle.
+        package let title: String
+        /// The site the feed belongs to, when it says.
+        package let site: String?
+        package let entries: [Entry]
+
+        package init(title: String, site: String?, entries: [Entry]) {
+            self.title = title
+            self.site = site
+            self.entries = entries
+        }
+    }
+
+    /// How many entries a feed folder holds. A feed is a stream; past this it's an archive.
+    package static let cap = 25
+    /// A feed bigger than this is not a feed anyone means to put in a sidebar.
+    package static let maxBytes = 5_000_000
+
+    /// The url, if it's somewhere a tab may go: http(s) with a host. A row is a tab, so never
+    /// `javascript:`, `file:` or `vane:`.
+    package static func web(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", url.host?.isEmpty == false else { return nil }
+        return trimmed
+    }
+
+    /// RSS 2.0, RSS 1.0 (RDF) or Atom, or nil when the body is none of those (an HTML page,
+    /// say, or a feed too broken to parse — a half-read feed would read as entries gone).
+    package static func parse(_ data: Data) -> Parsed? {
+        let reader = Reader()
+        let parser = XMLParser(data: data)
+        parser.shouldResolveExternalEntities = false
+        parser.shouldProcessNamespaces = false
+        parser.delegate = reader
+        guard parser.parse(), reader.isFeed else { return nil }
+        return reader.result()
+    }
+
+    /// The feed an HTML page advertises: its first `<link rel="alternate">` of an RSS or Atom
+    /// type, resolved against the page, web schemes only.
+    package static func discover(_ html: Data, base: URL) -> URL? {
+        guard let text = String(data: html.prefix(maxBytes), encoding: .utf8)
+                ?? String(data: html.prefix(maxBytes), encoding: .isoLatin1) else { return nil }
+        for tag in text.matches(of: /(?i)<link\b[^>]*>/) {
+            var attrs: [String: String] = [:]
+            for m in String(tag.0).matches(of: /(?i)([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/) {
+                attrs[String(m.1).lowercased()] = String(m.2 ?? m.3 ?? m.4 ?? "")
+            }
+            let rel = attrs["rel"]?.lowercased().split(separator: " ") ?? []
+            let type = attrs["type"]?.lowercased() ?? ""
+            guard rel.contains("alternate"),
+                  type == "application/rss+xml" || type == "application/atom+xml",
+                  let href = attrs["href"]?.replacingOccurrences(of: "&amp;", with: "&"),
+                  let url = URL(string: href, relativeTo: base)?.absoluteURL,
+                  web(url.absoluteString) != nil else { continue }
+            return url
+        }
+        return nil
+    }
+
+    /// What the folder shows: one entry per url, newest first when every entry has a date
+    /// (feeds are usually in that order already, but not all), the feed's order otherwise.
+    package static func newest(_ parsed: Parsed, cap: Int = Feeds.cap) -> [Entry] {
+        var seen = Set<String>()
+        var entries = parsed.entries.filter { seen.insert($0.url).inserted }
+        if entries.allSatisfy({ $0.date != nil }) {
+            entries = entries.enumerated().sorted {
+                ($0.element.date!, -$0.offset) > ($1.element.date!, -$1.offset)
+            }.map(\.element)
+        }
+        return Array(entries.prefix(cap))
+    }
+
+    // MARK: Dates
+
+    package static func date(_ raw: String) -> Date? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let iso = ISO8601DateFormatter()
+        if let d = iso.date(from: s) { return d }
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = iso.date(from: s) { return d }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        for format in ["EEE, dd MMM yyyy HH:mm:ss zzz", "dd MMM yyyy HH:mm:ss zzz",
+                       "EEE, dd MMM yyyy HH:mm zzz", "EEE, dd MMM yyyy HH:mm:ss Z"] {
+            f.dateFormat = format
+            if let d = f.date(from: s) { return d }
+        }
+        return nil
+    }
+
+    // MARK: The reader
+
+    private final class Reader: NSObject, XMLParserDelegate {
+        struct Raw {
+            var title = "", link = "", alternate: String?, guid = "", guidIsLink = true
+            var enclosure: String?, date: String?
+        }
+        var isFeed = false
+        var title: String?
+        var site: String?
+        var raws: [Raw] = []
+        private var current: Raw?
+        private var text = ""
+        private var depth = 0
+
+        func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
+                    qualifiedName: String?, attributes: [String: String] = [:]) {
+            depth += 1
+            if depth == 1 { isFeed = name == "rss" || name == "feed" || name.hasSuffix("RDF") }
+            text = ""
+            switch name {
+            case "item", "entry": current = Raw()
+            case "link" where attributes["href"] != nil:
+                // Atom: the alternate link (or a rel-less one) is the page.
+                let rel = attributes["rel"] ?? "alternate"
+                guard rel == "alternate", let href = attributes["href"] else { break }
+                if current != nil { if current?.alternate == nil { current?.alternate = href } }
+                else if site == nil { site = href }
+            case "guid": current?.guidIsLink = attributes["isPermaLink"] != "false"
+            case "enclosure": if let url = attributes["url"] { current?.enclosure = url }
+            default: break
+            }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+
+        func parser(_ parser: XMLParser, foundCDATA block: Data) {
+            text += String(data: block, encoding: .utf8) ?? ""
+        }
+
+        func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?,
+                    qualifiedName: String?) {
+            depth -= 1
+            let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            text = ""
+            if current != nil {
+                switch name {
+                case "item", "entry": raws.append(current!); current = nil
+                case "title": current?.title = value
+                case "link" where !value.isEmpty: current?.link = value
+                case "guid": current?.guid = value
+                case "pubDate", "published", "updated", "dc:date":
+                    if current?.date == nil { current?.date = value }
+                default: break
+                }
+            } else {
+                switch name {
+                case "title" where title == nil: title = value
+                case "link" where site == nil && !value.isEmpty: site = value
+                default: break
+                }
+            }
+        }
+
+        func result() -> Parsed {
+            // An entry's page, then a permalink guid. Podcasts point every item at the show's
+            // page: an entry whose page is the site's, or another entry's, is its file instead.
+            let pages = raws.map { $0.alternate ?? ($0.link.isEmpty ? nil : $0.link)
+                ?? ($0.guidIsLink && !$0.guid.isEmpty ? $0.guid : nil) }
+            var counts: [String: Int] = [:]
+            for page in pages.compactMap({ $0 }) { counts[page, default: 0] += 1 }
+            let entries: [Entry] = zip(raws, pages).compactMap { raw, page in
+                var url = page
+                if let enclosure = raw.enclosure, page == nil || page == site || counts[page!, default: 0] > 1 {
+                    url = enclosure
+                }
+                guard let url, let web = Feeds.web(url) else { return nil }
+                return Entry(url: web, title: raw.title.isEmpty ? web : raw.title,
+                             date: raw.date.flatMap(Feeds.date))
+            }
+            return Parsed(title: title ?? "", site: site.flatMap(Feeds.web), entries: entries)
+        }
+    }
+}
