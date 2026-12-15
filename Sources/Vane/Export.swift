@@ -102,7 +102,7 @@ package enum Export {
     /// `&` first, or every entity written after it gets double-escaped. Quotes are escaped
     /// because the same helper writes attribute values; apostrophes are left alone, which is
     /// safe inside double-quoted attributes and is what Chrome's own export does.
-    static func escape(_ s: String) -> String {
+    package static func escape(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;")
          .replacingOccurrences(of: "<", with: "&lt;")
          .replacingOccurrences(of: ">", with: "&gt;")
