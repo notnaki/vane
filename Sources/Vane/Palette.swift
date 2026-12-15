@@ -433,6 +433,9 @@ package struct PaletteRow: Identifiable {
     /// that is not a place — Report a Problem — this way: a chip where a favicon would be,
     /// so it reads as a button in a list of pages.
     var chip: Bool = false
+    /// A brand colour: the selected row fills with it and `image` is drawn as a white
+    /// template on it. Only the "Ask ChatGPT/Claude" row has one.
+    var tint: Color? = nil
     /// The keystroke that does this without opening the bar at all, drawn down the right of
     /// an action row the way Arc's are. Empty for everything else.
     var shortcut: String = ""
@@ -791,7 +794,11 @@ package struct CommandField: NSViewRepresentable {
         let on = selected
         let lit = hovering
         HStack(spacing: Look.barRowSpacing) {
-            if let image = row.image {
+            if let image = row.image, row.tint != nil {
+                Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
+                    .foregroundStyle(on ? Look.barSelectedText : Look.barGlyph)
+                    .frame(width: Look.rowIcon, height: Look.rowIcon)
+            } else if let image = row.image {
                 SiteIcon(icon: image, size: Look.rowIcon, rounded: !row.detail.hasPrefix("file:"))
             } else if ["Archived tab", "History", "Bookmark"].contains(row.kind) {
                 CachedFavicon(cache: favicons, url: URL(string: row.detail)) { image in
@@ -861,11 +868,15 @@ package struct CommandField: NSViewRepresentable {
                 Text(row.trailing).font(Look.rowText)
                     .foregroundStyle(on ? Look.barSelectedText : Look.barTrailing)
                     .lineLimit(1).layoutPriority(1)
+                // On a brand-filled row the chip turns white with the arrow in the brand
+                // colour, as Arc's does.
+                let branded = on ? row.tint : nil
                 Image(systemName: "arrow.right")
                     .font(Look.chipGlyph)
-                    .foregroundStyle(on ? Look.barSelectedText : Look.barGlyph)
+                    .foregroundStyle(branded ?? (on ? Look.barSelectedText : Look.barGlyph))
                     .frame(width: Look.chip, height: Look.chip)
-                    .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                    .background(branded == nil ? Look.chipFill : .white,
+                                in: .rect(cornerRadius: Look.chipRadius))
             }
         }
         .padding(.horizontal, Look.barRowInset)
@@ -1483,7 +1494,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
 
     private func line(_ i: Int, _ row: PaletteRow) -> some View {
         PaletteResultRow(row: row, index: i, rowCount: rows.count, selected: i == index,
-            selectionColor: activeBang == nil ? chromeTheme.barSelected : bangColor,
+            selectionColor: activeBang == nil ? (row.tint ?? chromeTheme.barSelected) : bangColor,
             favicons: store.favicons, animations: motion(Look.quick) != nil,
             activate: { index = i; activate() }, forget: { index = i; forget() })
     }
@@ -2135,9 +2146,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
         guard mode != .tabs, !typed.isEmpty, AIChat.isEnabled else { return nil }
         let (assistant, question) = AIChat.match(query) ?? (AIChat.preferred, query)
         guard let url = AIChat.url(for: question, using: assistant) else { return nil }
-        return PaletteRow(id: "ai", icon: "sparkles", title: question,
-                          trailing: "Ask \(assistant.name)", kind: "AI Chat") { _ in
+        let brand = AIChat.brand(assistant)
+        var row = PaletteRow(id: "ai", icon: "sparkles", image: brand?.logo, title: question,
+                             trailing: "Ask \(assistant.name)", kind: "AI Chat") { _ in
             (Windows.current ?? Windows.open()).newTab(url)
         }
+        row.tint = brand?.tint
+        return row
     }
 }

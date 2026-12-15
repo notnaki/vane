@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 
 /// An AI assistant's website. `template` holds one `%s`, replaced by the percent-encoded
 /// question — deliberately the same shape as `SearchEngine.queryTemplate`, so the two
@@ -104,6 +105,30 @@ package struct AIAssistant: Identifiable, Codable, Hashable {
         }) else { return nil }
         return (a, rest)
     }
+
+    /// The assistant's own mark and colour, for its "Ask …" row: the selected row fills with
+    /// the brand colour and the mark goes white, the way Arc's ChatGPT row does. Nil for an
+    /// assistant without a bundled mark, which keeps the plain sparkles row.
+    package static func brand(_ assistant: Assistant) -> (logo: NSImage, tint: Color)? {
+        brands[assistant.id]
+    }
+
+    /// Loaded once: the row is rebuilt on every keystroke.
+    private static let brands: [String: (logo: NSImage, tint: Color)] = {
+        let tints: [String: Color] = [
+            "chatgpt": Color(red: 0x74 / 255, green: 0xAA / 255, blue: 0x9C / 255),
+            "claude": Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255),
+            "perplexity": Color(red: 0x20 / 255, green: 0x80 / 255, blue: 0x8D / 255),
+            "grok": .black,
+        ]
+        return Dictionary(uniqueKeysWithValues: tints.compactMap { id, tint in
+            guard let url = AppResources.bundle.url(forResource: id, withExtension: "svg",
+                                                    subdirectory: "AIAssets"),
+                  let logo = NSImage(contentsOf: url) else { return nil }
+            logo.isTemplate = true
+            return (id, (logo, tint))
+        })
+    }()
 
     /// RFC 3986 unreserved set — the same encoder `Search` uses privately, spelled again
     /// rather than shared because reaching into it would mean opening it up. Everything

@@ -24,7 +24,7 @@ let package = Package(
             name: "vane",
             dependencies: ["ExtensionResourceBridge", "VaneCore"],
             path: "Sources/Vane",
-            resources: [.copy("EaselFonts"), .copy("WelcomeAssets"), .copy("SpaceEmoji"), .copy("MaxAssets")],
+            resources: [.copy("EaselFonts"), .copy("WelcomeAssets"), .copy("SpaceEmoji"), .copy("MaxAssets"), .copy("AIAssets")],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("WebKit"),
