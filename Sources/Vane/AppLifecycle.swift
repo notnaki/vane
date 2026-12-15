@@ -277,14 +277,8 @@ package enum QuitAsk {
         let savedOrDiscarded = ProfileManager.shared.prepareToQuit {
             askingAboutUnsavedProfiles = true
             defer { askingAboutUnsavedProfiles = false }
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Profile changes haven’t been saved"
-            alert.informativeText = "Keep Vane open to retry saving. Quitting now will lose the unsaved profile changes."
-            alert.addButton(withTitle: "Keep Vane Open")
-            alert.addButton(withTitle: "Quit Without Saving")
-            alert.buttons.last?.hasDestructiveAction = true
-            discarded = alert.runModal() == .alertSecondButtonReturn
+            discarded = QuitHooks.askDiscard("Profile changes haven’t been saved",
+                "Keep Vane open to retry saving. Quitting now will lose the unsaved profile changes.")
             return discarded
         }
         guard savedOrDiscarded else { return .terminateCancel }
@@ -350,48 +344,13 @@ package enum QuitAsk {
         // Read before the Task: a delete can fail on the main actor before the Task starts.
         let passwordDeleteFailures = PasswordsHooks.pendingDeletionFailures()
         Task { [self] in
-            var succeeded = true
-            await SyncHooks.suspendICloud()
-            await ImportOperations.drain()
-            await PendingSessionTransactions.drain()
-            await ProfileManager.shared.waitForTransactions()
-            await Library.waitForMoves()
-            do { try await EaselStore.drainAllPendingWrites(directory: Store.directory) } catch { succeeded = false }
-            do { try await Store.flushAllPendingWrites() } catch { succeeded = false }
-            do { try await EaselStore.flushAll(directory: Store.directory) } catch { succeeded = false }
-            // An undoable delete still on its toast is accepted intent: run it now, and
-            // treat a failure like any other unsaved change rather than quitting silently.
-            if !(await PasswordsHooks.finishPendingDeletionForQuit(passwordDeleteFailures)) { succeeded = false }
-            if !(await AppIcon.flushPersistence()) { succeeded = false }
-            await PerformanceLog.shared.saveNow()
-            if !(await SyncHooks.finishICloud()) { succeeded = false }
-            await UpdaterHooks.markHealthyLaunch()
-            if succeeded && !discarding {
-                if !(await Crash.markCleanAsync()) { succeeded = false }
-            } else {
-                // Even explicit discard waits for accepted workers so process exit cannot
-                // interrupt a generation or bundle replacement halfway through publication.
-                if !Session.enqueueSave() { succeeded = false }
-                if !(await Session.flushPersistence()) { succeeded = false }
-            }
-            // Late navigation completions can enqueue Store work while workers are
-            // awaited. Drain again, and inspect/reply in the same MainActor turn.
-            for _ in 0..<3 where Store.hasUnflushedWrites {
-                do { try await Store.flushAllPendingWrites() } catch { succeeded = false; break }
-            }
-            if Store.hasUnflushedWrites || ImportOperations.hasPendingOperations || Passwords.hasPendingOperations { succeeded = false }
-            if !succeeded { _ = await Crash.markDirtyAsync() }
+            // Every accepted write, drained in order (VaneTools' `QuitPersistence`).
+            let succeeded = await QuitHooks.drain(discarding, passwordDeleteFailures)
             if !succeeded && !discarding {
                 allowPersistenceExitDialog()
                 askingAboutUnsavedProfiles = true
-                let alert = NSAlert()
-                alert.alertStyle = .warning
-                alert.messageText = "Changes couldn’t be saved"
-                alert.informativeText = "Keep Vane open to retry saving. Quitting now may lose unsaved changes."
-                alert.addButton(withTitle: "Keep Vane Open")
-                alert.addButton(withTitle: "Quit Without Saving")
-                alert.buttons.last?.hasDestructiveAction = true
-                let discard = alert.runModal() == .alertSecondButtonReturn
+                let discard = QuitHooks.askDiscard("Changes couldn’t be saved",
+                    "Keep Vane open to retry saving. Quitting now may lose unsaved changes.")
                 askingAboutUnsavedProfiles = false
                 if !discard {
                     terminating = false; confirmed = false

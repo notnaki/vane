@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import vane
+@testable import VaneLinks
 @testable import VaneImport
 
 @MainActor final class LittleArcSpaceMenuTests: XCTestCase {

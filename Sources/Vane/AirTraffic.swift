@@ -174,56 +174,6 @@ import UniformTypeIdentifiers
         return out
     }
 
-    // MARK: - Doing it
-
-    /// `URLHandling.open`'s first question about every incoming link. True when a rule took
-    /// it, so the caller leaves it alone.
-    static func hand(_ url: URL) -> Bool {
-        let profile = ProfileManager.shared.active
-        let spaces = ProfileManager.shared.spaces(for: profile.id)
-        guard let destination = route(url: url, rules: rules, spaces: spaces) else { return false }
-        switch destination {
-        case .littleArc:
-            LittleArc.open(url)
-        case .space(let id):
-            open(url, in: spaces.first { $0.id == id })
-        case .mostRecentSpace:
-            // "Most recent" means the Space the user is *looking at*, and only failing that
-            // the one the profile was last left in — the same order `LittleArc.spaceMenu`
-            // ticks a row in. Reading the persisted id first would drag the frontmost
-            // window off the Space it is showing to a Space it was in yesterday, tearing
-            // its strip down on the way; asking the live window first makes `switchTo` the
-            // no-op it should be.
-            let last = target(in: profile.id)?.currentSpaceID
-                ?? TabStore.lastSpaceID(for: profile.id)
-            open(url, in: Spaces.pick(asked: nil, last: last, from: spaces))
-        }
-        return true
-    }
-
-    /// The window a rule may put a tab in: an ordinary one, never a Little Arc and never a
-    /// Private Window — which is spaceless by design, so `switchTo` refuses on one and a
-    /// link routed there would land in whatever that window was showing with the rule
-    /// looking ignored. Exactly what `Windows.current(in:isPrivate:)` answers by default.
-    private static func target(in profileID: UUID) -> TabStore? {
-        Windows.current(in: profileID)
-    }
-
-    /// A link into a named Space: a Today tab in a window showing that Space, switching one
-    /// over if it is showing another, and opening one if the profile has none up. `nil`
-    /// cannot happen through `route` — it filters deleted Spaces out — but "Most Recent
-    /// Space" for a profile with no Spaces at all reaches here, and doing nothing would eat
-    /// the link, so it falls back to a plain window.
-    private static func open(_ url: URL, in space: Space?) {
-        guard let space, let window = target(in: space.profileID) else {
-            Windows.open(urls: [url], space: space)
-            return
-        }
-        if window.currentSpaceID != space.id { window.switchTo(space: space) }
-        window.newTab(url)
-        window.window?.makeKeyAndOrderFront(nil)
-    }
-
     // MARK: - Storage
 
     /// JSON in `UserDefaults.vane`, not a file: this is a preference, it is small, and it

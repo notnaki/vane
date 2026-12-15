@@ -31,7 +31,7 @@ extension Spaces {
         return String(first)
     }
 
-    @MainActor static func iconImage(_ icon: String, description: String? = nil) -> NSImage? {
+    @MainActor package static func iconImage(_ icon: String, description: String? = nil) -> NSImage? {
         guard !icon.allSatisfy(\.isASCII) else {
             return NSImage(systemSymbolName: icon, accessibilityDescription: description)
         }

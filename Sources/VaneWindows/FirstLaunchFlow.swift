@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import vane
+import VaneLinks
 
 /// Puts the welcome in the browser's window and takes it down again. Keep incoming links
 /// in the real browser while setup fills its window.
