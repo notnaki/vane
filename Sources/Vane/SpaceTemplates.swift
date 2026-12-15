@@ -19,7 +19,7 @@ package struct SpaceLayout: Codable, Equatable {
     package var pins: Pins
     package var today: Pins
     package var splits: [Split.Saved]
-    var selected: UUID?
+    package var selected: UUID?
     package var omitted: Int = 0
 
     package init(tabs: [Page], pins: Pins, today: Pins, splits: [Split.Saved], selected: UUID? = nil, omitted: Int = 0) {

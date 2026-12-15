@@ -168,7 +168,7 @@ with tempfile.TemporaryDirectory(prefix='.vane-updater-native-', dir=pathlib.Pat
     service_source = work / 'FixtureService.swift'
     service_source.write_text((ROOT / 'Sources/UpdateInstaller/InstallerService.swift').read_text().replace(
         'try worker.run()', 'if let directory = isolatedDirectory { let logURL = URL(fileURLWithPath: directory).appendingPathComponent("worker.log"); FileManager.default.createFile(atPath: logURL.path, contents: nil); worker.standardError = try FileHandle(forWritingTo: logURL) }; try worker.run()'))
-    sources = ['Sources/VaneUpdater/BundleReplacement.swift' , 'Sources/Vane/UpdateVersion.swift', 'Sources/VaneUpdater/UpdateInstaller.swift',
+    sources = ['Sources/VaneUpdater/BundleReplacement.swift' , 'Sources/VaneUpdater/UpdateVersion.swift', 'Sources/VaneUpdater/UpdateInstaller.swift',
                'Sources/VaneUpdater/UpdateRelaunch.swift', 'Sources/UpdateInstaller/UpdateInstallation.swift',
                'Sources/UpdateInstaller/InstallerRelaunch.swift']
     subprocess.run(['xcrun', 'swiftc', '-O', '-package-name', 'vane'] + [str(ROOT / name) for name in sources]

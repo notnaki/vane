@@ -68,7 +68,7 @@ import Foundation
 try UpdateArchive.extract(zip: URL(fileURLWithPath: CommandLine.arguments[1]),
     to: URL(fileURLWithPath: CommandLine.arguments[2]))
 SWIFT
-xcrun swiftc -swift-version 6 -package-name vane "$ROOT/Sources/Vane/UpdateArchive.swift" "$WORK/main.swift" -lz -o "$WORK/extract"
+xcrun swiftc -swift-version 6 -package-name vane "$ROOT/Sources/VaneUpdater/UpdateArchive.swift" "$WORK/main.swift" -lz -o "$WORK/extract"
 "$WORK/extract" "$ZIP" "$WORK/payload"
 APP="$WORK/payload/Vane.app"
 [ -d "$APP" ] || { echo "Vane.zip does not contain Vane.app" >&2; exit 1; }

@@ -1,6 +1,7 @@
 import Foundation
 import Synchronization
 import vane
+import VaneUpdater
 
 /// Fetching a store extension: its download, the version rule, and the verified unpack.
 extension ChromeWebStore {

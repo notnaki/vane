@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import vane
 import VaneCore
+import VaneUpdater
 
 /// The vertical rhythm of a pane: cards a gap apart.
 struct Pane<Content: View>: View {

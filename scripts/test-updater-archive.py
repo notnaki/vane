@@ -46,7 +46,7 @@ def patch(data, signature, offset, fmt, value):
 with tempfile.TemporaryDirectory(prefix='vane-update-archive-') as temporary:
     root = pathlib.Path(temporary)
     binary = root / 'check'
-    subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-package-name', 'vane', str(ROOT / 'Sources/Vane/UpdateArchive.swift'),
+    subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-package-name', 'vane', str(ROOT / 'Sources/VaneUpdater/UpdateArchive.swift'),
                     str(ROOT / 'Tests/UpdaterArchive/main.swift'), '-lz', '-o', str(binary)], check=True)
     good = archive([('Vane.app/', b'', stat.S_IFDIR | 0o755),
                     ('Vane.app/Contents/', b'', stat.S_IFDIR | 0o755),

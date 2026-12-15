@@ -97,7 +97,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 with tempfile.TemporaryDirectory(prefix='vane-updater-transport-') as work:
     executable = pathlib.Path(work) / 'check'
-    subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-package-name', 'vane', str(ROOT / 'Sources/Vane/UpdateDownload.swift'),
+    subprocess.run(['xcrun', 'swiftc', '-swift-version', '6', '-package-name', 'vane', str(ROOT / 'Sources/VaneUpdater/UpdateDownload.swift'),
                     str(ROOT / 'Tests/UpdaterTransport/main.swift'), '-o', str(executable)], check=True)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
