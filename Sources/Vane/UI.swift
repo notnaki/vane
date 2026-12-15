@@ -6958,10 +6958,17 @@ struct SidebarPageIcon: View {
         .frame(width: size, height: size)
         .overlay(alignment: .bottomTrailing) {
             if let checks = pr?.checks {
-                // GitHub's own favicon dot, but from the API rather than a page load.
-                Circle().fill(checks.colour)
-                    .frame(width: size * 0.4, height: size * 0.4)
-                    .offset(x: size * 0.1, y: size * 0.1)
+                // GitHub's own marks, from the API rather than a page load: a dot while
+                // running, a tick when passed, a cross when failed.
+                Group {
+                    if checks == .pending { Circle().fill(checks.colour).frame(width: size * 0.4, height: size * 0.4) }
+                    else {
+                        Image(systemName: checks == .passing ? "checkmark" : "xmark")
+                            .font(.system(size: size * 0.6, weight: .heavy))
+                            .foregroundStyle(checks.colour)
+                    }
+                }
+                .offset(x: size * 0.15, y: size * 0.15)
             }
         }
         .accessibilityHidden(true)
