@@ -213,7 +213,7 @@ private struct SwitcherCard: View {
         }
         .padding(.horizontal, Look.inset)
         .frame(width: Look.switcherCard, height: Look.switcherCardHeight)
-        .background(highlighted ? chromeTheme.barSelected : .clear, in: .rect(cornerRadius: Look.pillRadius))
+        .background(highlighted ? chromeTheme.barHighlight : .clear, in: .rect(cornerRadius: Look.pillRadius))
         .animation(Motion.reduced ? nil : Look.quick, value: highlighted)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TidyTitles.title(for: tab))

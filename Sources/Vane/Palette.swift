@@ -868,15 +868,12 @@ package struct CommandField: NSViewRepresentable {
                 Text(row.trailing).font(Look.rowText)
                     .foregroundStyle(on ? Look.barSelectedText : Look.barTrailing)
                     .lineLimit(1).layoutPriority(1)
-                // On a brand-filled row the chip turns white with the arrow in the brand
-                // colour, as Arc's does.
-                let branded = on ? row.tint : nil
+                // Arc's selected chip turns solid white, its arrow in the row's brand or Space colour.
                 Image(systemName: "arrow.right")
                     .font(Look.chipGlyph)
-                    .foregroundStyle(branded ?? (on ? Look.barSelectedText : Look.barGlyph))
+                    .foregroundStyle(on ? selectionColor : Look.barGlyph)
                     .frame(width: Look.chip, height: Look.chip)
-                    .background(branded == nil ? Look.chipFill : .white,
-                                in: .rect(cornerRadius: Look.chipRadius))
+                    .background(on ? Look.barSelectedText : Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
             }
         }
         .padding(.horizontal, Look.barRowInset)
@@ -1494,7 +1491,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
 
     private func line(_ i: Int, _ row: PaletteRow) -> some View {
         PaletteResultRow(row: row, index: i, rowCount: rows.count, selected: i == index,
-            selectionColor: activeBang == nil ? (row.tint ?? chromeTheme.barSelected) : bangColor,
+            selectionColor: activeBang == nil ? (row.tint ?? chromeTheme.barHighlight) : bangColor,
             favicons: store.favicons, animations: motion(Look.quick) != nil,
             activate: { index = i; activate() }, forget: { index = i; forget() })
     }

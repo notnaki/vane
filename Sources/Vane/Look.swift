@@ -695,8 +695,11 @@ package enum Look {
     /// already dark, and a strong grey block there reads as a button, not a highlight.
     package static let barSelected = Color.white.opacity(0.10)
     static let barHovered = Color.white.opacity(0.05)
-    /// The "→" chip (32 on 20). On the selected row Arc's chip is the row's own fill; one
-    /// step over whatever it sits on says the same thing.
+    /// The selected result row with no Space colour: Arc's grey (58 on 20). Opaque, because
+    /// the selected row's arrow is drawn in it on a white chip.
+    package static let barHighlight = Color(white: 0.23)
+    /// The "→" chip (32 on 20) on rows that are not selected; the selected row's is solid
+    /// white, with its arrow in the row's colour.
     static let chipFill = Color.white.opacity(0.05)
     /// The bar's type: a title (208 on 20), the placeholder (149), a trailing verb (97), and
     /// the selected row's, which is white.

@@ -220,7 +220,7 @@ struct WelcomeBrowserPreview: View {
             Rectangle().fill(palette.line).frame(height: 1).padding(.horizontal, Look.barInset)
             ForEach(0..<count, id: \.self) { index in
                 PaletteResultRow(row: rows[index], index: index, rowCount: count, selected: selectedResult == index,
-                    selectionColor: Look.barSelected, favicons: favicons, animations: !reduced,
+                    selectionColor: Look.barHighlight, favicons: favicons, animations: !reduced,
                     activate: { animate { selectedResult = index } }, forget: {})
             }
         }.padding(.vertical, Look.barInset)
