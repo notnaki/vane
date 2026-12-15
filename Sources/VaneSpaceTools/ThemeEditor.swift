@@ -91,7 +91,7 @@ package struct ThemeEditor: View {
                 HStack {
                     Text("Global sidebar colors are on. Choose Per Space in Colors to show this Space’s saved colors.")
                         .font(Look.footnote).fixedSize(horizontal: false, vertical: true)
-                    Button("Appearance…") { SettingsWindow.show(tab: "appearance") }
+                    Button("Colors…") { SettingsWindow.show(tab: "appearanceColors") }
                         .help("Change the sidebar color source for all windows")
                 }
             }

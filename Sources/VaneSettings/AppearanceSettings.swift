@@ -18,6 +18,24 @@ struct AppearancePane: View {
             let palette = themes.separate ? selection.editingPalette ?? scheme : scheme
             BrowserLookSettings()
             SettingsCard {
+                Button {
+                    selection.id = "appearanceColors"
+                } label: {
+                    SettingsRow("Colors", icon: "paintpalette.fill", tint: .pink) {
+                        if let color = themes[palette == .dark].sidebarColor {
+                            Circle().fill(color.color).frame(width: 14, height: 14)
+                                .overlay(Circle().strokeBorder(.secondary.opacity(0.5)))
+                                .accessibilityHidden(true)
+                        }
+                        Text(themes.usesSpaceColors ? "Per Space" : "Global").foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Colors")
+                .accessibilityValue(themes.usesSpaceColors ? "Per Space" : "Global")
+                .help("Customize sidebar, accent, command bar and empty page colors")
                 SettingsRow("Interface style", icon: "rectangle.compress.vertical", tint: .gray) {
                     Picker("Interface style", selection: $interfaceStyle) {
                         Text("Default").tag("default")
@@ -159,6 +177,134 @@ private struct BrowserLookSettings: View {
                     .offset(x: 8, y: 14)
             }
             .clipped()
+    }
+}
+
+struct BrowserColorSettings: View {
+    @ObservedObject var selection: SettingsSelection
+    @Environment(\.colorScheme) private var browserScheme
+    @Bindable private var themes = BrowserThemes.shared
+    private var scheme: ColorScheme { selection.editingPalette ?? browserScheme }
+    private var colors: Binding<BrowserColors> { themes.binding(for: scheme) }
+    private var paletteName: String { scheme == .dark ? "Dark" : "Light" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Look.inset * 1.5) {
+            SettingsCard {
+                SettingsRow("Separate colors for Light and Dark") {
+                    if themes.separate {
+                        Text("Editing").font(Look.footnote).foregroundStyle(.secondary)
+                        Picker("Palette to edit", selection: Binding(
+                            get: { scheme },
+                            set: { themes.finishPreview(); selection.editingPalette = $0 })) {
+                            Text("Light").tag(ColorScheme.light)
+                            Text("Dark").tag(ColorScheme.dark)
+                        }
+                        .labelsHidden().pickerStyle(.segmented).fixedSize()
+                        .help("Edit colors without changing the browser’s appearance.")
+                    }
+                    Toggle("Separate colors for Light and Dark", isOn: $themes.separate)
+                        .labelsHidden()
+                        .help("Turning this off uses the Light palette for both modes.")
+                }
+            }
+            sidebar
+            SettingsCard {
+                colorRow("Accent", hex: colors.accent, label: "Custom accent color")
+                colorRow("Command bar", hex: colors.command, label: "Custom command bar tint")
+            }
+            SettingsCard(divided: false) {
+                emptyPage
+            }
+        }
+        .padding(.top, Look.inset * 2)
+        .animation(Motion.reduced ? nil : Look.quick, value: themes.separate)
+        .onAppear {
+            if themes.separate && selection.editingPalette == nil { selection.editingPalette = browserScheme }
+        }
+        .onChange(of: themes.separate) {
+            selection.editingPalette = themes.separate ? browserScheme : nil
+        }
+        .onDisappear { themes.finishPreview() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            themes.finishPreview()
+        }
+    }
+
+    private var sidebar: some View {
+        let live = themes.binding(for: scheme, preview: true)
+        return SettingsCard(divided: false) {
+            HStack {
+                Text("Sidebar colors").font(.headline)
+                Spacer()
+                Picker("Sidebar color source", selection: $themes.usesSpaceColors) {
+                    Text("Global").tag(false)
+                    Text("Per Space").tag(true)
+                }
+                .labelsHidden().pickerStyle(.segmented).fixedSize()
+                .help("This choice applies to every window in both Light and Dark.")
+            }
+            .padding(.horizontal, Look.cardInset).frame(minHeight: Look.settingsRow)
+            Hairline()
+            if themes.usesSpaceColors {
+                HStack {
+                    Text("Each Space keeps its sidebar color across windows.")
+                        .font(Look.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    ManageSpacesButton()
+                }.padding(.horizontal, Look.cardInset).frame(minHeight: Look.settingsRow)
+            } else {
+                SettingsRow(themes.separate ? "All Spaces · \(paletteName)" : "All Spaces") {
+                    AppearancePalette(hex: colors.globalSwatch, customLabel: "Custom sidebar color",
+                                      resetLabel: "Default", live: live.globalSwatch)
+                }
+            }
+        }
+        .animation(Motion.reduced ? nil : Look.quick, value: themes.usesSpaceColors)
+    }
+
+    private func colorRow(_ title: String, hex: Binding<String>, label: String) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(hex.wrappedValue.isEmpty ? sidebarSource : "Custom color for all Spaces")
+                    .font(Look.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+            AppearancePalette(hex: hex, customLabel: label, resetLabel: "Follow sidebar")
+        }
+        .padding(.horizontal, Look.cardInset).padding(.vertical, Look.inset)
+    }
+
+    private var sidebarSource: String {
+        themes.usesSpaceColors ? "Follows each Space’s sidebar" : "Follows the global sidebar"
+    }
+
+    private var emptyPage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow("Empty page") {
+                Text(themes.usesSpaceColors ? "Match each Space’s sidebar" : "Match global sidebar")
+                    .font(Look.footnote).foregroundStyle(.secondary)
+                Toggle("Match sidebar color", isOn: Binding(
+                    get: { !colors.wrappedValue.separateEmpty },
+                    set: { colors.separateEmpty.wrappedValue = !$0 })).labelsHidden()
+            }
+            Hairline()
+            SettingsRow("Background for all Spaces") {
+                AppearancePalette(hex: Binding(
+                    get: { colors.wrappedValue.separateEmpty ? colors.wrappedValue.empty : "" },
+                    set: { value in
+                        var palette = colors.wrappedValue
+                        palette.empty = value
+                        palette.separateEmpty = true
+                        colors.wrappedValue = palette
+                    }),
+                    customLabel: "Custom empty page color", resetLabel: "Neutral",
+                    showsSelection: colors.wrappedValue.separateEmpty)
+            }
+        }
+        .animation(Motion.reduced ? nil : Look.quick, value: colors.wrappedValue.separateEmpty)
     }
 }
 

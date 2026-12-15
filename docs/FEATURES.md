@@ -127,8 +127,8 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 appearance.
 
 **Interface style.** **Settings → Appearance → Interface style** offers **Default** and
-**Streamlined**. Streamlined tightens the sidebar and command bar. It takes effect the
-next time Vane opens.
+**Streamlined**. Streamlined uses smaller sidebar text and tighter spacing in the sidebar
+and command bar. Switching styles updates open windows immediately.
 
 **Page frame.** Turn on **Settings → Appearance → Hide page frame** to
 remove the coloured margin around pages in the main window. With the sidebar hidden,
