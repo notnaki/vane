@@ -4,7 +4,7 @@ import XCTest
 @testable import VanePasswords
 
 @MainActor final class PasswordManagerLifetimeTests: XCTestCase {
-    override func setUp() { TestEnvironment.prepare() }
+    override func setUp() async throws { TestEnvironment.prepare() }
 
     func testExpiredAuthorizationRejectsSaveAndClearsDraft() {
         let secrets = PasswordManagerSecrets()

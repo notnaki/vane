@@ -327,9 +327,11 @@ package enum QuitAsk {
         // A run-loop block, not the main queue: terminating waits in a nested loop for the
         // saves, which finish on the main queue, and a main-queue block holds that queue.
         RunLoop.main.perform { [self] in
-            confirmed = true
-            NSApp.terminate(nil)
-            if !terminating { confirmed = false }
+            MainActor.assumeIsolated {
+                confirmed = true
+                NSApp.terminate(nil)
+                if !terminating { confirmed = false }
+            }
         }
         return true
     }

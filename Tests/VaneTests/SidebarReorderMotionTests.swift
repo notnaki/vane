@@ -81,7 +81,7 @@ import XCTest
     }
 
     /// Both tests need motion: CI runners can be in Battery Saver, which turns it off.
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         TestEnvironment.prepare()
         let mode = BatterySaver.shared.mode
         BatterySaver.shared.setMode(.off)

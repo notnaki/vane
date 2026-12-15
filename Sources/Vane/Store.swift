@@ -1554,7 +1554,7 @@ extension Store {
 }
 
 private extension StoreConnection {
-    package static func iCloudVisitCheck() -> [(String, Bool)] {
+    static func iCloudVisitCheck() -> [(String, Bool)] {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("vane-visit-check-\(UUID().uuidString).db").path
         defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
         let db = StoreConnection(path: path), profile = UUID(), url = "https://visited.example/", at = 1_700_000_000.25
@@ -1584,7 +1584,7 @@ private extension StoreConnection {
         ]
     }
 
-    package static func iCloudFolderCheck() -> [(String, Bool)] {
+    static func iCloudFolderCheck() -> [(String, Bool)] {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("vane-folder-check-\(UUID().uuidString).db").path
         defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
         let db = StoreConnection(path: path), profile = UUID()

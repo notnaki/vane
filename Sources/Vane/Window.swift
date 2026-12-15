@@ -132,7 +132,7 @@ package final class VaneWindow: NSWindow {
                 guard let self, let store else { return false }
                 return store.window === self && store.profileVisible && store.libraryOpen
             }, commit: { [weak self, weak store] in
-                guard let self, let store else { return }
+                guard let self, store != nil else { return }
                 self.committingLibraryClose = true
                 defer { self.committingLibraryClose = false }
                 commit()
