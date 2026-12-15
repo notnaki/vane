@@ -2358,9 +2358,10 @@ package struct TitleReveal: Equatable, Sendable {
         let shown = (http ?? failed).host
         CaptivePortal.check(after: error) { [weak self, weak w] portal in
             guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended,
-                  w.url?.host == shown else { return }
+                  w.url?.host == shown else { return false }
             self.portalChain = true
             w.load(URLRequest(url: portal))
+            return true
         }
         if let http {
             let sentinel = HTTPSOnly.sentinel(for: http)!
@@ -2734,6 +2735,7 @@ package struct TitleReveal: Equatable, Sendable {
             return
         }
         // The login page's own forms, links and script redirects stay on http until the network lets Apple answer.
+        if !CaptivePortal.active { portalChain = false }
         switch HTTPSOnly.decide(navigationAction, profileID: profileID, portal: portalChain && CaptivePortal.active) {
         case .allow:
             if navigationAction.targetFrame?.isMainFrame == true {
