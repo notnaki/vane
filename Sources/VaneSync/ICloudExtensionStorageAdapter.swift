@@ -1,5 +1,6 @@
 import Foundation
 import VaneCore
+import vane
 
 /// Syncs only WebExtension storage.sync. Inactive namespaces have a durable shadow
 /// and pending mutations; absence of an executing runtime is never a deletion.

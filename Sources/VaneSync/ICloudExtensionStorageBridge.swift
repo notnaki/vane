@@ -2,42 +2,7 @@ import AppKit
 import Foundation
 import WebKit
 import VaneCore
-
-/// A lease never creates a host or grants access. Its owner supplies the accepted
-/// installation/context generation check; each native enqueue rechecks that lease.
-@MainActor final class ICloudExtensionStorageLease {
-    let namespace: ICloudExtensionNamespace
-    let installationID: String
-    let context: WKWebExtensionContext
-    private let ownerCheck: @MainActor () throws -> Void
-    private var revoked = false
-    private var observers: [UUID: @MainActor () -> Void] = [:]
-    init(namespace: ICloudExtensionNamespace, installationID: String, context: WKWebExtensionContext,
-         check: @escaping @MainActor () throws -> Void) {
-        self.namespace = namespace; self.installationID = installationID
-        self.context = context; ownerCheck = check
-    }
-    func check() throws {
-        try ICloudApplyContext.check()
-        try namespace.validate()
-        guard !revoked, context.isLoaded,
-              context.hasPermission(WKWebExtension.Permission(rawValue: "storage")) else { throw CancellationError() }
-        try ownerCheck()
-    }
-    var isRevoked: Bool { revoked }
-    func observeRevocation(_ callback: @escaping @MainActor () -> Void) -> UUID {
-        let id = UUID(); observers[id] = callback
-        if revoked { callback() }
-        return id
-    }
-    func removeObserver(_ id: UUID) { observers.removeValue(forKey: id) }
-    func revoke() {
-        guard !revoked else { return }
-        revoked = true
-        let callbacks = Array(observers.values); observers = [:]
-        for callback in callbacks { callback() }
-    }
-}
+import vane
 
 /// The page contains only constant host HTML/JS and has no window. Public APIs
 /// provide get/set/remove, not CAS: checks prevent new stale enqueues, while a

@@ -18,7 +18,7 @@ import WebKit
         })
     }
 
-    static func wait(timeout: Duration = .seconds(10), pollInterval: Duration = .milliseconds(50),
+    package static func wait(timeout: Duration = .seconds(10), pollInterval: Duration = .milliseconds(50),
                      start: (@escaping @MainActor @Sendable (Error?) -> Void) -> Void,
                      check: @escaping @MainActor () throws -> Void) async throws {
         let attempt = Attempt()

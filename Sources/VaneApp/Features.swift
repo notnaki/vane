@@ -36,6 +36,7 @@ import VaneLinks
     EaselHooks.install()
     PasswordsHooks.install()
     ExtensionHooks.install()
+    ExtensionContentHooks.install()
     SettingsHooks.install()
     LiveFoldersHooks.install()
     WindowsHooks.install()

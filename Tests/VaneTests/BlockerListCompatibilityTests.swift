@@ -2,6 +2,7 @@ import Foundation
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 @testable import VaneBlocker
 import VaneCore
 

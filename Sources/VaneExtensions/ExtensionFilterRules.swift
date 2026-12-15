@@ -1,5 +1,6 @@
 import Foundation
 import VaneCore
+import vane
 
 /// The MV2 adapter translates static lists, never synchronous webRequest callbacks.
 /// Keep each exception in the same compiled list as every block it can override.

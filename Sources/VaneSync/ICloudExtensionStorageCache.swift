@@ -1,5 +1,6 @@
 import Foundation
 import VaneCore
+import vane
 
 /// Owns only canonical storage.sync JSON and pending cloud mutations. No WebKit
 /// files, permissions, vendor vault databases, or local/session namespaces enter it.
