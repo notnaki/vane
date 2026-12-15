@@ -7,11 +7,18 @@ import XCTest
 /// The Chromium APIs Vane adds (#881) called by a real installed MV3 extension, in its page
 /// and its service worker: each call must reach the host and come back with Chrome's answer,
 /// not just exist. Windowless: the store's window is never ordered in.
+/// Never comes to the front, should a tab call (`tabs.highlight`, `tabs.update`) activate its window.
+@MainActor private final class OffscreenWindow: NSWindow {
+    var fronted = 0
+    override func makeKeyAndOrderFront(_ sender: Any?) { fronted += 1 }
+    override func orderFront(_ sender: Any?) { fronted += 1 }
+}
+
 @MainActor final class ExtensionAddedAPIsEndToEndTests: XCTestCase {
     private var profile = UUID()
     private var folder: URL!
     private var store: TabStore?
-    private var window: NSWindow?
+    private var window: OffscreenWindow?
     private var server: NavigationHTTPFixture!
 
     /// One probe per namespace; each answers a short string, or `ERR: message`.
@@ -26,7 +33,7 @@ import XCTest
           await run('tabs.query', () => tab ? 'tab' : 'no tab');
           await run('bookmarks', async () => {
             const heard = new Promise(resolve => chrome.bookmarks.onCreated.addListener((id, node) => resolve(node.title)));
-            const node = await chrome.bookmarks.create({title: 'Probe ' + location.protocol, url: 'https://probe.example/' + Math.random()});
+            const node = await chrome.bookmarks.create({title: 'Probe ' + typeof document, url: 'https://probe.example/' + Math.random()});
             const found = await chrome.bookmarks.search({title: node.title});
             const tree = await chrome.bookmarks.getTree();
             const event = await within(heard);
@@ -45,8 +52,9 @@ import XCTest
           await run('topSites', async () => Array.isArray(await chrome.topSites.get()));
           await run('sessions', async () => Array.isArray(await chrome.sessions.getRecentlyClosed()));
           await run('browsingData', async () => {
-            await chrome.browsingData.removeCache({since: Date.now()});
-            return typeof (await chrome.browsingData.settings()).dataToRemove;
+            const removed = await chrome.browsingData.removeCache({since: Date.now()});
+            const {dataToRemove} = await chrome.browsingData.settings();
+            return [removed === undefined, dataToRemove !== null && typeof dataToRemove === 'object'].join();
           });
           await run('search', () => typeof chrome.search.query);
           await run('pageCapture', async () => tab ? (await chrome.pageCapture.saveAsMHTML({tabId: tab.id})).size > 0 : 'no tab');
@@ -76,15 +84,17 @@ import XCTest
           await run('system.display', async () => Array.isArray(await chrome.system.display.getInfo()));
           await run('power', async () => { chrome.power.requestKeepAwake('system'); chrome.power.releaseKeepAwake(); return 'ok'; });
           await run('idle', async () => ['active', 'idle', 'locked'].includes(await chrome.idle.queryState(60)));
-          await run('tts', async () => (await chrome.tts.getVoices()).length > 0);
+          // A macOS voice, not only the fixture's own engine voice.
+          await run('tts', async () => (await chrome.tts.getVoices()).some(voice => !voice.extensionId && voice.voiceName));
           await run('ttsEngine', () => { chrome.ttsEngine.onSpeak.addListener(() => {}); return 'listening'; });
           await run('i18n.detectLanguage', async () =>
             (await chrome.i18n.detectLanguage('Bonjour tout le monde, comment allez-vous aujourd\'hui ?')).languages[0]?.language);
           await run('storage.managed', async () => JSON.stringify(await chrome.storage.managed.get()));
           await run('tabs.zoom', async () => tab ? await chrome.tabs.getZoom(tab.id) : 'no tab');
-          await run('tabs.highlight', async () => tab ? typeof (await chrome.tabs.highlight({tabs: [tab.index]})) : 'no tab');
+          await run('tabs.highlight', async () => tab ? typeof (await chrome.tabs.highlight({tabs: [tab.index]}))?.id : 'no tab');
           await run('badgeTextColor', async () => {
-            await chrome.action.setBadgeTextColor({color: [255, 0, 0, 255]});
+            // Each context its own colour, so the worker's call cannot pass on the page's.
+            await chrome.action.setBadgeTextColor({color: typeof document === 'object' ? [255, 0, 0, 255] : [0, 0, 255, 255]});
             return (await chrome.action.getBadgeTextColor({})).join();
           });
           await run('addHostAccessRequest', async () => {
@@ -103,7 +113,7 @@ import XCTest
         "history": "true,true,true",
         "topSites": "true",
         "sessions": "true",
-        "browsingData": "object",
+        "browsingData": "true,true",
         "search": "function",
         "pageCapture": "true",
         "management": "true,true",
@@ -123,8 +133,7 @@ import XCTest
         "i18n.detectLanguage": "fr",
         "storage.managed": "{}",
         "tabs.zoom": "1",
-        "tabs.highlight": "object",
-        "badgeTextColor": "255,0,0,255",
+        "tabs.highlight": "number",
         // Chrome's own refusal: the fixture already has the probed site.
         "addHostAccessRequest": "ERR: Extension cannot add a host access request for a host it already has access to."
     ]
@@ -191,7 +200,7 @@ import XCTest
         self.store = store
         let tab = store.newBlankTab()
         // Never ordered in: the extension sees a window without one on screen.
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        let window = OffscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         self.window = window
         store.window = window
@@ -215,6 +224,9 @@ import XCTest
             XCTAssertEqual(inPage[name], value, "page: \(name)")
             XCTAssertEqual(inWorker[name], value, "worker: \(name)")
         }
+        XCTAssertEqual(inPage["badgeTextColor"], "255,0,0,255")
+        XCTAssertEqual(inWorker["badgeTextColor"], "0,0,255,255")
+        XCTAssertFalse(window.isVisible, "Nothing came on screen")
         XCTAssertTrue(inPage["userScripts"]?.hasPrefix("off: ") == true, "page: \(inPage["userScripts"] ?? "nil")")
         XCTAssertEqual(inPage["userScripts"], inWorker["userScripts"])
         XCTAssertEqual(store.tabs.count, 1, "Bridge requests never become tabs")
