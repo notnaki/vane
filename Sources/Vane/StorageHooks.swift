@@ -12,4 +12,12 @@ package enum StorageHooks {
         _ namespace: String, _ identitiesOnly: Bool) throws -> [ICloudItem] = { _, _, _, _, _ in throw CocoaError(.fileReadUnknown) }
     nonisolated(unsafe) package static var applyICloudBody: (_ db: StoreConnection, _ item: ICloudItem, _ deleting: Bool,
         _ namespace: String) throws -> Void = { _, _, _, _ in throw CocoaError(.fileWriteUnknown) }
+    /// A browser import's destination transaction, in VaneImport (`StoreImport`), filled by
+    /// `ImportHooks.install()`. Runs on the bulk writer's executor during an import, never
+    /// per frame. The default fails the import like a database error.
+    nonisolated(unsafe) package static var importBrowserData: (_ db: StoreConnection, _ visits: [(url: URL, title: String, at: Date)],
+        _ bookmarks: [BookmarkImportItem], _ cancelled: () -> Bool) -> (history: Int, bookmarks: BookmarkImportResult)? = { db, _, _, _ in
+        db.lastHistoryError = "Imports are unavailable."
+        return nil
+    }
 }

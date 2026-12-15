@@ -176,7 +176,7 @@ import WebKit
 
     /// A disk-backed Move to Space must reach a live destination before its next save.
     /// With only stashes, fingerprint validation rebuilds the destination when entered.
-    static func receiveSavedTab(_ url: URL, parked: Parked, kind: TabKind,
+    package static func receiveSavedTab(_ url: URL, parked: Parked, kind: TabKind,
                                 in space: UUID, profileID: UUID) {
         flush()
         guard let holder = TabStore.all.first(where: {

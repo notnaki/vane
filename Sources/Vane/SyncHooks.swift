@@ -13,4 +13,6 @@ import SwiftUI
     package static var resumeICloud: () -> Void = {}
     package static var iCloudPane: () -> AnyView = { AnyView(EmptyView()) }
     package static var backupPane: () -> AnyView = { AnyView(EmptyView()) }
+    /// `ProfileManager.ensureICloudProfile` (VaneSync's `ProfileICloud`). Background sync only.
+    package static var ensureICloudProfile: (ProfileManager, UUID) throws -> Void = { _, _ in throw CocoaError(.fileWriteUnknown) }
 }

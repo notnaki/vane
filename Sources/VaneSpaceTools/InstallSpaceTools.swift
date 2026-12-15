@@ -10,5 +10,9 @@ extension SpaceToolsHooks {
         }
         iconPicker = { current, pick in AnyView(SpaceIconPicker(current: current, pick: pick)) }
         siteControls = { tab in AnyView(SiteControlPopover(tab: tab)) }
+        moveTab = { Spaces.moveTab($0, to: $1, as: $2, from: $3) }
+        moveTabAsync = { await Spaces.moveTabAsync($0, to: $1, as: $2, from: $3) }
+        deleteSpace = { Spaces.deleteSpace($0, in: $1) }
+        deleteSpaceAsync = { await Spaces.deleteSpaceAsync($0, in: $1, authentication: $2) }
     }
 }

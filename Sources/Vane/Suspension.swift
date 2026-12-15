@@ -78,7 +78,7 @@ package struct Parked: Equatable, Sendable {
     }
 
     /// Opaque WebKit history and form state belong to the original profile.
-    var withoutInteractionState: Parked {
+    package var withoutInteractionState: Parked {
         var copy = self
         copy.state = nil
         return copy
@@ -760,7 +760,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
         }
 
         @discardableResult
-        static func removeAsync(space: UUID, profileID: UUID, in dir: URL) async -> Bool {
+        package static func removeAsync(space: UUID, profileID: UUID, in dir: URL) async -> Bool {
             let file = url(for: profileID, in: dir)
             guard !retired.contains(file) else { return false }
             _ = advanceCache(file, space: space)
@@ -884,7 +884,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
         }
 
         @discardableResult
-        static func remove(space: UUID, profileID: UUID, in dir: URL) -> Bool {
+        package static func remove(space: UUID, profileID: UUID, in dir: URL) -> Bool {
             let file = url(for: profileID, in: dir)
             guard !retired.contains(file) else { return false }
             legacyFiles.insert(file)
