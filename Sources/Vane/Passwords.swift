@@ -546,7 +546,7 @@ package enum Passwords {
     }
     @MainActor private static var pendingUIOperations: Set<UUID> = []
     @MainActor private static var pendingUIWaiters: [CheckedContinuation<Void, Never>] = []
-    @MainActor static var hasPendingOperations: Bool { !pendingUIOperations.isEmpty }
+    @MainActor package static var hasPendingOperations: Bool { !pendingUIOperations.isEmpty }
 
     @MainActor package static func beginUIOperation() -> PendingUIOperation? {
         guard !AppLifecycle.shared.persistenceExitInProgress else { return nil }

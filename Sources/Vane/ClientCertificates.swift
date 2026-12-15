@@ -25,7 +25,7 @@ enum ClientCertificates {
 
     // Identity references cross from the off-main metadata search to the main actor.
     // They are immutable here; only WebKit uses the chosen private key, after consent.
-    struct Candidate: @unchecked Sendable {
+    package struct Candidate: @unchecked Sendable {
         let identity: SecIdentity
         let id: String
         let title: String

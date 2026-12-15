@@ -14,7 +14,7 @@ import SwiftUI
 @MainActor package enum Motion {
     /// Run `body` with the list animation — or without any, when the user asked for less
     /// motion. Every write to the strip goes through here.
-    static func list<T>(_ body: () throws -> T) rethrows -> T {
+    package static func list<T>(_ body: () throws -> T) rethrows -> T {
         try animate(Look.list, body)
     }
 
@@ -45,7 +45,7 @@ import SwiftUI
     }
 
     /// Acknowledgement and policy cancellation must also override an inherited spring.
-    static func instant<T>(_ body: () throws -> T) rethrows -> T {
+    package static func instant<T>(_ body: () throws -> T) rethrows -> T {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         instantDepth += 1

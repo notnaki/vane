@@ -3,9 +3,9 @@ import WebKit
 
 /// Shared snapshot writer. Foundation stages an atomic write beside the destination,
 /// so a failed write cannot truncate the last completed snapshot.
-enum SnapshotPersistence {
+package enum SnapshotPersistence {
     @discardableResult
-    static func write(_ data: Data, to url: URL,
+    package static func write(_ data: Data, to url: URL,
                       onFailure: (Error) -> Void = { _ in },
                       writer: (Data, URL, Data.WritingOptions) throws -> Void = {
                           try $0.write(to: $1, options: $2)

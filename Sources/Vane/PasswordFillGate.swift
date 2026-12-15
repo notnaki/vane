@@ -9,7 +9,7 @@ import LocalAuthentication
 /// asks once. Locking the screen, sleeping or switching user ends it.
 @MainActor package final class PasswordFillGate {
     /// Raises the prompt and returns how to take it off screen again, if it can be.
-    typealias Authenticator = @MainActor (String, @escaping @MainActor (Bool) -> Void) -> (@MainActor () -> Void)?
+    package typealias Authenticator = @MainActor (String, @escaping @MainActor (Bool) -> Void) -> (@MainActor () -> Void)?
 
     package static let shared = PasswordFillGate()
     static let grace: Duration = .seconds(300)

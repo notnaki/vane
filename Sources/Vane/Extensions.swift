@@ -134,7 +134,7 @@ import VaneCore
 
     /// Cloud transfers publish only inactive revisions. Existing hosts stop the old
     /// runtime before any accepted bytes or approval metadata can change.
-    static func prepareICloudImport(profileID: UUID, identity: String) throws {
+    package static func prepareICloudImport(profileID: UUID, identity: String) throws {
         guard profileID != Profile.incognito.id, let host = hosts[profileID] else { return }
         guard let entry = host.records.first(where: { $0.value.identity.lowercased() == identity.lowercased() }) else { return }
         host.cancelOperation(entry.key)
@@ -145,7 +145,7 @@ import VaneCore
 
     /// Do not create a host here: import must never start an extension or initialize
     /// WebKit for an otherwise unopened profile. Normal startup observes disabled keys.
-    static func reloadICloudInstallations(profileID: UUID) throws {
+    package static func reloadICloudInstallations(profileID: UUID) throws {
         guard profileID != Profile.incognito.id, let host = hosts[profileID] else { return }
         let updated = try host.codeStore.records()
         for (path, _) in host.records where updated[path] == nil {
@@ -1671,7 +1671,7 @@ import VaneCore
         return data
     }
 
-    static func validate(_ folder: URL, data: Data? = nil) throws -> [String: Any] {
+    package static func validate(_ folder: URL, data: Data? = nil) throws -> [String: Any] {
         let data = try data ?? readManifest(folder)
         guard let manifest = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw Failure("manifest.json is not valid JSON.")
@@ -1696,8 +1696,8 @@ import VaneCore
     /// Security-scoped bookmarks, isolated by profile.
     static let baseKey = "extensionFolders"
     static let identifiersKey = "extensionIdentifiers"
-    static let namesKey = "extensionNames"
-    nonisolated static let disabledKey = "extensionDisabled"
+    package static let namesKey = "extensionNames"
+    package nonisolated static let disabledKey = "extensionDisabled"
     static let bookmarksKey = "extensionBookmarks"
 
     /// Per profile, so an extension installed in one profile is not loaded into another.

@@ -1,7 +1,10 @@
+import vane
+import VaneAI
+import VaneCore
+import VanePasswords
 import Foundation
 import Combine
 import CryptoKit
-import VaneCore
 
 struct ICloudRemoteTab: Codable, Equatable, Identifiable, Sendable {
     var id: String

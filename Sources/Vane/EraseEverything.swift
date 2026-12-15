@@ -48,7 +48,7 @@ import VaneCore
                 // `exit`, not `terminate`: termination saves would recreate erased files.
                 exit(0)
             } catch let failure as LibraryPartlyErased {
-                ICloudController.halted = true  // holds even if the user turns iCloud back on
+                SyncHooks.setICloudHalted(true)  // holds even if the user turns iCloud back on
                 // The data folder is half gone: autosave and iCloud would write a broken
                 // library back (and sync its losses), so they stay stopped until relaunch.
                 let alert = StyledAlert()
@@ -61,7 +61,7 @@ import VaneCore
                 // Failed before the data folder was touched (web data or Keychain): the
                 // library is intact, so the writers stopped for the wipe start again.
                 Crash.resumeAutosave()
-                ICloudController.resumeIfRunning()
+                SyncHooks.resumeICloud()
                 let failure = StyledAlert()
                 failure.alertStyle = .critical
                 failure.messageText = "Vane could not erase everything"
@@ -85,7 +85,7 @@ import VaneCore
         // the session autosave timer, and iCloud sync (waiting out a sync in flight, whose
         // journal and apply writes land in the data directory).
         Crash.stopAutosave()
-        await ICloudController.suspendIfRunning()
+        await SyncHooks.suspendICloud()
         FavouritePreviews.shared.preferencesChanged()
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         for id in ProfileManager.shared.profiles.map(\.id) {

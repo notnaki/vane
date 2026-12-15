@@ -701,7 +701,7 @@ extension NSApplication {
     private struct Page {
         let tab: Tab
         let web: WKWebView
-        let url: URL
+        package let url: URL
         /// The address as the page gave it, for comparing with what the page gives later.
         let href: String
         let scroll: CGPoint

@@ -21,7 +21,7 @@ package enum AIProvider: String, CaseIterable, Codable, Sendable {
         case .custom: ""
         }
     }
-    var defaultModel: String {
+    package var defaultModel: String {
         switch self {
         case .apple, .custom, .chatGPT: ""
         case .groq: "openai/gpt-oss-20b"

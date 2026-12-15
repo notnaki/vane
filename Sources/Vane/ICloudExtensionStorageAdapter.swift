@@ -3,9 +3,9 @@ import VaneCore
 
 /// Syncs only WebExtension storage.sync. Inactive namespaces have a durable shadow
 /// and pending mutations; absence of an executing runtime is never a deletion.
-@MainActor final class ICloudExtensionStorageAdapter: ICloudAdapter {
-    let categories: Set<ICloudCategory> = [.extensionSyncData]
-    private(set) var pendingExtensionCount = 0
+@MainActor package final class ICloudExtensionStorageAdapter: ICloudAdapter {
+    package let categories: Set<ICloudCategory> = [.extensionSyncData]
+    package private(set) var pendingExtensionCount = 0
     private let profiles: @MainActor () -> [UUID]
     private let ensureProfile: @MainActor (UUID) throws -> Void
     private let installed: @MainActor () async throws -> [ICloudExtensionInstallation]
@@ -14,7 +14,7 @@ import VaneCore
     private var working = false
     private var accountBound = false
 
-    init(directory: URL = Store.directory,
+    package init(directory: URL = Store.directory,
          profileIDs: (@MainActor () -> [UUID])? = nil,
          ensureProfile: (@MainActor (UUID) throws -> Void)? = nil,
          installed: (@MainActor () async throws -> [ICloudExtensionInstallation])? = nil,
@@ -43,7 +43,7 @@ import VaneCore
         }
     }
 
-    func bindAccount(_ account: String, fresh: Bool = false) async throws {
+    package func bindAccount(_ account: String, fresh: Bool = false) async throws {
         guard !working else { throw ICloudFailure.unavailable("An extension sync operation is already in progress. Retry after it finishes.") }
         working = true; defer { working = false }
         accountBound = false
@@ -53,7 +53,7 @@ import VaneCore
         accountBound = true
     }
 
-    static func wake() { ICloudController.requestSyncIfRunning() }
+    static func wake() { SyncHooks.requestSync() }
     nonisolated static func item(namespace: ICloudExtensionNamespace, key: String, value: Data) throws -> ICloudItem {
         try ICloudExtensionStorageJSON.item(namespace: namespace, key: key, value: value)
     }
@@ -81,7 +81,7 @@ import VaneCore
         pendingExtensionCount = entries.filter { !$0.pending.isEmpty }.count
     }
 
-    func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
+    package func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
         guard enabled.contains(.extensionSyncData) else { return [] }
         guard !working else { throw ICloudFailure.unavailable("An extension sync operation is already in progress. Retry after it finishes.") }
         working = true; defer { working = false }
@@ -118,7 +118,7 @@ import VaneCore
         return result
     }
 
-    func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
+    package func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
         guard enabled.contains(.extensionSyncData) else { return }
         guard !working else { throw ICloudFailure.unavailable("An extension sync operation is already in progress. Retry after it finishes.") }
         working = true; defer { working = false }

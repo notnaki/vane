@@ -1,8 +1,11 @@
+import vane
+import VaneAI
+import VaneCore
+import VanePasswords
 import AppKit
 import Combine
 import CloudKit
 import Foundation
-import VaneCore
 
 @MainActor package final class ICloudController: ObservableObject {
     private static var activeInstance: ICloudController?

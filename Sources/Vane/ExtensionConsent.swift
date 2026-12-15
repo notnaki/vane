@@ -5,7 +5,7 @@ import WebKit
 /// The reviewed manifest access, independently of WebKit's session/runtime grants.
 /// Exact pattern comparisons deliberately err toward another review rather than silently
 /// treating a wider host or path wildcard as already approved.
-struct ExtensionAccess: Codable, Equatable, Sendable {
+package struct ExtensionAccess: Codable, Equatable, Sendable {
     let permissions: Set<String>
     let sites: Set<String>
 
@@ -24,12 +24,12 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
         return manifest["manifest_version"] as? Int == 3 ? required : required.intersection([ExtensionDebuggerAPI.permission])
     }
 
-    @MainActor init(_ ext: WKWebExtension) {
+    @MainActor package init(_ ext: WKWebExtension) {
         permissions = Set(ext.requestedPermissions.map(\.rawValue)).union(Self.vaneProvided(by: ext.manifest))
         sites = Set(ext.requestedPermissionMatchPatterns.union(ext.allRequestedMatchPatterns).map(\.string))
     }
 
-    init(permissions: Set<String>, sites: Set<String>) {
+    package init(permissions: Set<String>, sites: Set<String>) {
         self.permissions = permissions
         self.sites = sites
     }
@@ -163,7 +163,7 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
 }
 
 @MainActor package enum ExtensionConsent {
-    nonisolated static let baseKey = "extensionConsent.v1"
+    package nonisolated static let baseKey = "extensionConsent.v1"
 
     struct NativeMessagingErrorReview { let name: String }
 
@@ -223,7 +223,7 @@ struct ExtensionAccess: Codable, Equatable, Sendable {
         defaults.set(records, forKey: key)
     }
 
-    static func remove(for folder: URL, profileID: UUID, in defaults: UserDefaults = .vane) {
+    package static func remove(for folder: URL, profileID: UUID, in defaults: UserDefaults = .vane) {
         let key = ProfileManager.defaultsKey(baseKey, profileID)
         var records = defaults.dictionary(forKey: key) ?? [:]
         records.removeValue(forKey: folder.resolvingSymlinksInPath().path)

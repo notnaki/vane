@@ -1,3 +1,7 @@
+import vane
+import VaneAI
+import VaneCore
+import VanePasswords
 import AppKit
 import SwiftUI
 

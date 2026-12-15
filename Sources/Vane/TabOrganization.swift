@@ -20,7 +20,7 @@ import Combine
         let rows: [Row]
     }
     private struct Record {
-        var id: UUID
+        package var id: UUID
         var url: URL?
         var home: URL?
         var kind: TabKind

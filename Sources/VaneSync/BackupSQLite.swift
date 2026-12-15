@@ -1,7 +1,10 @@
+import vane
+import VaneAI
+import VaneCore
+import VanePasswords
 import Foundation
 import SQLite3
 import CryptoKit
-import VaneCore
 
 enum BackupSQLite {
     private static let tables = [("bookmarks", ["id", "url", "title", "at", "folder_id"]),

@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneSync
 import VaneCore
 
 /// Real repositories and the launch transaction share one synthetic, isolated library.

@@ -12,11 +12,11 @@ import WebKit
 // ponytail: no messaging from a user script world (`configureWorld({messaging: true})` fails)
 // and a world's `csp` is kept but not applied: WebKit has no per-world policy. `execute`
 // runs in the top frame only and does not wait for a returned promise.
-@MainActor enum ExtensionUserScriptsAPI {
+@MainActor package enum ExtensionUserScriptsAPI {
     nonisolated static let permission = "userScripts"
     nonisolated static let flag = "globalThis[Symbol.for('vane.userScripts')] = true;"
     private nonisolated static let allowedKey = "extensionUserScriptsAllowed"
-    nonisolated static let storeKey = "extensionUserScripts"
+    package nonisolated static let storeKey = "extensionUserScripts"
 
     /// Pages share one user content controller, so the flag goes by the page's extension host.
     nonisolated static func pageFlag(hosts: Set<String>) -> String {

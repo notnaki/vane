@@ -366,11 +366,11 @@ package struct Profile: Identifiable, Codable, Equatable, Hashable {
 package struct Space: Identifiable, Codable, Equatable {
     package let id: UUID
     package var name: String
-    var profileID: UUID
+    package var profileID: UUID
     package var tabURLs: [URL]
     /// The Favourites grid. The key is `pinnedURLs` because it predates the split between
     /// Favourites and Pinned; renaming it would drop every existing space's grid.
-    var pinnedURLs: [URL]
+    package var pinnedURLs: [URL]
     /// Arc's Pinned section — the list rows between the space's name and the New Tab
     /// divider. Optional so a spaces.json written before the split still decodes.
     package var pinnedTabURLs: [URL]?
@@ -378,7 +378,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// still decodes — an Optional property gets `decodeIfPresent` for free. `icon` is an SF
     /// Symbol name or emoji, `appearance` is "light"/"dark" (nil follows the system) and `tint` is how
     /// strongly `colorHex` washes over the window ground, 0…1.
-    var colorHex: String?
+    package var colorHex: String?
     package var icon: String?
     package var appearance: String?
     package var tint: Double?
@@ -386,7 +386,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// colour, kept in step by `Spaces.setThemeColors`, so a space written before the theme
     /// editor could hold more than one still reads as a one-colour theme and everything that
     /// only knows about one — the footer dot, the toast, the Spaces menu — is untouched.
-    var colors: [String]?
+    package var colors: [String]?
     /// Unclipped Display P3 colours; absent in older backups.
     var themePalette: [ThemeColor]? = nil
     /// Preset harmony survives neutral endpoints, where RGB no longer retains hue.
@@ -437,15 +437,15 @@ package struct Space: Identifiable, Codable, Equatable {
     package let directory: URL
     /// A sandboxed manager touches only files under `directory` — never the keychain, the
     /// shared caches, UserDefaults or WebKit's data stores. `check()` uses one.
-    let sandboxed: Bool
+    package let sandboxed: Bool
 
     @Published package private(set) var profiles: [Profile] = []
     lazy var chromeObservation = ProfileChromeObservation(manager: self)
-    struct SaveFailure: Identifiable, Equatable {
-        enum Target: Hashable { case profiles, deletion, spaces(UUID), unreadableSpaces(UUID) }
-        let id: Target
+    package struct SaveFailure: Identifiable, Equatable {
+        package enum Target: Hashable { case profiles, deletion, spaces(UUID), unreadableSpaces(UUID) }
+        package let id: Target
         let message: String
-        let canRetry: Bool
+        package let canRetry: Bool
         let details: String?
 
         var title: String {
@@ -457,13 +457,13 @@ package struct Space: Identifiable, Codable, Equatable {
             }
         }
     }
-    @Published private(set) var saveFailures: [SaveFailure] = []
-    @Published private(set) var hasUnsavedProfileChanges = false
+    @Published package private(set) var saveFailures: [SaveFailure] = []
+    @Published package private(set) var hasUnsavedProfileChanges = false
     /// Invalidates Library cards in every window when any profile saves its Spaces.
-    @Published private(set) var spacesRevision = 0
+    @Published package private(set) var spacesRevision = 0
     /// A folder shape stored outside spaces.json changed (legacy Spaces keep theirs in
     /// defaults). Cached Space snapshots must reload, as for a metadata write.
-    func shapesChanged() { spacesRevision += 1 }
+    package func shapesChanged() { spacesRevision += 1 }
     /// One order for every profile's Spaces: what the swipe, the footer dots and Manage
     /// Spaces walk. Empty until the first reorder, which is each profile's own order, one
     /// profile after another. It only decides how profiles interleave; within a profile
@@ -472,7 +472,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// Saved in profiles.json, which backups already carry, and synced as one record
     /// (`ICloudItem.isSpaceOrder`). Not part of `spacesRevision`: moving a Space
     /// past another profile's changes no Space, so it must not revoke an open editor.
-    @Published private(set) var spaceOrder: [UUID] = []
+    @Published package private(set) var spaceOrder: [UUID] = []
     @Published private var activeID: UUID = ProfileManager.defaultID
     /// A damaged existing list is kept for recovery; no mutation may replace it with a
     /// newly invented default profile.
@@ -595,7 +595,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// Recapture the current list, including edits made since the first failure. Never
     /// replay a rejected deletion or overwrite a list we could not read at launch.
     @discardableResult
-    func retryProfileSave() -> Bool {
+    package func retryProfileSave() -> Bool {
         guard hasUnsavedProfileChanges else { return true }
         return persist()
     }
@@ -712,7 +712,7 @@ package struct Space: Identifiable, Codable, Equatable {
         if !sandboxed {
             EaselWindow.forget(id)
             // Every recovery point holds this profile's history and Easels too.
-            Task { await BackupController.shared.forgetRecoveryPoints() }
+            Task { await SyncHooks.forgetRecoveryPoints() }
         }
         TidyTitles.forget(id)
         ClosedTabs.forget(profileID: id)
@@ -732,7 +732,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// Deletes the profile and everything that belongs to it. Refuses to delete the last
     /// one — a browser with no profile has nowhere to put a tab.
     @discardableResult
-    func deleteAsync(_ id: UUID) async -> Bool {
+    package func deleteAsync(_ id: UUID) async -> Bool {
         guard !AppLifecycle.shared.persistenceExitInProgress else { return false }
         activeTransactions += 1; defer { finishTransaction() }
         guard profiles.count > 1, let i = profiles.firstIndex(where: { $0.id == id }) else { return false }
@@ -788,7 +788,7 @@ package struct Space: Identifiable, Codable, Equatable {
         if !sandboxed {
             EaselWindow.forget(id)
             // Every recovery point holds this profile's history and Easels too.
-            Task { await BackupController.shared.forgetRecoveryPoints() }
+            Task { await SyncHooks.forgetRecoveryPoints() }
         }
         TidyTitles.forget(id)
         ClosedTabs.forget(profileID: id)
@@ -924,7 +924,7 @@ package struct Space: Identifiable, Codable, Equatable {
     // Every per-profile name is "the old name + suffix", and the default profile's suffix is
     // empty. That single rule is what makes an upgrade a no-op.
 
-    nonisolated static func suffix(_ id: UUID) -> String {
+    package nonisolated static func suffix(_ id: UUID) -> String {
         id == defaultID ? "" : "-" + id.uuidString.lowercased()
     }
 
@@ -944,7 +944,7 @@ package struct Space: Identifiable, Codable, Equatable {
         dir.appendingPathComponent("favicons\(suffix(id))", isDirectory: true)
     }
 
-    nonisolated static func defaultsKey(_ base: String, _ id: UUID) -> String { base + suffix(id) }
+    package nonisolated static func defaultsKey(_ base: String, _ id: UUID) -> String { base + suffix(id) }
 
     // MARK: Website data store
 
@@ -1058,13 +1058,13 @@ package struct Space: Identifiable, Codable, Equatable {
     }
 
     /// Deleted while this app has been running. Its writers refuse every write.
-    func wasDeleted(_ id: UUID) -> Bool { deletedProfileIDs.contains(id) }
+    package func wasDeleted(_ id: UUID) -> Bool { deletedProfileIDs.contains(id) }
 
     /// Failed writes leave the committed list intact and publish a recovery warning even
     /// when a caller ignores the result. Transactional callers must retry their action;
     /// queuing these bytes could later replay a cancelled deletion or profile transfer.
     @discardableResult
-    func saveSpaces(_ spaces: [Space], for profileID: UUID) -> Bool {
+    package func saveSpaces(_ spaces: [Space], for profileID: UUID) -> Bool {
         // Direct metadata writers also reject stale continuations after profile removal.
         guard !deletedProfileIDs.contains(profileID) else { return false }
         let owned = spaces.filter { $0.profileID == profileID }.map { space in
@@ -1198,7 +1198,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// entries than any library could own. Unknown ids stay; `Spaces.strip` skips them, and
     /// the Space they name may simply not have arrived on this Mac yet.
     static let spaceOrderLimit = 10_000
-    static func validSpaceOrder(_ ids: [UUID]) -> [UUID] {
+    package static func validSpaceOrder(_ ids: [UUID]) -> [UUID] {
         var seen = Set<UUID>()
         return Array(ids.filter { seen.insert($0).inserted }.prefix(spaceOrderLimit))
     }
@@ -1206,7 +1206,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// Replace the global order. False only when profiles.json could not be written; the
     /// order is kept in memory either way, like every other unsaved profile change.
     @discardableResult
-    func saveSpaceOrder(_ ids: [UUID]) -> Bool {
+    package func saveSpaceOrder(_ ids: [UUID]) -> Bool {
         let order = Self.validSpaceOrder(ids)
         guard order != spaceOrder else { return true }
         spaceOrder = order
@@ -1312,7 +1312,7 @@ package struct Space: Identifiable, Codable, Equatable {
         guard activeTransactions == 0 else { return }
         let waiting = transactionWaiters; transactionWaiters = []; waiting.forEach { $0.resume() }
     }
-    func waitForTransactions() async {
+    package func waitForTransactions() async {
         while activeTransactions > 0 { await withCheckedContinuation { transactionWaiters.append($0) } }
     }
     private var movingSpace = false
@@ -1748,7 +1748,7 @@ package struct Space: Identifiable, Codable, Equatable {
 
 // Committed, identity-preserving entry points for portable library reconciliation.
 extension ProfileManager {
-    func ensureICloudProfile(_ id: UUID) throws {
+    package func ensureICloudProfile(_ id: UUID) throws {
         try ICloudApplyContext.check()
         guard profileListReadable, !deletedProfileIDs.contains(id), id != Profile.incognito.id else { throw CocoaError(.fileReadCorruptFile) }
         if profiles.contains(where: { $0.id == id }) { return }
@@ -1756,7 +1756,7 @@ extension ProfileManager {
         try mergeICloudProfile(Profile(id: id, name: "Synced profile"), placeholder: true)
     }
 
-    func mergeICloudProfile(_ profile: Profile, position: Int? = nil, placeholder: Bool = false) throws {
+    package func mergeICloudProfile(_ profile: Profile, position: Int? = nil, placeholder: Bool = false) throws {
         guard profile.id != Profile.incognito.id, !deletedProfileIDs.contains(profile.id), profileListReadable else {
             throw CocoaError(.fileWriteUnknown)
         }
@@ -1779,7 +1779,7 @@ extension ProfileManager {
         return markers
     }
 
-    func markICloudPlaceholder(_ id: UUID, category: String, placeholder: Bool, profileID: UUID? = nil) throws {
+    package func markICloudPlaceholder(_ id: UUID, category: String, placeholder: Bool, profileID: UUID? = nil) throws {
         try ICloudApplyContext.check()
         var markers = try iCloudPlaceholders()
         let key = profileID.map { category + ":" + $0.uuidString.lowercased() } ?? category
@@ -1792,12 +1792,12 @@ extension ProfileManager {
         iCloudPlaceholderCache = markers
     }
 
-    func isICloudPlaceholder(_ id: UUID, category: String, profileID: UUID? = nil) throws -> Bool {
+    package func isICloudPlaceholder(_ id: UUID, category: String, profileID: UUID? = nil) throws -> Bool {
         let key = profileID.map { category + ":" + $0.uuidString.lowercased() } ?? category
         return try iCloudPlaceholders()[key]?.contains(id) == true
     }
 
-    func committedICloudSpaces(for id: UUID) throws -> [Space] {
+    package func committedICloudSpaces(for id: UUID) throws -> [Space] {
         let file = Self.spacesURL(for: id, in: directory)
         do {
             let spaces = try JSONDecoder().decode([Space].self, from: Data(contentsOf: file))
@@ -1806,7 +1806,7 @@ extension ProfileManager {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
     }
 
-    func commitICloudProfiles() throws {
+    package func commitICloudProfiles() throws {
         guard profileListReadable, retryProfileSave() else { throw CocoaError(.fileWriteUnknown) }
     }
 }

@@ -1,7 +1,10 @@
+import vane
+import VaneAI
+import VaneCore
+import VanePasswords
 import AppKit
 import Combine
 import UniformTypeIdentifiers
-import VaneCore
 
 struct BackupCandidate: Identifiable, Sendable {
     var id: UUID { archive.id }

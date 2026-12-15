@@ -3,16 +3,21 @@ import Combine
 import Foundation
 import VaneCore
 
+// An extension, so the struct keeps its memberwise initializer for vane's own callers.
+extension FilterSubscription {
+    package init(id: UUID, url: URL) { self.init(id: id, url: url, text: "") }
+}
+
 package struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
     package var id = UUID()
-    var url: URL
-    var text = ""
-    var etag: String?
-    var lastModified: String?
-    var lastAttempt: Date?
-    var lastSuccess: Date?
-    var lastError: String?
-    var report: BlockerReport?
+    package var url: URL
+    package var text = ""
+    package var etag: String?
+    package var lastModified: String?
+    package var lastAttempt: Date?
+    package var lastSuccess: Date?
+    package var lastError: String?
+    package var report: BlockerReport?
 
     func isDue(at now: Date) -> Bool {
         if lastError != nil, let lastAttempt { return now.timeIntervalSince(lastAttempt) >= 3600 }
@@ -82,7 +87,7 @@ package struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
         self.loading = nil
     }
 
-    func iCloudSnapshot() async throws -> [FilterSubscription] {
+    package func iCloudSnapshot() async throws -> [FilterSubscription] {
         await gate.acquire(); defer { gate.release() }
         await finishLoading()
         guard !loadFailed, storageError == nil else { throw BlockerFiles.Failure(storageError ?? "Filter subscriptions need recovery.") }
@@ -91,13 +96,13 @@ package struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
 
     /// Merges individual subscriptions without fetching remote URLs or replacing the
     /// document. Compilation and durability use the existing subscription transaction.
-    func mergeICloudSubscription(_ item: FilterSubscription?, deleting id: UUID) async throws {
+    package func mergeICloudSubscription(_ item: FilterSubscription?, deleting id: UUID) async throws {
         try await modifyICloudSubscription(id) { _ in item }
     }
 
     /// Resolve a portable field patch against the latest accepted source under the
     /// same gate as fetch/compile. A snapshot taken before acquisition is insufficient.
-    func modifyICloudSubscription(_ id: UUID,
+    package func modifyICloudSubscription(_ id: UUID,
                                  update: @escaping @Sendable (FilterSubscription?) throws -> FilterSubscription?) async throws {
         let admission = ICloudApplyContext.admission
         try ICloudApplyContext.check()
@@ -220,7 +225,7 @@ package struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
         else { try await validate(text); try admission?.check(); try await persist(candidate) }
     }
 
-    nonisolated static func usableText(_ response: Response) throws -> String {
+    package nonisolated static func usableText(_ response: Response) throws -> String {
         try preparedResponse(response).0
     }
 

@@ -2,6 +2,11 @@ import SwiftUI
 
 /// A folder in Arc's Pinned section: a name, a glyph and whether it is folded shut. It holds
 /// no children — see `Pins` for why.
+// An extension, so the struct keeps its memberwise initializer for vane's own callers.
+extension Folder {
+    package init(id: UUID, name: String) { self.init(id: id, name: name, collapsed: false) }
+}
+
 package struct Folder: Identifiable, Codable, Equatable, Sendable {
     package var id = UUID()
     package var name: String
@@ -11,7 +16,7 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
     var icon = Folder.defaultIcon
     var collapsed = false
     /// Optional so sessions saved before folder locks continue to decode.
-    var requiresAuthentication: Bool? = nil
+    package var requiresAuthentication: Bool? = nil
     /// What fills the folder, when something other than the user does. Absent on every
     /// ordinary folder and on every folder saved before Live Folders existed — which is why
     /// it is an Optional with a default rather than a `kind` every folder has to answer.
@@ -30,7 +35,7 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
     /// `[String] = []` here would make every folder saved before today fail to decode — the
     /// whole Pinned section with it. nil and [] both mean "this folder has put nothing
     /// anywhere"; `GitHub.mine` takes it as a list and never sees the difference.
-    var owned: [String]? = nil
+    package var owned: [String]? = nil
     /// The pull requests this folder has been told to stop showing, by url: the ones whose
     /// row the user took out by hand — unpinned, dragged elsewhere, archived, its tab closed.
     /// Without it the next refresh finds the pull request still open, sees no row for it, and
@@ -40,7 +45,7 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
     /// Optional for exactly the reason `owned` is — a non-optional default would make every
     /// folder saved before today fail to decode — and nil and [] both mean "nothing hidden".
     /// See `GitHub.dismissed`.
-    var dismissed: [String]? = nil
+    package var dismissed: [String]? = nil
     /// The extension that made this folder through `chrome.tabs.group`, by its base URL's
     /// host. Only such a folder is an extension's to change or empty away; a folder the
     /// user made stays theirs. See ExtensionTabGroups.swift. Optional for the reason above.
@@ -101,11 +106,15 @@ package struct Pins: Codable, Equatable, Sendable {
         /// The folder this row sits in, nil at the top of the Pinned section. Always a
         /// folder that appears *earlier* in the array, which is what makes every walk up
         /// the parent chain terminate.
-        var parent: UUID?
+        package var parent: UUID?
         /// A new live row previewed until its folder is opened. Stored on the entry so
         /// duplicate URLs keep their own arrival state through save and restoration.
         /// Optional keeps shapes saved before arrival previews decodable.
         var liveArrival: Bool? = nil
+
+        package init(row: Row, parent: UUID? = nil, liveArrival: Bool? = nil) {
+            self.row = row; self.parent = parent; self.liveArrival = liveArrival
+        }
 
         package var id: String {
             switch row {
@@ -117,13 +126,14 @@ package struct Pins: Codable, Equatable, Sendable {
             if case .folder(let f) = row { return f }
             return nil
         }
-        var tab: String? {
+        package var tab: String? {
             if case .tab(let t) = row { return t }
             return nil
         }
     }
 
     package var entries: [Entry] = []
+    package init(entries: [Entry] = []) { self.entries = entries }
 
     /// Three levels of folder. See the type's own note.
     package static let maxDepth = 2
@@ -132,13 +142,13 @@ package struct Pins: Codable, Equatable, Sendable {
 
     package var isEmpty: Bool { entries.isEmpty }
 
-    func index(of id: String) -> Int? { entries.firstIndex { $0.id == id } }
-    func index(of folder: UUID) -> Int? { index(of: folder.uuidString) }
+    package func index(of id: String) -> Int? { entries.firstIndex { $0.id == id } }
+    package func index(of folder: UUID) -> Int? { index(of: folder.uuidString) }
     package func folder(_ id: UUID) -> Folder? { index(of: id).flatMap { entries[$0].folder } }
 
     /// The folders a row sits inside, innermost first. Bounded by the array's length so a
     /// corrupt file cannot spin here.
-    func ancestors(of i: Int) -> [UUID] {
+    package func ancestors(of i: Int) -> [UUID] {
         var out: [UUID] = []
         var next = entries[i].parent
         while let p = next, out.count <= entries.count, let j = index(of: p) {
@@ -197,7 +207,7 @@ package struct Pins: Codable, Equatable, Sendable {
     }
 
     /// The tabs inside a folder, however deeply. "Archive all tabs in folder" is this list.
-    func tabs(in folder: UUID) -> [String] {
+    package func tabs(in folder: UUID) -> [String] {
         guard let i = index(of: folder) else { return [] }
         return entries[subtree(at: i)].compactMap(\.tab)
     }
@@ -403,7 +413,7 @@ package struct Pins: Codable, Equatable, Sendable {
     /// Arc's "Delete Folder": the folder goes, its tabs do not. Direct children take the
     /// folder's own parent and stay exactly where they were sitting, so the list does not
     /// reshuffle under a menu click.
-    mutating func remove(folder id: UUID) {
+    package mutating func remove(folder id: UUID) {
         guard let i = index(of: id) else { return }
         let up = entries[i].parent
         for j in entries.indices where entries[j].parent == id { entries[j].parent = up }
@@ -411,14 +421,14 @@ package struct Pins: Codable, Equatable, Sendable {
     }
 
     /// A tab that stopped being pinned. Tabs have nothing under them, so this is one line.
-    mutating func remove(tab id: String) { entries.removeAll { $0.id == id } }
+    package mutating func remove(tab id: String) { entries.removeAll { $0.id == id } }
 
     /// A folder and everything under it, taken out of the section — half of dragging one
     /// across the divider. The rows keep their order and their nesting, and the folder itself
     /// comes out parentless, because whatever it was sitting in is not going with it. The
     /// other half is `entries += rows` and then a `put`, which is `relocate` doing the
     /// depth check it always does. See `TabStore.moved`.
-    mutating func lift(folder id: UUID) -> [Entry] {
+    package mutating func lift(folder id: UUID) -> [Entry] {
         guard let i = index(of: id) else { return [] }
         let range = subtree(at: i)
         var rows = Array(entries[range])
@@ -436,6 +446,7 @@ package struct Pins: Codable, Equatable, Sendable {
     package struct Spot: Equatable, Sendable {
         var parent: UUID?
         var index: Int
+        package init(parent: UUID? = nil, index: Int) { self.parent = parent; self.index = index }
     }
 
     func spot(of id: String) -> Spot? {
@@ -506,7 +517,7 @@ package struct Pins: Codable, Equatable, Sendable {
     /// Bring the section in line with the tabs that are actually pinned: forget rows whose
     /// tab has gone, and take in any pinned tab nothing knows about yet — at the top level,
     /// at the end, which is where `TabStore.move` drops one.
-    mutating func sync(tabs live: [String]) {
+    package mutating func sync(tabs live: [String]) {
         let known = Set(live)
         entries.removeAll { entry in entry.tab.map { !known.contains($0) } ?? false }
         let have = Set(tabs)
@@ -555,7 +566,7 @@ package struct Pins: Codable, Equatable, Sendable {
     /// The same shape with every tab renamed — ids to urls on the way to disk, urls to ids
     /// on the way back. A tab the mapping has no answer for is dropped; an empty folder is
     /// kept, because an empty folder is a thing the user made on purpose.
-    func mapped(_ name: (String) -> String?) -> Pins {
+    package func mapped(_ name: (String) -> String?) -> Pins {
         var out = Pins()
         for entry in entries {
             switch entry.row {
@@ -1137,7 +1148,7 @@ extension TabStore {
     /// Take in any tab that has just joined a section with a shape, and forget any that has
     /// left one. Called after every move, drop and close, so neither shape ever names a tab
     /// that is not in its section any more.
-    func syncShapes() {
+    package func syncShapes() {
         var nextPins = pins, nextToday = todayShape
         nextPins.sync(tabs: tabs.filter { $0.kind == .pinned }.map(\.id.uuidString))
         nextToday.sync(tabs: tabs.filter { $0.kind == .today }.map(\.id.uuidString))
@@ -1241,7 +1252,7 @@ extension TabStore {
     /// Pure, over the two values, so `selfcheck --pure` proves the whole move without a
     /// window: `move(folder:from:to:at:)` is this plus the tabs' kinds, the strip and the
     /// two saves.
-    nonisolated static func moved(folder id: UUID, from source: Pins, to dest: Pins,
+    package nonisolated static func moved(folder id: UUID, from source: Pins, to dest: Pins,
                                   at spot: Pins.Spot) -> (from: Pins, to: Pins)? {
         guard !source.holdsLive(id) else { return nil }
         var from = source, to = dest

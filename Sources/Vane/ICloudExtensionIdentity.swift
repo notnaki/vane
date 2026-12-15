@@ -2,8 +2,8 @@ import Foundation
 import VaneCore
 
 /// Portable package identity is independent of a Mac's existing WebKit runtime ID.
-enum ICloudExtensionIdentity {
-    static func portableID(_ record: ExtensionCodeStore.Record, profile: UUID) -> String {
+package enum ICloudExtensionIdentity {
+    package static func portableID(_ record: ExtensionCodeStore.Record, profile: UUID) -> String {
         if let safari = record.safari {
             return ICloudIdentity.uuid("safari/" + profile.uuidString.lowercased() + safari.key).uuidString.lowercased()
         }
@@ -26,7 +26,7 @@ struct ICloudExtensionNamespace: Codable, Hashable, Sendable {
     }
 }
 
-struct ICloudExtensionInstallation: Sendable {
+package struct ICloudExtensionInstallation: Sendable {
     var namespace: ICloudExtensionNamespace
     var installationID: String
 }
@@ -37,20 +37,20 @@ enum ICloudExtensionStorageExpected: Codable, Equatable, Sendable {
     case unknown, absent, value(Data)
 }
 
-struct ICloudExtensionStorageMutation: Codable, Equatable, Sendable {
+package struct ICloudExtensionStorageMutation: Codable, Equatable, Sendable {
     var key: String
     var value: Data?
     var expected: ICloudExtensionStorageExpected
 }
 
-@MainActor protocol ICloudExtensionStorageSession: AnyObject {
+@MainActor package protocol ICloudExtensionStorageSession: AnyObject {
     func check() throws
     func read() async throws -> [String: Data]
     func apply(_ mutations: [ICloudExtensionStorageMutation]) async throws -> [String: Data]
     func close()
 }
 
-enum ICloudExtensionStorageJSON {
+package enum ICloudExtensionStorageJSON {
     static let itemBytes = 8192
     static let namespaceBytes = 102400
     static let keyCount = 512

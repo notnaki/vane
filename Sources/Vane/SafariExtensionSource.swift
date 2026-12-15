@@ -4,29 +4,32 @@ import Darwin
 
 /// Only identities obtained from Apple-anchored, resource-verified code signatures
 /// become Safari runtime IDs. Info.plist team claims and loose manifests never do.
-struct SafariExtensionSource: Codable, Equatable, Sendable {
-    let appBundleID: String
-    let extensionBundleID: String
-    let teamID: String
-    var appPath: String
-    let signatureHash: String
+package struct SafariExtensionSource: Codable, Equatable, Sendable {
+    package init(appBundleID: String, extensionBundleID: String, teamID: String, appPath: String, signatureHash: String) {
+        self.appBundleID = appBundleID; self.extensionBundleID = extensionBundleID; self.teamID = teamID; self.appPath = appPath; self.signatureHash = signatureHash
+    }
+    package let appBundleID: String
+    package let extensionBundleID: String
+    package let teamID: String
+    package var appPath: String
+    package let signatureHash: String
 
     var runtimeID: String { "\(extensionBundleID) (\(teamID))" }
-    var key: String { "/safari-extension/\(teamID)/\(extensionBundleID)" }
-    var isValid: Bool {
+    package var key: String { "/safari-extension/\(teamID)/\(extensionBundleID)" }
+    package var isValid: Bool {
         Self.validBundleID(appBundleID) && Self.validBundleID(extensionBundleID)
             && teamID.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil
             && signatureHash.range(of: #"^[a-f0-9]{40,128}$"#, options: .regularExpression) != nil
             && appPath.hasPrefix("/") && URL(fileURLWithPath: appPath).pathExtension.lowercased() == "app"
     }
 
-    func matches(_ other: Self) -> Bool {
+    package func matches(_ other: Self) -> Bool {
         appBundleID == other.appBundleID && extensionBundleID == other.extensionBundleID && teamID == other.teamID
     }
 
-    struct Candidate: Sendable {
-        let source: SafariExtensionSource
-        let bundleURL: URL
+    package struct Candidate: Sendable {
+        package let source: SafariExtensionSource
+        package let bundleURL: URL
         let certificateCommonName: String
     }
 
@@ -143,7 +146,7 @@ struct SafariExtensionSource: Codable, Equatable, Sendable {
 
     /// Prefer the selected app while it remains installed. If moved/replaced, resolve
     /// by the saved signed identity, never by filename or an unverified bundle ID.
-    @MainActor func resolve() async throws -> Candidate {
+    @MainActor package func resolve() async throws -> Candidate {
         guard isValid else { throw ExtensionCodeStore.Problem("Saved Safari extension identity is invalid.") }
         let original = URL(fileURLWithPath: appPath)
         let urls = [original] + NSWorkspace.shared.urlsForApplications(withBundleIdentifier: appBundleID)

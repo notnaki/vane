@@ -5,7 +5,7 @@ import WebKit
 /// answers live in memory only and disappear when the tab closes. One-time grants
 /// belong to a single tab document and are never written to defaults.
 @MainActor package enum SitePermissions {
-    enum Kind: String, CaseIterable, Hashable, Sendable {
+    package enum Kind: String, CaseIterable, Hashable, Sendable {
         case camera, microphone, cameraAndMicrophone, location
         /// A `window.open` nothing the user did asked for. Never prompted: Ask is "block it
         /// and say so", Allow opens it, Block drops it quietly. See `Tab.createWebViewWith`.

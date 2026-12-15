@@ -693,7 +693,7 @@ import WebKit
     @MainActor struct Cache {
         private struct Entry {
             var preview: Preview
-            var at: Date
+            package var at: Date
             var seq: Int
         }
         private var entries: [String: Entry] = [:]

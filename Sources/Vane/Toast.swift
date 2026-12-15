@@ -191,7 +191,7 @@ import SwiftUI
 /// Slots preserve the sidebar's media-player spacing and the Library's footer placement
 /// without mounting a second copy of the live toast or its accessibility actions.
 struct ToastBounds: PreferenceKey {
-    enum Target: Hashable { case page, sidebar, library, sidebarCovered }
+    package enum Target: Hashable { case page, sidebar, library, sidebarCovered }
     static let defaultValue: [Target: Anchor<CGRect>] = [:]
     static func reduce(value: inout [Target: Anchor<CGRect>],
                        nextValue: () -> [Target: Anchor<CGRect>]) {

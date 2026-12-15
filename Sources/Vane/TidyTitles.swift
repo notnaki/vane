@@ -357,20 +357,20 @@ import Foundation
     /// goes back to being read from the url through `title(for:)` and its locked-row check,
     /// rather than becoming the row's own. Any other saved name stays the row's own, so
     /// renaming the row still renames only that row.
-    static func restoredName(_ saved: String, at url: URL, in profileID: UUID, besides tab: Tab? = nil) -> String? {
+    package static func restoredName(_ saved: String, at url: URL, in profileID: UUID, besides tab: Tab? = nil) -> String? {
         !saved.isEmpty && saved == override(for: url, in: profileID)
             && shadowsLockedRow(url, in: profileID, besides: tab) ? nil : saved
     }
 
     /// nil clears it and hands the tab back to the tidier.
-    static func rename(_ url: URL, in profileID: UUID, to name: String?) {
+    package static func rename(_ url: URL, in profileID: UUID, to name: String?) {
         let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         put(overrideKey, profileID, url.absoluteString,
             (trimmedName?.isEmpty ?? true) ? nil : trimmedName)
         if trimmedName?.isEmpty ?? true { put(lockedRenameKey, profileID, url.absoluteString, nil) }
     }
 
-    static func rename(_ tab: Tab, to name: String?) {
+    package static func rename(_ tab: Tab, to name: String?) {
         if tab.workspaceName != nil {
             tab.workspaceName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             TabStore.savePins(owning: tab)
@@ -544,7 +544,7 @@ import Foundation
     /// ponytail: live windows only (stores, their stashed Spaces). A locked folder in a Space
     /// no window has loaded this session does not shadow; reading every saved shape on each
     /// title is the upgrade if that matters. Stores with nothing locked cost one cached lookup.
-    static func shadowsLockedRow(_ url: URL, in profileID: UUID, besides tab: Tab?) -> Bool {
+    package static func shadowsLockedRow(_ url: URL, in profileID: UUID, besides tab: Tab?) -> Bool {
         if dict(lockedRenameKey, profileID)[url.absoluteString] != nil, !(tab.map(isProtectedRow) ?? false) { return true }
         return liveLockedRowShares(url, in: profileID, besides: tab)
     }

@@ -18,7 +18,7 @@ import UniformTypeIdentifiers
 /// API for one caller; if a third caller ever needs dated rows, move it into Store.
 package enum Export {
 
-    enum Kind: Sendable {
+    package enum Kind: Sendable {
         case bookmarks, historyJSON, historyCSV, passwords
     }
 

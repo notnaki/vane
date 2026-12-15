@@ -96,7 +96,7 @@ import AppKit
         persistence.enqueue(stamp)
     }
 
-    static func flushPersistence() async -> Bool { await persistence.flush() }
+    package static func flushPersistence() async -> Bool { await persistence.flush() }
 
     /// Called once at launch, before the first window. The Dock tile belongs to the running
     /// process, so a chosen icon has to be put back every time — and `Updater` replaces the

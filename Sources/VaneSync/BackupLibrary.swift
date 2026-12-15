@@ -1,6 +1,9 @@
+import vane
+import VaneAI
+import VaneCore
+import VanePasswords
 import Foundation
 import Darwin
-import VaneCore
 
 struct BackupPreview: Sendable {
     struct ProfileSummary: Identifiable, Sendable {

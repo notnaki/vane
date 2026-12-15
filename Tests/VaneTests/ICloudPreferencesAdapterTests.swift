@@ -3,6 +3,7 @@ import WebKit
 import Synchronization
 import XCTest
 @testable import vane
+@testable import VaneSync
 import VaneCore
 
 final class ICloudPreferencesAdapterTests: XCTestCase {

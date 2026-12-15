@@ -734,7 +734,7 @@ extension Library {
     }
     private static var movingProfiles: Set<UUID> = []
     private static var moveWaiters: [CheckedContinuation<Void, Never>] = []
-    static func waitForMoves() async {
+    package static func waitForMoves() async {
         while !movingProfiles.isEmpty { await withCheckedContinuation { moveWaiters.append($0) } }
     }
     /// UI transfers persist the destination before removing the source row. The synchronous

@@ -136,7 +136,7 @@ import WebKit
 
 /// Per profile: what extensions asked of the toolbar and the user. Lost with the extension.
 @MainActor final class ExtensionExtrasState {
-    struct Key: Hashable { let context: ObjectIdentifier; let tab: Tab.ID? }
+    package struct Key: Hashable { let context: ObjectIdentifier; let tab: Tab.ID? }
     struct AccessRequest { let origin: String; let pattern: WKWebExtension.MatchPattern? }
     private(set) var badgeTextColors: [Key: [Int]] = [:]
     private var requests: [Key: AccessRequest] = [:]

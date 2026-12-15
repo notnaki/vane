@@ -11,7 +11,7 @@ import SwiftUI
 /// still revalidate against their existing synchronous stores.
 @MainActor final class LibrarySpaceCatalog: ObservableObject {
     package struct Entry: Equatable {
-        let space: Space
+        package let space: Space
         let pinned: Pins?
         let today: Pins?
 

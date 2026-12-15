@@ -650,7 +650,7 @@ struct PaletteRow: Identifiable {
 /// Internal, not private: the find bar needs the same three things (selected on open, Return
 /// and Shift-Return seen first, focus that stays put), only smaller.
 struct CommandField: NSViewRepresentable {
-    enum Key {
+    package enum Key {
         case up, down, enter, shiftEnter, commandEnter, tab, escape, forget, backspace
         /// A delete removed only the highlighted inline completion; what was typed is unchanged.
         case dismissCompletion

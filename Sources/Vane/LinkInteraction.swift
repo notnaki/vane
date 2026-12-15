@@ -6,7 +6,7 @@ enum LinkInteraction {
     nonisolated static func allows(_ destination: URL, from source: URL?) -> Bool {
         !destination.isFileURL || source?.isFileURL == true
     }
-    enum Target: String, Equatable, Sendable { case main, newWindow, subframe }
+    package enum Target: String, Equatable, Sendable { case main, newWindow, subframe }
     package enum Action: Equatable, Sendable {
         case navigate, tab(focus: Bool), split, little, peek
         /// WebKit must construct this page with its opener-linked configuration.

@@ -17,7 +17,7 @@ import SwiftUI
 
     /// Every "clear all history" entry point: the live database, then local recovery points.
     static func clearAll(_ store: Store) async -> Bool {
-        do { try await BackupController.shared.clearHistory(store, since: nil); return true }
+        do { try await SyncHooks.clearHistory(store, nil); return true }
         catch {
             let alert = StyledAlert()
             alert.symbol = "clock.arrow.circlepath"

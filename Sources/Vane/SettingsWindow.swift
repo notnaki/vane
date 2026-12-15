@@ -220,7 +220,7 @@ package enum LinkTarget {
         .init(id: "appearance", title: "Appearance", icon: "paintpalette",
               pane: { _ in AnyView(AppearancePane()) }),
         .init(id: "icloud", title: "iCloud", icon: "icloud",
-              pane: { _ in AnyView(ICloudSettings(controller: .shared)) }),
+              pane: { _ in SyncHooks.iCloudPane() }),
         .init(id: "advanced", title: "Advanced", icon: "slider.horizontal.3",
               pane: { AnyView(AdvancedPane(selection: $0)) }),
         .init(id: "animations", title: "UI Animations", icon: "waveform.path", parent: "advanced",
@@ -479,7 +479,7 @@ struct FullHeaderDisclosureStyle: DisclosureGroupStyle {
 }
 
 /// A compact category whose controls and explanations appear only when requested.
-struct SettingsDisclosure<Content: View>: View {
+package struct SettingsDisclosure<Content: View>: View {
     let title: String
     let summary: String
     let icon: String
@@ -488,7 +488,7 @@ struct SettingsDisclosure<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
-    init(_ title: String, summary: String, icon: String, tint: Color,
+    package init(_ title: String, summary: String, icon: String, tint: Color,
          @ViewBuilder content: () -> Content) {
         self.title = title
         self.summary = summary
@@ -497,7 +497,7 @@ struct SettingsDisclosure<Content: View>: View {
         self.content = content()
     }
 
-    var body: some View {
+    package var body: some View {
         DisclosureGroup(isExpanded: Binding(get: { expanded }, set: { value in
             if reduceMotion { expanded = value }
             else { Motion.animate(Look.quick) { expanded = value } }
@@ -1701,7 +1701,7 @@ private struct AdvancedPane: View {
 
             SettingsDisclosure("Backup and Restore", summary: "Export your library and recover saved data",
                                icon: "externaldrive.fill", tint: .green) {
-                BackupSettings(controller: .shared)
+                SyncHooks.backupPane()
             }
 
             SettingsDisclosure("Reset Vane", summary: "Erase all browsing data and settings",

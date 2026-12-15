@@ -3,21 +3,28 @@ import VaneCore
 
 /// Address-only sidebar state. No WebKit archives or website data belong here.
 package struct SpaceLayout: Codable, Equatable {
-    struct Page: Codable, Equatable, Identifiable {
-        var id: UUID
-        var url: URL
-        var kind: TabKind
-        var title: String
-        var customName: String?
-        var home: URL? = nil
-        var savedURL: URL { kind == .today ? url : home ?? url }
+    package struct Page: Codable, Equatable, Identifiable {
+        package var id: UUID
+        package var url: URL
+        package var kind: TabKind
+        package var title: String
+        package var customName: String?
+        package var home: URL? = nil
+        package init(id: UUID, url: URL, kind: TabKind, title: String, customName: String? = nil, home: URL? = nil) {
+            self.id = id; self.url = url; self.kind = kind; self.title = title; self.customName = customName; self.home = home
+        }
+        package var savedURL: URL { kind == .today ? url : home ?? url }
     }
-    var tabs: [Page]
-    var pins: Pins
-    var today: Pins
+    package var tabs: [Page]
+    package var pins: Pins
+    package var today: Pins
     package var splits: [Split.Saved]
     var selected: UUID?
-    var omitted: Int = 0
+    package var omitted: Int = 0
+
+    package init(tabs: [Page], pins: Pins, today: Pins, splits: [Split.Saved], selected: UUID? = nil, omitted: Int = 0) {
+        self.tabs = tabs; self.pins = pins; self.today = today; self.splits = splits; self.selected = selected; self.omitted = omitted
+    }
 
     var protectedFolders: [Folder] {
         (pins.entries + today.entries).compactMap(\.folder).filter { $0.requiresAuthentication == true }
@@ -27,7 +34,7 @@ package struct SpaceLayout: Codable, Equatable {
         guard protectedFolders.allSatisfy({ unlocked.contains($0.id) }) else { throw WorkspaceError.authentication }
     }
 
-    func validate(template: Bool = false) throws {
+    package func validate(template: Bool = false) throws {
         let ids = Set(tabs.map(\.id))
         guard tabs.count <= 10_000, ids.count == tabs.count, omitted >= 0,
               tabs.allSatisfy({ $0.kind != .favourite && TabAddress.restorable($0.url)
@@ -156,14 +163,14 @@ package struct SpaceLayout: Codable, Equatable {
         return out
     }
 
-    func matches(_ space: Space) -> Bool {
+    package func matches(_ space: Space) -> Bool {
         tabs.filter { $0.kind == .today }.map(\.savedURL) == space.tabURLs
             && tabs.filter { $0.kind == .pinned }.map(\.savedURL) == (space.pinnedTabURLs ?? [])
     }
 
     /// Older disk editors change URL lists. Keep surviving occurrence identities and
     /// chrome when those edits append/remove rows, rather than discarding the layout.
-    func reconciled(with space: Space) -> SpaceLayout {
+    package func reconciled(with space: Space) -> SpaceLayout {
         var out = self
         var remaining = tabs
         out.tabs = [TabKind.pinned, .today].flatMap { kind in
@@ -194,7 +201,7 @@ package struct SpaceLayout: Codable, Equatable {
     }
 }
 
-struct WorkspaceTemplate: Codable, Equatable, Identifiable {
+package struct WorkspaceTemplate: Codable, Equatable, Identifiable {
     struct Appearance: Codable, Equatable {
         var colorHex: String?
         var icon: String?
@@ -211,9 +218,9 @@ struct WorkspaceTemplate: Codable, Equatable, Identifiable {
             space.tint = tint; space.colors = colors; space.grain = grain
         }
     }
-    var id = UUID()
+    package var id = UUID()
     var name: String
-    var profileID: UUID
+    package var profileID: UUID
     var modified = Date()
     var appearance: Appearance
     var layout: SpaceLayout
@@ -235,7 +242,7 @@ enum WorkspaceError: LocalizedError {
     }
 }
 
-@MainActor final class WorkspaceTemplates {
+@MainActor package final class WorkspaceTemplates {
     struct Disk: Codable {
         var version = 1
         var profileID: UUID
@@ -243,13 +250,13 @@ enum WorkspaceError: LocalizedError {
     }
     let manager: ProfileManager
     private let writer: (Data, URL) -> Bool
-    init(manager: ProfileManager, writer: @escaping (Data, URL) -> Bool = { SnapshotPersistence.write($0, to: $1) }) {
+    package init(manager: ProfileManager, writer: @escaping (Data, URL) -> Bool = { SnapshotPersistence.write($0, to: $1) }) {
         self.manager = manager; self.writer = writer
     }
-    nonisolated static func url(profile: UUID, directory: URL) -> URL {
+    package nonisolated static func url(profile: UUID, directory: URL) -> URL {
         directory.appendingPathComponent("space-templates\(ProfileManager.suffix(profile)).json")
     }
-    nonisolated static func validate(_ data: Data, profile: UUID) throws -> [WorkspaceTemplate] {
+    package nonisolated static func validate(_ data: Data, profile: UUID) throws -> [WorkspaceTemplate] {
         let disk: Disk
         do { disk = try JSONDecoder().decode(Disk.self, from: data) }
         catch { throw WorkspaceError.damaged }
@@ -266,7 +273,7 @@ enum WorkspaceError: LocalizedError {
     private func checkProfile(_ profile: UUID) throws {
         guard profile != Profile.incognito.id, manager.profiles.contains(where: { $0.id == profile }) else { throw WorkspaceError.profile }
     }
-    func load(profile: UUID) throws -> [WorkspaceTemplate] {
+    package func load(profile: UUID) throws -> [WorkspaceTemplate] {
         try checkProfile(profile)
         let file = Self.url(profile: profile, directory: manager.directory)
         do { return try Self.validate(Data(contentsOf: file), profile: profile) }
@@ -337,7 +344,7 @@ enum WorkspaceError: LocalizedError {
 
 extension WorkspaceTemplates {
     /// Merge one entity through the existing validator and atomic writer.
-    func mergeICloudTemplate(_ template: WorkspaceTemplate?, id: UUID, profile: UUID) throws {
+    package func mergeICloudTemplate(_ template: WorkspaceTemplate?, id: UUID, profile: UUID) throws {
         try ICloudApplyContext.check()
         var all = try load(profile: profile)
         let locked = Set(all.first { $0.id == id }?.layout.protectedFolders.map(\.id) ?? [])

@@ -27,7 +27,7 @@ package struct ChromeWebStore: Codable, Equatable, Sendable {
         id = candidate
     }
 
-    static func validID(_ id: String) -> Bool { id.utf8.count == 32 && id.utf8.allSatisfy { (97...112).contains($0) } }
+    package static func validID(_ id: String) -> Bool { id.utf8.count == 32 && id.utf8.allSatisfy { (97...112).contains($0) } }
     static func isStoreURL(_ url: URL) -> Bool {
         url.scheme == "https" && url.host == "chromewebstore.google.com"
             && url.user == nil && url.password == nil && (url.port == nil || url.port == 443)

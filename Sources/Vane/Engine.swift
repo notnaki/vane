@@ -532,7 +532,7 @@ struct TitleReveal: Equatable, Sendable {
         return fresh
     }
     /// Frozen per-row name for a workspace copy; empty explicitly restores the page title.
-    @Published var workspaceName: String?
+    @Published package var workspaceName: String?
     @Published package var title = "New Tab"
     @Published private(set) var easelSession: EaselSession?
     var easelID: UUID? { easelSession?.selected }
@@ -1648,7 +1648,7 @@ struct TitleReveal: Equatable, Sendable {
     /// Restore a row whose current page may differ from the page its pinned row stands for.
     /// `park` deliberately treats its url as home, which is right for a row that never
     /// wandered; the session and the Space sidecar are the two sources that know both values.
-    func restore(url: URL, home: URL?, parked: Parked) {
+    package func restore(url: URL, home: URL?, parked: Parked) {
         var parked = parked
         if Crash.didCrashLastLaunch || parked.needsRecovery {
             // Restart/fallback recovery opens the saved URL when shown. Discard opaque
@@ -3540,7 +3540,7 @@ package struct Stash {
     /// runs inside the window, so a store write it makes synchronously is hidden from chrome:
     /// defer such writes to the next turn.
     private(set) var selectionPublications = 0
-    var sharingReady = false
+    package var sharingReady = false
     var sharedUpdateQueued = false
     @Published package var tabs: [Tab] = [] { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
     /// The tab whose row is a name field right now. One at a time, per window — and one
@@ -4410,7 +4410,7 @@ package struct Stash {
 
     /// Configure a row without publishing membership or waking a page. Bulk restores
     /// commit tabs and shapes after every saved row has been prepared.
-    func makeBlankTab(as kind: TabKind, id: UUID = UUID()) -> Tab {
+    package func makeBlankTab(as kind: TabKind, id: UUID = UUID()) -> Tab {
         let tab = Tab(id: id, isPrivate: isPrivate, profileID: profileID)
         tab.sharedSpaceID = currentSpaceID
         wire(tab)
@@ -5415,7 +5415,7 @@ package struct Stash {
 
     /// Same thing a `spaceRevision` bump does, for the code outside `update(space:)` that
     /// edits `spaces.json` directly — a move, a reorder, a delete.
-    func spacesChanged() { spaceRevision += 1 }
+    package func spacesChanged() { spaceRevision += 1 }
 
     /// Sign of the move from the current Space to `space` along the sidebar's strip — which
     /// runs across every profile, so a step into the next profile's first Space still slides
@@ -5443,7 +5443,7 @@ package struct Stash {
 
     /// A space can pin its window to light or dark; nil follows the system, which is what
     /// every window did before spaces had a look.
-    func applySpaceAppearance() {
+    package func applySpaceAppearance() {
         switch isPrivate ? "dark" : chromeSpace?.appearance {
         case "light": window?.appearance = NSAppearance(named: .aqua)
         case "dark":  window?.appearance = NSAppearance(named: .darkAqua)

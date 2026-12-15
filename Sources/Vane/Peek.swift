@@ -28,8 +28,8 @@ import WebKit
 /// Reopen Last Peek brings back.
 @MainActor package enum Peek {
 
-    struct Identity: Equatable {
-        let origin: String
+    package struct Identity: Equatable {
+        package let origin: String
         let fullURL: String
         let glyph: String
         let connection: String

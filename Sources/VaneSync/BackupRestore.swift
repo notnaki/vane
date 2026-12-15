@@ -1,7 +1,10 @@
+import vane
+import VaneAI
+import VaneCore
+import VanePasswords
 import Foundation
 import Darwin
 import Synchronization
-import VaneCore
 
 final class BackupDirectoryLock: @unchecked Sendable {
     let directory: URL

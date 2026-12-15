@@ -8,7 +8,7 @@ import Foundation
         let profileName: String
         let origin: String
         let boost: SiteBoost
-        var id: ID { ID(profile: profileID, origin: origin) }
+        package var id: ID { ID(profile: profileID, origin: origin) }
     }
 
     static func entries(profiles: [Profile], query: String = "") -> [Entry] {

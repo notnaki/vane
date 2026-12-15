@@ -215,10 +215,10 @@ package enum QuitAsk {
     /// Quiesce new user intent while accepted writes and recovery handoff finish.
     /// External ingress remains FIFO queued and is released if the handoff is cancelled.
     @discardableResult
-    func beginPersistenceExit() -> Bool {
+    package func beginPersistenceExit() -> Bool {
         guard !persistenceExitInProgress else { return false }
         persistenceExitInProgress = true
-        ICloudController.quiesceIfRunning()
+        SyncHooks.quiesceICloud()
         Store.setAdmissionPaused(true)
         bootstrapIngress.block()
         exitEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [
@@ -244,11 +244,11 @@ package enum QuitAsk {
         exitProgress?.orderOut(nil); exitProgress = nil
         if let monitor = exitEventMonitor { NSEvent.removeMonitor(monitor); exitEventMonitor = nil }
     }
-    func endPersistenceExit() {
+    package func endPersistenceExit() {
         allowPersistenceExitDialog()
         persistenceExitInProgress = false
         Store.setAdmissionPaused(false)
-        ICloudController.resumeIfRunning()
+        SyncHooks.resumeICloud()
         if bootstrapTask == nil { bootstrapIngress.complete() }
     }
 
@@ -357,7 +357,7 @@ package enum QuitAsk {
         let passwordDeleteFailures = PasswordsHooks.pendingDeletionFailures()
         Task { [self] in
             var succeeded = true
-            await ICloudController.suspendIfRunning()
+            await SyncHooks.suspendICloud()
             await ImportOperations.drain()
             await PendingSessionTransactions.drain()
             await ProfileManager.shared.waitForTransactions()
@@ -370,7 +370,7 @@ package enum QuitAsk {
             if !(await PasswordsHooks.finishPendingDeletionForQuit(passwordDeleteFailures)) { succeeded = false }
             if !(await AppIcon.flushPersistence()) { succeeded = false }
             await PerformanceLog.shared.saveNow()
-            if !(await ICloudController.finishIfRunning()) { succeeded = false }
+            if !(await SyncHooks.finishICloud()) { succeeded = false }
             await UpdaterHooks.markHealthyLaunch()
             if succeeded && !discarding {
                 if !(await Crash.markCleanAsync()) { succeeded = false }

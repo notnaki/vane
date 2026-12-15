@@ -334,18 +334,18 @@ import Darwin
     /// One row on disk. Filename, destination, source, size, bytes received, state and
     /// completion date, per the brief; plus the name of the resume blob in `resumeDir`
     /// and a folder bookmark so this row remains accessible after the profile moves on.
-    struct Record: Codable, Equatable, Sendable {
-        var id = UUID()
+    package struct Record: Codable, Equatable, Sendable {
+        package var id = UUID()
         package var name: String
         var destination: URL?
-        var source: URL?
-        var total: Int64 = 0
+        package var source: URL?
+        package var total: Int64 = 0
         var received: Int64 = 0
         /// running | paused | done | missing | failed. A string, not the enum, so a future
         /// state cannot make an old JSON file undecodable.
-        var state: String
+        package var state: String
         var reason: String = ""
-        var completed: Date?
+        package var completed: Date?
         var resumeFile: String?
         var destinationBookmark: Data?
         var destinationBookmarkIsFile: Bool?
@@ -2709,7 +2709,7 @@ import Darwin
 extension Downloads {
     /// Sync reads only a successfully committed owner snapshot. Unlike the interactive
     /// best-effort autosave, this boundary propagates disk errors to the sync controller.
-    static func committedICloudHistory(profileID: UUID, directory: URL) throws -> [Record] {
+    package static func committedICloudHistory(profileID: UUID, directory: URL) throws -> [Record] {
         guard profileID != Profile.incognito.id else { return [] }
         let file = listURL(for: profileID, in: directory)
         if let manager = cache[profileID], manager.directory.standardizedFileURL == directory.standardizedFileURL {

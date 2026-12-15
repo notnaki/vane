@@ -5,6 +5,7 @@ import VaneDevices
 import VaneEasel
 import VaneImport
 import VanePasswords
+import VaneSync
 import VaneUpdater
 import AppKit
 import LocalAuthentication

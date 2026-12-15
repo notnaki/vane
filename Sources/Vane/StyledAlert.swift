@@ -13,7 +13,7 @@ import SwiftUI
     package final class Button: ObservableObject {
         var title: String
         /// "\r" is the default button, "\u{1b}" the cancel one, "" neither — as on NSButton.
-        var keyEquivalent: String
+        package var keyEquivalent: String
         var hasDestructiveAction = false
         /// Live: a type-to-confirm field can enable the button while the card is up.
         @Published var isEnabled = true
@@ -25,7 +25,7 @@ import SwiftUI
     package var alertStyle: NSAlert.Style = .warning
     /// An SF Symbol. Nil picks one from `alertStyle`.
     package var symbol: String?
-    var accessoryView: NSView?
+    package var accessoryView: NSView?
     /// SwiftUI content under the text, for screens that are more than a question.
     package var accessory: AnyView?
     /// What `accessory` says, as plain text, for code holding only the window (tests that
@@ -35,10 +35,10 @@ import SwiftUI
     let suppressionButton: NSButton? = NSButton(checkboxWithTitle: "Don’t ask again", target: nil, action: nil)
     private(set) var buttons: [Button] = []
     /// Content width; grows to fit a wider accessory view.
-    var width: CGFloat = 380
+    package var width: CGFloat = 380
     /// Asked before a button press closes the card; false keeps it open (the caller shows
     /// why in its accessory). Nil closes on every press, as NSAlert does.
-    var shouldClose: ((NSApplication.ModalResponse) -> Bool)?
+    package var shouldClose: ((NSApplication.ModalResponse) -> Bool)?
 
     /// The card's window, which knows its card: tests and accessibility tooling holding only
     /// the sheet can reach `press(_:)` and the text.

@@ -1,8 +1,11 @@
+import vane
+import VaneAI
+import VaneCore
+import VanePasswords
 import Foundation
 import CryptoKit
 import Synchronization
 import WebKit
-import VaneCore
 
 /// Portable preferences are a positive allowlist. Security decisions, paths, bookmarks,
 /// credentials, local sync controls and opaque WebKit databases never enter this adapter.

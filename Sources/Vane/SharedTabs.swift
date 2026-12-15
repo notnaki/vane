@@ -88,7 +88,7 @@ import WebKit
         store.syncShapes()
     }
 
-    static func synchronize(from store: TabStore) {
+    package static func synchronize(from store: TabStore) {
         guard store.sharingReady, store.sharesTabs, !updating else { return }
         updating = true
         defer { updating = false }
@@ -244,7 +244,7 @@ import WebKit
     }
 
     /// Closing a window or dropping a stash releases only pages nobody else holds.
-    static func release(_ tabs: [Tab], excluding store: TabStore? = nil) {
+    package static func release(_ tabs: [Tab], excluding store: TabStore? = nil) {
         guard !tabs.isEmpty else { return }
         let retained = Set(TabStore.all.filter { $0 !== store }.flatMap(\.everyTab)
             .map(ObjectIdentifier.init))

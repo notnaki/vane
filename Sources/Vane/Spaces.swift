@@ -344,7 +344,7 @@ package enum Spaces {
 
     /// Any profile has a Touch ID folder, saved or live, not unlocked this session. A backup
     /// export carries them all.
-    @MainActor static var hasProtectedFolders: Bool {
+    @MainActor package static var hasProtectedFolders: Bool {
         let manager = ProfileManager.shared, auth = FolderAuthentication.shared
         func locked(_ folders: [Folder], _ profile: UUID) -> Bool {
             let grants = auth.grants(for: profile)

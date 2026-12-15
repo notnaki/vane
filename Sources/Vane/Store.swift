@@ -84,7 +84,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
     /// Any write to this store landed (history or bookmarks): what `chrome.bookmarks` watches.
     static let wrote = Notification.Name("vane.storeWrote")
     /// Pages whose last visit went: `urls`, or `all` when history was cleared outright.
-    static let visitsRemoved = Notification.Name("vane.visitsRemoved")
+    package static let visitsRemoved = Notification.Name("vane.visitsRemoved")
 
     /// One open connection per profile, kept for the life of the process.
     private static var cache: [UUID: Store] = [:]
@@ -94,7 +94,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
     /// Quit/restore stop new user imports, while late accepted navigation/title changes
     /// enter the replay log. The lifecycle owner drains and checks this log before exit.
     private(set) static var admissionPaused = false
-    static var hasUnflushedWrites: Bool { ImportOperations.hasPendingOperations || !retirements.isEmpty || cache.values.contains { $0.hasPendingWrites } }
+    package static var hasUnflushedWrites: Bool { ImportOperations.hasPendingOperations || !retirements.isEmpty || cache.values.contains { $0.hasPendingWrites } }
 
     static func setAdmissionPaused(_ paused: Bool) {
         admissionPaused = paused
@@ -271,7 +271,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
 
     /// All queued writes retain their source order. Failed writes and their suffix remain
     /// available for retry; no navigation is discarded after a rollback or disk-full error.
-    @discardableResult func flushPendingWrites() async -> Bool {
+    @discardableResult package func flushPendingWrites() async -> Bool {
         while replaying { await withCheckedContinuation { replayWaiters.append($0) } }
         let hadSaveState = !pending.isEmpty || lastHistoryError != nil
         replaying = true
@@ -333,7 +333,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
 
     /// Quit and backup must await the import plus the replay log, then refuse to proceed
     /// when a queued write still cannot be committed. Successful enqueue is not durability.
-    static func flushAllPendingWrites() async throws {
+    package static func flushAllPendingWrites() async throws {
         while true {
             await ImportOperations.drain()
             for retirement in Array(retirements.values) { await retirement.value }
@@ -1554,7 +1554,7 @@ extension Store {
         }
     }
 
-    func applyICloud(_ item: ICloudItem, deleting: Bool, namespace: String = "") async throws {
+    package func applyICloud(_ item: ICloudItem, deleting: Bool, namespace: String = "") async throws {
         let admission = ICloudApplyContext.admission
         let baseline = ICloudApplyContext.baseline
         try ICloudApplyContext.check()

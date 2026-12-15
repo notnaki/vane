@@ -3,10 +3,10 @@ import LocalAuthentication
 
 /// Unlock grants are scoped to a profile and folder, live only in memory, and are shared
 /// by all windows. Locking invalidates outstanding authentication replies as well.
-@MainActor final class FolderAuthentication {
-    struct Key: Hashable { let profile: UUID; let folder: UUID }
-    typealias Reply = @MainActor (Bool) -> Void
-    typealias Authenticator = @MainActor (String, @escaping Reply) -> LAContext?
+@MainActor package final class FolderAuthentication {
+    package struct Key: Hashable { let profile: UUID; let folder: UUID }
+    package typealias Reply = @MainActor (Bool) -> Void
+    package typealias Authenticator = @MainActor (String, @escaping Reply) -> LAContext?
 
     static let shared = FolderAuthentication(observingSession: true)
     private var unlocked: Set<Key> = []
@@ -41,7 +41,7 @@ import LocalAuthentication
         }
     }
 
-    static func systemAuthentication(_ reason: String, _ reply: @escaping Reply) -> LAContext? {
+    package static func systemAuthentication(_ reason: String, _ reply: @escaping Reply) -> LAContext? {
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
             reply(false)
@@ -107,7 +107,7 @@ import LocalAuthentication
 extension Pins {
     /// Outer protections must be satisfied before inner protections, including the row
     /// itself when it is a folder. A collapsed ordinary folder never blocks tab selection.
-    func lockedFolders(for row: String, unlocked: Set<UUID>) -> [Folder] {
+    package func lockedFolders(for row: String, unlocked: Set<UUID>) -> [Folder] {
         // Legacy disk readers address rows by URL and can act on every duplicate.
         // Any protected occurrence must therefore block that URL-addressed action.
         let path = entries.indices.filter { entries[$0].id == row }.flatMap { index in
@@ -297,7 +297,7 @@ extension TabStore {
         }
     }
 
-    func captureLockedFolderBackdrop() {
+    package func captureLockedFolderBackdrop() {
         if lockedPageFolder != nil, lockedFolderBackdrop == nil,
            let tab = tabs.first(where: { $0.id == current }) {
             lockedFolderBackdrop = LockedFolderBackdrop.capture(tab)
@@ -315,7 +315,7 @@ extension TabStore {
         extensions.sync()
     }
 
-    func enforceFolderLocks() {
+    package func enforceFolderLocks() {
         sidebarPreviewInvalidated.send()
         objectWillChange.send()
         selection.keep(accessibleTabs.map(\.id))

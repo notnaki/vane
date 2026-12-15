@@ -356,7 +356,7 @@ package enum ImportWork {
     package struct Admission: Sendable { fileprivate let id: UUID }
     private static var active: Set<UUID> = []
     private static var waiters: [CheckedContinuation<Void, Never>] = []
-    static var hasPendingOperations: Bool { !active.isEmpty }
+    package static var hasPendingOperations: Bool { !active.isEmpty }
 
     package static func isActive(_ admission: Admission?) -> Bool {
         admission.map { active.contains($0.id) } ?? false
@@ -384,7 +384,7 @@ package enum ImportWork {
         return try await operation(admission)
     }
 
-    static func drain() async {
+    package static func drain() async {
         while !active.isEmpty { await withCheckedContinuation { waiters.append($0) } }
     }
 }

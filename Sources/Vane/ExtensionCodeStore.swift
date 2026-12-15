@@ -4,10 +4,13 @@ import Synchronization
 
 /// Accepted extension code belongs to the profile, independently of the source bookmark.
 /// Revision names and identities are UUIDs; no manifest-controlled path is a store path.
-struct ExtensionCodeStore: Sendable {
-    struct Record: Codable, Sendable {
-        var identity: String
-        var revision: String
+package struct ExtensionCodeStore: Sendable {
+    package struct Record: Codable, Sendable {
+        package init(identity: String, revision: String, sourcePath: String, name: String, version: String, summary: String, required: ExtensionAccess, optional: ExtensionAccess, compatibility: [String], integratedCapabilities: Set<String>? = nil, safari: SafariExtensionSource? = nil, store: ChromeWebStore? = nil, nativeMessagingErrorCompatibilityVersion: Int? = nil, iCloudIdentity: String? = nil, iCloudStoreID: String? = nil) {
+            self.identity = identity; self.revision = revision; self.sourcePath = sourcePath; self.name = name; self.version = version; self.summary = summary; self.required = required; self.optional = optional; self.compatibility = compatibility; self.integratedCapabilities = integratedCapabilities; self.safari = safari; self.store = store; self.nativeMessagingErrorCompatibilityVersion = nativeMessagingErrorCompatibilityVersion; self.iCloudIdentity = iCloudIdentity; self.iCloudStoreID = iCloudStoreID
+        }
+        package var identity: String
+        package var revision: String
         var sourcePath: String
         var name: String
         var version: String
@@ -16,19 +19,19 @@ struct ExtensionCodeStore: Sendable {
         var optional: ExtensionAccess
         var compatibility: [String]
         var integratedCapabilities: Set<String>? = nil
-        var safari: SafariExtensionSource? = nil
-        var store: ChromeWebStore? = nil
+        package var safari: SafariExtensionSource? = nil
+        package var store: ChromeWebStore? = nil
         // Approval of error callbacks only; never native-host authorization.
         var nativeMessagingErrorCompatibilityVersion: Int? = nil
         // Cloud entity identity is distinct from an existing local runtime/storage identity.
         var iCloudIdentity: String? = nil
         // Portable installation source, without asserting a verified store runtime ID.
-        var iCloudStoreID: String? = nil
+        package var iCloudStoreID: String? = nil
     }
 
-    struct Stage: Sendable {
-        let revision: String
-        let url: URL
+    package struct Stage: Sendable {
+        package let revision: String
+        package let url: URL
         // A stage remains live through validation and consent, across store instances.
         private let lease: StageLease
         fileprivate init(revision: String, url: URL, lease: StageLease) {
@@ -72,14 +75,14 @@ struct ExtensionCodeStore: Sendable {
     static let entryLimit = 20_000
     let root: URL
 
-    init(profileID: UUID, directory: URL = Store.directory) {
+    package init(profileID: UUID, directory: URL = Store.directory) {
         root = directory.appendingPathComponent("Extensions", isDirectory: true)
             .appendingPathComponent(profileID.uuidString.lowercased(), isDirectory: true)
     }
 
     private var index: URL { root.appendingPathComponent("installations.json") }
 
-    func records() throws -> [String: Record] {
+    package func records() throws -> [String: Record] {
         guard FileManager.default.fileExists(atPath: index.path) else { return [:] }
         try checkDirectory(root)
         let data = try readRegular(index, limit: 4 * 1024 * 1024)
@@ -104,7 +107,7 @@ struct ExtensionCodeStore: Sendable {
         }
     }
 
-    func code(for record: Record) -> URL {
+    package func code(for record: Record) -> URL {
         root.appendingPathComponent("revisions", isDirectory: true).appendingPathComponent(record.revision, isDirectory: true)
     }
 
@@ -114,13 +117,13 @@ struct ExtensionCodeStore: Sendable {
     }
 
     /// The folder holding a record's manifest: the one it was reviewed from and is loaded from.
-    func resources(for record: Record) -> URL {
+    package func resources(for record: Record) -> URL {
         bundle(for: record).map { $0.appendingPathComponent("Contents/Resources", isDirectory: true) } ?? code(for: record)
     }
 
     /// Called after candidate validation/activation. Atomic index replacement selects the
     /// accepted revision. The previous code remains available until the caller finishes.
-    func save(_ records: [String: Record]) throws {
+    package func save(_ records: [String: Record]) throws {
         try Self.activeStages.withLock { _ in
             try withStorageLock { _ in try writeRecords(records) }
         }
@@ -165,7 +168,7 @@ struct ExtensionCodeStore: Sendable {
         }
     }
 
-    func stage(_ source: URL, appExtension: Bool = false) throws -> Stage {
+    package func stage(_ source: URL, appExtension: Bool = false) throws -> Stage {
         let revision = UUID().uuidString.lowercased()
         let lease = try Self.activeStages.withLock { active in
             try withStorageLock { profile in
@@ -335,8 +338,8 @@ struct ExtensionCodeStore: Sendable {
         guard unlinkat(parent, name, AT_REMOVEDIR) == 0 else { throw Problem("An unused extension revision could not be removed.") }
     }
 
-    func discard(_ stage: Stage) { try? FileManager.default.removeItem(at: stage.url) }
-    func discard(_ record: Record) {
+    package func discard(_ stage: Stage) { try? FileManager.default.removeItem(at: stage.url) }
+    package func discard(_ record: Record) {
         guard UUID(uuidString: record.revision) != nil else { return }
         try? FileManager.default.removeItem(at: code(for: record))
     }
@@ -374,7 +377,7 @@ struct ExtensionCodeStore: Sendable {
 
     /// Snapshot accepted resources without following replaced parents or links.
     /// The runtime view never writes into an accepted revision or signed bundle.
-    func resources(in folder: URL) throws -> [String: Data] {
+    package func resources(in folder: URL) throws -> [String: Data] {
         let rootFD = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard rootFD >= 0 else { throw Problem("The accepted extension resources are unavailable.") }
         defer { close(rootFD) }

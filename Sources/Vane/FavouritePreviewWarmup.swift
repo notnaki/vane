@@ -5,9 +5,9 @@ import WebKit
 /// One low-frequency clock for the app, not one timer or hidden page per tile/window.
 @MainActor final class FavouritePreviewWarmup {
     static let shared = FavouritePreviewWarmup(previews: .shared)
-    struct Candidate {
+    package struct Candidate {
         let context: FavouritePreviewContext
-        weak var source: WKWebView?
+        package weak var source: WKWebView?
     }
     private let previews: FavouritePreviews
     private var timer: Timer?

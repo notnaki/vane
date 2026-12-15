@@ -6,14 +6,14 @@ import VaneCore
 
 /// The only boundary permitted to handle the synchronizable secret payloads. Tests inject
 /// an in-memory implementation; neither the journal nor CloudKit sees these values.
-protocol ICloudSecretsKeychain: Sendable {
+package protocol ICloudSecretsKeychain: Sendable {
     func read(_ query: [String: Any]) throws -> [Data]
     func add(_ attributes: [String: Any]) throws
     func replace(_ query: [String: Any], data: Data) throws
     func remove(_ query: [String: Any]) throws
 }
 
-@MainActor protocol ICloudSecretsLocalStore: AnyObject {
+@MainActor package protocol ICloudSecretsLocalStore: AnyObject {
     func snapshot(kind: ICloudSecrets.Kind, admission: @escaping @Sendable () throws -> Void) async throws -> [ICloudSecrets.Identity: Data]
     func apply(_ identity: ICloudSecrets.Identity, value: Data?, expected: Data?, admission: @escaping @Sendable () throws -> Void) async throws -> Bool
 }
@@ -23,15 +23,15 @@ extension Notification.Name {
 }
 
 @MainActor package final class ICloudSecrets {
-    enum Kind: String, Codable, Sendable { case passwords, aiKeys
+    package enum Kind: String, Codable, Sendable { case passwords, aiKeys
         var category: ICloudCategory { self == .passwords ? .passwords : .aiKeys }
     }
 
-    struct Identity: Hashable, Codable, Sendable {
+    package struct Identity: Hashable, Codable, Sendable {
         var kind: Kind
         var profileID: UUID?
-        var origin: String?
-        var account: String
+        package var origin: String?
+        package var account: String
         static func password(profileID: UUID, origin: String, account: String) -> Self {
             .init(kind: .passwords, profileID: profileID, origin: origin, account: account)
         }
@@ -51,7 +51,7 @@ extension Notification.Name {
         }
     }
 
-    struct Configuration: Sendable {
+    package struct Configuration: Sendable {
         var accessGroup: String
         var namespace: String
         // On real Macs nonsynchronizable items already have distinct local Keychains.
@@ -72,10 +72,10 @@ extension Notification.Name {
         }
     }
 
-    enum Failure: LocalizedError, Equatable {
+    package enum Failure: LocalizedError, Equatable {
         case unavailable, accountRequired, revoked, keychain(OSStatus), verification, invalidData, resetRequired(ICloudCategory), staleReview, authenticationDenied
         case revisionLimit(ICloudCategory)
-        var errorDescription: String? {
+        package var errorDescription: String? {
             switch self {
             case .unavailable: "iCloud Keychain sync needs a signed Vane build with its provisioned Keychain access group."
             case .accountRequired: "Confirm the Apple Account and review the local merge before syncing secrets."
@@ -91,24 +91,24 @@ extension Notification.Name {
             }
         }
     }
-    struct CloudVersion: Identifiable, Equatable, Sendable {
-        var id: UUID
-        var isDeletion: Bool
+    package struct CloudVersion: Identifiable, Equatable, Sendable {
+        package var id: UUID
+        package var isDeletion: Bool
     }
-    struct Conflict: Identifiable, Equatable, Sendable {
-        var id: UUID
-        var identity: Identity
-        var reviewedHeads: [CloudVersion]
+    package struct Conflict: Identifiable, Equatable, Sendable {
+        package var id: UUID
+        package var identity: Identity
+        package var reviewedHeads: [CloudVersion]
         var reviewedHeadIDs: Set<UUID> { Set(reviewedHeads.map(\.id)) }
-        var category: ICloudCategory { identity.kind.category }
+        package var category: ICloudCategory { identity.kind.category }
     }
-    enum Resolution: Equatable, Sendable {
+    package enum Resolution: Equatable, Sendable {
         case keepThisMac
         case useCloudVersion(UUID)
     }
     /// Returned directly to the comparison sheet's temporary state. Never serialized or
     /// passed through the controller, diagnostics, preferences, CloudKit, or journal.
-    enum Inspection: Equatable, Sendable {
+    package enum Inspection: Equatable, Sendable {
         case credential(value: String, matchesThisMac: Bool)
         case deletion
     }
@@ -164,20 +164,20 @@ extension Notification.Name {
     private var running = false
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var refreshNeeded = false
-    private(set) var conflicts: [Conflict] = []
+    package private(set) var conflicts: [Conflict] = []
     private var reviewedConflicts: [UUID: Review] = [:]
-    private(set) var resetObserved: Set<ICloudCategory> = []
+    package private(set) var resetObserved: Set<ICloudCategory> = []
     private var acknowledgedResets: Set<ICloudCategory> = []
-    private(set) var lastError: String?
-    var onStatusChange: (@MainActor () -> Void)?
+    package private(set) var lastError: String?
+    package var onStatusChange: (@MainActor () -> Void)?
     /// New passes must revalidate the Apple Account through the controller.
-    var onSyncRequested: (@MainActor () async -> Void)?
-    var isAvailable: Bool { configuration != nil }
+    package var onSyncRequested: (@MainActor () async -> Void)?
+    package var isAvailable: Bool { configuration != nil }
 
-    convenience init() {
+    package convenience init() {
         self.init(configuration: Self.provisionedConfiguration(), keychain: SystemKeychain(), local: SystemLocalStore())
     }
-    init(configuration: Configuration?, keychain: any ICloudSecretsKeychain, local: any ICloudSecretsLocalStore,
+    package init(configuration: Configuration?, keychain: any ICloudSecretsKeychain, local: any ICloudSecretsLocalStore,
          authorizer: (@MainActor (String) async -> Bool)? = nil) {
         self.configuration = configuration
         self.worker = Worker(keychain: keychain)
@@ -188,7 +188,7 @@ extension Notification.Name {
         })
     }
 
-    func setAccountNamespace(_ opaqueIdentity: String) {
+    package func setAccountNamespace(_ opaqueIdentity: String) {
         let namespace = digest(Data(opaqueIdentity.utf8))
         if accountNamespace != namespace {
             pause(); accountNamespace = namespace
@@ -199,13 +199,13 @@ extension Notification.Name {
     }
 
     /// Called only by an explicit setup approval or deliberate category re-enablement.
-    func acknowledgeReset(enabled categories: Set<ICloudCategory>) {
+    package func acknowledgeReset(enabled categories: Set<ICloudCategory>) {
         acknowledgedResets.formUnion(categories.filter(\.isSecret))
         resetObserved.subtract(categories)
     }
 
     /// Stops Vane's admissions. Apple may still transport items already marked syncable.
-    func pause() {
+    package func pause() {
         admission.revoke()
         admission = Admission()
         enabled = []
@@ -213,7 +213,7 @@ extension Notification.Name {
         refreshNeeded = false
     }
 
-    func sync(enabled categories: Set<ICloudCategory>, generationIsCurrent: @escaping @MainActor () -> Bool) async throws {
+    package func sync(enabled categories: Set<ICloudCategory>, generationIsCurrent: @escaping @MainActor () -> Bool) async throws {
         let categories = categories.filter(\.isSecret)
         guard categories.isEmpty || generationIsCurrent() else { throw Failure.revoked }
         if enabled != categories { pause() }
@@ -346,7 +346,7 @@ extension Notification.Name {
 
     /// Reads only an explicitly selected, currently reviewed cloud version after system
     /// authentication. The returned plaintext belongs solely to the comparison sheet.
-    func inspectReviewedVersion(_ conflict: Conflict, versionID: UUID,
+    package func inspectReviewedVersion(_ conflict: Conflict, versionID: UUID,
                                 generationIsCurrent: @escaping @MainActor () -> Bool) async throws -> Inspection {
         do {
             let review = try admittedReview(conflict, current: generationIsCurrent)
@@ -419,7 +419,7 @@ extension Notification.Name {
 
     /// Resolves only the versions represented by an opaque, current review token.
     /// New concurrent heads are never adopted as parents by an old UI decision.
-    func resolve(_ conflict: Conflict, choosing resolution: Resolution,
+    package func resolve(_ conflict: Conflict, choosing resolution: Resolution,
                  generationIsCurrent: @escaping @MainActor () -> Bool) async throws {
         let review = try admittedReview(conflict, current: generationIsCurrent)
         if running {
@@ -594,7 +594,7 @@ extension Notification.Name {
     /// Caller has confirmed the separate Keychain-removal wording and paused the controller.
     /// An immutable reset marker fences old clients before any secret copies are deleted.
     /// Local originals and baselines are retained; deletion is never a switch side effect.
-    func removeCloudData(enabled categories: Set<ICloudCategory>) async throws {
+    package func removeCloudData(enabled categories: Set<ICloudCategory>) async throws {
         pause()
         guard let configuration else { throw Failure.unavailable }
         let permit = admission

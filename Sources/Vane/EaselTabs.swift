@@ -3,12 +3,12 @@ import SwiftUI
 
 /// A local document address, persisted by the existing tab/session/Space machinery.
 /// It carries no filesystem path and resolves only inside the tab's own profile.
-enum EaselAddress {
+package enum EaselAddress {
     static func url(_ id: UUID) -> URL {
         URL(string: "vane://easel/\(id.uuidString)")!
     }
 
-    static func boardID(_ url: URL) -> UUID? {
+    package static func boardID(_ url: URL) -> UUID? {
         guard url.scheme?.lowercased() == "vane", url.host?.lowercased() == "easel",
               url.user == nil, url.password == nil, url.port == nil,
               url.query == nil, url.fragment == nil,
@@ -19,8 +19,8 @@ enum EaselAddress {
 
 /// Addresses that can return in a saved browser tab. Files and arbitrary custom
 /// schemes remain transient; an Easel is a profile-local document, not a web page.
-enum TabAddress {
-    static func restorable(_ url: URL?) -> Bool {
+package enum TabAddress {
+    package static func restorable(_ url: URL?) -> Bool {
         guard let url else { return false }
         return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
             || EaselAddress.boardID(url) != nil || VanePage(url) != nil

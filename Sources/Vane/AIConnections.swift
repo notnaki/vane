@@ -29,10 +29,10 @@ package struct AIConnection: Identifiable, Codable, Equatable, Sendable {
     package var baseURL: String
     package var model: String
     package var registration: ChatGPTRegistration?
-    var legacyCredentialAccount: String?
+    package var legacyCredentialAccount: String?
     /// A device-local storage choice. Synced definitions cannot select a legacy
     /// credential saved for another destination, even when API-key sync is off.
-    var credentialUsesEndpointScope: Bool?
+    package var credentialUsesEndpointScope: Bool?
 
     package init(provider: AIProvider) {
         self.provider = provider
@@ -40,7 +40,7 @@ package struct AIConnection: Identifiable, Codable, Equatable, Sendable {
         baseURL = provider.baseURL
         model = provider.defaultModel
     }
-    var credentialEndpointScope: String {
+    package var credentialEndpointScope: String {
         let base = provider == .custom ? baseURL : provider.baseURL
         return provider.rawValue + "|" + (CloudAI.endpoint(base)?.absoluteString ?? "")
     }

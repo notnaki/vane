@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneSync
 import VaneCore
 
 @MainActor final class BackupControllerTests: XCTestCase {

@@ -42,7 +42,7 @@ import Foundation
 
     /// Everything grouping needs to know about one tab. Same trick `Suspension.Facts`
     /// plays: gather the browser-shaped inputs in one place so the decision itself is pure.
-    struct Candidate: Equatable {
+    package struct Candidate: Equatable {
         var id: Tab.ID
         var title: String
         /// `URL.host`, or "" for about:blank and friends. Not the registrable domain —

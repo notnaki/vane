@@ -2,10 +2,10 @@ import Foundation
 import CryptoKit
 import ImageIO
 
-enum ReadingQueueFailure: LocalizedError {
+package enum ReadingQueueFailure: LocalizedError {
     case privateBrowsing, unsupported, staleCapture, missing, futureVersion, tooLarge
     case invalid(String), storage(String)
-    var errorDescription: String? {
+    package var errorDescription: String? {
         switch self {
         case .privateBrowsing: "Offline saving is unavailable in private browsing."
         case .unsupported: "No readable article was found on this page. Try an article page rather than a PDF, app, or sign-in screen."
@@ -18,41 +18,49 @@ enum ReadingQueueFailure: LocalizedError {
     }
 }
 
-struct ReadingArticle: Codable, Sendable, Identifiable, Equatable {
-    struct Node: Codable, Sendable, Equatable {
+package struct ReadingArticle: Codable, Sendable, Identifiable, Equatable {
+    package struct Node: Codable, Sendable, Equatable {
         var x: String?; var e: String?; var a: [String: String]?; var c: [Node]?
-        init(x: String? = nil, e: String? = nil, a: [String: String]? = nil, c: [Node]? = nil) {
+        package init(x: String? = nil, e: String? = nil, a: [String: String]? = nil, c: [Node]? = nil) {
             self.x = x; self.e = e; self.a = a; self.c = c
         }
     }
-    struct Resource: Codable, Sendable, Equatable {
-        var name: String; var byteCount: Int; var digest: String
+    package struct Resource: Codable, Sendable, Equatable {
+        package var name: String; var byteCount: Int; package var digest: String
         var pixelWidth: Int; var pixelHeight: Int
     }
     var version = 1
-    var id = UUID()
-    var profileID: UUID
-    var title: String
-    var sourceURL: String
-    var capturedAt = Date.now
-    var isRead = false
-    var byline = ""
-    var nodes: [Node]
-    var resources: [Resource] = []
-    var missingImages = 0
+    package var id = UUID()
+    package var profileID: UUID
+    package var title: String
+    package var sourceURL: String
+    package var capturedAt = Date.now
+    package var isRead = false
+    package var byline = ""
+    package var nodes: [Node]
+    package var resources: [Resource] = []
+    package var missingImages = 0
     // Absent on existing archives, where both halves are present. A child-only sync
     // creates an opaque placeholder without accidentally exporting the other category.
-    var hasQueueMetadata: Bool?
-    var hasOfflineContent: Bool?
+    package var hasQueueMetadata: Bool?
+    package var hasOfflineContent: Bool?
 }
 
-struct ReadingQueueCandidate: Sendable {
-    var article: ReadingArticle
-    var images: [String: Data]
+// An extension, so the struct keeps its memberwise initializer for vane's own callers.
+extension ReadingArticle {
+    package init(id: UUID, profileID: UUID, title: String, sourceURL: String, capturedAt: Date, nodes: [Node]) {
+        self.init(id: id, profileID: profileID, title: title, sourceURL: sourceURL, capturedAt: capturedAt, nodes: nodes, resources: [])
+    }
 }
 
-enum ReadingArticleCodec {
-    static let recordLimit = 4 * 1024 * 1024
+package struct ReadingQueueCandidate: Sendable {
+    package var article: ReadingArticle
+    package var images: [String: Data]
+    package init(article: ReadingArticle, images: [String: Data]) { self.article = article; self.images = images }
+}
+
+package enum ReadingArticleCodec {
+    package static let recordLimit = 4 * 1024 * 1024
     static let textLimit = 2 * 1024 * 1024
     static let snapshotLimit = 20 * 1024 * 1024
     static let imageLimit = 5 * 1024 * 1024
@@ -70,7 +78,7 @@ enum ReadingArticleCodec {
               let id = UUID(uuidString: String(parts[0])) else { return false }
         return String(parts[0]) == id.uuidString.lowercased()
     }
-    static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    package static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
     static func encode(_ article: ReadingArticle) throws -> Data {
         try validateRecord(article)
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
@@ -96,7 +104,7 @@ enum ReadingArticleCodec {
         try validateRecord(article)
         return article
     }
-    static func validateRecord(_ article: ReadingArticle) throws {
+    package static func validateRecord(_ article: ReadingArticle) throws {
         guard article.version == 1 else { throw ReadingQueueFailure.futureVersion }
         guard article.profileID != Profile.incognito.id, webURL(article.sourceURL) != nil,
               !article.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -135,7 +143,7 @@ enum ReadingArticleCodec {
         }
         guard referenced == images, !plainText(article).isEmpty else { throw ReadingQueueFailure.invalid("The saved article has no readable text or contains unused images.") }
     }
-    static func validate(_ candidate: ReadingQueueCandidate) throws {
+    package static func validate(_ candidate: ReadingQueueCandidate) throws {
         let record = try encode(candidate.article)
         guard Set(candidate.images.keys) == Set(candidate.article.resources.map(\.name)) else { throw ReadingQueueFailure.invalid("Saved image files do not match the article.") }
         var remaining = snapshotLimit - record.count

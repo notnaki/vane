@@ -195,7 +195,7 @@ struct LibraryDownloadGlyph: View {
 /// Measure the live page and the actual Library control in the same window overlay,
 /// including when the sidebar is floating or has been resized.
 struct DownloadFeedbackBounds: PreferenceKey {
-    enum Target: Hashable { case page, bucket }
+    package enum Target: Hashable { case page, bucket }
     static let defaultValue: [Target: Anchor<CGRect>] = [:]
 
     /// With chrome hidden, give the flight a visible landing point inside the page.

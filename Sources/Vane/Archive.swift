@@ -37,15 +37,15 @@ extension Prefs {
     /// existing entry to the top instead of listing it twice.
     package struct Entry: Codable, Equatable, Identifiable, Sendable {
         package var url: String
-        var title: String
-        var at: Date
+        package var title: String
+        package var at: Date
         /// The Space the tab was in when it left, so Restore puts it back there rather than
         /// into whatever Space the window happens to be showing (Arc v1.17).
         ///
         /// Optional — and `littleArc` with it — because that is what keeps an entry written
         /// by an older build readable: a synthesised decoder gives an Optional property
         /// `decodeIfPresent` for free, and applies no default to a non-optional one.
-        var space: UUID?
+        package var space: UUID?
         /// Archived out of a Little Vane window (Arc's Little Arc), which is what the
         /// Library's "Little Vane only" filter sorts on.
         var littleArc: Bool?

@@ -16,7 +16,7 @@ import WebKit
         limitation.contains(unrecognized) || limitation.contains(notProvided)
     }
 
-    static func limitations(_ manifest: [String: Any], extension ext: WKWebExtension) -> [String] {
+    package static func limitations(_ manifest: [String: Any], extension ext: WKWebExtension) -> [String] {
         let recognized = Set(ext.requestedPermissions.union(ext.optionalPermissions).map(\.rawValue))
         let declared = Set(((manifest["permissions"] as? [String] ?? [])
                             + (manifest["optional_permissions"] as? [String] ?? []))
@@ -139,7 +139,7 @@ import WebKit
 
     /// WebKit can parse a manifest while deferring resource errors until first use.
     /// Check executable/UI/ruleset entry points now, before any context can run.
-    static func validateResources(_ manifest: [String: Any], in folder: URL) throws {
+    package static func validateResources(_ manifest: [String: Any], in folder: URL) throws {
         var resources: [(String, String, Bool)] = []
         func single(_ value: Any?, _ key: String, pageURL: Bool = false, allowEmpty: Bool = false) {
             if let path = value as? String, !allowEmpty || !path.isEmpty { resources.append((key, path, pageURL)) }

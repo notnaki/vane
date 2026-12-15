@@ -115,8 +115,8 @@ import WebKit
             let since = options.range.since(now)
             if options.history {
                 do {
-                    try await BackupController.shared.clearHistory(Store.store(for: profileID),
-                        since: options.range == .everything ? nil : since)
+                    try await SyncHooks.clearHistory(Store.store(for: profileID),
+                        options.range == .everything ? nil : since)
                 } catch {
                     let alert = StyledAlert()
                     alert.symbol = "trash"

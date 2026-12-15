@@ -2507,11 +2507,11 @@ extension TabStore {
     /// One tab as the session file remembers it. `state` is a base64 `interactionState`:
     /// the back/forward list, the current item and its scroll offset.
     package struct Entry: Codable, Equatable, Sendable {
-        var id: String?
+        package var id: String?
         package var url: String
-        var title: String?
-        var state: String?
-        var kind: TabKind?
+        package var title: String?
+        package var state: String?
+        package var kind: TabKind?
         package var home: String?
         var customName: String?
         var needsRecovery: Bool?
@@ -2559,8 +2559,8 @@ extension TabStore {
 
     /// One validated generation supplies every restoration field. Keep the file choice
     /// with its metadata so a recovery fallback never needs a second primary-file read.
-    struct RestorationSnapshot: Sendable {
-        let windows: [[Entry]]
+    package struct RestorationSnapshot: Sendable {
+        package let windows: [[Entry]]
         package let splits: [[Split.Saved]]
         package let spaces: [UUID?]
         let selected: [UUID?]
@@ -2573,7 +2573,7 @@ extension TabStore {
         }
     }
 
-    static func load(_ file: URL, read: (URL) -> Data? = { try? Data(contentsOf: $0) })
+    package static func load(_ file: URL, read: (URL) -> Data? = { try? Data(contentsOf: $0) })
         -> (snapshot: RestorationSnapshot, recoveringFile: Bool)? {
         for (index, candidate) in [file, file.appendingPathExtension("previous")].enumerated() {
             if let data = read(candidate), let snapshot = restorationSnapshot(data) {
@@ -2642,7 +2642,7 @@ extension TabStore {
 
     /// Restore previews must distinguish an empty session from a damaged file. Keep
     /// the browsing reader's legacy tolerance, but require a known schema at import.
-    nonisolated static func validateBackup(_ data: Data) throws -> (windows: [[Entry]], spaces: [UUID?]) {
+    package nonisolated static func validateBackup(_ data: Data) throws -> (windows: [[Entry]], spaces: [UUID?]) {
         if let legacy = try? JSONDecoder().decode([[String]].self, from: data) {
             return (legacy.map { $0.map { Entry(url: $0) } }, legacy.map { _ in nil })
         }
@@ -2807,11 +2807,11 @@ extension TabStore {
     package static func save() -> Bool { captureSave(background: false) }
 
     @discardableResult
-    static func enqueueSave() -> Bool { captureSave(background: true) }
+    package static func enqueueSave() -> Bool { captureSave(background: true) }
 
     /// Async backup and quit boundary. Every job already admitted is durable, or a
     /// failure is returned so the dirty marker / existing originals remain intact.
-    static func flushPersistence() async -> Bool {
+    package static func flushPersistence() async -> Bool {
         let boosts = await SiteBoosts.flushPersistence()
         let session = await SessionPersistence.shared.flush()
         return boosts && session
@@ -2962,7 +2962,7 @@ extension TabStore {
         let profileID: UUID
         let snapshot: Parked
         /// `chrome.sessions`' sessionId, and when it closed.
-        var id = 0
+        package var id = 0
         var closed = Date.now
 
         /// Reopen as a new Today row in the current context, just like opening its URL.

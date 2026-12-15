@@ -641,7 +641,7 @@ package struct PasswordDraftField: View {
 /// password, so l/1/I and O/0 can be told apart. VoiceOver hears the plain value.
 package struct PasswordValue: View {
     let value: String?
-    enum Kind: Equatable { case letter, digit, symbol }
+    package enum Kind: Equatable { case letter, digit, symbol }
 
     package init(value: String?) { self.value = value }
 

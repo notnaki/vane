@@ -5,21 +5,21 @@ import VaneCore
 // the library folder and the private, fsynced file operations in BackupIO.
 
 extension ICloudRemovalJournal {
-    init(directory: URL, writer: (@Sendable (Data, URL) throws -> Void)? = nil) {
+    package init(directory: URL, writer: (@Sendable (Data, URL) throws -> Void)? = nil) {
         self.init(directory: directory, storage: BackupIO.self, writer: writer)
     }
 }
 
 extension ICloudKitTransport {
-    convenience init(removalDirectory: URL = Store.directory) {
+    package convenience init(removalDirectory: URL = Store.directory) {
         self.init(removalDirectory: removalDirectory, removalStorage: BackupIO.self)
     }
-    convenience init(removalDirectory: URL = Store.directory, provisioning: @escaping () throws -> ICloudProvisioning,
+    package convenience init(removalDirectory: URL = Store.directory, provisioning: @escaping () throws -> ICloudProvisioning,
                      backend: @escaping (ICloudProvisioning) -> any ICloudTransportBackend) {
         self.init(removalDirectory: removalDirectory, removalStorage: BackupIO.self,
                   provisioning: provisioning, backend: backend)
     }
-    convenience init(backend: any ICloudTransportBackend, removalDirectory: URL = Store.directory) {
+    package convenience init(backend: any ICloudTransportBackend, removalDirectory: URL = Store.directory) {
         self.init(backend: backend, removalDirectory: removalDirectory, removalStorage: BackupIO.self)
     }
 }

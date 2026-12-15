@@ -1,21 +1,31 @@
 import Foundation
 import WebKit
 
-struct SiteBoost: Codable, Equatable, Sendable {
-    var enabled = true
-    var font = ""
-    var textScale = 1.0
-    var background = ""
-    var textColor = ""
-    var linkColor = ""
-    var hidden: [String] = []
-    var css = ""
-    var script = ""
-    var scriptEnabled = false
-    var contrast = 1.0
-    var brightness = 1.0
-    var saturation = 1.0
-    var textCase = ""
+package struct SiteBoost: Codable, Equatable, Sendable {
+    package var enabled = true
+    package var font = ""
+    package var textScale = 1.0
+    package var background = ""
+    package var textColor = ""
+    package var linkColor = ""
+    package var hidden: [String] = []
+    package var css = ""
+    package var script = ""
+    package var scriptEnabled = false
+    package var contrast = 1.0
+    package var brightness = 1.0
+    package var saturation = 1.0
+    package var textCase = ""
+
+    package init(enabled: Bool = true, font: String = "", textScale: Double = 1.0, background: String = "",
+                 textColor: String = "", linkColor: String = "", hidden: [String] = [], css: String = "",
+                 script: String = "", scriptEnabled: Bool = false, contrast: Double = 1.0, brightness: Double = 1.0,
+                 saturation: Double = 1.0, textCase: String = "") {
+        self.enabled = enabled; self.font = font; self.textScale = textScale; self.background = background
+        self.textColor = textColor; self.linkColor = linkColor; self.hidden = hidden; self.css = css
+        self.script = script; self.scriptEnabled = scriptEnabled; self.contrast = contrast
+        self.brightness = brightness; self.saturation = saturation; self.textCase = textCase
+    }
 
     /// The Boost panel's font grid; "" is the website's own font.
     static let fonts = ["", "Helvetica Neue", "Avenir Next", "Futura", "Gill Sans", "Optima", "Verdana",
@@ -23,10 +33,10 @@ struct SiteBoost: Codable, Equatable, Sendable {
                         "Times New Roman", "Baskerville", "Didot", "Hoefler Text", "American Typewriter",
                         "Snell Roundhand", "Copperplate", "Chalkboard SE"]
     /// Fonts every synced release accepts; see ICloudContentAdapter's `fontName`.
-    static let legacyFonts = ["", "Georgia", "Helvetica Neue", "Avenir Next", "Menlo", "Palatino", "Times New Roman"]
+    package static let legacyFonts = ["", "Georgia", "Helvetica Neue", "Avenir Next", "Menlo", "Palatino", "Times New Roman"]
     static let cases = ["", "lowercase", "uppercase", "capitalize"]
 
-    var sanitized: Self {
+    package var sanitized: Self {
         var copy = self
         if !Self.fonts.contains(font) { copy.font = "" }
         copy.textScale = textScale.isFinite ? min(2, max(0.75, textScale)) : 1
@@ -72,7 +82,7 @@ struct SiteBoost: Codable, Equatable, Sendable {
 
 extension SiteBoost {
     // Saved and synced Boosts predate some fields; a missing key keeps its default instead of dropping the Boost.
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init()
         func read<T: Decodable>(_ key: CodingKeys, _ path: WritableKeyPath<Self, T>) throws {
@@ -131,7 +141,7 @@ extension SiteBoost {
     package init(defaults: UserDefaults, background: Bool = false) {
         self.defaults = defaults; self.writer = DefaultsWriter(defaults); self.background = background
     }
-    nonisolated static func key(_ profile: UUID) -> String { ProfileManager.defaultsKey("siteBoosts.v1", profile) }
+    package nonisolated static func key(_ profile: UUID) -> String { ProfileManager.defaultsKey("siteBoosts.v1", profile) }
     private nonisolated static func decoded(_ data: Data?) -> [String: SiteBoost] {
         guard let data, let raw = try? JSONDecoder().decode([String: SiteBoost].self, from: data) else { return [:] }
         return raw.filter { URL(string: $0.key).flatMap(SiteBoosts.origin) == $0.key }.mapValues(\.sanitized)
@@ -146,7 +156,7 @@ extension SiteBoost {
             if cache[profile] == nil { cache[profile] = Cached(data: loaded.0, table: loaded.1) }
         }
     }
-    func records(profile: UUID) -> [String: SiteBoost] {
+    package func records(profile: UUID) -> [String: SiteBoost] {
         // Pending local changes own the profile until the ordered publication completes.
         if dirty.contains(profile) { return cache[profile]?.table ?? [:] }
         let data = defaults.data(forKey: Self.key(profile))
@@ -155,8 +165,8 @@ extension SiteBoost {
         cache[profile] = Cached(data: data, table: table)
         return table
     }
-    func get(origin: String, profile: UUID) -> SiteBoost { records(profile: profile)[origin] ?? SiteBoost() }
-    func set(_ value: SiteBoost, origin: String, profile: UUID) {
+    package func get(origin: String, profile: UUID) -> SiteBoost { records(profile: profile)[origin] ?? SiteBoost() }
+    package func set(_ value: SiteBoost, origin: String, profile: UUID) {
         guard URL(string: origin).flatMap(SiteBoosts.origin) == origin else { return }
         var table = records(profile: profile)
         let value = value.sanitized
@@ -199,7 +209,7 @@ extension SiteBoost {
             return ok
         }
     }
-    func flush() async -> Bool {
+    package func flush() async -> Bool {
         repeat {
             for profile in Array(dirty) { submit(profile) }
             guard await lane.flush() else { return false }
@@ -244,7 +254,7 @@ extension SiteBoost {
     private static var privateValues: [UUID: [String: SiteBoost]] = [:]
     private static var documents: [UUID: Document] = [:]
 
-    nonisolated static func origin(_ url: URL) -> String? {
+    package nonisolated static func origin(_ url: URL) -> String? {
         guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               var host = url.host()?.lowercased(), !host.isEmpty else { return nil }
         if host.contains(":"), !host.hasPrefix("[") { host = "[\(host)]" }
@@ -255,14 +265,14 @@ extension SiteBoost {
 
     package static func prepare(profiles: [UUID]) async { await store.prepare(profiles: profiles) }
     static func flushPersistence() async -> Bool { await store.flush() }
-    static var synchronizationStore: SiteBoostStore { store }
+    package static var synchronizationStore: SiteBoostStore { store }
 
     static func document(for tab: Tab) -> Document? { documents[tab.id] }
-    static func records(profile: UUID) -> [String: SiteBoost] { store.records(profile: profile) }
+    package static func records(profile: UUID) -> [String: SiteBoost] { store.records(profile: profile) }
     static func value(origin: String, tab: Tab) -> SiteBoost {
         tab.isPrivate ? privateValues[tab.id]?[origin] ?? SiteBoost() : store.get(origin: origin, profile: tab.profileID)
     }
-    static func set(_ boost: SiteBoost, origin: String, tab: Tab) {
+    package static func set(_ boost: SiteBoost, origin: String, tab: Tab) {
         guard URL(string: origin).flatMap(Self.origin) == origin else { return }
         let boost = boost.sanitized
         if !tab.isPrivate {
@@ -279,7 +289,7 @@ extension SiteBoost {
     }
 
     /// Library actions also work when the boosted site has no open tab.
-    static func set(_ boost: SiteBoost, origin: String, profile: UUID) {
+    package static func set(_ boost: SiteBoost, origin: String, profile: UUID) {
         guard URL(string: origin).flatMap(Self.origin) == origin else { return }
         store.set(boost, origin: origin, profile: profile)
         for doc in documents.values {

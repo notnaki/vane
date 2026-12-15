@@ -36,7 +36,7 @@ enum SpaceEmojiCatalog {
         let name: String
         let category: Category
         let searchText: String
-        var id: String { emoji }
+        package var id: String { emoji }
         private enum CodingKeys: String, CodingKey { case emoji, name, category }
 
         package init(emoji: String, name: String, category: Category) {

@@ -8,7 +8,7 @@ import WebKit
 ///
 /// Everything here is a pure value: no window server, no defaults, so `selfcheck --pure`
 /// can prove the formatting and the round-trips on a headless box.
-struct Keybinding: Codable, Hashable, Sendable {
+package struct Keybinding: Codable, Hashable, Sendable {
 
     /// ponytail: our own flag set rather than `NSEvent.ModifierFlags`, purely because that
     /// one is not Codable and this has to survive in UserDefaults.
@@ -143,7 +143,7 @@ struct Keybinding: Codable, Hashable, Sendable {
 
 /// Every rebindable action, by stable id. The raw value is what lands in UserDefaults, so
 /// renaming a case renames the user's setting — don't.
-enum Command: String, CaseIterable, Codable, Sendable {
+package enum Command: String, CaseIterable, Codable, Sendable {
     // File
     case newWindow, newPrivateWindow, newTab, reopenClosedTab, closeTab, closeWindow
     case newEasel, captureToEasel, showEasels
@@ -452,7 +452,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
 @MainActor package enum Keybindings {
 
     /// Whether the browser or the page gets first refusal on a key.
-    enum Priority: String, Codable, Sendable { case browser, page }
+    package enum Priority: String, Codable, Sendable { case browser, page }
 
     /// Swapped out under `check()` so assertions never touch the user's real preferences.
     static var defaults: UserDefaults = .vane
@@ -483,7 +483,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
     /// A future move is a *new* step, never an edit to an old one: bump this and add a
     /// matching `from < N` block to `migrate`, leaving the blocks already there as they are —
     /// they belong to the tables that were saved before them.
-    nonisolated static let migration = 3
+    package nonisolated static let migration = 3
 
     /// Pure, so `selfcheck --pure` can prove the rule without a defaults suite. `from` is the
     /// version the table was saved at: each step runs only for a table old enough to need it,
@@ -544,7 +544,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
     }
 
     /// Adopt a portable table written by iCloud through the same defaults owner.
-    static func reloadICloudPreferences() { cached = nil }
+    package static func reloadICloudPreferences() { cached = nil }
 
     // MARK: Bindings
 
