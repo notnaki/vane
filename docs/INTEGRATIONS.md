@@ -268,7 +268,7 @@ treated as page content, but answers can still be wrong or swayed by the page.
 
 ### Link summaries and titles
 
-With **Settings → General → Previews → Preview links on hover** on, pausing over a link
+With **Settings → Max → Link Previews** on, pausing over a link
 shows its title, screenshot and description. With Max on, a two-sentence summary follows.
 Battery Saver pauses link previews.
 

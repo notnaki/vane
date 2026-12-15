@@ -144,16 +144,17 @@ Shortcuts are covered in [shortcut settings](BROWSING.md#shortcuts-and-keyboard-
 ## Settings
 
 Press <kbd>⌘,</kbd>. Click any card's header to expand it. **General** holds everyday
-choices, **Updates**, and **Previews**; **Appearance** holds interface style, page frame, and
-app icons; **Advanced** groups Interface, Performance,
-Windows and Tabs, Media, Developer, and Backup and Restore.
+choices, **Previews**, Windows and Tabs, Media and Notifications, and **Updates**; **Max** holds
+the AI features and asking from the address bar; **Appearance** holds interface style, page
+frame, the sidebar, the command bar, **UI Animations**, and app icons; **Advanced** groups
+Performance, Developer, Backup and Restore, and Reset.
 
 Passwords, privacy, website data, search engines, and extensions open in a browser tab
 instead; see [Settings pages in a tab](BROWSING.md#settings-pages-in-a-tab).
 
 ## Animation and Battery Saver
 
-**Settings → Advanced → UI Animations** sets the speed of each interface animation. Search
+**Settings → Appearance → UI Animations** sets the speed of each interface animation. Search
 by name, reset one row, or **Reset All**. System Reduce Motion always wins.
 
 **Settings → Advanced → Performance → Battery Saver** can be **Off**, **Automatic** (below

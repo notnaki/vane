@@ -71,7 +71,7 @@ struct MaxPane: View {
                     MaxFeatureRow(title: "Ask on Page", detail: "When Find has no match, ask about the page instead. Also in the command bar.",
                                   image: "", symbol: "sparkles", isOn: $ask, disabled: unavailable(.askOnPage))
                     // Opens the assistant's own site, so it needs no AI connection and works with Max off.
-                    MaxFeatureRow(title: "Ask from the Address Bar", detail: "Press Tab in the address bar, or start with an assistant’s name like “claude how do actors work”, to ask instead of searching.",
+                    MaxFeatureRow(title: "Ask from the Address Bar", detail: "Start with an assistant’s name, like “claude how do actors work”, or choose the Ask row under what you typed, to ask instead of searching.",
                                   image: "", symbol: "text.bubble", isOn: $addressBarAsk) {
                         Picker("Assistant", selection: $assistantID) {
                             ForEach(AIChat.all) { Text($0.name).tag($0.id) }

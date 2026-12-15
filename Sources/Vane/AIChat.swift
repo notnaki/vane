@@ -62,7 +62,7 @@ package struct AIAssistant: Identifiable, Codable, Hashable {
     /// Same seam as `Search.defaults`.
     static var defaults = UserDefaults.vane
 
-    /// Max's "Ask from the Address Bar" switch. Off: no Ask row, so Tab and "claude …" search.
+    /// Max's "Ask from the Address Bar" switch. Off: no Ask row, so "claude …" searches.
     package static let enabledKey = "addressBarAsk"
     static var isEnabled: Bool { defaults.object(forKey: enabledKey) as? Bool ?? true }
 

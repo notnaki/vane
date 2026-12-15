@@ -32,7 +32,7 @@ A pinned tab keeps its name as you browse inside it. Once it leaves its saved pa
 row shows `/` before the title; choose **Back to Pinned URL** to go back. A favourite
 that has left its saved page shows a small corner badge that does the same once the pointer
 rests on it; turn it off in
-**Settings → General → Back to Pinned URL button on favourites**, and use the tile's
+**Settings → Appearance → Back to Pinned URL button on favourites**, and use the tile's
 right-click menu instead.
 
 ## The toolbar
@@ -124,7 +124,7 @@ name, profile, and appearance. Right-click the Space to edit its theme or choose
 **Switch Spaces** by swiping horizontally over the sidebar, clicking a footer button, or
 pressing <kbd>⌃1</kbd>–<kbd>⌃9</kbd> or <kbd>⌥⌘←</kbd>/<kbd>⌥⌘→</kbd>. Pull past the last
 Space until the ring fills to start a new one. To show dots instead of icons in the
-footer, turn off **Settings → General → Space icons in the footer**. To draw them larger
+footer, turn off **Settings → Appearance → Space icons in the footer**. To draw them larger
 or smaller, use **Space icon size** just below it.
 
 Click the Space card at the top of the sidebar to collapse its pinned tabs; double-click
@@ -151,7 +151,7 @@ Right-click the Dock icon for **New Window**, **New Incognito Window**, **Show L
 Windows**, and **Close Little Vane Windows**.
 
 Window titles follow the active page (`Page title — Vane`), which helps password managers
-and window tools. Turn this off in **Settings → Advanced → Windows and Tabs → Show page
+and window tools. Turn this off in **Settings → General → Windows and Tabs → Show page
 titles in window titles**. Private windows always use generic titles.
 
 Windows on the same Space share its tabs but keep their own selection. If two windows show
@@ -193,7 +193,7 @@ as you type.
   filter. <kbd>⌘Y</kbd> opens History, filtered by profile and by Today, Yesterday,
   Last 7 days, or Last 30 days.
 
-Set the number of results, bar position, and animation in **Settings → Advanced → Command
+Set the number of results, bar position, and animation in **Settings → Appearance → Command
 Bar**. Search engines open from **Settings → Profiles → Search Settings…**.
 
 ## Settings pages in a tab
@@ -236,7 +236,7 @@ upward for finer scrubbing. Minimise it to keep listening from a small player in
 sidebar.
 
 Leaving a tab with a playing video pops it out automatically. Muted videos, such as
-decorative background loops, are skipped. Turn this off in **Settings → Advanced → Media
+decorative background loops, are skipped. Turn this off in **Settings → General → Media
 and Notifications → Automatically enter Picture in Picture**.
 
 **Pause All Media** (**View** menu or command bar) pauses everything playing in every
