@@ -20,7 +20,7 @@ package struct SpaceChromeTheme: Equatable {
 
     var favoriteSelected: Color { Look.ink(0.32) }
     var pillFill: Color { Look.pillFill }
-    var controlFill: Color { Look.controlFill }
+    package var controlFill: Color { Look.controlFill }
     var cardFill: Color { Look.cardFill }
     package var barFill: Color { primary == nil ? Look.barFill : bubble }
     package var barSelected: Color { Look.barSelected }
@@ -50,8 +50,8 @@ package struct SpaceChromeTheme: Equatable {
     private static func accent(for primary: ThemeColor) -> Color {
         primary.bounded(luminance: 0.16...0.22).color
     }
-    var hovered: Color { Look.hovered }
-    var selected: Color { Look.selected }
+    package var hovered: Color { Look.hovered }
+    package var selected: Color { Look.selected }
     var selectedEdge: Color { primary == nil ? Look.selectedEdge : tone(0.62).opacity(0.65) }
     // Keep floating surfaces near black in lighter spaces, while allowing dark
     // primaries to take them all the way to black without a brightness floor.

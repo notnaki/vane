@@ -7,6 +7,7 @@ import VaneImport
 import VaneEasel
 import VanePasswords
 import VaneExtensions
+import VaneWindows
 
 /// Connects every feature module to the hooks `vane` declares for it. Called before launch,
 /// and by the test bundle before its first test. See docs/agents/modules.md.
@@ -19,4 +20,5 @@ import VaneExtensions
     EaselHooks.install()
     PasswordsHooks.install()
     ExtensionHooks.install()
+    WindowsHooks.install()
 }

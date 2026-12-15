@@ -1,4 +1,5 @@
 import AppKit
+import vane
 import SwiftUI
 import UniformTypeIdentifiers
 

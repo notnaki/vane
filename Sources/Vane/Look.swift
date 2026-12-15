@@ -42,11 +42,11 @@ package enum Look {
     package static let pillRadius: CGFloat = 12
     /// The sidebar's three heights, one family: a row, the address pill above it, and a
     /// favourites tile — Arc's, measured off the reference at 2x (36 on a 41 pitch, 36, 46).
-    static let rowHeight: CGFloat = streamlined ? 30 : 36
+    package static let rowHeight: CGFloat = streamlined ? 30 : 36
     /// Between rows, so a selected fill never touches its neighbour's. `rowHeight + rowGap`
     /// is the 41pt pitch the whole sidebar is laid out on (Vesta 474 → NoNote 556 → … every
     /// row 82px apart in ref 1).
-    static let rowGap: CGFloat = streamlined ? 2 : 5
+    package static let rowGap: CGFloat = streamlined ? 2 : 5
     static let pillHeight: CGFloat = 36
     static let tileHeight: CGFloat = 46
     /// The go-home badge in a favourite tile's top-right corner: disc, glyph, and inset.
@@ -60,7 +60,7 @@ package enum Look {
     /// at 2x beside it: 20px from page to window edge.
     static let cardGap: CGFloat = 10
     /// Inside a row: from its fill to the favicon, and from the favicon to the title.
-    static let rowInset: CGFloat = 10
+    package static let rowInset: CGFloat = 10
     static let rowSpacing: CGFloat = streamlined ? 9 : 11
     /// A wandered pin's Return tile draws around the ordinary favicon slot.
     static let returnTileSize: CGFloat = rowHeight
@@ -108,7 +108,7 @@ package enum Look {
     /// smallest indeterminate spinner is 16pt across and this row is 13pt tall, so it is
     /// scaled to sit inside the line rather than pushing the list down by three points.
     static let tidySpinnerScale: CGFloat = 0.7
-    static let sectionGap: CGFloat = streamlined ? 12 : 18
+    package static let sectionGap: CGFloat = streamlined ? 12 : 18
 
     // The command bar. The one surface allowed rows taller than `rowHeight`: it is a
     // centred sheet the user is typing into, not a dense list they are scanning. The
@@ -157,13 +157,13 @@ package enum Look {
     static let barRowSpacing: CGFloat = 13
     /// Favicon / symbol slot at the leading edge of a row. Sidebar artwork is inset
     /// within this slot; command bar icons keep their own sizing.
-    static let rowIcon: CGFloat = 16
+    package static let rowIcon: CGFloat = 16
     /// Arc lets site artwork draw slightly beyond the sidebar's 16pt alignment slot.
     /// The slot stays fixed so larger favicons do not move row titles or controls.
     static let sidebarFaviconScale: CGFloat = 18.0 / 16.0
     /// The "→" square on a row that has a trailing label: what Return will press.
     static let chip: CGFloat = 24
-    static let chipRadius: CGFloat = 6
+    package static let chipRadius: CGFloat = 6
     /// The magnifying glass beside it, and the symbols standing in for favicons on rows —
     /// Arc's are small (24px at 2x) and regular weight.
     static let fieldIcon = Font.system(size: 13)
@@ -207,7 +207,7 @@ package enum Look {
     static let iconTile: CGFloat = 24
     static let iconTileRadius: CGFloat = 6
     /// Side margin of a settings pane.
-    static let paneMargin: CGFloat = inset * 4
+    package static let paneMargin: CGFloat = inset * 4
     /// The saved-account list under a login form's username field, for when the field is
     /// narrower than the usernames it holds.
     static let chooserWidth: CGFloat = 280
@@ -292,7 +292,7 @@ package enum Look {
     /// A popover's own ground. NSPopover hands its content a translucent material, so a panel
     /// that draws nothing of its own has the window's wash streaking through it. Opaque and
     /// appearance-following, which no `ink` alpha over nothing can be.
-    static let panelFill = Color(nsColor: .windowBackgroundColor)
+    package static let panelFill = Color(nsColor: .windowBackgroundColor)
 
     /// The card that asks whether a link may leave for another app: “Open “Zoom”?”.
     /// Wide enough for Cancel, Always Allow and Allow on one line beside a `paneMargin`
@@ -350,7 +350,7 @@ package enum Look {
     /// separate: their optical size and weight belong to the icon, not to its label.
     package enum Typography {
         package struct Style {
-            let size: CGFloat
+            package let size: CGFloat
             let weight: NSFont.Weight
 
             var native: NSFont { .systemFont(ofSize: size, weight: weight) }

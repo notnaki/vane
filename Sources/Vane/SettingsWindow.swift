@@ -1888,7 +1888,7 @@ struct PrivacyPane: View {
 
 /// The same NSAlert shape the menus use, so a destructive settings button asks the same way.
 /// Internal: ShortcutsPane's Reset All asks with it too.
-@MainActor func confirm(_ message: String, _ verb: String, _ detail: String = "") -> Bool {
+@MainActor package func confirm(_ message: String, _ verb: String, _ detail: String = "") -> Bool {
     let a = NSAlert()
     a.messageText = message
     a.informativeText = detail

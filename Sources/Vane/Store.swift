@@ -28,7 +28,7 @@ package struct Visit: Identifiable, Hashable, Sendable {
     package let at: Date
 
     /// What the row shows when the page never reported a title.
-    var display: String { title.isEmpty ? url : title }
+    package var display: String { title.isEmpty ? url : title }
 }
 
 /// One page in history, as `chrome.history` reports it.
@@ -49,7 +49,7 @@ package struct Bookmark: Identifiable, Hashable, Sendable {
     package let at: Date
     package let folderID: String?
 
-    var display: String { title.isEmpty ? url : title }
+    package var display: String { title.isEmpty ? url : title }
 }
 
 package struct BookmarkFolder: Identifiable, Hashable, Sendable {
@@ -80,7 +80,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
 /// serial worker for atomic imports plus their deferred interactive mutation log.
 @MainActor package final class Store {
     package static let historyChanged = Notification.Name("vane.historyChanged")
-    static let historySaveStateChanged = Notification.Name("vane.historySaveStateChanged")
+    package static let historySaveStateChanged = Notification.Name("vane.historySaveStateChanged")
     /// Any write to this store landed (history or bookmarks): what `chrome.bookmarks` watches.
     package static let wrote = Notification.Name("vane.storeWrote")
     /// Pages whose last visit went: `urls`, or `all` when history was cleared outright.
@@ -325,7 +325,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         return true
     }
 
-    var hasPendingWrites: Bool { imports > 0 || replaying || !pending.isEmpty }
+    package var hasPendingWrites: Bool { imports > 0 || replaying || !pending.isEmpty }
 
     private func waitForImports() async {
         while imports > 0 { await withCheckedContinuation { importWaiters.append($0) } }
@@ -638,7 +638,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
     package func history(matching query: String = "", limit: Int = 500, interval: DateInterval? = nil) -> [Visit] {
         connection.history(matching: query, limit: limit, interval: interval)
     }
-    func historyAsync(matching query: String = "", limit: Int = 500, interval: DateInterval? = nil) async -> [Visit] {
+    package func historyAsync(matching query: String = "", limit: Int = 500, interval: DateInterval? = nil) async -> [Visit] {
         await historyReader.history(query, limit: limit, interval: interval)
     }
     package func bookmarks(limit: Int = 500) -> [Suggestion] { connection.bookmarks(limit: limit) }
@@ -653,7 +653,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         }
         return projectBookmarks(saved, query: query, folderID: folderID, unfiledOnly: unfiledOnly, limit: limit)
     }
-    func managedBookmarksAsync(matching query: String = "", folderID: String? = nil, unfiledOnly: Bool = false, limit: Int = .max) async -> [Bookmark] {
+    package func managedBookmarksAsync(matching query: String = "", folderID: String? = nil, unfiledOnly: Bool = false, limit: Int = .max) async -> [Bookmark] {
         guard let bookmarkReader else { return managedBookmarks(matching: query, folderID: folderID, unfiledOnly: unfiledOnly, limit: limit) }
         let saved = await bookmarkReader.bookmarks(query, folderID: folderID, unfiledOnly: unfiledOnly, limit: limit)
         return projectBookmarks(saved, query: query, folderID: folderID, unfiledOnly: unfiledOnly, limit: limit)
