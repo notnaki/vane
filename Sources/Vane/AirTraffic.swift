@@ -46,7 +46,7 @@ import UniformTypeIdentifiers
         package static let littleTag = "little"
         package static let recentTag = "recent"
 
-        var tag: String {
+        package var tag: String {
             switch self {
             case .littleArc:       Self.littleTag
             case .mostRecentSpace: Self.recentTag
@@ -54,7 +54,7 @@ import UniformTypeIdentifiers
             }
         }
 
-        init?(tag: String) {
+        package init?(tag: String) {
             switch tag {
             case Self.littleTag:  self = .littleArc
             case Self.recentTag:  self = .mostRecentSpace
@@ -89,7 +89,7 @@ import UniformTypeIdentifiers
     /// here is that a rule aimed at a Space that no longer exists is *skipped* and the rules
     /// under it still get their turn — not that it silently opens a window in some other
     /// Space, and not that it swallows the link.
-    nonisolated static func route(url: URL, rules: [Rule], spaces: [Space]) -> Destination? {
+    package nonisolated static func route(url: URL, rules: [Rule], spaces: [Space]) -> Destination? {
         for rule in rules {
             guard let destination = Destination(tag: rule.destination),
                   matches(url: url, rule: rule) else { continue }
@@ -141,7 +141,7 @@ import UniformTypeIdentifiers
     /// ponytail: `URLComponents` with the two fields nil'd, not a parser. Ceiling: a url
     /// `URLComponents` cannot parse is matched as it arrived, which is the behaviour
     /// everything else in Vane gives such a url too.
-    nonisolated static func matchable(_ url: URL) -> String {
+    package nonisolated static func matchable(_ url: URL) -> String {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.user != nil || parts.password != nil else { return url.absoluteString }
         parts.user = nil
@@ -244,7 +244,7 @@ import UniformTypeIdentifiers
     /// Settings pane would come up empty, and the user's first edit would write that empty
     /// list back over the lot. A rule that cannot be read is dropped; the ones around it
     /// keep their turn. Pure, so `selfcheck --pure` can prove exactly that.
-    nonisolated static func decode(_ data: Data?) -> [Rule] {
+    package nonisolated static func decode(_ data: Data?) -> [Rule] {
         guard let data, let items = try? JSONDecoder().decode([Lenient].self, from: data)
         else { return [] }
         return items.compactMap(\.rule)
@@ -257,132 +257,5 @@ import UniformTypeIdentifiers
         init(from decoder: Decoder) throws {
             rule = try? Rule(from: decoder)
         }
-    }
-
-    // MARK: - check
-
-    package nonisolated static func check() -> [(String, Bool)] {
-        let work = Space(name: "Work", profileID: UUID())
-        let gone = UUID()
-        let spaces = [work]
-        func rule(_ match: Match, _ pattern: String, _ to: Destination) -> Rule {
-            Rule(match: match, pattern: pattern, destination: to.tag)
-        }
-        let gh = URL(string: "https://github.com/vane/pulls?q=is%3Aopen")!
-        let ex = URL(string: "https://example.com/A")!
-
-        var out: [(String, Bool)] = [
-            ("a \u{201C}contains\u{201D} rule matches anywhere in the url",
-             route(url: gh, rules: [rule(.contains, "pulls", .littleArc)], spaces: spaces)
-                == .littleArc),
-            ("\u{2026}including in the host",
-             route(url: gh, rules: [rule(.contains, "github.com", .space(work.id))], spaces: spaces)
-                == .space(work.id)),
-            ("\u{201C}contains\u{201D} is case-insensitive",
-             route(url: gh, rules: [rule(.contains, "GitHub.COM", .littleArc)], spaces: spaces)
-                == .littleArc),
-            ("a \u{201C}contains\u{201D} rule that is nowhere in the url does not match",
-             route(url: gh, rules: [rule(.contains, "figma", .littleArc)], spaces: spaces) == nil),
-            ("\u{201C}is equal to\u{201D} matches the host on its own",
-             route(url: gh, rules: [rule(.isEqualTo, "github.com", .mostRecentSpace)], spaces: spaces)
-                == .mostRecentSpace),
-            ("\u{2026}case-insensitively",
-             route(url: gh, rules: [rule(.isEqualTo, "GITHUB.COM", .littleArc)], spaces: spaces)
-                == .littleArc),
-            ("\u{201C}is equal to\u{201D} matches the whole url",
-             route(url: gh, rules: [rule(.isEqualTo, gh.absoluteString, .littleArc)], spaces: spaces)
-                == .littleArc),
-            ("\u{201C}is equal to\u{201D} is not \u{201C}contains\u{201D}",
-             route(url: gh, rules: [rule(.isEqualTo, "github", .littleArc)], spaces: spaces) == nil),
-            ("a path is compared case-sensitively, unlike a host",
-             route(url: ex, rules: [rule(.isEqualTo, "https://example.com/a", .littleArc)],
-                   spaces: spaces) == nil),
-            ("the first matching rule wins",
-             route(url: gh, rules: [rule(.contains, "github", .littleArc),
-                                    rule(.contains, "github", .mostRecentSpace)],
-                   spaces: spaces) == .littleArc),
-            ("\u{2026}and rules before it that do not match are stepped over",
-             route(url: gh, rules: [rule(.contains, "figma", .mostRecentSpace),
-                                    rule(.contains, "github", .littleArc)],
-                   spaces: spaces) == .littleArc),
-            ("a rule pointing at a deleted Space is skipped",
-             route(url: gh, rules: [rule(.contains, "github", .space(gone))], spaces: spaces) == nil),
-            ("\u{2026}and the rules under it still get their turn",
-             route(url: gh, rules: [rule(.contains, "github", .space(gone)),
-                                    rule(.contains, "github", .littleArc)],
-                   spaces: spaces) == .littleArc),
-            ("an empty pattern never matches",
-             route(url: gh, rules: [rule(.contains, "", .littleArc)], spaces: spaces) == nil),
-            ("\u{2026}nor does one that is only spaces",
-             route(url: gh, rules: [rule(.isEqualTo, "   ", .littleArc)], spaces: spaces) == nil),
-            ("no rules at all means the preference decides",
-             route(url: gh, rules: [], spaces: spaces) == nil),
-            ("a rule whose destination is not a tag we know is skipped",
-             route(url: gh, rules: [Rule(match: .contains, pattern: "github", destination: "?")],
-                   spaces: spaces) == nil),
-            ("a destination survives the round-trip through its tag",
-             Destination(tag: Destination.littleArc.tag) == .littleArc
-                && Destination(tag: Destination.mostRecentSpace.tag) == .mostRecentSpace
-                && Destination(tag: Destination.space(work.id).tag) == .space(work.id)),
-            ("a rule round-trips through JSON, which is how it is stored", {
-                let one = rule(.isEqualTo, "figma.com", .space(work.id))
-                guard let data = try? JSONEncoder().encode([one]) else { return false }
-                return decode(data) == [one]
-            }()),
-            ("userinfo is not part of the url a rule reads", {
-                // `https://github.com@evil.com/` is served by evil.com. A rule that files
-                // github.com under a Space must not file this page there too.
-                let spoof = URL(string: "https://github.com@evil.com/x")!
-                return route(url: spoof, rules: [rule(.contains, "github.com", .littleArc)],
-                             spaces: spaces) == nil
-            }()),
-            ("\u{2026}and the host it really is still matches",
-             route(url: URL(string: "https://github.com@evil.com/x")!,
-                   rules: [rule(.contains, "evil.com", .littleArc)], spaces: spaces)
-                == .littleArc),
-            ("a url with no userinfo is read exactly as it arrived",
-             matchable(gh) == gh.absoluteString),
-            ("a pattern's surrounding whitespace and newlines are ignored",
-             route(url: gh, rules: [rule(.isEqualTo, " github.com \n", .littleArc)],
-                   spaces: spaces) == .littleArc),
-        ]
-
-        // Reordering. The arithmetic that decides what "first match wins" means.
-        let (a, b, c) = (UUID(), UUID(), UUID())
-        out += [
-            ("dragging the first rule onto the last one lands it above the last",
-             reordered([a, b, c], moving: a, onto: c) == [b, a, c]),
-            ("dragging the last rule onto the first one puts it first",
-             reordered([a, b, c], moving: c, onto: a) == [c, a, b]),
-            ("dragging a rule one row down leaves it where it was, which is above that row",
-             reordered([a, b, c], moving: a, onto: b) == [a, b, c]),
-            ("dragging a rule one row up swaps the pair",
-             reordered([a, b, c], moving: b, onto: a) == [b, a, c]),
-            ("dragging a rule onto itself is not a move",
-             reordered([a, b, c], moving: a, onto: a) == nil),
-            ("a drag carrying something that is not one of these rules is refused",
-             reordered([a, b, c], moving: UUID(), onto: b) == nil),
-            ("\u{2026}and so is a drop on a rule that is no longer there",
-             reordered([a, b, c], moving: a, onto: UUID()) == nil),
-            ("every rule survives a reorder",
-             reordered([a, b, c], moving: a, onto: c)?.count == 3),
-        ]
-
-        // Decoding. One unreadable rule must not cost the user the rest of the list.
-        let good = #"{"id":"\#(a.uuidString)","match":"contains","pattern":"x","destination":"little"}"#
-        let good2 = #"{"id":"\#(b.uuidString)","match":"isEqualTo","pattern":"y","destination":"recent"}"#
-        let bad = #"{"id":"\#(c.uuidString)","match":"startsWith","pattern":"z","destination":"little"}"#
-        out += [
-            ("a stored list decodes", decode(Data("[\(good),\(good2)]".utf8)).count == 2),
-            ("one rule written by a newer Vane is dropped, not the whole list",
-             decode(Data("[\(good),\(bad),\(good2)]".utf8)).map(\.pattern) == ["x", "y"]),
-            ("\u{2026}and the surviving rules keep their order",
-             decode(Data("[\(bad),\(good2),\(good)]".utf8)).map(\.pattern) == ["y", "x"]),
-            ("a list that is not a list at all decodes as no rules",
-             decode(Data("not json".utf8)).isEmpty),
-            ("nothing stored means no rules", decode(nil).isEmpty),
-        ]
-
-        return out
     }
 }

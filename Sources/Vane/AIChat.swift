@@ -89,7 +89,7 @@ package struct AIAssistant: Identifiable, Codable, Hashable {
     /// A bang is opt-in — you typed `!` — so a loose match there is harmless. Here the
     /// trigger is an ordinary English word at the start of an ordinary sentence, and a
     /// prefix match would turn "cl" or "gro" into a hijack. Exact alias or nothing.
-    static func match(_ input: String) -> (Assistant, String)? {
+    package static func match(_ input: String) -> (Assistant, String)? {
         let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let head = String(s.prefix { !$0.isWhitespace }).lowercased()
         let rest = String(s.drop { !$0.isWhitespace }).trimmingCharacters(in: .whitespaces)

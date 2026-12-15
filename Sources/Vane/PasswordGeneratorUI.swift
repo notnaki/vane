@@ -9,16 +9,16 @@ struct PasswordGeneration: Equatable {
 
 /// The password a tab last generated and filled, kept only as a digest with the site it was
 /// for, so a submission of exactly that password can be told apart from a typed one.
-struct GeneratedPasswordMemory {
+package struct GeneratedPasswordMemory {
     let origin: PasswordOrigin
     private let digest: Data
     let expires: Date
-    init(origin: PasswordOrigin, password: String, now: Date = .now) {
+    package init(origin: PasswordOrigin, password: String, now: Date = .now) {
         self.origin = origin
         digest = Data(SHA256.hash(data: Data(password.utf8)))
         expires = now.addingTimeInterval(15 * 60)
     }
-    func matches(origin: PasswordOrigin, password: String, now: Date = .now) -> Bool {
+    package func matches(origin: PasswordOrigin, password: String, now: Date = .now) -> Bool {
         origin == self.origin && now < expires && Data(SHA256.hash(data: Data(password.utf8))) == digest
     }
 }
@@ -37,43 +37,20 @@ package struct GeneratedSubmission {
     private(set) var bound = false
     private weak var navigation: AnyObject?
 
-    init(request: UUID) { self.request = request }
+    package init(request: UUID) { self.request = request }
 
     /// A main-frame navigation the page started. The first after the submission is its own;
     /// false for any other, which ends following.
-    mutating func started(_ navigation: AnyObject) -> Bool {
+    package mutating func started(_ navigation: AnyObject) -> Bool {
         guard bound else { bound = true; self.navigation = navigation; return true }
         return self.navigation === navigation
     }
     /// Whether `navigation` is the submission's own.
-    func owns(_ navigation: AnyObject?) -> Bool { bound && navigation != nil && self.navigation === navigation }
+    package func owns(_ navigation: AnyObject?) -> Bool { bound && navigation != nil && self.navigation === navigation }
     /// A main-frame load is allowed while `active` runs. Before the submission's navigation
     /// starts (the form's own load) or while it runs (a redirect), the load may be its own:
     /// `started` settles which, before anything commits.
-    func mayBeOwn(active: AnyObject?, finished: Bool) -> Bool { !bound || (!finished && owns(active)) }
-
-    package static func check() -> [(String, Bool)] {
-        let site = PasswordOrigin(host: "accounts.example"), now = Date(timeIntervalSince1970: 1_000_000)
-        let memory = GeneratedPasswordMemory(origin: site, password: "Generated-1", now: now)
-        let form = NSObject(), other = NSObject()
-        var follow = GeneratedSubmission(request: UUID())
-        let before = follow.mayBeOwn(active: nil, finished: true)
-        let first = follow.started(form)
-        let redirect = follow.mayBeOwn(active: form, finished: false)
-        var second = follow
-        let another = second.started(other)
-        let afterwards = follow.mayBeOwn(active: form, finished: true)
-        return [
-            ("a submitted generated password is recognised", memory.matches(origin: site, password: "Generated-1", now: now)),
-            ("…not a typed one, another site's, or after it expires",
-             !memory.matches(origin: site, password: "typed", now: now)
-                && !memory.matches(origin: PasswordOrigin(host: "other.example"), password: "Generated-1", now: now)
-                && !memory.matches(origin: site, password: "Generated-1", now: now.addingTimeInterval(16 * 60))),
-            ("the first navigation after a generated submission is its own", before && first && follow.owns(form)),
-            ("its cross-origin redirect keeps the offer", redirect),
-            ("any other navigation ends it", !another && !follow.owns(other) && !afterwards),
-        ]
-    }
+    package func mayBeOwn(active: AnyObject?, finished: Bool) -> Bool { !bound || (!finished && owns(active)) }
 }
 
 /// Appears only beside a focused new-password field. No secret is retained in the card.

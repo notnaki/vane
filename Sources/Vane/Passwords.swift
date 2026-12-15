@@ -57,7 +57,7 @@ package enum Passwords {
 
     /// `domain` with the data directory passed in, so the isolation rule is provable
     /// headless — a process only ever has one `VANE_DATA_DIR`.
-    static func namespace(profileID: UUID, dataDir: String?) -> String? {
+    package static func namespace(profileID: UUID, dataDir: String?) -> String? {
         let profile = profileID == ProfileManager.defaultID
             ? "" : "-" + profileID.uuidString.lowercased()
         guard let dataDir else { return profile.isEmpty ? nil : "vane" + profile }
@@ -282,7 +282,7 @@ package enum Passwords {
     /// The order rule itself, taking its inputs rather than reading them, so it is provable
     /// headless. Ties on the same instant — two fills inside one clock tick — fall back to
     /// the alphabet rather than to whatever order the keychain handed the items over in.
-    static func rank(_ logins: [Login], used: [String: Date]) -> [Login] {
+    package static func rank(_ logins: [Login], used: [String: Date]) -> [Login] {
         logins.sorted { a, b in
             switch (used[a.id], used[b.id]) {
             case let (x?, y?): x == y ? a.account < b.account : x > y
@@ -432,7 +432,7 @@ package enum Passwords {
         }
     }
 
-    struct Revision: Equatable, Sendable {
+    package struct Revision: Equatable, Sendable {
         let reference: Data
         let modified: Date?
     }
@@ -890,73 +890,10 @@ package enum Passwords {
         }
         return true
     }
-
-    // MARK: check
-
-    /// The three rules that decide whose credentials this process can see, which of them
-    /// counts as ours, and which one a login form is offered first. All pure, and all the
-    /// kind of thing that fails silently: a namespace collision hands a test instance the
-    /// user's real logins, a bad scope test reads or deletes another profile's item, and a
-    /// bad ordering just puts the wrong username in the box.
-    package static func check() -> [(String, Bool)] {
-        let other = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
-        let real = namespace(profileID: ProfileManager.defaultID, dataDir: nil)
-        let realOther = namespace(profileID: other, dataDir: nil)
-        let testA = namespace(profileID: ProfileManager.defaultID, dataDir: "/tmp/a")
-        let testB = namespace(profileID: ProfileManager.defaultID, dataDir: "/tmp/b")
-        let testAOther = namespace(profileID: other, dataDir: "/tmp/a")
-
-        func login(_ account: String) -> Login { Login(host: "example.com", account: account) }
-        let (ada, bob, cam) = (login("ada"), login("bob"), login("cam"))
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-
-        return [
-            ("the real app's default profile stamps no security domain", real == nil),
-            ("a second profile is namespaced", realOther == "vane-" + other.uuidString.lowercased()),
-            ("a VANE_DATA_DIR instance namespaces even the default profile", testA != nil),
-            ("…so it can never match the real app's items", testA != real && testA != realOther),
-            ("two data dirs never share a namespace", testA != testB),
-            ("…and profiles inside one still differ", testA != testAOther),
-            ("the same data dir is stable across launches",
-             testA == namespace(profileID: ProfileManager.defaultID, dataDir: "/tmp/a")),
-
-            // The scope test. Every read, write and delete of a single item hangs off this,
-            // and every wrong answer here is somebody else's password.
-            ("the default profile owns an item with no domain", owns(scope: nil, itemDomain: nil)),
-            ("…and an empty domain is the same as none", owns(scope: nil, itemDomain: "")),
-            ("…but not another profile's item",
-             owns(scope: nil, itemDomain: realOther) == false),
-            ("…and not a test instance's item", owns(scope: nil, itemDomain: testA) == false),
-            ("a profile owns only its own domain", owns(scope: realOther, itemDomain: realOther)),
-            ("…not an undomained one", owns(scope: realOther, itemDomain: nil) == false),
-            ("…and not another profile's", owns(scope: realOther, itemDomain: testAOther) == false),
-
-            ("with nothing used, accounts are alphabetical",
-             rank([cam, ada, bob], used: [:]).map(\.account) == ["ada", "bob", "cam"]),
-            ("the last-used account leads",
-             rank([ada, bob, cam], used: [bob.id: now]).map(\.account) == ["bob", "ada", "cam"]),
-            ("…and the more recent of two wins",
-             rank([ada, bob, cam], used: [bob.id: now, cam.id: now.addingTimeInterval(60)])
-                .map(\.account) == ["cam", "bob", "ada"]),
-            ("a tie falls back to the alphabet, not to keychain order",
-             rank([cam, bob], used: [bob.id: now, cam.id: now]).map(\.account) == ["bob", "cam"]),
-            ("a timestamp for a login that is gone changes nothing",
-             rank([ada, bob], used: ["gone.example\nx": now]).map(\.account) == ["ada", "bob"]),
-            ("one account is one account", rank([ada], used: [:]) == [ada]),
-            ("nothing saved ranks to nothing", rank([], used: [ada.id: now]).isEmpty),
-
-            ("a new password is offered as a save",
-             PendingSave(host: "example.com", account: "ada", password: "x").title
-                == "Save password for example.com?"),
-            ("…and a replacement says so",
-             PendingSave(host: "example.com", account: "ada", password: "x", update: true).title
-                == "Update the password for example.com?"),
-        ]
-    }
 }
 
 /// A save offer waiting on the user. Held only until they answer.
-struct PendingSave: Equatable, Identifiable, Sendable {
+package struct PendingSave: Equatable, Identifiable, Sendable {
     var attempt: String? = nil
     var revision: Passwords.Revision? = nil
     var port: Int = 443
@@ -972,11 +909,16 @@ struct PendingSave: Equatable, Identifiable, Sendable {
     /// still for `origin`, the frame's own site; it lasts while the tab stays on this page.
     var page: PasswordOrigin? = nil
     var pageOrigin: PasswordOrigin { page ?? origin }
+    package init(attempt: String? = nil, revision: Passwords.Revision? = nil, port: Int = 443, host: String,
+                 account: String, password: String, update: Bool = false, page: PasswordOrigin? = nil) {
+        self.attempt = attempt; self.revision = revision; self.port = port; self.host = host
+        self.account = account; self.password = password; self.update = update; self.page = page
+    }
 
     /// Said out loud and drawn at the top of the card. Named so the wording can be asserted:
     /// telling someone you are about to save a password you are in fact about to overwrite
     /// is the one thing this card must not do.
-    var title: String {
+    package var title: String {
         update ? "Update the password for \(host)?" : "Save password for \(host)?"
     }
 }

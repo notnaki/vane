@@ -19,19 +19,13 @@ package enum QuitAsk {
     /// `characters` is read only for a key-down: `charactersIgnoringModifiers` throws on any
     /// other event, and a throw inside `applicationShouldTerminate` makes AppKit exit on the
     /// spot — no saves, and no relaunch after the update toast's Restart, which is a click.
-    nonisolated static func isQuitChord(type: NSEvent.EventType, characters: @autoclosure () -> String?,
+    package nonisolated static func isQuitChord(type: NSEvent.EventType, characters: @autoclosure () -> String?,
                                         flags: NSEvent.ModifierFlags) -> Bool {
         // Only the four modifiers a chord is made of: caps lock, the numeric-pad bit and the
         // fn bit ride along on ordinary keystrokes and say nothing about what was pressed.
         let chord: NSEvent.ModifierFlags = [.command, .shift, .control, .option]
         return type == .keyDown && characters()?.lowercased() == "q"
             && flags.intersection(chord) == .command
-    }
-
-    package nonisolated static func check() -> [(String, Bool)] {
-        [("⌘Q is a quit chord", isQuitChord(type: .keyDown, characters: "q", flags: .command)),
-         ("a click never reads the keystroke it does not have",
-          !isQuitChord(type: .leftMouseUp, characters: { preconditionFailure("read") }(), flags: []))]
     }
 
     /// The Dock's Quit, a logout and `osascript … quit` all arrive as the core suite's

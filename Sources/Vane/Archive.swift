@@ -161,7 +161,7 @@ extension Prefs {
     // MARK: The rules, as pure functions
 
     /// Newest first, one entry per url, capped. Pure so `selfcheck --pure` can drive it.
-    nonisolated static func merged(_ existing: [Entry], adding new: Entry, limit: Int) -> [Entry] {
+    package nonisolated static func merged(_ existing: [Entry], adding new: Entry, limit: Int) -> [Entry] {
         var out = existing.filter { $0.url != new.url }
         out.insert(new, at: 0)
         return Array(out.prefix(limit))
@@ -175,7 +175,7 @@ extension Prefs {
     /// `playing` is Arc's media exemption (v0.75): a tab with media running is never taken,
     /// whether or not it is muted — the page you left playing is the one page you are most
     /// obviously still using, and it is the one whose idle clock never advances on its own.
-    nonisolated static func due(kind: TabKind, idle: TimeInterval, after: TimeInterval,
+    package nonisolated static func due(kind: TabKind, idle: TimeInterval, after: TimeInterval,
                                 active: Bool, loaded: Bool, playing: Bool = false) -> Bool {
         guard after > 0, kind == .today, loaded, !active, !playing else { return false }
         return idle >= after
@@ -189,7 +189,7 @@ extension Prefs {
     /// the tab switcher's MRU order and the media tray's tie-break as well, and a playing tab
     /// that kept stamping itself would float to the top of both without anyone having touched
     /// it. `TabAudio` writes `lastQuiet` the moment playback stops; see `TabAudio.tell`.
-    nonisolated static func idle(now: Date, lastActive: Date, lastQuiet: Date) -> TimeInterval {
+    package nonisolated static func idle(now: Date, lastActive: Date, lastQuiet: Date) -> TimeInterval {
         now.timeIntervalSince(max(lastActive, lastQuiet))
     }
 
@@ -205,86 +205,5 @@ extension Prefs {
             // one it is showing has gone past its day like any other. See `Stash`.
             store.archiveIdleToday(now: now, after: after)
         }
-    }
-
-    package static func check() -> [(String, Bool)] {
-        var out: [(String, Bool)] = []
-        let t0 = Date(timeIntervalSince1970: 0)
-        let a = Entry(url: "https://a.example", title: "A", at: t0)
-        let b = Entry(url: "https://b.example", title: "B", at: t0)
-        out.append(("archiving puts the newest entry first",
-                    merged([a], adding: b, limit: 10).map(\.url) == [b.url, a.url]))
-        var again = a; again.title = "A again"
-        out.append(("re-archiving a url moves it to the top instead of listing it twice",
-                    merged([a, b], adding: again, limit: 10) == [again, b]))
-        out.append(("the list is capped, oldest off the end",
-                    merged([a, b], adding: Entry(url: "https://c.example", title: "C", at: t0),
-                           limit: 2).count == 2))
-
-        // The on-disk format: an archive written before entries knew about Spaces must still
-        // decode, or upgrading would empty everybody's Library.
-        let old = Data(#"[{"url":"https://a.example","title":"A","at":0}]"#.utf8)
-        let decoded = try? JSONDecoder().decode([Entry].self, from: old)
-        out.append(("an entry written before Spaces and Little Arc existed still decodes",
-                    decoded?.count == 1 && decoded?.first?.space == nil
-                        && decoded?.first?.isLittleArc == false))
-        out.append(("a new entry round-trips its Space and its Little Arc flag", {
-            var e = a
-            e.space = UUID()
-            e.littleArc = true
-            guard let d = try? JSONEncoder().encode([e]),
-                  let back = try? JSONDecoder().decode([Entry].self, from: d) else { return false }
-            return back == [e] && back[0].isLittleArc
-        }()))
-
-        let hour: TimeInterval = 3600
-        out.append(("an idle Today tab is due after the interval",
-                    due(kind: .today, idle: 13 * hour, after: 12 * hour, active: false, loaded: true)))
-        out.append(("a Today tab inside the interval is not",
-                    !due(kind: .today, idle: 11 * hour, after: 12 * hour, active: false, loaded: true)))
-        out.append(("a pinned tab never auto-archives",
-                    !due(kind: .pinned, idle: 400 * hour, after: 12 * hour, active: false, loaded: true)))
-        out.append(("a favourite never auto-archives",
-                    !due(kind: .favourite, idle: 400 * hour, after: 12 * hour, active: false, loaded: true)))
-        out.append(("the tab being looked at never auto-archives",
-                    !due(kind: .today, idle: 400 * hour, after: 12 * hour, active: true, loaded: true)))
-        out.append(("a tab with nothing loaded is not archived out from under the user",
-                    !due(kind: .today, idle: 400 * hour, after: 12 * hour, active: false, loaded: false)))
-        // `archiveIdleToday` passes `TabAddress.restorable` as `loaded`: a file:// tab
-        // has no archive entry to come back from, so it is never swept.
-        out.append(("a file tab counts as unloaded for the idle sweep; a web page does not",
-                    !TabAddress.restorable(URL(string: "file:///tmp/a.html"))
-                        && TabAddress.restorable(URL(string: "https://a.example"))))
-        out.append(("\"Never\" means never",
-                    !due(kind: .today, idle: 4000 * hour, after: 0, active: false, loaded: true)))
-
-        // The media exemption, driven off a stand-in for `TabAudio.playingIDs`.
-        let noisy = UUID(), quiet = UUID()
-        let playing: Set<UUID> = [noisy]
-        func sweepable(_ id: UUID, idle: TimeInterval) -> Bool {
-            due(kind: .today, idle: idle, after: 12 * hour, active: false, loaded: true,
-                playing: playing.contains(id))
-        }
-        out.append(("a tab playing media is never auto-archived", !sweepable(noisy, idle: 400 * hour)))
-        out.append(("the tab beside it still is", sweepable(quiet, idle: 400 * hour)))
-
-        // Where the idle clock starts. `lastQuiet` is what stops eight hours of playback
-        // being read as eight hours of idling the moment the sound stops.
-        let clicked = t0, stopped = t0.addingTimeInterval(8 * hour)
-        out.append(("the clock runs from the last click when nothing ever played",
-                    idle(now: stopped, lastActive: clicked, lastQuiet: .distantPast) == 8 * hour))
-        out.append(("…and from the moment the sound stopped when it did",
-                    idle(now: stopped, lastActive: clicked, lastQuiet: stopped) == 0))
-        out.append(("a tab that has just gone quiet is not archived on the next sweep",
-                    !due(kind: .today,
-                         idle: idle(now: stopped, lastActive: clicked, lastQuiet: stopped),
-                         after: 12 * hour, active: false, loaded: true)))
-        out.append(("a click after the sound stopped still wins",
-                    idle(now: stopped.addingTimeInterval(hour), lastActive: stopped.addingTimeInterval(hour),
-                         lastQuiet: stopped) == 0))
-        out.append(("every offered interval but Never is a real duration",
-                    Prefs.archiveChoices.filter { $0.after > 0 }.count == 4
-                        && Prefs.archiveChoices.last?.after == 0))
-        return out
     }
 }

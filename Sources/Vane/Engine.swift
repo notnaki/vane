@@ -313,7 +313,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
     }
 
-    nonisolated static func link(from body: Any) -> URL? {
+    package nonisolated static func link(from body: Any) -> URL? {
         guard let value = body as? String, let url = URL(string: value),
               let scheme = url.scheme?.lowercased(),
               ["http", "https", "file"].contains(scheme) else { return nil }
@@ -324,7 +324,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     /// A WebKit process reply is useful only for the right-click that is presently opening
     /// a menu. Wall time is shared across processes; unlike message order, it also tells an
     /// old iframe/document reply apart from the next physical gesture.
-    nonisolated static func link(from body: Any, armedAt: TimeInterval?, now: TimeInterval) -> URL? {
+    package nonisolated static func link(from body: Any, armedAt: TimeInterval?, now: TimeInterval) -> URL? {
         guard isCurrentEvent(body, armedAt: armedAt, now: now) else { return nil }
         return link(from: (body as? [String: Any])?["url"] as Any)
     }
@@ -341,54 +341,10 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         return true
     }
 
-    nonisolated static func acceptsDestination(sourceProfile: UUID, sourcePrivate: Bool,
+    package nonisolated static func acceptsDestination(sourceProfile: UUID, sourcePrivate: Bool,
                                                targetProfile: UUID, targetPrivate: Bool,
                                                targetIsLittle: Bool) -> Bool {
         sourceProfile == targetProfile && sourcePrivate == targetPrivate && !targetIsLittle
-    }
-
-    package nonisolated static func check() -> [(String, Bool)] {
-        let first = URL(string: "https://example.test/actual-link?q=one")!
-        let timely: [String: Any] = ["url": first.absoluteString, "at": 1_000_100.0]
-        let stale: [String: Any] = ["url": first.absoluteString, "at": 999_900.0]
-        let rounded: [String: Any] = ["url": first.absoluteString, "at": 999_995.0]
-        let sourceProfile = UUID(), otherProfile = UUID()
-        let gh = URL(string: "https://github.com/notnaki/vane/pulls")!
-        return [
-            ("a parked row is called what was saved for it",
-             TabStore.parkedTitle(saved: "Pull requests · notnaki/vane", remembered: nil, url: gh)
-                == "Pull requests · notnaki/vane"),
-            ("…but a saved host label is not a name, and history gets its turn",
-             TabStore.parkedTitle(saved: "github.com", remembered: "Pull requests", url: gh) == "Pull requests"),
-            ("…and a host label in both is a host label the page will replace, not a name",
-             TabStore.parkedTitle(saved: "github.com", remembered: "New Tab", url: gh) == "github.com"),
-            ("script URLs cannot open through the menu", link(from: "javascript:alert(1)") == nil),
-            ("external-app URLs are not offered as tabs", link(from: "mailto:me@example.test") == nil),
-            ("relative messages cannot reuse the current page URL", link(from: "/relative") == nil),
-            ("web URLs retain their complete destination", link(from: first.absoluteString) == first),
-            ("the current right-click accepts its trusted context event",
-             link(from: timely, armedAt: 1_000.0, now: 1_000.2) == first),
-            ("millisecond script timestamps tolerate native clock precision",
-             link(from: rounded, armedAt: 1_000.0, now: 1_000.1) == first),
-            ("a context event arriving after its menu closed is ignored",
-             link(from: timely, armedAt: nil, now: 1_000.2) == nil),
-            ("a delayed context event cannot attach to the next right-click",
-             link(from: stale, armedAt: 1_000.0, now: 1_000.2) == nil),
-            ("an unreasonably delayed context event is ignored",
-             link(from: timely, armedAt: 1_000.0, now: 1_003.0) == nil),
-            ("a floating link can use its matching ordinary window", acceptsDestination(
-                sourceProfile: sourceProfile, sourcePrivate: false,
-                targetProfile: sourceProfile, targetPrivate: false, targetIsLittle: false)),
-            ("a floating link cannot cross profiles", !acceptsDestination(
-                sourceProfile: sourceProfile, sourcePrivate: false,
-                targetProfile: otherProfile, targetPrivate: false, targetIsLittle: false)),
-            ("a private floating link cannot enter ordinary browsing", !acceptsDestination(
-                sourceProfile: sourceProfile, sourcePrivate: true,
-                targetProfile: sourceProfile, targetPrivate: false, targetIsLittle: false)),
-            ("a context-menu tab cannot be another floating window", !acceptsDestination(
-                sourceProfile: sourceProfile, sourcePrivate: false,
-                targetProfile: sourceProfile, targetPrivate: false, targetIsLittle: true)),
-        ]
     }
 }
 
@@ -4653,7 +4609,7 @@ package struct Stash {
     /// `window.close()` on itself is the last frame of an OAuth flow: offering the user
     /// Reopen Closed Tab on a sign-in window they never chose to open would hand them back
     /// a dead redirect url. Pure, so `selfcheck --pure` can prove all three.
-    nonisolated static func remembersClosed(keep: Bool, byScript: Bool, isPrivate: Bool,
+    package nonisolated static func remembersClosed(keep: Bool, byScript: Bool, isPrivate: Bool,
                                             moving: Bool = false) -> Bool {
         !keep && !byScript && !isPrivate && !moving
     }
@@ -5166,7 +5122,7 @@ package struct Stash {
     /// read as "nothing known", so the row falls through to the next source and, failing
     /// that, is a host label the page replaces the moment it loads — rather than one that
     /// is written down again.
-    nonisolated static func parkedTitle(saved: String, remembered: String?, url: URL) -> String {
+    package nonisolated static func parkedTitle(saved: String, remembered: String?, url: URL) -> String {
         if TidyTitles.realTitle(saved, at: url) { return saved }
         if let remembered, TidyTitles.realTitle(remembered, at: url) { return remembered }
         return homeTitle(known: nil, url: url)

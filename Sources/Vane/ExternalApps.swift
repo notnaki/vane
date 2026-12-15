@@ -82,7 +82,7 @@ import WebKit
     // MARK: - What is remembered
 
     package typealias Scope = SitePermissions.Scope
-    private static var defaults: UserDefaults = .vane
+    package static var defaults: UserDefaults = .vane
     private static let prefix = "externalApp.v2."
     private static var privateAnswers: [UUID: [String: [String]]] = [:]
 
@@ -91,24 +91,24 @@ import WebKit
             + Data(scope.origin.utf8).base64EncodedString()
     }
 
-    static func remembered(scope: Scope?, scheme: String) -> Bool {
+    package static func remembered(scope: Scope?, scheme: String) -> Bool {
         schemes(scope: scope).contains(scheme.lowercased())
     }
 
-    static func schemes(scope: Scope?) -> [String] {
+    package static func schemes(scope: Scope?) -> [String] {
         guard let scope else { return [] }
         if let tab = scope.privateTabID { return privateAnswers[tab]?[key(scope: scope)] ?? [] }
         // Host-only legacy grants cannot establish scheme, port, or profile consent.
         return defaults.stringArray(forKey: key(scope: scope)) ?? []
     }
 
-    static func allow(scope: Scope?, scheme: String) {
+    package static func allow(scope: Scope?, scheme: String) {
         guard let scope, isExternal(scheme) else { return }
         let all = Array(Set(schemes(scope: scope) + [scheme.lowercased()])).sorted()
         save(all, scope: scope)
     }
 
-    static func forget(scope: Scope?, scheme: String) {
+    package static func forget(scope: Scope?, scheme: String) {
         guard let scope else { return }
         save(schemes(scope: scope).filter { $0 != scheme.lowercased() }, scope: scope)
     }
@@ -186,7 +186,7 @@ import WebKit
     /// The card's heading. A missing app is not a failure to report as an error — the link
     /// is fine, this Mac simply has nothing installed that answers to it — so it is the
     /// same card saying so, with nothing to allow. Pure.
-    nonisolated static func title(app: String?, scheme: String) -> String {
+    package nonisolated static func title(app: String?, scheme: String) -> String {
         guard let name = named(app) else { return "No app can open \(scheme.lowercased()) links" }
         return "Open \u{201C}\(name)\u{201D}?"
     }
@@ -194,7 +194,7 @@ import WebKit
     /// The line under it: who is asking. With no app to open there is nothing to want, so
     /// the sentence says what happened instead of promising something that cannot follow.
     /// Pure.
-    nonisolated static func body(host: String, app: String?, embeddedOn: String? = nil) -> String {
+    package nonisolated static func body(host: String, app: String?, embeddedOn: String? = nil) -> String {
         let who: String
         if let embeddedOn {
             who = "An embedded page on “\(embeddedOn)”" + (host.isEmpty ? "" : " (from “\(host)”)")
@@ -306,94 +306,6 @@ import WebKit
         for store in TabStore.all where store.externalApp?.tabID == tab.id {
             store.externalApp = nil
         }
-    }
-
-    // MARK: - check
-
-    /// The decision table, the key format and the store, proved without LaunchServices, a
-    /// page or a window. Runs against a throwaway defaults suite that is deleted afterwards.
-    package static func check() -> [(String, Bool)] {
-        var out: [(String, Bool)] = [
-            // What leaves, and what does not. The four in the second group are the ones a
-            // prompt on ordinary browsing would come from.
-            ("a meeting link is another app's", isExternal("zoommtg")),
-            ("so is a Teams link", isExternal("msteams")),
-            ("mailto: counts — Mail opens and the page stays put", isExternal("mailto")),
-            ("and so does tel:", isExternal("tel")),
-            ("a reverse-DNS scheme is still another app's", isExternal("com.example.helper")),
-            ("scheme matching is case-insensitive", isExternal("ZoomMtg")),
-            ("http is not", !isExternal("http")),
-            ("https is not", !isExternal("https")),
-            ("about: is not — about:blank is how every popup starts",
-             !isExternal("about")),
-            ("data: is not — a data url is a page, not an app", !isExternal("data")),
-            ("blob: is not", !isExternal("blob")),
-            ("javascript: is not, and must never be handed to the system",
-             !isExternal("javascript")),
-            ("file: is not", !isExternal("file")),
-            ("an extension's own page is WebKit's, not another app's",
-             !isExternal("webkit-extension")),
-            ("…and so is Safari's spelling of it", !isExternal("safari-web-extension")),
-            ("…whatever case WebKit hands it over in", !isExternal("WebKit-Extension")),
-            ("a url with no scheme at all is not", !isExternal(nil) && !isExternal("")),
-            ("the https-only interstitial's continue link is ours, not another app's",
-             !isExternal(HTTPSOnly.insecureScheme)),
-
-            // The decision.
-            ("an app link nobody has answered for asks",
-             decision(remembered: false, host: "example.com", scheme: "zoommtg") == .ask),
-            ("…and opens once the site has said always",
-             decision(remembered: true, host: "example.com", scheme: "zoommtg") == .open),
-            ("a web link is refused rather than handed to the system",
-             decision(remembered: false, host: "example.com", scheme: "https") == .refuse),
-            ("…even if something had somehow remembered one",
-             decision(remembered: true, host: "example.com", scheme: "javascript") == .refuse),
-            ("a page with no host still asks",
-             decision(remembered: false, host: "", scheme: "zoommtg") == .ask),
-            ("…and asks again, because there is nothing to remember it against",
-             decision(remembered: true, host: "", scheme: "zoommtg") == .ask),
-
-            // The card's words.
-            ("the card names the app", title(app: "Zoom", scheme: "zoommtg") == "Open \u{201C}Zoom\u{201D}?"),
-            ("with nothing installed it says so instead of blaming the link",
-             title(app: nil, scheme: "zoommtg") == "No app can open zoommtg links"),
-            ("…and a blank name is no name",
-             title(app: "  ", scheme: "ZOOMMTG") == "No app can open zoommtg links"),
-            ("the body names the site that asked",
-             body(host: "zoom.us", app: "Zoom")
-                == "\u{201C}zoom.us\u{201D} wants to open this application."),
-            ("a page with no host does not name an empty one",
-             body(host: "", app: "Zoom") == "A page with an opaque origin wants to open this application."),
-            ("with nothing installed the line does not promise an app is about to open",
-             body(host: "zoom.us", app: nil)
-                == "\u{201C}zoom.us\u{201D} linked to an app that isn\u{2019}t installed."),
-            ("a blank name is no name in the body either, the way it is in the heading",
-             body(host: "zoom.us", app: " ") == body(host: "zoom.us", app: nil)),
-        ]
-
-        let suite = "vane.check.apps.\(UUID())"
-        guard let scratch = UserDefaults(suiteName: suite) else {
-            return out + [("scratch defaults suite is available", false)]
-        }
-        let real = defaults
-        defaults = scratch
-        defer { defaults = real; UserDefaults.dropScratchSuite(suite) }
-        let profile = UUID()
-        let scope = Scope(url: URL(string: "https://zoom.us"), profileID: profile)!
-        allow(scope: scope, scheme: "ZoomMtg")
-        out += [
-            ("Always Allow remembers an exact origin", remembered(scope: scope, scheme: "zoommtg")),
-            ("an HTTP origin cannot borrow HTTPS consent", !remembered(
-                scope: Scope(url: URL(string: "http://zoom.us"), profileID: profile), scheme: "zoommtg")),
-            ("a different port cannot borrow consent", !remembered(
-                scope: Scope(url: URL(string: "https://zoom.us:8443"), profileID: profile), scheme: "zoommtg")),
-            ("another profile cannot borrow consent", !remembered(
-                scope: Scope(url: URL(string: "https://zoom.us"), profileID: UUID()), scheme: "zoommtg")),
-            ("opaque origins cannot retain grants", { allow(scope: nil, scheme: "zoommtg"); return schemes(scope: nil).isEmpty }()),
-        ]
-        forget(scope: scope, scheme: "zoommtg")
-        out.append(("revoking consent removes the launch grant", !remembered(scope: scope, scheme: "zoommtg")))
-        return out
     }
 }
 

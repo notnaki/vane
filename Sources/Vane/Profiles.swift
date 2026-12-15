@@ -60,7 +60,7 @@ import VaneCore
         return out
     }
 
-    static func paths(_ key: String, in defaults: UserDefaults = .vane) -> [String] {
+    package static func paths(_ key: String, in defaults: UserDefaults = .vane) -> [String] {
         urls(key, in: defaults).map(\.path)
     }
 

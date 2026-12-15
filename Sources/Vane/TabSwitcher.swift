@@ -9,7 +9,7 @@ import SwiftUI
 ///
 /// The state is a plain value; `TabSwitching`
 /// holds one while ⌃ is down and does the AppKit part.
-struct TabSwitcher: Equatable {
+package struct TabSwitcher: Equatable {
     /// Most recently used first: `ids[0]` is the tab that was showing when ⌃⇥ was pressed.
     private(set) var ids: [UUID]
     /// The highlighted slot.
@@ -43,7 +43,7 @@ struct TabSwitcher: Equatable {
     /// first, capped. The showing tab is placed by hand rather than sorted into place because
     /// selecting a tab stamps both it *and* the one it replaced `.now`, and the replaced one is
     /// stamped a hair later — by the clock alone the previous tab would come first.
-    nonisolated static func recent(_ tabs: [(id: UUID, lastActive: Date)], current: UUID?,
+    package nonisolated static func recent(_ tabs: [(id: UUID, lastActive: Date)], current: UUID?,
                                    limit: Int = 5) -> [UUID] {
         guard limit > 0 else { return [] }
         let first = [current].compactMap { $0 }
