@@ -127,6 +127,62 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
             XCTAssertNil(ExtensionConsent.saved(for: URL(fileURLWithPath: installation.key), profileID: profile, in: defaults))
             XCTAssertNil(installation.value.nativeMessagingErrorCompatibilityVersion)
             XCTAssertEqual(try Data(contentsOf: ExtensionCodeStore(profileID: profile, directory: targetRoot).code(for: installation.value).appendingPathComponent("code.js")), Data("console.log('portable');".utf8))
+            XCTAssertEqual(installation.value.usesSafariWebExtensionScheme, true)
+            let target = ExtensionCodeStore(profileID: profile, directory: targetRoot)
+            var legacy = installation.value
+            legacy.usesSafariWebExtensionScheme = nil
+            try target.save([installation.key: legacy])
+            try Data("console.log('updated');".utf8).write(to: source.appendingPathComponent("code.js"))
+            var updated = record
+            updated.revision = try store.stage(source).revision
+            try store.save([source.path: updated])
+            let change = try await sender.capture([.extensions])
+            try await receiver.apply(change, deleted: [], enabled: [.extensions])
+            let replaced = try XCTUnwrap(target.records()[installation.key])
+            XCTAssertNotEqual(replaced.revision, legacy.revision)
+            XCTAssertNil(replaced.usesSafariWebExtensionScheme)
+            XCTAssertEqual(replaced.installedAt, legacy.installedAt)
+        }
+    }
+
+    @MainActor func testStoreImportRetiresTheOldRecoveryKeyAndDeletionRemovesTheNewOne() async throws {
+        try await fixture { root, defaults, profile in
+            let source = try ChromeWebStore(input: String(repeating: "b", count: 32))
+            let folder = root.appendingPathComponent("code")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(#"{"manifest_version":3,"name":"Cloud","version":"1"}"#.utf8).write(to: folder.appendingPathComponent("manifest.json"))
+            let store = ExtensionCodeStore(profileID: profile, directory: root)
+            let stage = try store.stage(folder)
+            let none = ExtensionAccess(permissions: [], sites: [])
+            let identity = UUID().uuidString
+            var record = ExtensionCodeStore.Record(identity: identity, revision: stage.revision, sourcePath: folder.path,
+                name: "Cloud", version: "1", summary: "", required: none, optional: none, compatibility: [], store: source)
+            record.usesSafariWebExtensionScheme = true
+            record.storeHostSuffix = source.id
+            try store.save([source.key: record])
+            let ids = ProfileManager.defaultsKey(ExtensionHost.identifiersKey, profile)
+            let names = ProfileManager.defaultsKey(ExtensionHost.namesKey, profile)
+            let hosts = ProfileManager.defaultsKey(ExtensionHost.schemeIDsKey, profile)
+            defaults.set([source.key: identity], forKey: ids)
+            defaults.set([source.key: "Cloud"], forKey: names)
+            defaults.set([identity + "." + source.id], forKey: hosts)
+            let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })
+            let rows = try await adapter.capture([.extensions])
+            // Identical packages are intentionally ignored. Give the local copy a
+            // different revision so applying the captured package exercises rekeying.
+            try Data("local".utf8).write(to: folder.appendingPathComponent("local.txt"))
+            record.revision = try store.stage(folder).revision
+            try store.save([source.key: record])
+            try await adapter.apply(rows, deleted: [], enabled: [.extensions])
+            let imported = try XCTUnwrap(store.records().first)
+            XCTAssertNotEqual(imported.key, source.key)
+            XCTAssertEqual(imported.value.pageHost, record.pageHost)
+            XCTAssertEqual(defaults.dictionary(forKey: ids) as? [String: String], [imported.key: identity])
+            XCTAssertNil(defaults.dictionary(forKey: names)?[source.key])
+            try await adapter.apply([], deleted: rows, enabled: [.extensions])
+            XCTAssertTrue(try store.records().isEmpty)
+            XCTAssertEqual(defaults.dictionary(forKey: ids)?.count, 0)
+            XCTAssertEqual(defaults.stringArray(forKey: hosts), [])
         }
     }
 

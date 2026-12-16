@@ -30,7 +30,33 @@ import XCTest
           };
           const within = (promise, ms = 8000) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), ms))]);
           const tab = (await chrome.tabs.query({})).find(tab => /^http/.test(tab.url ?? ''));
+          await run('tabLanguage', () => chrome.tabs.detectLanguage(tab.id));
           await run('tabs.query', () => tab ? 'tab' : 'no tab');
+          await run('bookmarkHierarchy', async () => {
+            const api = chrome.bookmarks;
+            const root = await api.create({title: 'Root ' + Math.random()});
+            try {
+              const folder = await api.create({title: 'Nested ' + Math.random(), parentId: root.id});
+              const page = await api.create({title: 'Child', url: 'https://child.example/' + Math.random(),
+                                            parentId: root.id, index: 0});
+              const children = await api.getChildren(root.id);
+              if (children[0]?.id !== page.id || children[1]?.id !== folder.id) return 'wrong order';
+              try { await api.move(root.id, {parentId: folder.id}); return 'cycle accepted'; } catch {}
+              await api.move(page.id, {parentId: folder.id});
+              try { await api.remove(root.id); return 'removed nonempty folder'; } catch {}
+              const rejected = await new Promise(resolve => api.remove(root.id, () => resolve(Boolean(chrome.runtime.lastError?.message))));
+              if (!rejected) return 'missing lastError';
+              const [tree] = await api.getSubTree(root.id);
+              return tree.children[0]?.children[0]?.id === page.id;
+            } finally { await api.removeTree(root.id); }
+          });
+          await run('topSitesOptions', async () => {
+            try { await chrome.topSites.get({}); return 'accepted'; } catch { return 'rejected'; }
+          });
+          if (typeof document === 'undefined') await run('workerTab', async () => {
+            const value = await chrome.tabs.getCurrent();
+            return value === undefined;
+          });
           await run('bookmarks', async () => {
             const heard = new Promise(resolve => chrome.bookmarks.onCreated.addListener((id, node) => resolve(node.title)));
             const node = await chrome.bookmarks.create({title: 'Probe ' + typeof document, url: 'https://probe.example/' + Math.random()});
@@ -109,7 +135,7 @@ import XCTest
     /// What each probe must answer, in the page and the worker alike.
     private static let expected: [String: String] = [
         "tabs.query": "tab",
-        "bookmarks": "true,true,true",
+        "bookmarks": "true,true,true", "bookmarkHierarchy": "true", "tabLanguage": "fr", "topSitesOptions": "rejected",
         "history": "true,true,true",
         "topSites": "true",
         "sessions": "true",
@@ -143,10 +169,10 @@ import XCTest
         _ = NSApplication.shared
         profile = UUID()
         server = try NavigationHTTPFixture()
-        server.pages["/page"] = "<!doctype html><title>Probe page</title><p>Probed.</p>"
+        server.pages["/page"] = "<!doctype html><html lang=fr><title>Probe page</title><p>Probed.</p>"
         folder = Store.directory.appendingPathComponent("extension-added-apis-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let permissions = ["tabs", "storage", "bookmarks", "history", "topSites", "sessions", "browsingData", "search", "pageCapture",
+        let permissions = ["tabs", "webNavigation", "storage", "bookmarks", "history", "topSites", "sessions", "browsingData", "search", "pageCapture",
                            "management", "userScripts", "contentSettings", "privacy", "proxy", "fontSettings", "system.cpu",
                            "system.memory", "system.storage", "system.display", "power", "idle", "tts", "ttsEngine"]
         let manifest: [String: Any] = [
@@ -159,7 +185,11 @@ import XCTest
         try Data(Self.probe.utf8).write(to: folder.appendingPathComponent("probe.js"))
         try Data("""
             importScripts('probe.js');
+            const changes = [];
+            chrome.webNavigation.onHistoryStateUpdated.addListener(d => changes.push('history:' + d.url), {url: [{schemes: ['http']}]});
+            chrome.webNavigation.onReferenceFragmentUpdated.addListener(d => changes.push('hash:' + d.url));
             chrome.runtime.onMessage.addListener((message, sender, respond) => {
+                if (message === 'changes') { respond(changes); return; }
                 if (message !== 'probe') return;
                 probe().then(respond, error => respond('ERR: ' + error.message));
                 return true;
@@ -170,6 +200,7 @@ import XCTest
 
     override func tearDown() async throws {
         ExtensionHost.forget(profile)
+        UserDefaults.vane.removeObject(forKey: ProfileManager.defaultsKey("extensionBookmarkTree", profile))
         if let store {
             store.window = nil
             store.everyTab.forEach { $0.tearDown() }
@@ -195,7 +226,7 @@ import XCTest
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String], text)
     }
 
-    func testEveryAddedAPIAnswersInTheExtensionsPageAndWorker() async throws {
+    private func openFixture() async throws -> (TabStore, OffscreenWindow, WKWebView) {
         let store = TabStore(profileID: profile, session: [])
         self.store = store
         let tab = store.newBlankTab()
@@ -216,6 +247,51 @@ import XCTest
         let page = WKWebView(frame: .zero, configuration: try XCTUnwrap(context.webViewConfiguration))
         page.load(URLRequest(url: context.baseURL.appendingPathComponent("page.html")))
         try await wait("extension page") { !page.isLoading && page.title == "Fixture page" }
+        return (store, window, page)
+    }
+
+    func testWorkerReceivesSameDocumentChangesOnExistingTab() async throws {
+        let (store, _, page) = try await openFixture()
+        defer { page.stopLoading() }
+        let tab = try XCTUnwrap(store.active)
+        var expected: [String] = []
+        for (command, kind, path) in [("history.pushState(null, '', '/route')", "history", "/route"),
+                                      ("location.hash = 'anchor'", "hash", "/route#anchor"),
+                                      ("history.replaceState(null, '', '/page')", "history", "/page")] {
+            _ = try await tab.web.evaluateJavaScript(command)
+            expected.append(kind + ":" + (try server.url(path)).absoluteString)
+            var received: [String] = []
+            try await wait("worker receives " + path, seconds: 5) {
+                let value = try await page.callAsyncJavaScript("return await chrome.runtime.sendMessage('changes');",
+                                                               arguments: [:], in: nil, contentWorld: .page)
+                received = try XCTUnwrap(value as? [String])
+                return received.count >= expected.count
+            }
+            XCTAssertEqual(received, expected)
+        }
+    }
+
+    func testLanguageDoesNotSamplePreviousDocumentDuringNavigation() async throws {
+        let (store, _, page) = try await openFixture()
+        let other = try NavigationHTTPFixture()
+        defer { page.stopLoading(); other.stop() }
+        other.heldPaths.insert("/pending")
+        try await wait("second origin") { other.port != nil }
+        let tab = try XCTUnwrap(store.active)
+        let host = ExtensionHost.host(for: profile)
+        let context = try XCTUnwrap(host.installed.first)
+        let adapter = host.adapter(for: tab, in: store)
+        let initial = try await adapter.detectWebpageLocale(for: context)
+        XCTAssertEqual(initial?.identifier, "fr")
+        tab.navigate(to: try other.url("/pending"))
+        try await wait("provisional navigation") { tab.web.isLoading && !other.requests.isEmpty }
+        let provisional = try await adapter.detectWebpageLocale(for: context)
+        XCTAssertNil(provisional)
+        tab.web.stopLoading()
+    }
+
+    func testEveryAddedAPIAnswersInTheExtensionsPageAndWorker() async throws {
+        let (store, window, page) = try await openFixture()
         defer { page.stopLoading() }
 
         let inPage = try await results("return await probe();", in: page)
@@ -224,6 +300,7 @@ import XCTest
             XCTAssertEqual(inPage[name], value, "page: \(name)")
             XCTAssertEqual(inWorker[name], value, "worker: \(name)")
         }
+        XCTAssertEqual(inWorker["workerTab"], "true")
         XCTAssertEqual(inPage["badgeTextColor"], "255,0,0,255")
         XCTAssertEqual(inWorker["badgeTextColor"], "0,0,255,255")
         XCTAssertEqual(window.fronted, 0, "No probe tried to bring a window forward")

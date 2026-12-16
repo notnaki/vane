@@ -93,7 +93,20 @@ import vane
         }
         include(Data("Vane MV3 navigator resources 4 memory cache".utf8))
         include(Data(directory.utf8)); include(Data(template.utf8)); include(Data(templateEntry.utf8))
-        include(Data(ExtensionChromiumGaps.contentScript.utf8))
+        // A Chrome package can ship a separate Safari code path that uses APIs its
+        // Chrome manifest never requested. Change identity only in its isolated world.
+        let chrome = try JSONSerialization.data(withJSONObject: ActAsChrome.chromeUA, options: [.fragmentsAllowed])
+        let contentScript = """
+        ;(() => {
+          if (!/Safari\\//.test(navigator.userAgent) || /Chrom/.test(navigator.userAgent)) return;
+          const ua = \(String(decoding: chrome, as: UTF8.self));
+          Object.defineProperties(Navigator.prototype, {
+            userAgent: {get: () => ua, configurable: true},
+            appVersion: {get: () => ua.replace(/^Mozilla\\//, ''), configurable: true}
+          });
+        })();
+        """ + "\n" + ExtensionChromiumGaps.contentScript
+        include(Data(contentScript.utf8))
         for name in originalResources.keys.sorted() { include(Data(name.utf8)); include(originalResources[name]!) }
         let token = digest.finalize().map { String(format: "%02x", $0) }.joined()
         let modulePath = "__vane_worker_identity_" + token + ".mjs"
@@ -111,19 +124,32 @@ import vane
         runtimeBackground["service_worker"] = entryURL.percentEncodedPath
         if generated { runtimeBackground["preferred_environment"] = ["service_worker"] }
         runtimeManifest["background"] = runtimeBackground
+        if !safari { adaptChromeManifest(&runtimeManifest, name: original.displayName) }
         // Content scripts read `chrome.runtime` constants WebKit lacks at their top level.
         // Vane's stand-in runs first in each declared group; vendor scripts stay unchanged.
         // MAIN-world groups run in the page's own world, where `chrome` is the page's.
         func isolated(_ group: [String: Any]) -> Bool {
             (group["world"] as? String)?.uppercased() != "MAIN" && !((group["js"] as? [String])?.isEmpty ?? true)
         }
-        if !safari, var groups = manifest["content_scripts"] as? [[String: Any]], groups.contains(where: isolated) {
+        if !safari, var groups = manifest["content_scripts"] as? [[String: Any]] {
             let gapsPath = "__vane_content_gaps_" + token + ".js"
-            guard resources[gapsPath] == nil else {
-                throw ExtensionHost.Failure("The extension conflicts with its worker identity resources.")
+            if groups.contains(where: isolated) {
+                guard resources[gapsPath] == nil else {
+                    throw ExtensionHost.Failure("The extension conflicts with its worker identity resources.")
+                }
+                resources[gapsPath] = Data(contentScript.utf8)
             }
-            resources[gapsPath] = Data(ExtensionChromiumGaps.contentScript.utf8)
             for index in groups.indices {
+                // WebKit's in-memory resource loader looks up content paths by key.
+                for key in ["js", "css"] {
+                    guard let paths = groups[index][key] as? [String] else { continue }
+                    groups[index][key] = paths.map { path in
+                        var relative = path[...]
+                        while relative.hasPrefix("./") { relative = relative.dropFirst(2) }
+                        let name = String(relative)
+                        return originalResources[name] != nil ? name : path
+                    }
+                }
                 if isolated(groups[index]), let js = groups[index]["js"] as? [String] { groups[index]["js"] = [gapsPath] + js }
             }
             runtimeManifest["content_scripts"] = groups
@@ -135,6 +161,35 @@ import vane
         }
         objc_setAssociatedObject(ext, &association, Runtime(identity: userAgent, userScripts: userScripts), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return ext
+    }
+
+    nonisolated static func chromeExtensionMatch(_ pattern: String) -> Bool {
+        let prefix = "chrome-extension://", suffix = "/*"
+        guard pattern.hasPrefix(prefix), pattern.hasSuffix(suffix) else { return false }
+        return ChromeWebStore.validID(String(pattern.dropFirst(prefix.count).dropLast(suffix.count)))
+    }
+
+    private static func adaptChromeManifest(_ manifest: inout [String: Any], name: String?) {
+        if var commands = manifest["commands"] as? [String: Any],
+           let action = commands["_execute_action"] as? [String: Any], action.isEmpty, manifest["action"] != nil {
+            // Some system WebKit versions reject an action command without fields.
+            commands["_execute_action"] = ["description": name ?? "Extension action"]
+            manifest["commands"] = commands
+        }
+        if let groups = manifest["web_accessible_resources"] as? [[String: Any]] {
+            manifest["web_accessible_resources"] = groups.compactMap { group -> [String: Any]? in
+                guard let matches = group["matches"] as? [String], matches.contains(where: chromeExtensionMatch) else {
+                    return group
+                }
+                // WebKit cannot match another Chrome extension's origin. Never turn
+                // an extension-only resource group into an unrestricted one.
+                let webMatches = matches.filter { !chromeExtensionMatch($0) }
+                guard !webMatches.isEmpty else { return nil }
+                var adapted = group
+                adapted["matches"] = webMatches
+                return adapted
+            }
+        }
     }
 
     /// Vendor scripts remain separate, unmodified Scripts or canonical Modules.

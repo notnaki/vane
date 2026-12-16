@@ -33,7 +33,27 @@ import vane
               restore.push([runtime, previous]);
             } catch {}
           }
-          try { callback(); } finally {
+          // WebKit can accept the descriptor but still resolve lastError through
+          // its native getter. A rejected native call scopes the error to the callback.
+          const api = globalThis.browser ?? globalThis.chrome;
+          let called = false;
+          const invoke = () => {
+            if (called) return;
+            called = true;
+            callback();
+          };
+          try {
+            try {
+              if (api?.tabs?.create && api.runtime?.getURL && api.runtime.lastError !== lastError) {
+                const url = api.runtime.getURL('/__vane_callback_error__?message=' + encodeURIComponent(message));
+                api.tabs.create({url, active: false}, invoke);
+                checked = true;
+                return;
+              }
+            } catch (failure) { if (called) throw failure; }
+            checked = false;
+            invoke();
+          } finally {
             for (const [runtime, previous] of restore)
               try { if (previous) Object.defineProperty(runtime, 'lastError', previous); else delete runtime.lastError; } catch {}
             if (!checked) console.error('Unchecked runtime.lastError: ' + message);
@@ -357,5 +377,25 @@ import vane
     func windowWillClose(_ notification: Notification) {
         if let popup = (notification.object as? NSWindow)?.contentView as? WKWebView, popup !== web { close(popup) }
         else { cancel() }
+    }
+}
+
+/// Only the initiating context can observe or dismiss its own sign-in popup.
+/// Never expose the provider's page, URL, or credentials as an extension tab.
+@MainActor final class ExtensionAuthWindow: NSObject, WKWebExtensionWindow {
+    private weak var owner: WKWebExtensionContext?
+    private weak var flow: ExtensionAuthFlow?
+
+    init(owner: WKWebExtensionContext, flow: ExtensionAuthFlow) {
+        self.owner = owner
+        self.flow = flow
+    }
+
+    func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] { [] }
+    func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { nil }
+    func windowType(for context: WKWebExtensionContext) -> WKWebExtension.WindowType { .popup }
+    func close(for context: WKWebExtensionContext) async throws {
+        guard owner === context else { throw ExtensionHost.Failure("No window with that id.") }
+        flow?.cancel()
     }
 }

@@ -6,6 +6,8 @@ import vane
 extension ExtensionHooks {
     /// Connects `vane`'s extension hooks to the APIs and manager here. Called by `installFeatures()`.
     package static func install() {
+        // WebKit requires registration before assigning a non-default extension base URL.
+        WKWebExtension.MatchPattern.registerCustomURLScheme("safari-web-extension")
         restoreSettings = { ExtensionChromeSettings.restore(profileID: $0) }
         configure = {
             // In this order: the tab groups script runs ahead of the stand-ins, which leave a
@@ -114,6 +116,10 @@ extension ExtensionHost {
             throw Failure("Vane does not answer \(request.operation) for Manifest V2 extensions.")
         }
         switch request.operation {
+        case "rules.begin", "rules.end":
+            guard let count = Self.installingRules[key] else { return false }
+            Self.installingRules[key] = request.operation == "rules.begin" ? count + 1 : max(0, count - 1)
+            return true
         case "contexts":
             return extensionContexts(context)
         case "offscreenCreate", "offscreenHas", "offscreenClose":

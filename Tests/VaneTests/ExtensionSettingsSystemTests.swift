@@ -28,6 +28,27 @@ import XCTest
         try await super.tearDown()
     }
 
+    func testPredictionVetoIsScopedAndRestored() async throws {
+        let profile = UUID(), owner = "fixture"
+        let original = Prefs.predictiveLoading
+        let name = "privacy.network.networkPredictionEnabled"
+        ExtensionChromeSettings.loaded(owner: owner, profileID: profile)
+        defer { ExtensionChromeSettings.unloaded(owner: owner, profileID: profile) }
+        func request(_ op: String) async throws {
+            _ = try await ExtensionChromeSettings.answer(op, ["name": name, "details": ["value": false]],
+                manifest: ["permissions": ["privacy"]], owner: owner, profileID: profile)
+        }
+        try await request("set")
+        XCTAssertTrue(Predictive.predictionBlocked.contains(profile))
+        XCTAssertEqual(ExtensionChromeSettings.get(name, owner: owner, profileID: UUID())["value"] as? Bool, true)
+        try await request("clear")
+        XCTAssertFalse(Predictive.predictionBlocked.contains(profile))
+        try await request("set")
+        ExtensionChromeSettings.unloaded(owner: owner, profileID: profile)
+        XCTAssertFalse(Predictive.predictionBlocked.contains(profile))
+        XCTAssertEqual(Prefs.predictiveLoading, original)
+    }
+
     func testContentPatternsMatchSitesAsChromeDoes() throws {
         typealias Pattern = ExtensionContentSettings.Pattern
         let profile = UUID()
@@ -349,6 +370,7 @@ import XCTest
         for (expression, expected) in [
             "typeof chrome.contentSettings.camera.set": "function",
             "chrome.contentSettings.CameraContentSetting.ASK": "ask",
+            "typeof chrome.privacy.network.networkPredictionEnabled.set": "function",
             "typeof chrome.privacy.services.searchSuggestEnabled.onChange.addListener": "function",
             "typeof chrome.privacy.websites.thirdPartyCookiesAllowed": "undefined",
             "typeof chrome.proxy.settings.get": "function",

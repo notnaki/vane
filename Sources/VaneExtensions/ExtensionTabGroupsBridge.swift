@@ -85,18 +85,24 @@ extension ExtensionTabGroupsAPI {
                 query(info, callback) {
                   if (typeof info === 'function') [info, callback] = [{}, info];
                   const {groupId, ...rest} = info ?? {};
-                  return wrap(original.query, [rest], callback, list => annotate(list)
-                    .then(list => groupId === undefined ? list : list.filter(tab => tab.groupId === groupId)));
+                  return wrap(original.query, [rest], callback, async list => {
+                    // A shared Space can return the same tab once per window.
+                    const unique = [...new Map(list.map(tab => [tab.id, tab])).values()];
+                    const annotated = await annotate(unique);
+                    return groupId === undefined ? annotated : annotated.filter(tab => tab.groupId === groupId);
+                  });
                 },
-                // ponytail: `createProperties.windowId` is not read. Vane groups a tab in its
-                // own window and refuses to join a group in another. Each tab is named by a
-                // token WebKit resolved for it, so the host changes exactly those tabs, all
-                // at once or none of them.
+                // WebKit resolves the requested target window as well as each tab.
                 group(options, callback) {
                   return settle((async () => {
                     const values = {tabs: (await tokens(options?.tabIds)).join(',')};
                     if (options?.groupId !== undefined) values.groupId = String(options.groupId);
-                    return (await call('group', {}, values)).groupId;
+                    const windowId = options?.createProperties?.windowId;
+                    if (windowId !== undefined) {
+                      if (!Number.isInteger(windowId) || options.groupId !== undefined) throw new Error('Invalid group destination.');
+                      values.targetWindow = 'true';
+                    }
+                    return (await call('group', {windowId}, values)).groupId;
                   })(), callback);
                 },
                 ungroup(value, callback) {

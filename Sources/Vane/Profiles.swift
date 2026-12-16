@@ -645,9 +645,9 @@ package struct Space: Identifiable, Codable, Equatable {
 
     /// Per-profile defaults a deleted profile takes with it. Both delete paths use this list.
     package static let deletedProfileKeys = ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions",
-        ExtensionHost.baseKey, ExtensionHost.identifiersKey, ExtensionHost.namesKey, ExtensionHost.disabledKey, ExtensionHost.bookmarksKey,
+        ExtensionHost.baseKey, ExtensionHost.identifiersKey, ExtensionHost.schemeIDsKey, ExtensionHost.namesKey, ExtensionHost.disabledKey, ExtensionHost.bookmarksKey,
         ExtensionConsent.baseKey, HTTPSOnly.exceptionsKey, "actAsChromeHosts", "developerSites", "translateNever", "lastSpace", ExtensionPins.key,
-        "extensionSettings", "extensionContentSettings", "extensionMinimumFontSize", ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"]
+        "extensionBookmarkTree", "extensionSettings", "extensionContentSettings", "extensionMinimumFontSize", ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"]
 
     package static func removeArchivedPreferences(for id: UUID, defaults: UserDefaults = .vane) {
         defaults.removeObject(forKey: defaultsKey("archivedTabs", id))

@@ -473,10 +473,41 @@ package struct TitleReveal: Equatable, Sendable {
         preparedFirstPage = nil
     }
 
+    /// Only tabs.create for the owning extension sets this.
+    fileprivate(set) weak var extensionPageContext: WKWebExtensionContext?
+
+    @discardableResult
+    func leaveExtensionPage(for url: URL) -> Bool {
+        guard let context = extensionPageContext, !ExtensionHost.ownsPage(url, context: context) else { return false }
+        extensionPageContext = nil
+        release()
+        return true
+    }
+
+    /// A main-frame navigation the extension does not own never loads in its web view: it is
+    /// sent again from a fresh ordinary one, with the body only where an HTTPS-Only upgrade
+    /// would carry it (`HTTPSOnly.request(upgrading:)`), or dropped. Other schemes are dropped too.
+    private func leaveExtensionPage(sending request: URLRequest, from source: String?) {
+        guard let url = request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              leaveExtensionPage(for: url) else { return }
+        // A body to another site is not sent again: say so, as an HTTPS-Only upgrade does.
+        guard var handoff = HTTPSOnly.request(upgrading: request, to: url, from: source) else {
+            show(HTTPSOnly.refuseUnsendable(url, profileID: profileID), in: web)
+            return
+        }
+        handoff.timeoutInterval = request.timeoutInterval
+        expectNavigation(web.load(handoff))
+    }
+
     package var web: WKWebView {
         if let existingWeb { return existingWeb }
         let fresh: WKWebView
-        if !isPrivate, let prepared = Self.preparedFirstPage, prepared.profileID == profileID {
+        if let context = extensionPageContext, context.isLoaded, let config = context.webViewConfiguration {
+            let controller = Tab.contentController(profileID: profileID)
+            for script in config.userContentController.userScripts { controller.addUserScript(script) }
+            config.userContentController = controller
+            fresh = LinkContextWebView(frame: .zero, configuration: config)
+        } else if !isPrivate, let prepared = Self.preparedFirstPage, prepared.profileID == profileID {
             Self.preparedFirstPage = nil
             fresh = prepared.web
             // The blocker may have finished compiling since this unloaded view was made.
@@ -2747,6 +2778,12 @@ package struct TitleReveal: Equatable, Sendable {
         switch HTTPSOnly.decide(navigationAction, profileID: profileID, portal: portalChain && CaptivePortal.active) {
         case .allow:
             if navigationAction.targetFrame?.isMainFrame == true {
+                let request = navigationAction.request
+                if let context = extensionPageContext, !(request.url.map { ExtensionHost.ownsPage($0, context: context) } ?? false) {
+                    decisionHandler(.cancel)
+                    leaveExtensionPage(sending: request, from: (navigationAction.sourceFrame as WKFrameInfo?)?.securityOrigin.host)
+                    return
+                }
                 if navigationAction.request.url != httpsOnlyContinuation?.target { httpsOnlyContinuation = nil }
                 #if compiler(>=6.4)
                 if #available(macOS 27.0, *) { expectNavigation(navigationAction.mainFrameNavigation) }
@@ -2761,20 +2798,23 @@ package struct TitleReveal: Equatable, Sendable {
             // a body only when the posting frame is same-site (see `request(upgrading:)`).
             // Optional on purpose: WebKit can hand over no source frame despite the header.
             let source = (navigationAction.sourceFrame as WKFrameInfo?)?.securityOrigin.host
+            // Upgrades are main-frame only, so an extension's tab always leaves its web view here.
+            let destination = leaveExtensionPage(for: to) ? web : w
             guard let request = HTTPSOnly.request(upgrading: navigationAction.request, to: to,
                                                   from: source) else {
                 if let from = navigationAction.request.url {
-                    show(HTTPSOnly.refuseUnsendable(from, profileID: profileID), in: w)
+                    show(HTTPSOnly.refuseUnsendable(from, profileID: profileID), in: destination)
                 }
                 return
             }
             let downloads = autoDownloads   // the page's own navigation, re-issued
-            expectNavigation(w.load(request))          // a shorter leash than the 60s default
+            expectNavigation(destination.load(request))  // a shorter leash than the 60s default
             autoDownloads = downloads
         case .block(let at):
             decisionHandler(.cancel)
+            let view = leaveExtensionPage(for: at) ? web : w
             let sentinel = HTTPSOnly.sentinel(for: at)!
-            navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: at),
+            navigationState.simulated = view.loadSimulatedRequest(URLRequest(url: at),
                                    responseHTML: HTTPSOnly.interstitial(for: at, sentinel: sentinel))
             httpsOnlyContinuation = (at, sentinel)
             expectNavigation(navigationState.simulated)
@@ -3344,6 +3384,13 @@ package struct TitleReveal: Equatable, Sendable {
         if !gesture {
             guard scriptPopupAllowed(action.request.url, from: action.sourceFrame, in: w) else { return nil }
             gesture = true
+        }
+        // An extension tab's pop-up would be built from the extension's configuration and
+        // never leave it, so past the blocker one to another site opens as an ordinary tab beside this one.
+        if let context = extensionPageContext,
+           let url = action.request.url, !ExtensionHost.ownsPage(url, context: context) {
+            if ["http", "https"].contains(url.scheme?.lowercased() ?? "") { onOpenBeside?(url, true) }
+            return nil
         }
         // A site's Allow lets it open without a click, not take the keyboard: one that opens
         // while you type in the address bar or a sheet must not catch the rest of it.
@@ -4341,9 +4388,11 @@ package struct Stash {
     /// Deliberately after `kind`: its didSet reads `currentURL` to decide a row's home, and
     /// a load in flight is exactly the thing that would change the answer.
     package func newBlankTab(focus: Bool = true, as kind: TabKind = .today,
-                     id: UUID = UUID(), loading url: URL? = nil, parent: Tab? = nil) -> Tab {
+                     id: UUID = UUID(), loading url: URL? = nil, parent: Tab? = nil,
+                     extensionContext: WKWebExtensionContext? = nil) -> Tab {
         if sharingReady { SharedTabs.flush() }
         let t = makeBlankTab(as: kind, id: id)
+        t.extensionPageContext = extensionContext
         if parent?.profileID == profileID, parent?.isPrivate == isPrivate { t.extensionParent = parent }
         if let url { t.go(url) }
         // Into its own section, not onto the end of the strip: the sections are contiguous

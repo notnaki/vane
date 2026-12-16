@@ -46,6 +46,63 @@ import vane
     /// `script` (worker sockets, credentialed requests) still apply.
     nonisolated static let safariFlag = "globalThis[Symbol.for('vane.safari.extension')] = true;"
 
+    // Chrome's getURL works as a standalone function, which extension loaders rely on.
+    private nonisolated static let bindResourceURL = """
+        exposeMethods(runtime, ['sendMessage', 'connect', 'getManifest']);
+        if (typeof runtime.getURL === 'function')
+          Object.defineProperty(runtime, 'getURL', {configurable: true, enumerable: true, value: runtime.getURL.bind(runtime)});
+        """
+
+    // Vane has no enterprise policies. Expose the same empty, read-only store wherever
+    // WebKit exposes storage to the extension, including isolated content scripts.
+    private nonisolated static let managedStorage = """
+        // Chrome callback adapters walk own enumerable methods. WebKit puts
+        // some on the prototype. Mirror only available methods, never new APIs.
+        const exposeMethods = (owner, names) => {
+          if (!owner || !Object.isExtensible(owner)) return;
+          for (const name of names) {
+            if (Object.hasOwn(owner, name) || typeof owner[name] !== 'function') continue;
+            Object.defineProperty(owner, name, {configurable: true, enumerable: true, writable: true,
+                                                value: owner[name].bind(owner)});
+          }
+        };
+        const provideStorage = storage => {
+          // Keep the native area wrappers alive. Only enumerate areas WebKit already exposes.
+          if (!storage?.local) return;
+          const areas = [storage.local, storage.sync, storage.session].filter(Boolean);
+          for (const area of areas) {
+            exposeMethods(area, ['get', 'set', 'remove', 'clear', 'getBytesInUse', 'getKeys']);
+            if (area.getKeys !== undefined || typeof area.get !== 'function' || !Object.isExtensible(area)) continue;
+            Object.defineProperty(area, 'getKeys', {configurable: true, enumerable: true, value: callback => {
+              if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Expected a callback');
+              const keys = Promise.resolve(area.get(null)).then(Object.keys);
+              if (callback === undefined) return keys;
+              keys.then(callback, error => withLastError(error, callback));
+            }});
+          }
+          return areas;
+        };
+        const provideManagedStorage = storage => {
+          if (!storage?.local || storage.managed !== undefined) return;
+          const last = args => typeof args.at(-1) === 'function' ? args.at(-1) : undefined;
+          const read = value => (...args) => {
+            const callback = last(args);
+            if (!callback) return Promise.resolve(value());
+            queueMicrotask(() => callback(value()));
+          };
+          const readOnly = (...args) => {
+            const error = new Error('This is a read-only store.'), callback = last(args);
+            if (!callback) return Promise.reject(error);
+            queueMicrotask(() => withLastError(error, callback));
+          };
+          Object.defineProperty(storage, 'managed', {configurable: true, value: Object.freeze({
+            get: read(() => ({})), getKeys: read(() => []), getBytesInUse: read(() => 0),
+            set: readOnly, remove: readOnly, clear: readOnly, setAccessLevel: readOnly,
+            onChanged: Object.freeze({addListener() {}, removeListener() {}, hasListener: () => false, hasListeners: () => false})
+          })});
+        };
+        """
+
     /// Pages share one user content controller, so the flag goes by the page's extension host.
     nonisolated static func safariPageFlag(hosts: Set<String>) -> String {
         let list = (try? JSONSerialization.data(withJSONObject: hosts.sorted())).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
@@ -61,12 +118,16 @@ import vane
     nonisolated static let contentScript = #"""
         ;(() => {
           \#(disposeSymbols)
+          \#(ExtensionIdentityAPI.withLastError)
+          \#(managedStorage)
           for (const api of new Set([globalThis.chrome, globalThis.browser])) {
             try {
               const runtime = api?.runtime;
               if (!runtime) continue;
               // WebKit weakly caches nested API wrappers; keep this one and its additions.
-              Object.defineProperty(api, Symbol('Vane Chromium API owners'), {value: runtime});
+              Object.defineProperty(api, Symbol('Vane Chromium API owners'), {value: [runtime, api.storage, provideStorage(api.storage)]});
+              \#(bindResourceURL)
+              provideManagedStorage(api.storage);
               for (const [key, value] of Object.entries(\#(runtimeConstants)))
                 if (runtime[key] === undefined) Object.defineProperty(runtime, key, {configurable: true, value: Object.freeze(value)});
             } catch (error) { console.error(error); }
@@ -77,6 +138,7 @@ import vane
     nonisolated static let script = #"""
         ;(() => {
           \#(ExtensionIdentityAPI.withLastError)
+          \#(managedStorage)
           // A Safari app extension gets Safari's APIs: only the WebKit repairs below apply.
           const safari = globalThis[Symbol.for('vane.safari.extension')] === true;
           if (!safari) {
@@ -127,17 +189,80 @@ import vane
           const define = (owner, key, value) => {
             if (owner && owner[key] === undefined) Object.defineProperty(owner, key, {configurable: true, value});
           };
+          const seenCookieEvents = new WeakSet();
           for (const api of new Set([globalThis.chrome, globalThis.browser])) {
             try {
               if (!api?.runtime?.getManifest) continue;
               const manifest = api.runtime.getManifest();
               if (manifest.manifest_version !== 3) continue;
               const declared = new Set(manifest.permissions ?? []);
+              const runtime = api.runtime;
+              if (!safari) {
+                \#(bindResourceURL)
+                exposeMethods(api.tabs, ['get', 'getCurrent', 'getZoom', 'query', 'sendMessage', 'captureVisibleTab']);
+                // Unsupported permissions should read as ungranted, so Chrome extensions
+                // can choose their fallback. WebKit rejects download permissions by
+                // name; Vane's download APIs require an explicit install-time grant.
+                const bridged = name => name === 'downloads' || name === 'downloads.open';
+                const unavailable = name => name === 'webRequestBlocking' || name === 'privacy' && !declared.has('privacy');
+                const nativeContains = api.permissions?.contains?.bind(api.permissions);
+                if (nativeContains) Object.defineProperty(api.permissions, 'contains', {configurable: true, value: (...args) => {
+                  const [details, callback] = args;
+                  if (args.length > 2 || (callback !== undefined && typeof callback !== 'function') ||
+                      !Array.isArray(details?.permissions) || !details.permissions.some(name => unavailable(name) || bridged(name))) return nativeContains(...args);
+                  const permissions = details.permissions.filter(name => !unavailable(name) && !bridged(name));
+                  const granted = !details.permissions.some(name => unavailable(name) || bridged(name) &&
+                    (!declared.has('downloads') || !declared.has(name)));
+                  return answer(nativeContains({...details, permissions}).then(valid => valid && granted), callback);
+                }});
+              }
+              if (declared.has('storage')) provideManagedStorage(api.storage);
               if (!safari) for (const name of \#(namespaces)) if (declared.has(name)) define(api, name, namespace());
               // WebKit weakly caches nested API wrappers. Keep the real ones alive so
               // the members added below survive garbage collection.
-              const owners = ['runtime', 'storage', 'tabs', 'declarativeNetRequest', 'webRequest', 'scripting', 'webNavigation', 'alarms', 'action']
+              const owners = ['runtime', 'storage', 'permissions', 'tabs', 'declarativeNetRequest', 'webRequest', 'scripting', 'webNavigation', 'alarms', 'action']
                 .map(key => api[key]).filter(Boolean);
+              if (!safari && declared.has('storage')) owners.push(provideStorage(api.storage));
+              // WebKit can signal a cookie-store invalidation without a change record.
+              // Preserve that notification without inventing cookie data or a cause.
+              const changed = !safari && declared.has('cookies') && api.cookies?.onChanged;
+              if (changed && !seenCookieEvents.has(changed) && Object.isExtensible(changed) &&
+                  ['addListener', 'removeListener', 'hasListener'].every(key => typeof changed[key] === 'function')) {
+                seenCookieEvents.add(changed);
+                owners.push(api.cookies, changed);
+                const listeners = new WeakMap();
+                for (const key of ['addListener', 'removeListener', 'hasListener']) {
+                  const call = changed[key].bind(changed);
+                  Object.defineProperty(changed, key, {configurable: true, value: (listener, ...args) => {
+                    if (typeof listener !== 'function') return call(listener, ...args);
+                    if (key === 'addListener' && !listeners.has(listener))
+                      listeners.set(listener, info => listener(info ?? {}));
+                    return call(listeners.get(listener) ?? listener, ...args);
+                  }});
+                }
+              }
+              // A WebKit extension worker can be active without serving generated
+              // package scripts. After a failed same-origin script load, let startup
+              // code fall back to ready.active messaging until parsing completes.
+              if (!safari && globalThis.document && manifest.background?.service_worker &&
+                  globalThis.navigator?.serviceWorker?.controller && location.origin === new URL(runtime.getURL('')).origin) {
+                const sw = navigator.serviceWorker;
+                let masked = false;
+                const failed = event => {
+                  if (!event.isTrusted) return;
+                  const script = event.target;
+                  if (!(script instanceof HTMLScriptElement) || !script.src || document.readyState !== 'loading') return;
+                  const url = new URL(script.src);
+                  if (url.origin !== location.origin || !url.search || Object.hasOwn(sw, 'controller')) return;
+                  Object.defineProperty(sw, 'controller', {configurable: true, value: null});
+                  masked = true;
+                };
+                addEventListener('error', failed, true);
+                addEventListener('DOMContentLoaded', () => {
+                  removeEventListener('error', failed, true);
+                  if (masked && Object.getOwnPropertyDescriptor(sw, 'controller')?.value === null) delete sw.controller;
+                }, {once: true});
+              }
               const marker = '\#(marker)';
               // `tabId`: a tab WebKit resolves for the host, which it refuses if the extension may not see it.
               const ask = (op, args = {}, tabId) => api.tabs.create({url: api.runtime.getURL('\#(bridgePath)?' + new URLSearchParams({op, args: JSON.stringify(args)})), active: false,
@@ -184,14 +309,16 @@ import vane
                 const encode = buffer => { const bytes = new Uint8Array(buffer); let text = ''; for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000)); return btoa(text); };
                 const decode = text => Uint8Array.from(atob(text), character => character.charCodeAt(0));
                 const fetch = async (input, init) => {
+                  // Constructing a Request transfers a Request input's body. Forward the
+                  // resulting request, not the now-consumed input, on both native paths.
                   const request = new Request(input, init), target = new URL(request.url);
-                  if (request.credentials !== 'include' || !/^https?:$/.test(target.protocol) || target.origin === globalThis.location?.origin) return nativeFetch(input, init);
+                  if (request.credentials !== 'include' || !/^https?:$/.test(target.protocol) || target.origin === globalThis.location?.origin) return nativeFetch(request);
                   request.signal.throwIfAborted();
                   const body = ['GET', 'HEAD'].includes(request.method) ? null : encode(await request.clone().arrayBuffer());
                   const aborted = new Promise((resolve, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason), {once: true}));
                   const reply = await Promise.race([ask('fetch', {url: request.url, method: request.method, headers: [...request.headers], body, ua: navigator.userAgent}), aborted]);
                   // Not a site the extension may access: WebKit's answer, as before.
-                  if (reply === null) return nativeFetch(input, init);
+                  if (reply === null) return nativeFetch(request);
                   const response = new Response([101, 103, 204, 205, 304].includes(reply.status) || request.method === 'HEAD' ? null : decode(reply.body),
                                                 {status: reply.status, statusText: reply.statusText, headers: reply.headers});
                   Object.defineProperties(response, {url: {value: reply.url}, redirected: {value: reply.url !== request.url}});
@@ -290,7 +417,8 @@ import vane
               if (typeof api.tabs?.getCurrent === 'function') {
                 const getCurrent = api.tabs.getCurrent.bind(api.tabs);
                 Object.defineProperty(api.tabs, 'getCurrent', {configurable: true, value: callback =>
-                  answer(Promise.resolve(getCurrent()).then(tab => tab ?? undefined), callback)});
+                  answer(typeof ServiceWorkerGlobalScope !== 'undefined' && globalThis instanceof ServiceWorkerGlobalScope
+                    ? Promise.resolve(undefined) : Promise.resolve(getCurrent()).then(tab => tab ?? undefined), callback)});
               }
               // WebKit's alarms.create returns nothing; Chrome's returns a promise, which
               // extensions chain on (`create(…).catch(…)`). Keep the native write.
@@ -415,15 +543,6 @@ import vane
               // Vane replaces accepted code at once; no update ever waits for a reload.
               define(api.runtime, 'onUpdateAvailable', event());
               for (const [key, value] of Object.entries(\#(runtimeConstants))) define(api.runtime, key, Object.freeze(value));
-              // No administrator policy exists in Vane: managed storage is truthfully empty, and read-only.
-              if (declared.has('storage')) {
-                const last = (args, value) => reply(typeof args.at(-1) === 'function' ? args.at(-1) : undefined, value);
-                const readOnly = (...args) => answer(Promise.reject(new Error('This is a read-only store.')), typeof args.at(-1) === 'function' ? args.at(-1) : null);
-                define(api.storage, 'managed', Object.freeze({
-                  get: (...args) => last(args, {}), getKeys: (...args) => last(args, []), getBytesInUse: (...args) => last(args, 0),
-                  set: readOnly, remove: readOnly, clear: readOnly, setAccessLevel: readOnly, onChanged: event()
-                }));
-              }
               // WebKit rejects `clipboardRead` by name. Reading goes through WebKit's own paste
               // confirmation, as in Safari, so answer it as granted instead of throwing.
               const permissions = api.permissions;
@@ -445,7 +564,7 @@ import vane
                 }
                 Object.defineProperty(permissions, Symbol.for('vane.clipboardRead'), {value: true});
               }
-              // Chrome answers getSelf without the `management` permission.              // Chrome answers getSelf without the `management` permission.
+              // Chrome answers getSelf without the `management` permission.
               define(api, 'management', namespace());
               define(api.management, 'getSelf', callback => reply(callback, {
                 id: api.runtime.id, name: localized(manifest.name), shortName: localized(manifest.short_name ?? manifest.name),
@@ -507,14 +626,114 @@ import vane
                 method('getPermissionLevel', callback => answer(ask('notifications.getPermissionLevel'), callback));
               }
               define(api.scripting, 'ExecutionWorld', Object.freeze({ISOLATED: 'ISOLATED', MAIN: 'MAIN'}));
+              // The in-memory resource table uses package-relative paths, including for
+              // scripts declared at runtime. Let WebKit validate the adjusted requests.
+              const contentPaths = paths => paths.map(path => {
+                if (typeof path !== 'string') return path;
+                const relative = path.replace(/^(?:\.\/)+/, '');
+                return relative && !relative.startsWith('/') && !relative.includes(':') && !relative.includes('\\') &&
+                       !relative.split('/').includes('..') ? relative : path;
+              });
+              const contentFiles = (options, keys) => {
+                if (!options || typeof options !== 'object' || Array.isArray(options)) return options;
+                const adjusted = {...options};
+                for (const key of keys)
+                  if (Array.isArray(adjusted[key])) adjusted[key] = contentPaths(adjusted[key]);
+                return adjusted;
+              };
+              if (!safari) for (const key of ['registerContentScripts', 'updateContentScripts']) {
+                if (typeof api.scripting?.[key] !== 'function') continue;
+                const call = api.scripting[key].bind(api.scripting);
+                Object.defineProperty(api.scripting, key, {configurable: true, value: (scripts, ...rest) =>
+                  call(Array.isArray(scripts) ? scripts.map(script => contentFiles(script, ['js', 'css'])) : scripts, ...rest)});
+              }
+              if (!safari) for (const key of ['executeScript', 'insertCSS', 'removeCSS']) {
+                if (typeof api.scripting?.[key] !== 'function') continue;
+                const call = api.scripting[key].bind(api.scripting);
+                Object.defineProperty(api.scripting, key, {configurable: true, value: (options, ...rest) =>
+                  call(contentFiles(options, ['files']), ...rest)});
+              }
               // Only the types WebKit accepts in a listener filter: it refuses webtransport and webbundle.
               define(api.webRequest, 'ResourceType', Object.freeze({MAIN_FRAME: 'main_frame', SUB_FRAME: 'sub_frame', STYLESHEET: 'stylesheet', SCRIPT: 'script', IMAGE: 'image', FONT: 'font', OBJECT: 'object', XMLHTTPREQUEST: 'xmlhttprequest', PING: 'ping', CSP_REPORT: 'csp_report', MEDIA: 'media', WEBSOCKET: 'websocket', OTHER: 'other'}));
               // A tab another tab opened. Source frame and process are unknown.
               if (api.webNavigation && api.tabs?.onCreated) define(api.webNavigation, 'onCreatedNavigationTarget', targets(api.tabs));
-              // ponytail: never fire. Same-document navigations are invisible to WebKit's
-              // extension API; derive them from tab URL changes if an extension needs them.
-              for (const key of ['onHistoryStateUpdated', 'onReferenceFragmentUpdated', 'onTabReplaced'])
-                if (api.webNavigation) define(api.webNavigation, key, event());
+              const navigation = api.webNavigation;
+              if (!safari && declared.has('webNavigation') && navigation?.onCommitted && api.tabs?.onUpdated &&
+                  (!navigation.onHistoryStateUpdated || !navigation.onReferenceFragmentUpdated)) {
+                // Only use URLs WebKit revealed to this extension. Suspend history changes
+                // until a pending navigation commits or fails, keeping the previous document on failure.
+                const documents = new Map(), history = new Map(), fragments = new Map(), navigating = new Set();
+                let subscription = 0;
+                const committed = details => {
+                  if (details.frameId !== 0) return;
+                  navigating.delete(details.tabId);
+                  if (details.url) documents.set(details.tabId, {...details});
+                  else documents.delete(details.tabId);
+                };
+                const started = details => { if (details.frameId === 0) navigating.add(details.tabId); };
+                const failed = details => { if (details.frameId === 0) navigating.delete(details.tabId); };
+                const removed = tabId => { documents.delete(tabId); navigating.delete(tabId); };
+                const matches = (filter, url) => Object.entries(filter).every(([key, value]) => {
+                  if (key === 'schemes') return value.includes(url.protocol.slice(0, -1));
+                  if (key === 'ports') {
+                    const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+                    return value.some(item => Array.isArray(item) ? item[0] <= port && port <= item[1] : item === port);
+                  }
+                  const parts = {host: url.hostname, path: url.pathname, query: url.search.slice(1), url: url.href.split('#')[0]};
+                  const field = /^(host|path|query|url)(Equals|Contains|Prefix|Suffix)$/.exec(key);
+                  if (!field) return false;
+                  const text = parts[field[1]];
+                  switch (field[2]) {
+                    case 'Equals': return text === value;
+                    case 'Contains': return text.includes(value);
+                    case 'Prefix': return text.startsWith(value);
+                    case 'Suffix': return text.endsWith(value);
+                  }
+                });
+                const updated = (tabId, change, tab) => {
+                  const doc = documents.get(tabId);
+                  if (navigating.has(tabId) || !doc || !change.url || change.url === doc.url || (change.status ?? tab?.status) === 'loading') return;
+                  let next, previous;
+                  try { next = new URL(change.url); previous = new URL(doc.url); } catch { return; }
+                  if (next.protocol !== previous.protocol || next.host !== previous.host) return;
+                  const listeners = next.href.split('#')[0] === previous.href.split('#')[0] ? fragments : history;
+                  doc.url = change.url;
+                  const details = {tabId, frameId: 0, parentFrameId: -1, frameType: 'outermost_frame',
+                    url: change.url, timeStamp: Date.now(), ...(doc.documentId ? {documentId: doc.documentId} : {})};
+                  for (const [listener, filters] of [...listeners]) try {
+                    if (!filters || filters.some(filter => matches(filter, next))) listener({...details});
+                  } catch (error) { console.error(error); }
+                };
+                const sources = [[navigation.onCommitted, committed], [navigation.onBeforeNavigate, started], [navigation.onErrorOccurred, failed],
+                  [api.tabs.onUpdated, updated], [api.tabs.onRemoved, removed]].filter(([source]) => source);
+                const changes = listeners => Object.freeze({
+                  addListener(listener, filter) {
+                    if (typeof listener !== 'function') throw new TypeError('Listener must be a function');
+                    if (!history.size && !fragments.size) {
+                      for (const [source, handler] of sources) source.addListener(handler);
+                      // Workers can start after a tab committed. Never overwrite a newer commit.
+                      const token = ++subscription;
+                      if (api.tabs.query) api.tabs.query({}).then(tabs => {
+                        if (token !== subscription) return;
+                        for (const {id, url} of tabs)
+                          if (url && !documents.has(id)) documents.set(id, {url});
+                      }).catch(() => {});
+                    }
+                    listeners.set(listener, filter?.url);
+                  },
+                  removeListener(listener) {
+                    if (listeners.delete(listener) && !history.size && !fragments.size) {
+                      for (const [source, handler] of sources) source.removeListener(handler);
+                      ++subscription; documents.clear(); navigating.clear();
+                    }
+                  },
+                  hasListener: listener => listeners.has(listener),
+                  hasListeners: () => listeners.size !== 0
+                });
+                define(navigation, 'onHistoryStateUpdated', changes(history));
+                define(navigation, 'onReferenceFragmentUpdated', changes(fragments));
+              }
+              if (navigation) define(navigation, 'onTabReplaced', event());
               // WebKit refuses a whole listener filter over one ws:// or wss:// pattern, which
               // Chrome accepts. Drop those patterns and keep the rest of the listener.
               for (const key of ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived', 'onAuthRequired',
@@ -530,6 +749,128 @@ import vane
                 }});
               }
               const rules = api.declarativeNetRequest;
+              if (!safari) {
+                // WebKit can reject disabling an already disabled list. Reconcile against
+                // live state, serializing overlapping updates in this extension world.
+                const resources = manifest.declarative_net_request?.rule_resources;
+                // Observe, rather than replace, the native Promise. Chained updates
+                // can start another compile as soon as the previous one resolves.
+                const trackUpdate = result => {
+                  if (!Array.isArray(resources) || typeof result?.then !== 'function') return result;
+                  let started;
+                  try { started = ask('rules.begin').catch(() => false); } catch { return result; }
+                  const finish = () => started.then(active => active && ask('rules.end')).catch(() => {});
+                  result.then(finish, finish);
+                  return result;
+                };
+                if (Array.isArray(resources) && typeof rules?.getEnabledRulesets === 'function' &&
+                    typeof rules.updateEnabledRulesets === 'function' && !rules[Symbol.for('vane.rulesets')]) {
+                  const ids = new Set(resources.map(resource => resource.id));
+                  const update = rules.updateEnabledRulesets.bind(rules);
+                  let pending = Promise.resolve();
+                  Object.defineProperty(rules, 'updateEnabledRulesets', {configurable: true, value: (...args) => {
+                    const [options, callback] = args;
+                    const {enableRulesetIds = [], disableRulesetIds = []} = options ?? {};
+                    if (!options || typeof options !== 'object' || Array.isArray(options) || args.length > 2 ||
+                        (callback !== undefined && typeof callback !== 'function') ||
+                        ![enableRulesetIds, disableRulesetIds].every(list => Array.isArray(list) && list.every(id => ids.has(id))))
+                      return update(...args);
+                    const enable = new Set(enableRulesetIds), disable = new Set(disableRulesetIds);
+                    const result = pending.then(async () => {
+                      const active = new Set(await rules.getEnabledRulesets());
+                      // Chrome applies disables first, then enables.
+                      const add = [...enable].filter(id => !active.has(id));
+                      const remove = [...disable].filter(id => active.has(id) && !enable.has(id));
+                      if (!add.length && !remove.length) return;
+                      await trackUpdate(update({enableRulesetIds: add, disableRulesetIds: remove}));
+                    });
+                    pending = result.catch(() => {});
+                    return answer(result, callback);
+                  }});
+                  Object.defineProperty(rules, Symbol.for('vane.rulesets'), {value: true});
+                }
+                if (typeof rules?.getEnabledRulesets === 'function' &&
+                    rules.getDisabledRuleIds === undefined && rules.updateStaticRules === undefined) {
+                  // WebKit can toggle whole rulesets but has no per-rule disabled state.
+                  const validate = options => {
+                    if (typeof options?.rulesetId !== 'string' || !Array.isArray(resources) ||
+                        !resources.some(set => set?.id === options.rulesetId)) throw new Error('Unknown static ruleset.');
+                  };
+                  define(rules, 'getDisabledRuleIds', (options, callback) => answer((async () => {
+                    validate(options);
+                    return [];
+                  })(), callback));
+                  define(rules, 'updateStaticRules', (options, callback) => answer((async () => {
+                    validate(options);
+                    const {enableRuleIds = [], disableRuleIds = []} = options;
+                    if (!Array.isArray(enableRuleIds) || !Array.isArray(disableRuleIds))
+                      throw new TypeError('Expected arrays of static rule IDs.');
+                    if (enableRuleIds.length || disableRuleIds.length)
+                      throw new Error('WebKit does not support changing individual static rules.');
+                  })(), callback));
+                }
+                // This common Chrome end-of-path pattern requires alternation, which
+                // WebKit rejects. An optional query or fragment matches the same URLs.
+                const suffix = String.raw`(?:\?.*|#.*|$)`;
+                // Expand small, greedy repetitions of a single character class. The
+                // content blocker supports repeated atoms and optional atoms, but not braces.
+                const tokens = /(\[(?:\\.|[^\]\\])*\]|\\.|.)(?:\{([1-9]\d?)(?:,([1-9]\d?))?\}(?!\?))?/gs;
+                const webKitRule = rule => {
+                  const regex = rule?.condition?.regexFilter;
+                  if (typeof regex !== 'string') return rule;
+                  const hasSuffix = regex.endsWith(suffix);
+                  if (!hasSuffix && !regex.includes('{')) return rule;
+                  try { new RegExp(regex); } catch { return rule; }
+                  let result = regex;
+                  if (hasSuffix) {
+                    const prefix = regex.slice(0, -suffix.length);
+                    try { new RegExp(prefix); } catch { return rule; }
+                    result = prefix + '(?:[?#].*)?$';
+                  }
+                  result = result.replace(tokens, (token, atom, start, end = start) => {
+                    const min = Number(start), max = Number(end);
+                    if (!start || max < min || max > 32 || !(atom.startsWith('[') || atom === '\\d')) return token;
+                    const klass = atom === '\\d' ? '[0-9]' : atom;
+                    return klass.repeat(min) + (klass + '?').repeat(max - min);
+                  });
+                  return result === regex ? rule : {...rule, condition: {...rule.condition, regexFilter: result}};
+                };
+                // WebKit removes these types from mixed rules itself, but rejects an entire
+                // update if any rule targets only types its content blocker cannot match.
+                const unmatchedResourceTypes = new Set(['object', 'csp_report', 'webtransport', 'webbundle']);
+                const actionTypes = new Set(['allow', 'block', 'modifyHeaders', 'redirect', 'upgradeScheme']);
+                const canMatch = rule => {
+                  const condition = rule?.condition;
+                  const types = condition?.resourceTypes;
+                  // Leave malformed entries to native validation, including a conflicting exclusion.
+                  return !Number.isSafeInteger(rule?.id) || rule.id < 1 || !actionTypes.has(rule?.action?.type) ||
+                    condition?.excludedResourceTypes !== undefined ||
+                    !Array.isArray(types) || !types.length || !types.every(type => unmatchedResourceTypes.has(type));
+                };
+                // WebKit can return every rule when none of the requested IDs
+                // exist. Never report unrelated rules as matches in either store.
+                for (const key of ['getDynamicRules', 'getSessionRules']) {
+                  if (typeof rules?.[key] !== 'function') continue;
+                  const get = rules[key].bind(rules);
+                  Object.defineProperty(rules, key, {configurable: true, value: (...args) => {
+                    const [filter, callback] = args;
+                    if (args.length > 2 || !Array.isArray(filter?.ruleIds) || !filter.ruleIds.length ||
+                        (callback !== undefined && typeof callback !== 'function')) return get(...args);
+                    const ids = new Set(filter.ruleIds);
+                    return answer(get(filter).then(list => list.filter(rule => ids.has(rule.id))), callback);
+                  }});
+                }
+                for (const key of ['updateDynamicRules', 'updateSessionRules']) {
+                  if (typeof rules?.[key] !== 'function') continue;
+                  const update = rules[key].bind(rules);
+                  Object.defineProperty(rules, key, {configurable: true, value: (...args) => {
+                    if (Array.isArray(args[0]?.addRules)) {
+                      args[0] = {...args[0], addRules: args[0].addRules.filter(canMatch).map(webKitRule)};
+                    }
+                    return trackUpdate(update(...args));
+                  }});
+                }
+              }
               define(rules, 'RuleActionType', Object.freeze({BLOCK: 'block', REDIRECT: 'redirect', ALLOW: 'allow', UPGRADE_SCHEME: 'upgradeScheme', MODIFY_HEADERS: 'modifyHeaders', ALLOW_ALL_REQUESTS: 'allowAllRequests'}));
               // WebKit sets no static rule limit, only 50 enabled rulesets. Answer Chrome's
               // guaranteed minimum so an extension's budget check passes.

@@ -182,6 +182,8 @@ package enum UpdateArchive {
                                 ended = true
                                 break
                             }
+                            // A full output buffer can exhaust this input chunk exactly.
+                            if status == Z_BUF_ERROR, before == 0, stream.avail_out == 65_536 { break }
                             guard status == Z_OK, before != stream.avail_in || stream.avail_out < 65_536 else {
                                 throw Failure.invalidZIP
                             }

@@ -30,6 +30,15 @@ import XCTest
         XCTAssertTrue(ExtensionBookmarksAPI.events(from: new, to: new).isEmpty, "An index shifted by others is no move")
     }
 
+    func testOnlyExplicitReorderEmitsMoved() {
+        let old = ["a": ["parentId": "p", "index": 0], "b": ["parentId": "p", "index": 1]] as [String: [String: Any]]
+        let updated = ["a": ["parentId": "p", "index": 1], "b": ["parentId": "p", "index": 0]] as [String: [String: Any]]
+        let events = ExtensionBookmarksAPI.events(from: old, to: updated, reordered: "b")
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?[0] as? String, "onMoved")
+        XCTAssertEqual(events.first?[1] as? String, "b")
+    }
+
     func testOriginsMatchWebKitsSiteRecords() {
         XCTAssertTrue(ExtensionBrowsingDataAPI.matches("example.com", host: "example.com"))
         XCTAssertTrue(ExtensionBrowsingDataAPI.matches("example.com", host: "WWW.Example.com"))

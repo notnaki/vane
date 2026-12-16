@@ -39,6 +39,11 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
            url.path.hasPrefix("/__vane_"), !ExtensionHooks.isWebKitRepair(url, context.baseURL) {
             throw Failure("Vane does not answer this for Safari app extensions.")
         }
+        if let url = configuration.url, url.scheme == context.baseURL.scheme, url.host == context.baseURL.host,
+           url.path == "/__vane_callback_error__" {
+            let message = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "message" }?.value
+            throw Failure(message ?? "Extension call failed.")
+        }
         if let request = try ExtensionIdentityAPI.Request(configuration.url, base: context.baseURL) {
             throw Failure(ExtensionIdentityAPI.marker + (await authenticate(request, for: context)))
         }
@@ -73,9 +78,11 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         }
         let store = (configuration.window as? ExtWindow)?.store ?? myFocusedStore ?? myStores.last
             ?? Windows.open(profile: ProfileManager.shared.profiles.first { $0.id == profileID })
-        let tab = store.newBlankTab()
-        if let url = configuration.url { tab.navigate(to: url) }
-        if !configuration.shouldBeActive, let first = store.tabs.first { store.current = first.id }
+        let url = configuration.url
+        let owner = url.flatMap { Self.ownsPage($0, context: context) ? context : nil }
+        let tab = store.newBlankTab(focus: configuration.shouldBeActive, loading: url,
+                                    parent: (configuration.parentTab as? ExtTab)?.tab,
+                                    extensionContext: store.isPrivate ? nil : owner)
         sync()
         return adapter(for: tab, in: store)
     }
@@ -141,7 +148,7 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         return adapter(for: store)
     }
 
-    /// The options page lives at a `webkit-extension:` URL, and WebKit cancels those in any
+    /// The options page lives at an extension URL, and WebKit cancels those in any
     /// web view not built from `context.webViewConfiguration`. A Vane Tab builds its own
     /// configuration, so the page cannot go in a tab — it gets its own window instead.
     /// ponytail: separate window rather than tab-with-swapped-web-view. Upgrade path is the
@@ -173,10 +180,9 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         let key = ActionKey(context, tab)
         let anchor = anchors.removeValue(forKey: key)?.view
         let name = context.webExtension.displayName ?? "An extension"
-        guard let web = action.popupWebView else {
+        guard let web = popupWebView(for: action) else {
             throw Failure("“\(name)” has no popup to show.")
         }
-        userAgent.track(web)
         let parent = tab.flatMap { store(holding: $0) }
             ?? myStores.first { $0.window === anchor?.window } ?? frontmostStore
         guard let parent else {
@@ -408,7 +414,6 @@ extension ExtensionHost {
                          requiredAccess: record?.required ?? ExtensionConsent.saved(for: URL(fileURLWithPath: path), profileID: profileID),
                          optionalAccess: record?.optional ?? legacyMetadata[path]?.optional,
                          compatibility: (record?.compatibility ?? limitations[path] ?? [])
-                            + (userAgent.limitation.map { [$0] } ?? [])
                             + (context.flatMap { filterStatus(of: $0) }.map { [$0] } ?? []),
                          runtimeDiagnostics: runtimeErrors.isEmpty ? nil : ExtensionDiagnostics.describe(runtimeErrors),
                          nativeMessagingErrorCompatibilityAvailable: !invalidated && metadataFailure == nil && profileID != Profile.incognito.id
@@ -457,7 +462,13 @@ extension ExtensionHost {
     /// The base URL an installation's pages have, running or not: `makeContext`'s.
     package func baseURL(of path: String) -> URL? {
         if let context = loaded.first(where: { $0.path == path })?.context { return context.baseURL }
-        return (records[path]?.identity ?? contextIdentifiers[path]).flatMap { URL(string: "webkit-extension://\($0.lowercased())/") }
+        if let record = records[path] {
+            return Self.extensionBaseURL(identity: record.pageHost, safariScheme: record.usesSafariWebExtensionScheme == true)
+        }
+        guard let identity = contextIdentifiers[path] else { return nil }
+        let suffix = recoveredStoreSuffix(identity: identity, path: path)
+        return Self.extensionBaseURL(identity: identity + (suffix.map { "." + $0 } ?? ""),
+                                     safariScheme: suffix != nil || safariSchemeIDs.contains(identity))
     }
 
     /// The accepted manifest of an installation, running or not. A stopped one's is read from
@@ -562,7 +573,12 @@ extension ExtensionHost {
         flow.preparePopup = { [weak self] in self?.userAgent.track($0) }
         let key = ObjectIdentifier(flow)
         authFlows[key] = (context, { flow.cancel() })
-        defer { authFlows[key] = nil }
+        let popup = flow.window.map { _ in ExtensionAuthWindow(owner: context, flow: flow) }
+        if let popup { context.didOpenWindow(popup) }
+        defer {
+            authFlows[key] = nil
+            if let popup, context.isLoaded { context.didCloseWindow(popup) }
+        }
         // WebKit ends the message with a period unless it has one; this one is the URL's end.
         do { return "resolve " + (try await flow.run(over: frontmostStore?.window)) + "." }
         catch { return "reject " + error.localizedDescription }

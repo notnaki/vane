@@ -85,6 +85,13 @@ extension Prefs {
     private static var recent: [String: Date] = [:]
     private static var hoveredRow: UUID?
 
+    // Extensions can veto speculative connections and hover wakes in their
+    // profile, never turn on the user's global opt-in or bypass power limits.
+    package static var predictionBlocked = Set<UUID>()
+    static func canPredict(_ tab: Tab) -> Bool {
+        Habits.active && !tab.isPrivate && !predictionBlocked.contains(tab.profileID)
+    }
+
     /// Public https origins only. A page can post any "hovered link" it likes, so a link to
     /// a router, a `.local` printer or an IP literal must never turn into a connection the
     /// page could not have made itself.
@@ -105,7 +112,7 @@ extension Prefs {
 
     /// Warm a connection in the profile's own network session. Once per origin a minute.
     static func preconnect(_ url: URL?, from tab: Tab?, now: Date = .now) {
-        guard Habits.active, let tab, !tab.isPrivate, let web = tab.existingWeb,
+        guard let tab, canPredict(tab), let web = tab.existingWeb,
               let origin = origin(url), let key = origin.absoluteString as String?,
               now.timeIntervalSince(recent[key] ?? .distantPast) > 60 else { return }
         let selector = NSSelectorFromString("_preconnectToServer:")
@@ -129,11 +136,11 @@ extension Prefs {
     /// selecting it would; a locked folder's tab is left for its unlock to wake.
     static func rowHovered(_ tab: Tab, in store: TabStore, _ hovering: Bool) {
         guard hovering else { if hoveredRow == tab.id { hoveredRow = nil }; return }
-        guard Habits.active, tab.suspended, !tab.isPrivate else { return }
+        guard canPredict(tab), tab.suspended else { return }
         hoveredRow = tab.id
         Task { @MainActor [weak tab, weak store] in
             try? await Task.sleep(for: linger)
-            guard let tab, let store, hoveredRow == tab.id, Habits.active, tab.suspended,
+            guard let tab, let store, hoveredRow == tab.id, canPredict(tab), tab.suspended,
                   !store.isTabLocked(tab.id) else { return }
             tab.lastActive = .now
             tab.resume()

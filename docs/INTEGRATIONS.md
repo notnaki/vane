@@ -109,7 +109,7 @@ These extensions were checked with unmodified packages; see
 | Smaller additions | `tabs.discard` unloads a tab, `tabs.highlight` selects tabs in the sidebar, `tabs.createSplit` and `tabs.unsplit` open and separate a Split View of two neighbouring tabs, `action.setBadgeTextColor` colours the badge text, and `permissions.addHostAccessRequest` shows "Asks for access to this site" in Site Controls. |
 | `chrome.notifications` | `create`, `update`, `clear`, `getAll` and `getPermissionLevel` show text notifications in Notification Center under the extension's name; `getPermissionLevel` says `denied` when macOS notifications are off for Vane. `onClicked`, `onClosed` and up to two buttons (`onButtonClicked`) reach the background worker. Needs the `notifications` permission. |
 | `chrome.contentSettings` | Extensions can allow, block or ask for camera, microphone, location, notifications and pop-ups per site. Their choice wins over yours until they clear it, are turned off or removed; Site Controls shows it. Private windows keep your answers. Other types report what Vane always does and can't be changed. |
-| `chrome.privacy`, `chrome.proxy`, `chrome.fontSettings` | Search suggestions and offering to save passwords; one proxy server (HTTP, HTTPS or SOCKS5) for the profile; and a minimum font size. An extension's value lasts while it runs; turn it off or remove it and yours comes back. |
+| `chrome.privacy`, `chrome.proxy`, `chrome.fontSettings` | Search suggestions, offering to save passwords, and a per-profile veto on predictive loading; one proxy server (HTTP, HTTPS or SOCKS5) for the profile; and a minimum font size. An extension's value lasts while it runs; turn it off or remove it and yours comes back. |
 | System and speech | `system.cpu`, `system.memory`, `system.storage` and `system.display` read the Mac's details. `power` keeps the Mac or its display awake until the extension lets go or stops. `idle` reports active, idle or locked. `tts` speaks with macOS voices, and voices from `ttsEngine` extensions are offered too. `i18n.detectLanguage` guesses a text's language. `storage.managed` is empty. |
 | Chromium-only names | `management.getSelf`, `alarms` promises and others exist so extensions start. Chrome's enums and constants are filled in too. |
 | Native messaging | Extensions that declare `nativeMessaging` get Chrome's "Specified native messaging host not found." error, so ones that expect a desktop app (like Bitwarden) carry on. No desktop app is contacted. Turn it off with **Disable Error-Only Mode** in Manage Extensions → Compatibility. |
@@ -377,8 +377,8 @@ The extension's tabs sit next to Elements and Console.
   **`chrome.sidePanel`** forgets its options when the extension reloads.
   **`chrome.downloads`** never fires `onDeterminingFilename`, treats a `prompt` name clash
   as "add a number", marks nothing as dangerous, and renumbers downloads after a relaunch.
-  **`chrome.bookmarks`** keeps one level of folders, bookmarks each web address once, keeps
-  bookmarks in the order they were added (`index` is ignored), and never fires
+  **`chrome.bookmarks`** supports nested folders and ordering locally for extensions. The native
+  manager still lists folders flat. Each web address is saved once. Vane never fires
   `onChildrenReordered`. **`chrome.history`** reports every visit as a link. History removed
   through `history` or `browsingData` stays in local recovery points. **`chrome.browsingData`**
   never clears saved passwords or form data or extensions' own data, an origin clears its
@@ -394,8 +394,10 @@ The extension's tabs sit next to Elements and Console.
   public suffixes. There are no per-request block counts.
   Like uBlock Origin, `set-constant` locks its property, so a page script that later
   declares that name (`function x(){}`, `let x`) fails to run.
-- **Settings and system APIs:** `chrome.privacy` has only the two settings above, and
-  `fontSettings` only the minimum size and the font list. `chrome.proxy` takes a PAC
+- **Settings and system APIs:** `privacy.network.networkPredictionEnabled` controls
+  whether Vane may warm connections or wake sleeping tabs on hover in this profile.
+  It cannot enable predictive loading in Settings, override power limits, or control
+  WebKit’s own DNS behavior. `fontSettings` covers only the minimum size and the font list. `chrome.proxy` takes a PAC
   script only when it sends each site direct or through one proxy server, and then only the
   domains the script names count. It can't use auto-detection or a different server per
   scheme. `<local>`, address ranges and entries with a port in the bypass list are accepted, but those hosts still

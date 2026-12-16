@@ -1,18 +1,8 @@
 import Foundation
 import vane
 
-/// `chrome.bookmarks` over the profile's bookmarks. Vane keeps pages unfiled or in one level
-/// of named folders, so Chrome's tree is:
-///
-///     "0" root
-///     ├─ "1" Bookmarks bar   always empty: Vane has no bar, and refuses to put anything there
-///     └─ "2" Other bookmarks Vane's folders (in their order), then its unfiled pages
-///        └─ <folder UUID>    that folder's pages
-///
-/// A page's id is its row id plus 2, past the fixed folders; a folder's is its own UUID.
-/// Pages are listed oldest first, as Chrome adds them; Vane has no manual order, so `index`
-/// in `create` and `move` is not kept, and `onChildrenReordered` never fires. Each address
-/// is bookmarked once, and only web addresses are.
+/// Native folder IDs and pages are shared with Vane’s flat bookmark manager.
+/// Extensions additionally see a profile-local hierarchy below Other Bookmarks.
 @MainActor enum ExtensionBookmarksAPI {
     nonisolated static let script = #"""
         if (declared.has('bookmarks') && typeof api.bookmarks?.getTree !== 'function') {
@@ -38,7 +28,7 @@ import vane
 
     /// What changed between two flat lists (`nodes`), as Chrome's events: removals, then
     /// additions, moves (to another folder) and edits.
-    nonisolated static func events(from old: [String: [String: Any]], to new: [String: [String: Any]]) -> [[Any]] {
+    nonisolated static func events(from old: [String: [String: Any]], to new: [String: [String: Any]], reordered: String? = nil) -> [[Any]] {
         func text(_ node: [String: Any]?, _ key: String) -> String? { node?[key] as? String }
         var out: [[Any]] = []
         for (id, node) in old.sorted(by: { $0.key < $1.key }) where new[id] == nil {
@@ -46,7 +36,8 @@ import vane
         }
         for (id, node) in new.sorted(by: { ($0.value["index"] as? Int ?? 0, $0.key) < ($1.value["index"] as? Int ?? 0, $1.key) }) {
             guard let before = old[id] else { out.append(["onCreated", id, node]); continue }
-            if text(before, "parentId") != text(node, "parentId") {
+            if text(before, "parentId") != text(node, "parentId")
+                || (id == reordered && before["index"] as? Int != node["index"] as? Int) {
                 out.append(["onMoved", id, ["parentId": node["parentId"] ?? "", "index": node["index"] ?? 0,
                                             "oldParentId": before["parentId"] ?? "", "oldIndex": before["index"] ?? 0]])
             }
@@ -78,7 +69,36 @@ import vane
     private var known: [String: [String: Any]]?
     private var observer: NSObjectProtocol?
 
-    init(store: Store) { self.store = store }
+    // The native manager is flat. Persist only extension hierarchy and ordering
+    // metadata, never titles or URLs. A missing parent promotes its children.
+    private let key: String
+    private var parents: [String: String]
+    private var order: [String: [String]]
+    private var editing = false
+
+    init(store: Store, profileID: UUID) {
+        self.store = store
+        key = ProfileManager.defaultsKey("extensionBookmarkTree", profileID)
+        let saved = UserDefaults.vane.dictionary(forKey: key)
+        parents = saved?["parents"] as? [String: String] ?? [:]
+        order = saved?["order"] as? [String: [String]] ?? [:]
+    }
+
+    private func place(_ id: String, under parent: String?, index: Int?, in tree: Tree) {
+        let target = parent ?? "2"
+        if tree.isFolder(id) || ExtensionBookmarksAPI.row(id) == nil { parents[id] = parent }
+        var children = (tree.children[target] ?? []).filter { $0 != id }
+        children.insert(id, at: min(max(0, index ?? children.count), children.count))
+        order[target] = children
+    }
+
+    private func saveLayout() {
+        let current = tree()
+        parents = parents.filter { current.isFolder($0.key) && current.isFolder($0.value) }
+        order = order.compactMapValues { $0.isEmpty ? nil : $0 }
+        for id in Array(order.keys) { order[id] = current.children[id] }
+        UserDefaults.vane.set(["parents": parents, "order": order] as [String: Any], forKey: key)
+    }
 
     private func tree() -> Tree {
         var tree = Tree()
@@ -97,11 +117,23 @@ import vane
         add(["id": "2", "title": "Other bookmarks", "folderType": "other"], under: "0")
         let folders = store.bookmarkFolders()
         let folderIDs = Set(folders.map(\.id))
-        for folder in folders { add(["id": folder.id, "title": folder.name], under: "2") }
+        for folder in folders {
+            var ancestor = parents[folder.id], seen: Set<String> = [folder.id]
+            while let id = ancestor, seen.count <= 64, seen.insert(id).inserted { ancestor = parents[id] }
+            let parent = ancestor == nil ? parents[folder.id].flatMap { folderIDs.contains($0) ? $0 : nil } : nil
+            add(["id": folder.id, "title": folder.name], under: parent ?? "2")
+        }
         // ponytail: a page still being saved behind an import (negative id) shows once it lands.
         for mark in store.managedBookmarks().filter({ $0.id > 0 }).sorted(by: { ($0.at, $0.id) < ($1.at, $1.id) }) {
             add(["id": ExtensionBookmarksAPI.id(mark.id), "title": mark.title, "url": mark.url, "dateAdded": mark.at.chromeTime],
                 under: mark.folderID.flatMap { folderIDs.contains($0) ? $0 : nil } ?? "2")
+        }
+        for (parent, saved) in order {
+            guard let children = tree.children[parent] else { continue }
+            var remaining = Set(children)
+            let sorted = saved.filter { remaining.remove($0) != nil } + children.filter { remaining.contains($0) }
+            tree.children[parent] = sorted
+            for (index, id) in sorted.enumerated() { tree.nodes[id]?["index"] = index }
         }
         return tree
     }
@@ -119,15 +151,28 @@ import vane
         return id
     }
 
-    /// Where a page or folder may go: "2" or, for a page, one of Vane's folders.
-    private func destination(_ parent: String, page: Bool, in tree: Tree) throws -> String? {
+    private func checkDepth(_ parent: String?, moving folder: String? = nil, in tree: Tree) throws {
+        var ancestor = parent, depth = 1
+        while let id = ancestor, id != "2" {
+            guard id != folder else { throw ExtensionHost.Failure("Cannot move a folder inside itself.") }
+            depth += 1
+            ancestor = tree.nodes[id]?["parentId"] as? String
+        }
+        var level = [folder].compactMap { $0 }
+        while !level.isEmpty {
+            level = level.flatMap { tree.children[$0] ?? [] }.filter(tree.isFolder)
+            if !level.isEmpty { depth += 1 }
+        }
+        guard depth <= 64 else { throw ExtensionHost.Failure("Bookmark folders can nest at most 64 levels.") }
+    }
+
+    private func destination(_ parent: String, in tree: Tree) throws -> String? {
         switch parent {
         case "0": throw ExtensionHost.Failure("Can't modify the root bookmark folders.")
         case "1": throw ExtensionHost.Failure("Vane has no bookmarks bar. Use Other bookmarks (id \"2\").")
         case "2": return nil
         default:
             guard tree.isFolder(parent) else { throw ExtensionHost.Failure("Parameter 'parentId' does not specify a folder.") }
-            guard page else { throw ExtensionHost.Failure("Vane's bookmark folders cannot hold other folders.") }
             return parent
         }
     }
@@ -149,6 +194,14 @@ import vane
         func modifiable(_ id: String) throws -> String {
             guard !["0", "1", "2"].contains(id) else { throw ExtensionHost.Failure("Can't modify the root bookmark folders.") }
             return id
+        }
+        editing = ["create", "move", "remove"].contains(operation)
+        defer {
+            if editing {
+                editing = false
+                saveLayout()
+                if known != nil { changed(reordered: operation == "move" ? arguments["id"] as? String : nil) }
+            }
         }
         switch operation {
         case "get":
@@ -173,12 +226,15 @@ import vane
                     && (title == nil || node["title"] as? String == title)
             }.sorted { ($0["id"] as? String ?? "") < ($1["id"] as? String ?? "") }
         case "create":
-            let parent = try destination(arguments["parentId"] as? String ?? "2", page: arguments["url"] != nil, in: tree)
+            guard arguments["type"] == nil else { throw ExtensionHost.Failure("Unsupported bookmark type.") }
+            let parent = try destination(arguments["parentId"] as? String ?? "2", in: tree)
             let title = arguments["title"] as? String ?? ""
             if arguments["url"] == nil {
+                try checkDepth(parent, in: tree)
                 guard let folder = store.createBookmarkFolder(named: title) else {
                     throw failed("A Vane folder needs a name no other folder has.")
                 }
+                place(folder.id, under: parent, index: arguments["index"] as? Int, in: tree)
                 return self.tree().nodes[folder.id] ?? [:]
             }
             let url = try web(arguments["url"])
@@ -187,6 +243,7 @@ import vane
                   let mark = store.managedBookmarks(matching: url.absoluteString).first(where: { $0.url == url.absoluteString && $0.id > 0 }) else {
                 throw failed("Vane could not save the bookmark. Try again.")
             }
+            place(ExtensionBookmarksAPI.id(mark.id), under: parent, index: arguments["index"] as? Int, in: tree)
             return self.tree().nodes[ExtensionBookmarksAPI.id(mark.id)] ?? [:]
         case "update":
             let id = try modifiable(try node(arguments, in: tree)), current = tree.nodes[id] ?? [:]
@@ -206,10 +263,12 @@ import vane
             let id = try modifiable(try node(arguments, in: tree))
             let parent = try destination(try node(arguments["parentId"] == nil ? ["parentId": tree.nodes[id]?["parentId"] ?? ""] : arguments,
                                                   "parentId", in: tree),
-                                         page: !tree.isFolder(id), in: tree)
+                                         in: tree)
+            if tree.isFolder(id) { try checkDepth(parent, moving: id, in: tree) }
             if let row = ExtensionBookmarksAPI.row(id), !store.moveBookmarks([row], to: parent) {
                 throw failed("Vane could not move the bookmark.")
             }
+            place(id, under: parent, index: arguments["index"] as? Int, in: tree)
             return self.tree().nodes[id] ?? [:]
         case "remove":
             let id = try modifiable(try node(arguments, in: tree))
@@ -217,11 +276,21 @@ import vane
                 guard store.deleteBookmarks([row]) else { throw failed("Vane could not remove the bookmark.") }
                 return NSNull()
             }
-            let pages = Set((tree.children[id] ?? []).compactMap(ExtensionBookmarksAPI.row))
-            guard pages.isEmpty || arguments["tree"] as? Bool == true else {
+            guard (tree.children[id] ?? []).isEmpty || arguments["tree"] as? Bool == true else {
                 throw ExtensionHost.Failure("Can't remove non-empty folder (use recursive to force).")
             }
-            guard store.deleteBookmarks(pages), store.deleteBookmarkFolder(id) else { throw failed("Vane could not remove the folder.") }
+            var folders = [id], pages = Set<Int64>(), cursor = 0
+            while cursor < folders.count {
+                for child in tree.children[folders[cursor]] ?? [] {
+                    if let row = ExtensionBookmarksAPI.row(child) { pages.insert(row) }
+                    else { folders.append(child) }
+                }
+                cursor += 1
+            }
+            guard store.deleteBookmarks(pages) else { throw failed("Vane could not remove the bookmarks.") }
+            for folder in folders.reversed() where !store.deleteBookmarkFolder(folder) {
+                throw failed("Vane could not remove the folder.")
+            }
             return NSNull()
         default:
             throw ExtensionHost.Failure("Vane does not answer bookmarks.\(operation).")
@@ -241,9 +310,10 @@ import vane
         return await log.answer(arguments)
     }
 
-    private func changed() {
+    private func changed(reordered: String? = nil) {
+        guard !editing else { return }
         let now = tree().nodes
-        for event in ExtensionBookmarksAPI.events(from: known ?? now, to: now) { log.append(event) }
+        for event in ExtensionBookmarksAPI.events(from: known ?? now, to: now, reordered: reordered) { log.append(event) }
         known = now
     }
 }

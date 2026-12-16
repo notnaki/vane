@@ -60,13 +60,24 @@ import vane
           Disposition: Object.freeze({CURRENT_TAB: 'CURRENT_TAB', NEW_TAB: 'NEW_TAB', NEW_WINDOW: 'NEW_WINDOW'}),
           query(info, callback) {
             return answer((async () => {
-              if (typeof info?.text !== 'string' || !info.text) throw new Error('Empty text parameter.');
-              if (info.disposition !== undefined && info.tabId !== undefined) throw new Error("Cannot set both 'disposition' and 'tabId'.");
-              const url = await ask('search.url', {text: info.text});
-              if (info.tabId !== undefined) await api.tabs.update(info.tabId, {url});
-              else if (info.disposition === 'NEW_TAB') await api.tabs.create({url});
-              else if (info.disposition === 'NEW_WINDOW') await api.windows.create({url});
-              else await api.tabs.update({url});
+              // Capture the destination before the asynchronous host round trip.
+              const {text, disposition, tabId} = info ?? {};
+              if (typeof text !== 'string' || !text.trim()) throw new Error('Empty text parameter.');
+              if (disposition !== undefined && tabId !== undefined) throw new Error("Cannot set both 'disposition' and 'tabId'.");
+              if (disposition !== undefined && !['CURRENT_TAB', 'NEW_TAB', 'NEW_WINDOW'].includes(disposition))
+                throw new Error('Invalid search disposition.');
+              if (tabId !== undefined && (!Number.isSafeInteger(tabId) || tabId < 0))
+                throw new Error('Invalid search tab ID.');
+              let target = tabId;
+              if (target === undefined && (disposition === undefined || disposition === 'CURRENT_TAB')) {
+                const [active] = await api.tabs.query({currentWindow: true, active: true});
+                if (!Number.isInteger(active?.id)) throw new Error('No active tab to search.');
+                target = active.id;
+              }
+              const url = await ask('search.url', {text});
+              if (disposition === 'NEW_TAB') await api.tabs.create({url});
+              else if (disposition === 'NEW_WINDOW') await api.windows.create({url});
+              else await api.tabs.update(target, {url});
             })(), callback);
           }
         });
@@ -125,7 +136,7 @@ import vane
 /// The host's side, for one profile. `tab`: the tab WebKit resolved for the call, if any.
 @MainActor final class ExtensionBrowsing {
     let profileID: UUID
-    private lazy var bookmarks = ExtensionBookmarks(store: Store.store(for: profileID))
+    private lazy var bookmarks = ExtensionBookmarks(store: Store.store(for: profileID), profileID: profileID)
     private lazy var history = ExtensionHistory(store: Store.store(for: profileID))
     private lazy var sessions = ExtensionSessions(profileID: profileID)
 
