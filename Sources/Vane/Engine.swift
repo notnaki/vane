@@ -1063,6 +1063,7 @@ package struct TitleReveal: Equatable, Sendable {
         web.customUserAgent = Settings.userAgent
         DeveloperMode.apply(to: self)     // isInspectable, and the dev bar for local sites
         web.allowsBackForwardNavigationGestures = true
+        SwipeArrow.attach(to: web)       // Arc's edge arrow instead of WebKit's sliding page
         web.allowsMagnification = true
         web.uiDelegate = self
         web.navigationDelegate = self
