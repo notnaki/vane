@@ -64,29 +64,36 @@ import XCTest
         XCTAssertEqual(probe.ended.first??.url.path, "/a", "and where it ended, which retires it")
     }
 
-    /// The circle grows out of the edge the swipe goes towards: back from the left, as the
-    /// page would have moved, forward from the right, as the snapshot would have come in.
-    func testArrowGrowsFromTheEdgeItGoesTo() throws {
+    /// The circle slides in at the edge the swipe goes towards: back on the left, as the
+    /// page would have moved, forward on the right, as the snapshot would have come in.
+    func testArrowSlidesInAtTheEdgeItGoesTo() throws {
         TestEnvironment.prepare()
         let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         let arrow = try XCTUnwrap(SwipeArrow.attach(to: web))
         XCTAssertTrue(arrow.disc.isHidden, "nothing until a swipe")
 
+        // Going back WebKit moves only the proxy; its layer reports the move by itself.
         arrow.proxy.layer?.transform = CATransform3DMakeTranslation(600 * SwipeArrow.fullAt, 0, 0)
-        arrow.follow(.zero)
         XCTAssertFalse(arrow.disc.isHidden)
-        XCTAssertEqual(arrow.disc.frame.midX, 0, accuracy: 0.5, "back: centred on the left edge")
-        XCTAssertEqual(arrow.disc.frame.width, SwipeArrow.radius * 2, accuracy: 0.5, "full once the swipe would go")
+        XCTAssertEqual(arrow.disc.frame.midX, 0, accuracy: 0.5, "back: all the way in, centred on the left edge")
+        XCTAssertEqual(arrow.disc.frame.width, SwipeArrow.radius * 2, accuracy: 0.5, "one size throughout")
 
         arrow.proxy.layer?.transform = CATransform3DIdentity
-        arrow.follow(.zero)
-        XCTAssertTrue(arrow.disc.isHidden, "let go: gone again")
-        arrow.end()
+        XCTAssertTrue(arrow.disc.isHidden, "drawn back: gone again")
+        arrow.reset()
 
+        // Going forward WebKit slides the snapshot in from the right and reports where.
         let halfway = 600 * SwipeArrow.fullAt / 2
-        arrow.follow(CGRect(x: 600 - halfway, y: 0, width: 600, height: 400))
+        arrow.snapshot = CGRect(x: 600 - halfway, y: 0, width: 600, height: 400)
+        arrow.follow()
         XCTAssertFalse(arrow.disc.isHidden)
-        XCTAssertEqual(arrow.disc.frame.midX, 600, accuracy: 0.5, "forward: centred on the right edge")
-        XCTAssertEqual(arrow.disc.frame.width, SwipeArrow.radius, accuracy: 0.5, "half grown halfway there")
+        XCTAssertEqual(arrow.disc.frame.midX, 600 + SwipeArrow.radius / 2, accuracy: 0.5,
+                       "forward: halfway in from the right edge")
+
+        arrow.release(to: nil, in: web)
+        XCTAssertTrue(arrow.disc.isHidden, "let go: gone at once")
+        arrow.snapshot = CGRect(x: 600 - halfway * 2, y: 0, width: 600, height: 400)
+        arrow.follow()
+        XCTAssertTrue(arrow.disc.isHidden, "WebKit's slide-off after the release brings nothing back")
     }
 }
