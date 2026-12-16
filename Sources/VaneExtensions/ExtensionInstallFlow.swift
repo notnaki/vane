@@ -1224,7 +1224,7 @@ extension ExtensionHost {
 
     // A best-effort wait: the hash is private WebKit state and an extension can leave a
     // rules.begin unbalanced, so a timeout finishes the install rather than failing it.
-    static let initialRulesTimeout: Duration = .seconds(5)
+    static let initialRulesTimeout: Duration = .seconds(30)
 
     /// false when the deadline passed before the rules were seen to settle.
     static func waitForInitialRules(_ state: URL?, timeout: Duration = initialRulesTimeout,
