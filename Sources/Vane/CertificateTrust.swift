@@ -333,7 +333,7 @@ extension CertificateTrust {
         let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         let labels = host.split(separator: ".")
         let stored = defaults.dictionary(forKey: ProfileManager.defaultsKey(hstsKey, profileID)) ?? [:]
-        let now = now().timeIntervalSince1970
+        let now = Self.now().timeIntervalSince1970
         for start in labels.indices {
             let name = labels[start...].joined(separator: ".")
             if preloaded.contains(name) { return true }
@@ -353,8 +353,8 @@ extension CertificateTrust {
               let policy = parseHSTS(header) else { return }
         let key = ProfileManager.defaultsKey(hstsKey, profileID)
         var stored = defaults.dictionary(forKey: key) ?? [:]
-        stored[host] = policy.maxAge > 0
-            ? ["until": now().timeIntervalSince1970 + policy.maxAge, "subdomains": policy.subdomains] : nil
+        let entry: [String: Any] = ["until": now().timeIntervalSince1970 + policy.maxAge, "subdomains": policy.subdomains]
+        stored[host] = policy.maxAge > 0 ? entry : nil
         defaults.set(stored, forKey: key)
     }
 
