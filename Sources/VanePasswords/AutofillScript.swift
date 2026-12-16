@@ -1007,6 +1007,32 @@ import vane
           }
           return null;
         };
+        // Clickjacking: a frame the page has hidden, faded, filtered
+        // or covered gets no saved-login list. ponytail: a cover with pointer-events: none
+        // still passes the hit test; WebKit has no IntersectionObserver v2 to see paint.
+        var shown = function (frame, view, r) {
+          var left = Math.max(r.left, 0), top = Math.max(r.top, 0);
+          var right = Math.min(r.right, view.innerWidth), bottom = Math.min(r.bottom, view.innerHeight);
+          if (right - left < 8 || bottom - top < 8) return false;
+          if (view.getComputedStyle(frame).visibility !== 'visible') return false;
+          var opacity = 1;
+          for (var el = frame; el; el = el.parentElement || (el.getRootNode() && el.getRootNode().host) || null) {
+            var s = view.getComputedStyle(el);
+            opacity *= parseFloat(s.opacity);
+            // Only a filter that can hide or wash out the frame: a dark-mode invert() on
+            // <html> or a drop-shadow on a wrapper is ordinary.
+            if (s.filter && /opacity\\(|blur\\(|brightness\\(\\s*0*(\\.\\d+)?\\)|contrast\\(\\s*0*(\\.\\d+)?\\)/.test(s.filter)) return false;
+          }
+          if (!(opacity >= 0.9)) return false;
+          // Most of it must be on top: a banner over one part is ordinary, a cover over the
+          // whole frame is not.
+          var root = frame.getRootNode(), at = root.elementFromPoint ? root : frame.ownerDocument, hits = 0;
+          var w = right - left, h = bottom - top;
+          [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].forEach(function (p) {
+            if (at.elementFromPoint(left + w * p[0], top + h * p[1]) === frame) hits++;
+          });
+          return hits >= 3;
+        };
         var placement = function (source) {
           var chain = [], w = source;
           try {
@@ -1018,6 +1044,7 @@ import vane
             var frame = frameElementIn(doc, chain[i]);
             if (!frame || !frame.offsetWidth || !frame.offsetHeight) return null;
             var view = frame.ownerDocument.defaultView, r = frame.getBoundingClientRect(), cs = view.getComputedStyle(frame);
+            if (!shown(frame, view, r)) return { x: 0, y: 0, sx: 1, sy: 1, hidden: 1 };
             if (cs.transform !== 'none') {
               var matrix = new topWindow.DOMMatrixReadOnly(cs.transform);
               if (!matrix.is2D || matrix.b !== 0 || matrix.c !== 0 || matrix.a <= 0 || matrix.d <= 0) return null;

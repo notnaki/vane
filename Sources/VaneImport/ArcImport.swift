@@ -1065,6 +1065,8 @@ extension ArcImport {
 
     /// The menu item. One panel, one summary, one toast.
     @MainActor static func chooseAndImport() {
+        // Asks for Arc's folder the first time; nothing of Arc's is read without it.
+        guard ImportAccess.ensure("Arc") else { return }
         let root = LegacyData.realHome.appendingPathComponent("Library/Application Support/Arc", isDirectory: true)
 
         // A Task around the rest of it because the scan reads Arc's SQLite off the main

@@ -5,6 +5,23 @@ profile security domains and default HTTPS credential identities are unchanged. 
 update the owned Keychain item in place; macOS can refresh its opaque reference when a
 website or username changes. No vault, backend, synchronization or cloud analysis is added.
 
+## Sealed logins
+
+Any program running as you can add a login-keychain item that carries Vane's creator code.
+So every login Vane saves carries a seal in its Keychain comment: HMAC-SHA256 tags, under a
+key only Vane can read, over the profile scope, website, account and password. An item
+without a valid seal is never listed, offered in the chooser, filled, exported or synced;
+it stays in Keychain Access and is never deleted. The key is a "Vane saved-login seal"
+generic password in the login keychain, readable without a macOS prompt only by Vane
+(the data-protection keychain is unavailable to builds without iCloud).
+
+The first launch of this version seals every login Vane already holds in that data
+directory, then turns the check on (trust on first use; a locked keychain or a cancelled
+prompt retries at the next launch). Editing an item's comment in Keychain Access, or saving
+with an older Vane after that, hides the item. If the seal key is deleted after the first
+launch, no login verifies and no new key is made; removing `passwordSealsStamped.v1` from
+Vane's defaults reseals the current items.
+
 ## Fill a saved account
 
 Focus a username or current-password field to show the native account chooser. Rows name

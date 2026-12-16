@@ -308,3 +308,79 @@ import WebKit
         }
     }
 }
+
+// MARK: - HSTS
+
+/// A host that asked for HTTPS only gets no way past a certificate error, as in Chrome and
+/// Safari, and no exception remembered from before it asked. Vane does not see WebKit's
+/// own HSTS store, so it keeps one: what this profile was told over a certificate that was
+/// fine, plus the preloaded names below.
+extension CertificateTrust {
+    package nonisolated static let hstsKey = "hsts"
+
+    /// ponytail: a few whole-TLD and high-value entries, not Chromium's ~150k preload list;
+    /// ship the full list if click-through on another preloaded site turns up.
+    nonisolated static let preloaded: Set<String> = [
+        "app", "dev", "page", "foo", "new", "day", "bank", "insurance", "android", "chrome", "google", "gle",
+        "youtube", "nexus", "zip", "mov", "boo", "esq", "prof", "phd", "ing", "meme", "rsvp", "channel", "dad",
+        "google.com", "gmail.com", "youtube.com", "facebook.com", "instagram.com", "whatsapp.com", "x.com",
+        "twitter.com", "github.com", "paypal.com", "apple.com", "icloud.com", "microsoft.com", "live.com",
+        "dropbox.com", "stripe.com", "mozilla.org", "wikipedia.org", "torproject.org", "cloudflare.com"
+    ]
+
+    /// Whether `host` (or a parent that said includeSubDomains, or a preloaded parent) is HTTPS-only.
+    package static func isHSTS(_ host: String, profileID: UUID) -> Bool {
+        let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let labels = host.split(separator: ".")
+        let stored = defaults.dictionary(forKey: ProfileManager.defaultsKey(hstsKey, profileID)) ?? [:]
+        let now = Self.now().timeIntervalSince1970
+        for start in labels.indices {
+            let name = labels[start...].joined(separator: ".")
+            if preloaded.contains(name) { return true }
+            guard let entry = stored[name] as? [String: Any], let until = entry["until"] as? Double, until > now else { continue }
+            if start == labels.startIndex || entry["subdomains"] as? Bool == true { return true }
+        }
+        return false
+    }
+
+    /// `Strict-Transport-Security` from an https response whose certificate needed no
+    /// exception (a header over a clicked-through certificate is ignored, per RFC 6797).
+    package static func noteHSTS(_ response: URLResponse, profileID: UUID, servedWithException: @autoclosure () -> Bool) {
+        guard let http = response as? HTTPURLResponse, let url = http.url, url.scheme?.lowercased() == "https",
+              let host = url.host()?.lowercased(), !host.isEmpty, !HTTPSOnly.isLocal(host),
+              host.contains(where: \.isLetter),                                  // no IP literals
+              let header = http.value(forHTTPHeaderField: "Strict-Transport-Security"),
+              let policy = parseHSTS(header) else { return }
+        let key = ProfileManager.defaultsKey(hstsKey, profileID)
+        var stored = defaults.dictionary(forKey: key) ?? [:]
+        // Most responses only repeat what is stored: skip the exception scan and the write
+        // unless the entry appears, goes, changes scope or would last a day longer.
+        let old = stored[host] as? [String: Any], oldUntil = old?["until"] as? Double
+        if policy.maxAge > 0, let oldUntil, old?["subdomains"] as? Bool == policy.subdomains,
+           now().timeIntervalSince1970 + policy.maxAge - oldUntil < 86_400 { return }
+        if policy.maxAge <= 0, old == nil { return }
+        guard !servedWithException() else { return }
+        let entry: [String: Any] = ["until": now().timeIntervalSince1970 + policy.maxAge, "subdomains": policy.subdomains]
+        stored[host] = policy.maxAge > 0 ? entry : nil
+        defaults.set(stored, forKey: key)
+    }
+
+    package static func forgetHSTS(profileID: UUID) {
+        defaults.removeObject(forKey: ProfileManager.defaultsKey(hstsKey, profileID))
+    }
+
+    nonisolated static func parseHSTS(_ header: String) -> (maxAge: TimeInterval, subdomains: Bool)? {
+        var maxAge: TimeInterval?, subdomains = false
+        for directive in header.split(separator: ";") {
+            let parts = directive.split(separator: "=", maxSplits: 1).map {
+                $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            }
+            switch parts.first?.lowercased() {
+            case "max-age": maxAge = parts.count == 2 ? TimeInterval(parts[1]) : nil
+            case "includesubdomains": subdomains = true
+            default: break
+            }
+        }
+        return maxAge.map { ($0, subdomains) }
+    }
+}

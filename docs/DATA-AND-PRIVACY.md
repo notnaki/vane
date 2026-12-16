@@ -85,7 +85,7 @@ What each browser brings with **Import History & Bookmarks…**:
 | Arc | ✓ every profile | ✓ | ✓ | use **Import from Arc…** | use **Import from Arc…** | ✓ optional | use **Import from Arc…** |
 | Safari | ✓ | ✓ | ✓ | — | — | — | CSV from the Passwords app |
 | Orion | ✓ every profile | ✓ | ✓ | — | — | — | CSV |
-| Any other Chromium or Firefox-based browser | Development builds only, when it keeps a normal profile in Application Support. In release builds the sandbox keeps Vane out of folders it doesn't name, so use **Choose Profile Folder…** | ✓ | ✓ | ✓ | — | ✓ optional, when you name a supported Chromium browser | CSV |
+| Any other Chromium or Firefox-based browser | Development builds only, when it keeps a normal profile in Application Support. In release builds the sandbox keeps Vane out of folders you haven't allowed, so use **Choose Profile Folder…** | ✓ | ✓ | ✓ | — | ✓ optional, when you name a supported Chromium browser | CSV |
 
 Tabs come across with **Also bring open and pinned tabs as a Space**, on by default. The
 Space is named after the browser, plus the profile name for any profile other than the
@@ -141,9 +141,8 @@ Other Chromium and Firefox forks are found by shape: a folder in Application Sup
 Chromium `Local State` and a profile holding both `History` and a `Sessions` folder, or a
 Firefox-style `profiles.ini`. Apps that only embed a web view (VS Code, Slack, Notion) keep no
 `Sessions` folder and aren't listed.
-Release builds are sandboxed and may read only the folders named in `Vane.entitlements`, so
-there the scan finds nothing outside them; pick the profile with **Choose Profile Folder…**
-instead.
+Release builds are sandboxed, so there the shape scan doesn't run; pick such a profile with
+**Choose Profile Folder…** instead.
 
 "CSV" means export passwords from that browser and use **Vane → Passwords → Import
 Passwords…**. Vane reads the column names Chrome, Edge, Firefox, Safari, Bitwarden and
@@ -154,7 +153,14 @@ URIs is saved once for each web site among them.
 folder that holds `History` and `Bookmarks` (Chromium) or `places.sqlite` (Firefox family).
 A Zen profile picked this way is recognised as Zen and brings its Spaces too.
 
-Vane finds each browser's data on its own and shows what it found before you confirm.
+Vane can't read another browser's data until you allow it, one browser at a time. It sees
+which browsers are installed from their apps in /Applications and ~/Applications, without
+opening their data, and lists each one it may not read yet with **Allow Access…**. That
+opens the folder picker already showing the browser's data folder (for example
+`~/Library/Application Support/Google/Chrome`); choose **Allow** to let Vane read it. Vane
+accepts only that exact folder, never a wider one, and remembers the
+choice, so later imports from that browser don't ask again. Safari's data also needs Full
+Disk Access. Vane then shows what it found before you confirm.
 If macOS blocks a location, Vane says so rather than importing nothing. Importing again
 adds no duplicate visits or bookmarks. Existing Vane passwords are always kept.
 
@@ -299,7 +305,7 @@ connections are below; the [privacy policy](../PRIVACY.md) lists them all.
 | [Filter subscriptions](INTEGRATIONS.md#content-blocking-and-filter-subscriptions) | A request for each list URL you add, without cookies | Built-in list only |
 | [Live Folders](INTEGRATIONS.md#live-folders) | GitHub folders: requests to GitHub with your token. Feed folders: a request for the feed's address, without cookies, at most every 15 minutes while a window shows the folder | Off until you create one |
 | Chrome Web Store extensions | The extension ID to Google, without cookies, at install and in a daily update check | Only for store extensions you install |
-| Link and favourite previews | Hovering loads the linked page, or the GitHub, Gmail or Calendar page, with your cookies. Favourite previews also refresh in the background. | On |
+| Link and favourite previews | Hovering loads the linked page, or the GitHub, Gmail or Calendar page, with your cookies. A link preview sends only that site's own cookies (never SameSite=Strict ones), sends no forms or POSTs, and any other site it reaches loads signed out. Favourite previews also refresh in the background. | On |
 | iCloud sync | The categories you choose | Off |
 | [Translate Page](FEATURES.md#translate-page) | Nothing: translation runs on device | Offered for pages in other languages |
 
