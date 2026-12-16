@@ -48,6 +48,12 @@ extension Spaces {
         store.spacesChanged()
     }
 
+    /// The profile's own Spaces first, then the strip: Arc's menu lists every profile's
+    /// Spaces, and a tab sent to another profile's Space opens there under that profile.
+    @MainActor private static func destination(_ id: UUID, from store: TabStore) -> Space? {
+        store.spaces.first { $0.id == id } ?? store.strip.first { $0.id == id }
+    }
+
     @MainActor static func moveTabAsync(_ id: Tab.ID, to spaceID: UUID, as kind: TabKind,
                                 from store: TabStore) async {
         PendingSessionTransactions.begin()
@@ -57,9 +63,7 @@ extension Spaces {
         guard !store.isPrivate, !store.isTabLocked(id),
               let tab = store.tabs.first(where: { $0.id == id }),
               let url = tab.pinnedURL, TabAddress.restorable(url),   // home, not the wander
-              // The strip, not `spaces`: Arc's menu lists every profile's Spaces, and a tab
-              // sent to another profile's Space opens there under that profile.
-              var space = store.strip.first(where: { $0.id == spaceID }),
+              var space = destination(spaceID, from: store),
               space.id != store.currentSpaceID, accepts(space, tab, from: store)
         else { return }
         let destinationBefore = space
@@ -86,7 +90,7 @@ extension Spaces {
                                                    in: Store.directory),
               store.currentSpaceID == sourceSpace, tab.currentURL == sourcePage,
               store.tabs.contains(where: { $0 === tab }), !store.isTabLocked(id),
-              store.strip.first(where: { $0.id == spaceID }) == destinationBefore,
+              destination(spaceID, from: store) == destinationBefore,
               ProfileManager.shared.updateSpace(space) else { return }
         // A favourite is global, so moving one to a Space would take it out of every other
         // Space's grid — send it down to Today first, then close it like any other tab.
