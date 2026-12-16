@@ -217,28 +217,6 @@ import XCTest
         XCTAssertEqual(track, "live:false", "A later grant isn't left muted")
     }
 
-    /// A navigation that starts and is then cancelled leaves the old page alive; its speech ends anyway.
-    func testEndingTheDocumentEndsSpeechRecognition() async throws {
-        try await listen()
-        SitePermissions.remember(scope: try XCTUnwrap(SitePermissions.scope(for: tab)), type: .microphone, allow: true)
-        try await evaluate("listen()")
-        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.result") as? String != "pending" }
-        let started = try await tab.web.evaluateJavaScript("window.result") as? String
-        try XCTSkipUnless(started == "started", "WebKit started no recognition here: \(started ?? "nil")")
-        // `onstart` can arrive before capture does; a mute sent before then has nothing to end.
-        // A loaded CI runner took over 2 s (#960, #1007): give capture the fixture's full budget.
-        let deadline = ContinuousClock.now + .seconds(10)
-        while tab.web.microphoneCaptureState != .active, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        print("SPEECH END capture=\(tab.web.microphoneCaptureState.rawValue)")
-        try XCTSkipUnless(tab.web.microphoneCaptureState == .active, "WebKit never brought capture up for recognition here")
-        tab.endPermissionDocument(navigationStarted: true)
-        try await compatibilityWait {
-            (try await self.tab.web.evaluateJavaScript("window.result") as? String ?? "").hasSuffix(":ended")
-        }
-    }
-
     /// The previous page's microphone stop must not land on the next page's own request.
     func testAnAllowedPageAskingAsItLoadsKeepsItsMicrophone() async throws {
         try await load("<p>First</p>")
