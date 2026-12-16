@@ -131,6 +131,8 @@ import vane
         }
         let h = hints(for: cert)
         let fault = CertificateTrust.fault(status: outcome.status, hints: h)
+        // An HTTPS-only (HSTS) host: no way through, and no exception from before it asked.
+        if CertificateTrust.isHSTS(host, profileID: tab.profileID) { return (.cancelAuthenticationChallenge, nil) }
         if CertificateTrust.trusted(scope: scope, fingerprint: fp, fault: fault,
                    privateMemory: tab.isPrivate ? memory.exceptions : nil) {
             memory.excepted.insert(scope)

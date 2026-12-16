@@ -2838,6 +2838,13 @@ package struct TitleReveal: Equatable, Sendable {
         #endif
         if navigationResponse.isForMainFrame { navigationState.receivedResponse = true }
         let http = navigationResponse.response as? HTTPURLResponse
+        // Private browsing leaves no trace, HSTS included. The exception scan runs only
+        // for a response that carries the header.
+        if !isPrivate, let http, http.value(forHTTPHeaderField: "Strict-Transport-Security") != nil,
+           let url = http.url, let host = url.host() {
+            CertificateTrust.noteHSTS(http, profileID: profileID,
+                                      servedWithException: CertificateTrust.servedWithException(host: host, port: url.port ?? 443, in: self))
+        }
         let disposition = (http?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased()
         // The server asked for a save, or WebKit has no way to display it.
         let save = disposition.hasPrefix("attachment") || !navigationResponse.canShowMIMEType
