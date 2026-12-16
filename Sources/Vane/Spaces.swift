@@ -226,6 +226,12 @@ package enum Spaces {
         SpaceToolsHooks.moveTab(id, spaceID, kind, store)
     }
 
+    /// Whether `tab` can go to `space`. An Easel board lives in its own profile's
+    /// repository, so its tab can only move between that profile's Spaces.
+    @MainActor package static func accepts(_ space: Space, _ tab: Tab, from store: TabStore) -> Bool {
+        space.profileID == store.profileID || tab.pinnedURL.flatMap(EaselAddress.boardID) == nil
+    }
+
     @MainActor package static func moveAsync(_ id: Tab.ID, to spaceID: UUID, as kind: TabKind,
                                 from store: TabStore) async {
         await SpaceToolsHooks.moveTabAsync(id, spaceID, kind, store)

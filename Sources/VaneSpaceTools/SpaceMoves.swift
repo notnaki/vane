@@ -57,10 +57,14 @@ extension Spaces {
         guard !store.isPrivate, !store.isTabLocked(id),
               let tab = store.tabs.first(where: { $0.id == id }),
               let url = tab.pinnedURL, TabAddress.restorable(url),   // home, not the wander
-              var space = store.spaces.first(where: { $0.id == spaceID }),
-              space.id != store.currentSpaceID
+              // The strip, not `spaces`: Arc's menu lists every profile's Spaces, and a tab
+              // sent to another profile's Space opens there under that profile.
+              var space = store.strip.first(where: { $0.id == spaceID }),
+              space.id != store.currentSpaceID, accepts(space, tab, from: store)
         else { return }
         let destinationBefore = space
+        let profile = space.profileID
+        let sameProfile = profile == store.profileID
         switch kind {
         case .pinned: space.pinnedTabURLs = appending(url, to: space.pinnedTabURLs ?? [])
         default:      space.tabURLs = appending(url, to: space.tabURLs)
@@ -69,26 +73,27 @@ extension Spaces {
         // from the top — unless it has wandered from its home: then it is handed over the
         // way its × would hand it over, at home with none of the wander's state, or the
         // list would say one page and the sidecar wake it on another.
-        var parked = Suspension.SpaceState.load(space: spaceID, profileID: store.profileID,
+        var parked = Suspension.SpaceState.load(space: spaceID, profileID: profile,
                                                 in: Store.directory)
         // `==`, not `atHome`: in the resume gap a row has no `currentURL` yet, reads as
-        // at home, and its snapshot is still the wander's.
-        parked[url.absoluteString] = tab.currentURL == url ? tab.snapshot
+        // at home, and its snapshot is still the wander's. Across profiles the title only:
+        // the snapshot was drawn with this profile's cookies, the other profile must load fresh.
+        parked[url.absoluteString] = sameProfile && tab.currentURL == url ? tab.snapshot
             : Parked(title: TabStore.homeTitle(known: tab.history.title(for: url), url: url))
         let sourceSpace = store.currentSpaceID
         let sourcePage = tab.currentURL
-        guard await Suspension.SpaceState.saveAsync(parked, space: spaceID, profileID: store.profileID,
+        guard await Suspension.SpaceState.saveAsync(parked, space: spaceID, profileID: profile,
                                                    in: Store.directory),
               store.currentSpaceID == sourceSpace, tab.currentURL == sourcePage,
               store.tabs.contains(where: { $0 === tab }), !store.isTabLocked(id),
-              store.spaces.first(where: { $0.id == spaceID }) == destinationBefore,
+              store.strip.first(where: { $0.id == spaceID }) == destinationBefore,
               ProfileManager.shared.updateSpace(space) else { return }
         // A favourite is global, so moving one to a Space would take it out of every other
         // Space's grid — send it down to Today first, then close it like any other tab.
         if tab.kind != .today { store.move(id, to: .today) }
         store.close(id, moving: true)       // moved, not closed: nothing for ⇧⌘T
         SharedTabs.receiveSavedTab(url, parked: parked[url.absoluteString] ?? Parked(),
-                                   kind: kind, in: spaceID, profileID: store.profileID)
+                                   kind: kind, in: spaceID, profileID: profile)
         store.spacesChanged()
     }
 
