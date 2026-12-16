@@ -4,6 +4,18 @@ New to Vane? Start with the [project README](../README.md). These guides follow
 `main`, so the latest release may be a little behind. For a visual tour, see the
 website's [field guide](https://vane.so/docs.html).
 
+<p align="center"><img src="https://vane.so/media/vane-varied-spaces-v1-1536.webp" alt="Vane with sidebar tabs and Spaces" width="760"></p>
+
+```mermaid
+flowchart LR
+    You([You]) --> B[Everyday browsing]
+    You --> F[Reading and customization]
+    You --> D[Profiles, data, and privacy]
+    You --> I[Extensions and integrations]
+    B -.->|something broke| R[Recovery and compatibility]
+    Dev([Contributor]) --> W[Development and releasing]
+```
+
 ## Using Vane
 
 | Guide | Covers |

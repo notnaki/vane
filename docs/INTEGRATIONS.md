@@ -286,13 +286,21 @@ pick a cloud connection for them.
 - **Remove Key** clears a key; **Remove Connection** removes the connection and sends its
   features back to Apple.
 
+```mermaid
+flowchart LR
+    F[Tab titles · Tab grouping · Download names<br/>Page summaries · Ask on Page] --> R{Route set in<br/>Settings → Max}
+    R -->|default| A[Apple on-device model<br/>nothing leaves your Mac]
+    R -->|your pick| C[ChatGPT plan or API key<br/>straight to the provider]
+    PW[Private window] -.->|always| A
+```
+
 **What cloud features send.** Your requests go straight to the provider, never through a
 Vane server.
 
 | Feature | Sent |
 | --- | --- |
 | Tab titles, Tab grouping | Page titles and hostnames |
-| Download names | Filename, page title, source host and path (no query or fragment) |
+| Download names | Filename, page title, source host and path (no query or fragment). The file's own text goes only to the on-device model. |
 | Page summaries | The page title and an extract of its text |
 | Ask on Page | Your question, the last two exchanges, and the page title and text: the article, or what the page shows when there isn't one, or the text of a PDF |
 
@@ -367,10 +375,32 @@ Space's menu or the Pinned section's menu, then one of:
   news site or a YouTube channel. The folder shows the newest 25 posts and refreshes at
   most every 15 minutes. Feeds are fetched without cookies or sign-in.
 
+```mermaid
+flowchart LR
+    N[New Live Folder] --> PR[GitHub Pull Requests<br/>check dots · up to 200 rows]
+    N --> IS[GitHub Issues<br/>up to 200 rows]
+    N --> FD[Feed<br/>newest 25 posts]
+    PR & IS -->|every 5 min, on unfold,<br/>or Refresh Now| GH[(GitHub with your token)]
+    FD -->|at most every 15 min,<br/>no cookies| W[(The feed's site)]
+```
+
 A row you take out stays out. Feed and Issues folders need this version of Vane. An older
 Vane on another Mac shows them as plain folders with their tabs, and an older Mac that
 renames or moves one may turn it into a plain folder everywhere. The iPhone app shows them
 as plain folders too.
+
+A pull-request row shows its CI checks as a dot, in the sidebar and in a collapsed
+folder's hover list. VoiceOver reads the state too.
+
+| Dot | Checks | Refresh |
+| --- | --- | --- |
+| 🟡 Yellow | Running | Every minute while Vane is in front |
+| 🟢 Green | Passed | Every five minutes |
+| 🔴 Red | Failed | Every five minutes |
+| None | No checks, or only required ones nobody has posted | Every five minutes |
+
+Turn the dots off with **Check status** in **Edit Live Folder…**. If GitHub won't return
+check states, the dots go missing but the folder still refreshes.
 
 ### GitHub sign-in
 

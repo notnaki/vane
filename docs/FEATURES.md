@@ -139,6 +139,10 @@ count next to the Space name or a moon on sleeping tabs.
 **Themes.** Right-click a Space to edit its colours, gradient, grain, and light/dark
 appearance.
 
+| Default | Streamlined | Mac |
+| --- | --- | --- |
+| <img src="images/default-style.webp" alt="Vane's sidebar in the Default interface style"> | <img src="images/streamlined.webp" alt="The same window in the Streamlined style, with smaller sidebar text and tighter rows"> | <img src="images/mac-style.webp" alt="The same window in the Mac style, with Liquid Glass buttons and a Spaces dock"> |
+
 **Interface style.** **Settings → Appearance → Interface style** offers **Default**,
 **Streamlined**, and **Mac**. Streamlined uses smaller sidebar text and tighter spacing in
 the sidebar and command bar. Mac gives the chrome a look closer to Safari's. The sidebar's
@@ -171,6 +175,10 @@ and empty page; Glass has a **Transparency** slider. Glass is the default.
 **Window border.** **Settings → Appearance → Window Border** shows or removes the margin
 around pages in the main window, and sets its colour, opacity, and thickness. With **No
 Border** and the sidebar hidden, the page reaches all four window edges.
+
+| A Space set to Dark | Toolbar shown, no window border |
+| --- | --- |
+| <img src="images/dark.webp" alt="A Space with Dark appearance showing a dark MDN page"> | <img src="images/no-border.webp" alt="The page reaching the window edges with the toolbar strip above it"> |
 
 **Website fonts.** **Settings → Appearance → Fonts** sets the default and monospace font
 and size that pages use when they don't name their own.
@@ -206,6 +214,15 @@ popup shows when Battery Saver turns on or off.
 
 Idle tabs also sleep after five minutes, with the same protections, while open pages use
 more than a quarter of the Mac's memory.
+
+```mermaid
+flowchart LR
+    T[Tab idle 5 min] --> Q{Battery Saver on,<br/>or pages over ¼ of memory?}
+    Q -->|no| Awake[Stays loaded]
+    Q -->|yes| K{Active, playing, private,<br/>unsaved, pinned in this Space,<br/>or in Keep these sites loaded?}
+    K -->|yes| Awake
+    K -->|no| Sleep[Sleeps; reloads when you open it]
+```
 
 **Settings → Advanced → Performance → Predictive loading (Experimental)** is on by
 default. Vane learns which tabs and Spaces you keep returning to and gets them

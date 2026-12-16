@@ -13,6 +13,18 @@ menu.
 
 ## Profiles and private browsing
 
+```mermaid
+flowchart TB
+    subgraph Profile["Profile (one per identity)"]
+        direction LR
+        Data[History · bookmarks · passwords<br/>cookies · website storage · extensions]
+        Fav[Favourites]
+        Sp[Spaces → Pinned and Today tabs]
+    end
+    Lib[Library: every regular profile together] -.-> Profile
+    Priv["Private window: temporary profile,<br/>gone when the last one closes"]
+```
+
 A profile keeps its own Spaces, history, bookmarks, passwords, cookies and website
 storage, and extensions. Favourites are shared within a profile.
 
@@ -347,7 +359,9 @@ and file paths removed. **Include Mac details in exports** (off) adds the Mac mo
 version, memory, core count and binary identifiers. **Clear** deletes it all.
 
 HTTPS-Only mode and certificate warnings protect connections. A certificate exception
-covers only the certificate you accepted.
+covers only the certificate you accepted. On a network with a Wi-Fi login page, Vane
+allows http only until the portal lets you through; see
+[Wi-Fi login pages](BROWSING.md#offline).
 
 ## Limits
 

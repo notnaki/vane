@@ -81,6 +81,17 @@ switching back to **Stable** waits for the next stable release rather than downg
 | **Your data** | Profiles, Keychain passwords with Touch ID, passkeys, imports from Arc, Zen, Chrome, Firefox, Safari, Arc replacements like Search and Zigzag, and [others](docs/DATA-AND-PRIVACY.md#import-from-another-browser) (tabs and Spaces included), backups, and optional iCloud sync. |
 | **Extensions** | Chrome Web Store and Safari extensions, content blocking with filter lists and a switch for cookie banners, Live Folders for GitHub and RSS feeds, and AI features with your own keys or ChatGPT plan. |
 
+<table>
+  <tr>
+    <td width="50%"><img src="https://vane.so/media/vane-command-v2-1536.webp" alt="The command bar searching tabs, history, and actions"><br><sub><b>Command bar.</b> Search, site search, actions, and Ask AI in one field.</sub></td>
+    <td width="50%"><img src="https://vane.so/media/vane-split-v2-1536.webp" alt="Two pages side by side in Split View"><br><sub><b>Split View.</b> Two to four pages in one tab.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="https://vane.so/media/vane-library-v2-1536.webp" alt="Library with downloads, media, and Easels"><br><sub><b>Library.</b> Downloads, media, Easels, and archived tabs.</sub></td>
+    <td width="50%"><img src="https://vane.so/media/vane-varied-little-v1-1536.webp" alt="A compact Little Vane window over the desktop"><br><sub><b>Little Vane.</b> One compact page for a quick link.</sub></td>
+  </tr>
+</table>
+
 ## Getting around
 
 | Action | Shortcut | | Action | Shortcut |
