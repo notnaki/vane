@@ -208,7 +208,11 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
             // Laid out at its resting width, so its rows never reflow as it moves.
             sidebar
                 .frame(width: sidebarRest, alignment: .leading)
-                .background(LayerSlideMarker { animator.register($0, as: .sidebar) })
+                // Hidden, the sidebar is slid away by an offset and this keeps its frame over
+                // the page's left edge, outside the sidebar's own hit testing.
+                .background(LayerSlideMarker(passesClicks: { LibrarySidebarCover.hidesSidebar(in: $0) }) {
+                    animator.register($0, as: .sidebar)
+                })
                 .geometryGroup()
                 .offset(x: panelWidth * progress)
                 .frame(width: sidebarRest * (1 - progress) + panelWidth * progress, alignment: .leading)
