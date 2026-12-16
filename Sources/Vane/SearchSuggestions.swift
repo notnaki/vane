@@ -269,7 +269,7 @@ import Foundation
     }
 
     /// How many history rows lead before searches get a turn.
-    static let localShare = 4
+    nonisolated static let localShare = 4
 
     /// The phrase a visited results page of the current engine searched for, if it is one.
     static func searchedPhrase(_ url: String) -> String? {

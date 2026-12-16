@@ -131,6 +131,8 @@ import SwiftUI
         XCTAssertEqual(shown([], history: true, engine: false), [oldHistory],
                        "the engine answered with nothing: old completions go")
         XCTAssertEqual(shown([newHistory, newPhrase], history: false, engine: false), [newHistory, newPhrase])
+        XCTAssertEqual(shown([newHistory, newPhrase], history: false), [newHistory, newPhrase, oldPhrase],
+                       "a search made from history does not push out the engine's held rows")
         XCTAssertEqual(shown([], history: false, engine: false), [], "both in and empty: shown as empty")
         let sameAsHistory = Row(id: newHistory.id, completion: true)
         XCTAssertEqual(Palette.heldResults(live: [newHistory], held: [sameAsHistory], historyPending: false,

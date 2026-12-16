@@ -116,8 +116,12 @@ package enum Palette {
         // A half that has answered — even with nothing — replaces its held rows.
         let keptHistory = historyPending && history.isEmpty ? held.filter { !isCompletion($0) } : history
         let ids = Set(keptHistory.map(id))
-        let keptCompletions = enginePending && completions.isEmpty
-            ? held.filter { isCompletion($0) && !ids.contains(id($0)) } : completions
+        // Searches made from history arrive with it, so while the engine is out they join
+        // its held rows rather than replace them.
+        let fresh = Set(completions.map(id))
+        let keptCompletions = enginePending
+            ? completions + held.filter { isCompletion($0) && !ids.contains(id($0)) && !fresh.contains(id($0)) }
+            : completions
         // The order `SearchSuggestions.merge` sets: a few history rows, the searches, the rest.
         let lead = SearchSuggestions.localShare
         return Array(keptHistory.prefix(lead)) + keptCompletions + Array(keptHistory.dropFirst(lead))
