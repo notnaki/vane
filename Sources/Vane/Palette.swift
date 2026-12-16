@@ -116,8 +116,15 @@ package enum Palette {
         // A half that has answered — even with nothing — replaces its held rows.
         let keptHistory = historyPending && history.isEmpty ? held.filter { !isCompletion($0) } : history
         let ids = Set(keptHistory.map(id))
-        return keptHistory + (enginePending && completions.isEmpty
-            ? held.filter { isCompletion($0) && !ids.contains(id($0)) } : completions)
+        // Searches made from history arrive with it, so while the engine is out they join
+        // its held rows rather than replace them.
+        let fresh = Set(completions.map(id))
+        let keptCompletions = enginePending
+            ? completions + held.filter { isCompletion($0) && !ids.contains(id($0)) && !fresh.contains(id($0)) }
+            : completions
+        // The order `SearchSuggestions.merge` sets: a few history rows, the searches, the rest.
+        let lead = SearchSuggestions.localShare
+        return Array(keptHistory.prefix(lead)) + keptCompletions + Array(keptHistory.dropFirst(lead))
     }
 
     static func rowsHeight(_ count: Int) -> CGFloat {
@@ -1958,7 +1965,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
         // Held is always what is on screen: typing faster than the engine answers must
         // still carry the newest history forward, not the list from before it arrived.
         heldSuggestions = shown
-        return shown
+        // The first row already opens the inline completion; its history twin would repeat it.
+        // Dropped only here: the held rows keep it, so the completion survives the next keystroke.
+        guard let completed = completion.map({ SearchSuggestions.key($0.url.absoluteString) }) else { return shown }
+        return shown.filter { $0.kind == "Search suggestion" || SearchSuggestions.key($0.detail) != completed }
     }
 
     /// History, bookmarks and engine completions, in the order `TabStore.suggest` merged

@@ -384,6 +384,27 @@ extension SearchSuggestions {
             ("with the toggle off merge still returns the local list",
              merge("swift conc", local: local, remote: []) == local),
         ]
+        // History never takes every slot, a visited results page is a search, and two
+        // rows that would look identical (same title, same host) show once.
+        let many = (0..<8).map { Suggestion(url: "https://a.example/\($0)", title: "Page \($0)", bookmarked: false) }
+        let crowded = merge("swift", local: many, remote: ["swift actors"])
+        let serp = Suggestion(url: "https://www.google.com/search?q=swift+actors&sca=1", title: "swift actors - Google",
+                              bookmarked: false)
+        let twins = [Suggestion(url: "https://news.example/", title: "News", bookmarked: false),
+                     Suggestion(url: "https://news.example/tr", title: "News", bookmarked: false)]
+        results += [
+            ("a completion comes before the fifth history row",
+             crowded.map(\.title) == many.prefix(4).map(\.title) + ["swift actors"] + many.dropFirst(4).map(\.title)),
+            ("without completions history is listed as it came", merge("swift", local: many, remote: []) == many),
+            ("a results page found only by the engine's url stays a page",
+             merge("goo", local: [serp], remote: []) == [serp]),
+            ("a visited results page becomes its phrase",
+             merge("swift", local: [serp], remote: []).map(\.url)
+                == ["https://www.google.com/search?q=swift%20actors"]),
+            ("a results page for what was typed is dropped",
+             merge("swift actors", local: [serp], remote: []).isEmpty),
+            ("same title on the same host shows once", merge("news", local: twins, remote: []) == [twins[0]]),
+        ]
 
         // Staleness. Two queries in flight, the older one's body must be discarded.
         let older = stamp()
