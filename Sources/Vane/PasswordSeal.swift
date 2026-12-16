@@ -79,7 +79,7 @@ package enum PasswordSeal {
     /// old backup replaces the domain, so the key item existing enforces seals too (the key
     /// is created only at the end of a successful stamping pass, `install`). Kept out of
     /// backups for the same reason.
-    static let stampedKey = "passwordSealsStamped.v1"
+    package nonisolated static let stampedKey = "passwordSealsStamped.v1"
     package static var enforced: Bool { UserDefaults.vane.bool(forKey: stampedKey) || keyExists() }
     package static func markStamped() { UserDefaults.vane.set(true, forKey: stampedKey) }
 
