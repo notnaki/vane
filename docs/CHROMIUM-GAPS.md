@@ -47,11 +47,23 @@ real boards, keyboards or Bluetooth gear. If your device doesn't work,
 | Native messaging (1Password, Claude Desktop and other desktop-app bridges) | These bridges start a helper app that is registered for Chrome and trusts only Chrome's extension IDs. Vane runs in the macOS App Sandbox and doesn't start desktop helpers. Extensions that ask for one get Chrome's "host not found" error, so they keep working without the desktop app. |
 | Folder uploads on macOS 27.0 | A WebKit bug can stop the page before a folder upload reaches the site, so Vane turns folder uploads off on macOS 27.0 and says so. Single files upload normally. |
 | Notifications when the site is closed (Web Push) | Push and service-worker notifications need Apple's push delivery, which Vane doesn't have. Notifications come only from pages that are open. |
+| Custom header names in `declarativeNetRequest` `modifyHeaders` | The WebKit in macOS accepts only a fixed list of standard header names, so a rule that sets a header like `x-my-header` is refused. WebKit fixed this in October 2026 ([webkit.org/b/290922](https://webkit.org/b/290922)); Vane gets the fix with a later macOS update. |
+| `declarativeNetRequest.testMatchOutcome` | WebKit doesn't have it. |
+| `declarativeNetRequest.onRuleMatchedDebug` | It's switched off when WebKit is built (`ENABLE_DNR_ON_RULE_MATCHED_DEBUG` is 0), so the WebKit in macOS doesn't have it. |
+| Rule IDs from `declarativeNetRequest.getMatchedRules` | WebKit records only the address, time and tab of each match, not which rule or ruleset matched. |
+| Turning off single static rules (`updateStaticRules`) | WebKit can only turn whole rulesets on and off. Vane refuses per-rule changes rather than pretend. |
+| `webNavigation` events for sites without host access | WebKit reports a navigation only to extensions with access to that site; Chrome needs just the `webNavigation` permission. An extension that searches with `chrome.search` hears about the results page only if it has access to the search engine's site. |
 
 **Camera and microphone in embedded frames** are blocked on purpose, as are location
 and notifications. WebKit doesn't give Vane a reliable way to tell which embedded page
 asked, so Vane refuses rather than guess. Calling sites that ask from their own page,
 like Google Meet, aren't affected.
+
+**Tab groups** (`chrome.tabGroups`) are folders in Today, in the Space a window shows.
+Every window showing the same Space shares its tabs and folders, so moving a group to
+another window on that Space works like a move in its own window. Pinned tabs and
+Favourites are never grouped, so tab indexes don't always match Chrome's tab strip. A
+group can't move to a window that shows another Space.
 
 Developer-tools panels and `chrome.offscreen` work, with some limits. See
 [developer-tools panels](INTEGRATIONS.md#developer-tools-panels) and

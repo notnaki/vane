@@ -422,12 +422,48 @@ import vane
               }
               // WebKit's alarms.create returns nothing; Chrome's returns a promise, which
               // extensions chain on (`create(…).catch(…)`). Keep the native write.
+              // WebKit also stores `when` as a delay from now, so its scheduledTime is a few ms
+              // off; Chrome's is `when` itself. The host keeps each name's `when`, past worker
+              // restarts, and an alarm still within a second of it reports it.
               if (typeof api.alarms?.create === 'function') {
-                const create = api.alarms.create.bind(api.alarms);
-                Object.defineProperty(api.alarms, 'create', {configurable: true, value: (...args) => {
+                const alarms = api.alarms, create = alarms.create.bind(alarms);
+                const exact = async found => {
+                  const list = [found].flat().filter(alarm => typeof alarm?.scheduledTime === 'number');
+                  if (!list.length) return found;
+                  const times = await ask('alarms.times').catch(() => ({}));
+                  for (const alarm of list)
+                    if (Math.abs(alarm.scheduledTime - times[alarm.name]) < 1000) alarm.scheduledTime = times[alarm.name];
+                  return found;
+                };
+                Object.defineProperty(alarms, 'create', {configurable: true, value: (...args) => {
                   const callback = typeof args.at(-1) === 'function' ? args.pop() : null;
-                  return answer(Promise.resolve(create(...args)), callback && (() => callback()));
+                  const name = typeof args[0] === 'string' ? args[0] : '', when = (typeof args[0] === 'string' ? args[1] : args[0])?.when;
+                  return answer(Promise.resolve(create(...args))
+                    .then(() => ask('alarms.when', {name, when: typeof when === 'number' ? when : null}).catch(() => {}))
+                    .then(() => {}), callback && (() => callback()));
                 }});
+                for (const key of ['get', 'getAll']) {
+                  if (typeof alarms[key] !== 'function') continue;
+                  const read = alarms[key].bind(alarms);
+                  Object.defineProperty(alarms, key, {configurable: true, value: (...args) => {
+                    const callback = typeof args.at(-1) === 'function' ? args.pop() : null;
+                    return answer(Promise.resolve(read(...args)).then(exact), callback);
+                  }});
+                }
+                const fired = alarms.onAlarm;
+                if (fired && Object.isExtensible(fired) && ['addListener', 'removeListener', 'hasListener'].every(key => typeof fired[key] === 'function')) {
+                  owners.push(fired);
+                  const listeners = new WeakMap();
+                  for (const key of ['addListener', 'removeListener', 'hasListener']) {
+                    const call = fired[key].bind(fired);
+                    Object.defineProperty(fired, key, {configurable: true, value: (listener, ...args) => {
+                      if (typeof listener !== 'function') return call(listener, ...args);
+                      if (key === 'addListener' && !listeners.has(listener))
+                        listeners.set(listener, alarm => exact(alarm).then(listener).catch(error => console.error(error)));
+                      return call(listeners.get(listener) ?? listener, ...args);
+                    }});
+                  }
+                }
               }
               // One hidden page per extension. Chrome validates reasons and justification.
               if (declared.has('offscreen')) {

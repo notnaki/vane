@@ -197,7 +197,22 @@ extension ExtensionTabGroups {
             let (store, folder) = try locate(values["groupId"], for: context)
             try editable(folder)
             guard let index = values["index"].flatMap(Int.init) else { throw Failure("A group moves to an integer index.") }
+            // A window on the same Space shows the same folders, so the group moves there as
+            // it would in its own window, and belongs to that window from now on.
+            var owner: TabStore?
+            if values["targetWindow"] == "true" {
+                guard let target = window?.store, stores.contains(where: { $0 === target }),
+                      visible(target, to: context) else { throw Failure("No window with that id.") }
+                // Settle a change still on its way between the windows first.
+                SharedTabs.flush()
+                guard target.isPrivate == store.isPrivate, target.currentSpaceID == store.currentSpaceID,
+                      target.todayShape.folder(folder.id) != nil else {
+                    throw Failure("That window shows another Space; Vane cannot move tab groups between Spaces.")
+                }
+                owner = target
+            }
             try move(folder.id, to: index, in: store)
+            if let owner { groupWindows[folder.id] = owner.windowID }
             sync(contexts: contexts)
             let moved = json(store.todayShape.folder(folder.id) ?? folder, in: store)
             for listener in listeners(contexts) where visible(store, to: listener) {
