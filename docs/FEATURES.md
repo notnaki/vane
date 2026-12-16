@@ -127,20 +127,34 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 appearance.
 
 **Interface style.** **Settings → Appearance → Interface style** offers **Default**,
-**Streamlined**, and **Mac**. Streamlined tightens the sidebar and command bar. Mac gives
-the chrome a look closer to Safari's. The sidebar's buttons and selected
-tab sit on Liquid Glass, the address field and favourites on a quieter pale fill, with **+**
-beside the sidebar toggle (or beside the address field in a narrow sidebar). The Spaces sit in a glass dock at the bottom with the
-current one in a lighter bubble; the Library opens with ⇧⌘L or the Archive menu, and its
-button appears in the dock only while something downloads. Rows are roomier, folders use
-Finder's folder, the command bar and the sidebar's menus use the system's material and
-colours with your accent marking the selected row, and with the page frame hidden a
-hairline separates the page from the sidebar. The style takes effect the next time Vane
-opens.
+**Streamlined**, and **Mac**. Streamlined uses smaller sidebar text and tighter spacing in
+the sidebar and command bar. Mac gives the chrome a look closer to Safari's. The sidebar's
+buttons and selected tab sit on Liquid Glass, the address field and favourites on a quieter
+pale fill, with **+** beside the sidebar toggle (or beside the address field in a narrow
+sidebar). The Spaces sit in a glass dock at the bottom with the current one in a lighter
+bubble; the Library opens with ⇧⌘L or the Archive menu, and its button appears in the dock
+only while something downloads. Rows are roomier, folders use Finder's folder, the command
+bar and the sidebar's menus use the system's material and colours with your accent marking
+the selected row, and with the window border hidden a hairline separates the page from the
+sidebar. Switching between Default and Streamlined updates open windows immediately;
+switching to or from Mac takes effect the next time Vane opens.
 
-**Page frame.** Turn on **Settings → Appearance → Hide page frame** to
-remove the coloured margin around pages in the main window. With the sidebar hidden,
-the page reaches all four window edges.
+**Light and Dark.** At the top of **Settings → Appearance**, choose **System**, **Light**,
+or **Dark** for every window. A Space set to Light or Dark keeps its own appearance.
+
+**Colors.** **Settings → Appearance → Colors** sets the sidebar colour **Per Space** (each
+Space's theme) or **Global** (one colour for every Space), plus accent, command bar, and
+empty page colours. **Separate colors for Light and Dark** keeps a palette for each.
+
+**Background.** **Solid** or **Glass** sets whether the desktop shows through the sidebar
+and empty page; Glass has a **Transparency** slider. Glass is the default.
+
+**Window border.** **Settings → Appearance → Window Border** shows or removes the margin
+around pages in the main window, and sets its colour, opacity, and thickness. With **No
+Border** and the sidebar hidden, the page reaches all four window edges.
+
+**Website fonts.** **Settings → Appearance → Fonts** sets the default and monospace font
+and size that pages use when they don't name their own.
 
 **App icon.** In **Settings → Appearance → App Icon**, scroll horizontally and click an icon.
 A ring marks the current choice. Options include Normal, Dark, Galaxy, Candy, Neon, Fluted Glass,
@@ -153,8 +167,8 @@ Shortcuts are covered in [shortcut settings](BROWSING.md#shortcuts-and-keyboard-
 
 Press <kbd>⌘,</kbd>. Click any card's header to expand it. **General** holds everyday
 choices, **Previews**, Windows and Tabs, Media and Notifications, and **Updates**; **Max** holds
-the AI features and asking from the address bar; **Appearance** holds interface style, page
-frame, the sidebar, the command bar, **UI Animations**, and app icons; **Advanced** groups
+the AI features and asking from the address bar; **Appearance** holds Light and Dark, colours,
+interface style, window border, background, fonts, the sidebar, the command bar, **UI Animations**, and app icons; **Advanced** groups
 Performance, Developer, Backup and Restore, and Reset.
 
 Passwords, privacy, website data, search engines, and extensions open in a browser tab
@@ -193,7 +207,24 @@ Battery Saver and while pages are over their memory budget.
 Web pages animate at your display's full refresh rate, including ProMotion, unless Battery
 Saver or Reduce Motion is on.
 
-## Limits
+## Site web apps
+
+File ▸ Add to Dock… (also in the command bar) turns the current site into its own app in
+`~/Applications`, with its own Dock icon, ⌘-Tab entry and one window with no tabs or sidebar.
+It works like Safari's Add to Dock:
+
+- The name and icon come from the site's web app manifest or touch icon. You can change the
+  name before adding.
+- The app starts signed in. Vane copies the site's cookies, and those of the sign-in site it
+  uses (for example google.com for YouTube), when it first opens. After that the two logins
+  are separate.
+- Links to the site from other apps, and plain link clicks from other sites in Vane, open in
+  the app. Links that leave the site go to your default browser.
+- The app has no extensions, password autofill or iCloud sync. To remove it, move it to the
+  Trash.
+
+Adding the same site again from the same profile rebuilds the app in place.
+
 
 - Reader and offline saves work on articles. Very short, paywalled, or embedded content
   isn't captured. The queue holds up to 1,000 articles per profile, 20 MB each; some

@@ -75,6 +75,69 @@ import XCTest
         return web
     }
 
+    func testInitialRulesRequireCompilationAndLiveInstall() async throws {
+        let state = folder.appendingPathComponent("State.plist")
+        try PropertyListEncoder().encode(["LastLoadedDeclarativeNetRequestHash": ""]).write(to: state)
+        let empty = try await ExtensionHost.waitForInitialRules(state, timeout: .zero) {}
+        XCTAssertFalse(empty, "An empty hash is not a compiled list.")
+        try PropertyListEncoder().encode(["LastLoadedDeclarativeNetRequestHash": "compiled"]).write(to: state)
+        var polls = 0
+        let settled = try await ExtensionHost.waitForInitialRules(state, pending: { polls == 1 }) { polls += 1 }
+        XCTAssertTrue(settled)
+        XCTAssertGreaterThanOrEqual(polls, 3)
+        // An unbalanced rules.begin gives up at the deadline instead of holding the install open.
+        let start = ContinuousClock.now
+        let unbalanced = try await ExtensionHost.waitForInitialRules(state, timeout: .milliseconds(300), pending: { true }) {}
+        XCTAssertFalse(unbalanced)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(2))
+        do {
+            _ = try await ExtensionHost.waitForInitialRules(state) { throw CancellationError() }
+            XCTFail("A removed extension cannot complete installation.")
+        } catch is CancellationError {}
+    }
+
+    func testStaticRulesetUpdatesAreIdempotentInWebKit() async throws {
+        try write(permissions: ["declarativeNetRequest"])
+        let url = folder.appendingPathComponent("manifest.json")
+        var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        manifest["declarative_net_request"] = ["rule_resources": [
+            ["id": "base", "enabled": true, "path": "base.json"],
+            ["id": "extra", "enabled": false, "path": "extra.json"]
+        ]]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: url)
+        for id in ["base", "extra"] {
+            let rule = #"[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||\#(id).example.test^","resourceTypes":["script"]}}]"#
+            try Data(rule.utf8).write(to: folder.appendingPathComponent(id + ".json"))
+        }
+        let (host, context) = try await install()
+        let state = try XCTUnwrap(ExtensionHost.initialRuleState(controller: host.controller, context: context))
+        XCTAssertNotNil(ExtensionHost.compiledRuleHash(state))
+        let web = try await options(context)
+        let result = try await web.callAsyncJavaScript("""
+            const dnr = browser.declarativeNetRequest;
+            await dnr.updateEnabledRulesets({disableRulesetIds: ['extra']});
+            const before = await dnr.getEnabledRulesets();
+            const swap = {disableRulesetIds: ['base'], enableRulesetIds: ['extra']};
+            await Promise.all([dnr.updateEnabledRulesets(swap), dnr.updateEnabledRulesets(swap)]);
+            return [before, await dnr.getEnabledRulesets()];
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? [[String]], [["base"], ["extra"]])
+    }
+
+    func testExtensionPageEnumeratesCurrentStorageKeys() async throws {
+        try write()
+        let (_, context) = try await install()
+        let web = try await options(context)
+        let result = try await web.callAsyncJavaScript("""
+            const area = browser.storage.local;
+            await area.set({first: 1, second: false});
+            const before = await area.getKeys();
+            await area.remove('first');
+            return [before.sort(), await area.getKeys()];
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? [[String]], [["first", "second"], ["second"]])
+    }
+
     func testSourceEditsDoNotApplyOnRestore() async throws {
         let (_, original) = try await install()
         let identity = original.uniqueIdentifier
@@ -137,6 +200,8 @@ extension ExtensionManagedCodeTests {
     func testValidUpdateAndRestartPreserveActualExtensionStorageAndIdentity() async throws {
         let (host, context) = try await install()
         let identity = context.uniqueIdentifier
+        let origin = context.baseURL
+        XCTAssertEqual(origin.scheme, "safari-web-extension")
         var web: WKWebView? = try await options(context)
         _ = try await web!.callAsyncJavaScript("await browser.storage.local.set({fixture:'kept'}); return true", arguments: [:], in: nil, contentWorld: .page)
         web = nil
@@ -156,6 +221,7 @@ extension ExtensionManagedCodeTests {
         XCTAssertEqual(value as? String, "kept")
         web = nil
         let again = try await restored()
+        XCTAssertEqual(again.installed.first?.baseURL, origin)
         web = try await options(XCTUnwrap(again.installed.first))
         value = try await web!.callAsyncJavaScript("return (await browser.storage.local.get('fixture')).fixture", arguments: [:], in: nil, contentWorld: .page)
         XCTAssertEqual(value as? String, "kept")
@@ -177,6 +243,7 @@ extension ExtensionManagedCodeTests {
             return true
         }
         XCTAssertEqual(host.installed.first?.uniqueIdentifier, identity.lowercased())
+        XCTAssertEqual(host.installed.first?.baseURL.scheme, "webkit-extension")
         XCTAssertTrue(host.entries.first?.managed ?? false)
         XCTAssertEqual(host.pins, [folder.path])
         let record = try XCTUnwrap(ExtensionCodeStore(profileID: profile).records()[folder.path])

@@ -54,7 +54,7 @@ extension ExtensionDiagnostics {
             issues.append("downloads: Vane saves into its own download list. onDeterminingFilename never fires, a name clash never asks, and nothing is flagged as dangerous.")
         }
         for (permission, note) in [
-            ("bookmarks", "Vane keeps one level of folders, under Other bookmarks; the Bookmarks bar stays empty. Each web address is bookmarked once, and bookmarks keep the order they were added in."),
+            ("bookmarks", "Nested folders and ordering are local to this profile’s extension APIs. Vane’s manager lists folders flat. The Bookmarks bar stays empty; each web address is bookmarked once."),
             ("history", "every visit counts as a link, and history removed by an extension stays in local recovery points."),
             ("sessions", "only tabs closed since Vane started are listed; other devices are not."),
             ("browsingData", "saved passwords and form data are never cleared, and history removed by an extension stays in local recovery points. Site storage is cleared only for all time; a removal limited by time leaves it alone. Sites named in origins lose their cookies and caches whatever their age; excludeOrigins with a time limit clears nothing."),
@@ -76,6 +76,14 @@ extension ExtensionDiagnostics {
         if ext.displayName == "uBlock Origin", ext.manifestVersion == 2 {
             issues.append("privacy: Vane exposes explicit unsupported-setting errors so uBlock’s Chromium adapter can finish starting. Its privacy switches cannot change Vane’s browser settings.")
             issues.append("webNavigation.onCreatedNavigationTarget: Vane derives tab-level target events from known openers. Source frame and process identifiers are unavailable.")
+        }
+        if ExtensionWorkerIdentity.identity(of: ext) != nil,
+           let resources = manifest["web_accessible_resources"] as? [[String: Any]],
+           resources.contains(where: { ($0["matches"] as? [String])?.contains(where: ExtensionWorkerIdentity.chromeExtensionMatch) == true }) {
+            issues.append("web_accessible_resources: WebKit cannot share resources with the listed Chrome extension origins. File access from supported website patterns is unchanged.")
+        }
+        if mv3, manifest["declarative_net_request"] != nil {
+            issues.append("declarativeNetRequest: WebKit can toggle entire static rulesets. Changing individual static rules is unavailable. Dynamic and session rules targeting only object, CSP report, WebTransport or WebBundle requests are skipped.")
         }
         for (key, detail) in [
             ("chrome_url_overrides", "replacement browser pages"),

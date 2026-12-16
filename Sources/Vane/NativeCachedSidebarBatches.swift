@@ -417,7 +417,14 @@ private struct NativeSidebarSlotOffset: GeometryEffect {
 /// that is only environment (the command bar disabling the sidebar, a theme) reaches the
 /// rows through this, without replacing a root or rebuilding its rows.
 @MainActor @Observable final class NativeSidebarInheritedEnvironment {
+    // Copied value by value (see `NativeSidebarRowEnvironment`): a stored live
+    // EnvironmentValues already answers with the new appearance, so compare against
+    // what was actually sent.
     var values = NativeSidebarRowEnvironment()
+
+    func matches(_ next: NativeSidebarRowEnvironment) -> Bool {
+        values.isEnabled == next.isEnabled && NativeSidebarPublicEnvironment.sameRowValues(next, values)
+    }
 }
 
 /// The one reader of the shared environment, so a change to it re-evaluates no row builder.
@@ -1171,9 +1178,7 @@ private final class NativeBatchMouseObservation {
         readinessRowIDs = rows.map(\.id)
         // As in `refreshEnvironment`: a box write invalidates every cached root, about 7 ms
         // per folder toggle, so only a change the rows read is written.
-        let rowsSeeSame = self.content != nil
-            && environment.isEnabled == inherited.isEnabled
-            && NativeSidebarPublicEnvironment.sameRowValues(environment, inherited)
+        let rowsSeeSame = self.content != nil && sharedEnvironment.matches(environment)
         self.content = content
         inherited = environment
         if !rowsSeeSame { withTransaction(\.animation, nil) { sharedEnvironment.values = environment } }
@@ -1580,8 +1585,7 @@ private final class NativeBatchMouseObservation {
         // Most updates here change nothing the rows read: a slide landing or a sibling's
         // state changes keys the rows never see. Handing every cached root such an
         // update cost 20–30 ms with a few hundred tabs.
-        let unchanged = environment.isEnabled == inherited.isEnabled
-            && NativeSidebarPublicEnvironment.sameRowValues(environment, inherited)
+        let unchanged = sharedEnvironment.matches(environment)
         inherited = environment
         if unchanged { return true }
         // As a replaced root took it: no animation of its own.
@@ -2150,6 +2154,9 @@ struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
             lockedRows: lockedRows, folded: folded, protectedRows: protectedRows, readinessSection: readinessSection, owner: owner,
             contentKey: stability?.pullRequests, content: content)
             .equatable()
+            // Only the native section caches positions and hit regions at a fixed pitch.
+            // Replace those caches on density changes, not the scroll view or browser.
+            .id(Look.streamlined)
             .frame(height: max(0, CGFloat(rows.count) * (Look.rowHeight + Look.rowGap) - Look.rowGap))
             .vaneMotionPolicy()
     }

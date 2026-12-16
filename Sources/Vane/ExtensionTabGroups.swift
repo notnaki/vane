@@ -30,6 +30,9 @@ import WebKit
     package var numbers: [UUID: Int] = [:]
     package var folders: [Int: UUID] = [:]
     private var windowNumbers: [ObjectIdentifier: Int] = [:]
+    // A Space shares its tabs and folder IDs across windows. Keep the
+    // requested presentation window rather than whichever store sync saw first.
+    package var groupWindows: [UUID: UUID] = [:]
     private var nextNumber = 1
     /// What the last look found, by group number; nil until the first look announces nothing.
     private var seen: [Int: (state: String, json: [String: Any], isPrivate: Bool)]?
@@ -74,8 +77,12 @@ import WebKit
     }
 
     package func json(_ folder: Folder, in store: TabStore) -> [String: Any] {
-        ["id": number(for: folder.id), "title": folder.name, "color": folder.groupColor ?? "grey",
-         "collapsed": folder.collapsed, "window": windowNumber(store)]
+        let owner = groupWindows[folder.id].flatMap { id in
+            stores.first { $0.windowID == id && $0.isPrivate == store.isPrivate &&
+                $0.currentSpaceID == store.currentSpaceID && $0.todayShape.folder(folder.id) != nil }
+        }
+        return ["id": number(for: folder.id), "title": folder.name, "color": folder.groupColor ?? "grey",
+         "collapsed": folder.collapsed, "window": windowNumber(owner ?? store)]
     }
 
     /// An extension that groups each of its sessions apart, as Claude does, would fill
@@ -154,6 +161,8 @@ import WebKit
     package func sync(contexts: [WKWebExtensionContext]) {
         let live = Set(stores.map(ObjectIdentifier.init))
         windowNumbers = windowNumbers.filter { live.contains($0.key) }
+        let windows = Set(stores.map(\.windowID))
+        groupWindows = groupWindows.filter { windows.contains($0.value) && numbers[$0.key] != nil }
         let listening = listeners(contexts)
         guard !listening.isEmpty else { seen = nil; return }
         var now: [Int: (state: String, json: [String: Any], isPrivate: Bool)] = [:]

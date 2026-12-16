@@ -484,7 +484,10 @@ struct NativePillEnvironment: Equatable {
 
     /// The hosts take only their own controls' clicks; everywhere else is the pill.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !isHidden, alphaValue > 0, frame.contains(point) else { return nil }
+        // A hidden sidebar is slid away by a render offset, not removed, so the pill keeps
+        // its native frame over the page's top-left corner: it must not take the page's clicks.
+        guard !isHidden, alphaValue > 0, frame.contains(point),
+              !(environment.inSidebar && LibrarySidebarCover.hidesSidebar(in: window)) else { return nil }
         let local = convert(point, from: superview)
         if glyphsShown, glyphHitFrames.contains(where: { $0.contains(local) }) {
             return glyphHost.hitTest(convert(local, to: glyphHost.superview)) ?? glyphHost

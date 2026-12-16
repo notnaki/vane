@@ -231,7 +231,9 @@ extension ExtensionHost {
         contextBookmarks = bookmarks
         ExtensionConsent.remove(for: URL(fileURLWithPath: path), profileID: profileID)
         var identities = contextIdentifiers
-        identities.removeValue(forKey: path)
+        if let id = identities.removeValue(forKey: path) {
+            safariSchemeIDs = safariSchemeIDs.filter { $0 != id && !$0.hasPrefix(id + ".") }
+        }
         contextIdentifiers = identities
         folders[path] = nil
         failures[path] = nil
@@ -424,6 +426,12 @@ extension ExtensionHost {
                 required: requested,
                 optional: ExtensionAccess(permissions: Set(ext.optionalPermissions.map(\.rawValue)), sites: Set(ext.optionalPermissionMatchPatterns.map(\.string))),
                 compatibility: issues, integratedCapabilities: requested.permissions.intersection(Self.integratedCapabilities), store: storeSource)
+            let fresh = oldRecord == nil && contextIdentifiers[path] == nil && folders[path] == nil
+            let recovered = oldRecord == nil ? recoveredStoreSuffix(identity: identity, path: path) : nil
+            record.storeHostSuffix = fresh ? storeSource?.id : oldRecord?.storeHostSuffix ?? recovered
+            record.usesSafariWebExtensionScheme = oldRecord?.usesSafariWebExtensionScheme
+                ?? (fresh || recovered != nil || (oldRecord == nil && safariSchemeIDs.contains(identity)))
+            record.installedAt = oldRecord == nil ? Date() : oldRecord?.installedAt
             record.iCloudIdentity = oldRecord?.iCloudIdentity
             record.iCloudStoreID = oldRecord?.iCloudStoreID
             record.nativeMessagingErrorCompatibilityVersion = ExtensionNativeMessagingErrors.retainedVersion(from: oldRecord,
@@ -432,6 +440,7 @@ extension ExtensionHost {
                 try deactivate(path)
                 replaced = true
                 let context = try makeContext(ext, identity: identity, runtimeID: storeSource?.id,
+                    safariScheme: record.usesSafariWebExtensionScheme == true, pageHost: record.pageHost,
                     nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion)
                 candidates[path] = context
                 if let storeSource {
@@ -447,8 +456,28 @@ extension ExtensionHost {
                     }
                 }
                 try checkLifetime()
+                let key = ObjectIdentifier(context)
+                let dnr = manifest["declarative_net_request"] as? [String: Any]
+                let resources = dnr?["rule_resources"] as? [[String: Any]]
+                let preparesRules = fresh && resources?.contains(where: { $0["enabled"] as? Bool == true }) == true
+                    && !requested.permissions.isDisjoint(with: ["declarativeNetRequest", "declarativeNetRequestWithHostAccess"])
+                if preparesRules { Self.installingRules[key] = 0 }
+                defer { Self.installingRules[key] = nil }
                 try await loadContext(context, checkLifetime: checkLifetime)
                 if ext.hasBackgroundContent { try await ExtensionBackgroundStartup.load(context, checkLifetime: checkLifetime) }
+                if preparesRules {
+                    let state = Self.initialRuleState(controller: controller, context: context)
+                    let settled = try await Self.waitForInitialRules(state, pending: { Self.installingRules[key] != 0 }) {
+                        try checkLifetime()
+                        guard context.isLoaded else { throw CancellationError() }
+                        let errors = ExtensionDiagnostics.blockingErrors(context.errors, manifest: manifest)
+                        guard errors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(errors)) }
+                    }
+                    if !settled {
+                        NSLog("[vane] extension network rules not confirmed ready within %ld s; finishing install (pending updates: %ld, state observable: %@)",
+                              Int(Self.initialRulesTimeout.components.seconds), Self.installingRules[key] ?? 0, state == nil ? "no" : "yes")
+                    }
+                }
                 try checkLifetime()
                 let errors = ExtensionDiagnostics.blockingErrors(context.errors, manifest: manifest)
                 guard errors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(errors)) }
@@ -469,6 +498,9 @@ extension ExtensionHost {
             metadataFailure = nil
             var identities = contextIdentifiers
             identities[path] = identity
+            if record.usesSafariWebExtensionScheme == true {
+                safariSchemeIDs.insert(identity + (record.storeHostSuffix.map { "." + $0 } ?? ""))
+            }
             contextIdentifiers = identities
             if let bookmark = ScopedPaths.savedChoices(myKey).first(where: { $0.url?.resolvingSymlinksInPath().path == record.sourcePath })?.data {
                 var bookmarks = contextBookmarks
@@ -821,12 +853,23 @@ extension ExtensionHost {
                                                      userAgent.effective, appBundle != nil, userScripts)
     }
 
-    func makeContext(_ ext: WKWebExtension, identity: String, runtimeID: String? = nil,
+    // A corrupt index must not move an existing installation to a new web origin.
+    func recoveredStoreSuffix(identity: String, path: String) -> String? {
+        guard let id = storeSource(for: path)?.id, safariSchemeIDs.contains(identity + "." + id) else { return nil }
+        return id
+    }
+
+    static func extensionBaseURL(identity: String, safariScheme: Bool) -> URL? {
+        let scheme = safariScheme ? "safari-web-extension" : "webkit-extension"
+        return URL(string: "\(scheme)://\(identity.lowercased())/")
+    }
+
+    func makeContext(_ ext: WKWebExtension, identity: String, runtimeID: String? = nil, safariScheme: Bool = false, pageHost: String? = nil,
                              nativeMessagingErrorCompatibilityVersion: Int? = nil, safari: Bool = false) throws -> WKWebExtensionContext {
         if safari { markSafariPages(host: identity.lowercased()) }
         let context = WKWebExtensionContext(for: ext)
         context.uniqueIdentifier = runtimeID ?? identity.lowercased()
-        context.baseURL = URL(string: "webkit-extension://\(identity.lowercased())/")!
+        context.baseURL = Self.extensionBaseURL(identity: pageHost ?? identity, safariScheme: safariScheme)!
         context.isInspectable = Settings.inspectorEnabled
         context.inspectionName = ext.displayName
         context.unsupportedAPIs = ExtensionDiagnostics.unsupportedAPIs
@@ -881,6 +924,7 @@ extension ExtensionHost {
         guard ExtensionAccess(ext) == record.required else { throw Failure("The accepted extension files changed. Choose " + (record.safari == nil ? "Update from Folder" : "Update from App") + " to validate and review a fresh copy.") }
         try checkLifetime()
         let context = try makeContext(ext, identity: record.identity, runtimeID: record.safari?.runtimeID ?? record.store?.id,
+            safariScheme: record.usesSafariWebExtensionScheme == true, pageHost: record.pageHost,
             nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion, safari: record.safari != nil)
         access?.apply(to: context)
         candidates[path] = context
@@ -1145,5 +1189,59 @@ extension ExtensionHost {
             : "Native messaging: desktop apps are blocked. Error-only mode is disabled.")
         sections.append("Source paths, website targets, error messages, credentials, browsing content and extension storage are excluded.")
         return sections.joined(separator: "\n")
+    }
+}
+
+extension ExtensionHost {
+    // WebKit counts enabled lists before compilation. On a first install its
+    // persistent context writes LastLoadedDeclarativeNetRequestHash on the main
+    // thread immediately before attaching the compiled list. No public completion
+    // callback exists. Only observe a recognized layout; never modify WebKit data.
+    static func initialRuleState(controller: WKWebExtensionController, context: WKWebExtensionContext) -> URL? {
+        let config = controller.configuration
+        guard config.isPersistent else { return nil }
+        let profile = config.identifier?.uuidString ?? "Default"
+        let library = URL.libraryDirectory.appendingPathComponent("WebKit")
+        let app = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        for root in [library, library.appendingPathComponent(app)] {
+            let state = root.appendingPathComponent("WebExtensions").appendingPathComponent(profile)
+                .appendingPathComponent(context.uniqueIdentifier).appendingPathComponent("State.plist")
+            if FileManager.default.fileExists(atPath: state.deletingLastPathComponent().path) { return state }
+        }
+        return nil
+    }
+
+    // Key by context, not store ID: simultaneous installs in different profiles
+    // must not hold one another open. The install's defer retires the counter.
+    static var installingRules: [ObjectIdentifier: Int] = [:]
+
+    static func compiledRuleHash(_ state: URL) -> String? {
+        guard let data = try? Data(contentsOf: state),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let hash = plist["LastLoadedDeclarativeNetRequestHash"] as? String, !hash.isEmpty else { return nil }
+        return hash
+    }
+
+    // A best-effort wait: the hash is private WebKit state and an extension can leave a
+    // rules.begin unbalanced, so a timeout finishes the install rather than failing it.
+    static let initialRulesTimeout: Duration = .seconds(30)
+
+    /// false when the deadline passed before the rules were seen to settle.
+    static func waitForInitialRules(_ state: URL?, timeout: Duration = initialRulesTimeout,
+                                    pending: () -> Bool = { false }, check: () throws -> Void) async throws -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        var observed: String?
+        while true {
+            try Task.checkCancellation()
+            try check()
+            // An update can immediately schedule another. Require two idle samples
+            // of the same compilation, not a fixed delay after background startup.
+            // On unknown storage layouts we can only observe worker updates.
+            let current = pending() ? nil : (state.map { compiledRuleHash($0) } ?? "unobservable")
+            if let current, observed == current { return true }
+            observed = current
+            guard ContinuousClock.now < deadline else { return false }
+            try await Task.sleep(for: .milliseconds(150))
+        }
     }
 }

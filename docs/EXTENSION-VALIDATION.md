@@ -4,6 +4,82 @@
 
 This record separates implementation, automated regressions, metadata parsing, and assembled-app observations. A successful manifest parse does not establish that background code, website injection, blocking, autofill, or every declared API works. No Chrome Web Store installation or full Chromium compatibility is claimed.
 
+## Chrome comparison and additional store probes — 2026-12-15
+
+Chrome for Testing 159.0.8154.59 passed 21/21 and the signed debug Vane app passed 16/21 Chromium API scenarios from [addon-stack/browser](https://github.com/addon-stack/browser/tree/21852659ba035e23cae0923bf4bcb6ecda002ab6/tests/browser). Both used fresh profiles and the same scenario assertions. A temporary launcher used extensioncheck for Vane. Both test manifests used `http://127.0.0.1/*` instead of a port-specific loopback pattern that WebKit did not honor. This changes the fixture, not production permissions.
+
+Bookmarks, native compatibility, identity (including interactive sign-in), side-panel checks, top sites and permission-denial scenarios passed. Five scenarios stopped at these checks:
+
+- Dynamic blocking passed, but the redirect did not reach its target.
+- WebKit did not support `declarativeNetRequest.testMatchOutcome`; the later debug-event check is unverified.
+- The current-tab search navigation observation timed out.
+- Moving a group to the end did not preserve the expected tab order.
+- Moving a group between windows was rejected, preventing the event check.
+
+Separate store probes verified startup and popup display for Redux DevTools 3.2.12, Return YouTube Dislike 4.1.7, RSS Feed Reader 8.2.12 and LanguageTool 11.5.0. LanguageTool's initial language-detection error was absent after the fix (six verified checks). SingleFile 1.47.1 and Refined GitHub 26.12.12 started without an action popup to test. Ghostery 10.6.17 opened its popup but the ad script reached the server on first navigation and subsequent probes. ClearURLs did not download. These are not end-to-end feature certifications.
+
+## Store audit — 2026-12-15
+
+22 downloads attempted; 21 packages activated in separate sandboxed debug profiles. Bitwarden was deliberately excluded. These are individual observations, not a pass rate. Startup means the package activated and the background was checked for reported errors; it does not establish that the main feature works. The first sweep preceded the compatibility changes. Focused checks followed for Stylus, Grammarly, the cookie banner, Wappalyzer and uBlock Origin Lite.
+
+New store installations keep a unique host prefix and use the verified store ID as its suffix so extensions can recognize their own popup URLs. Updates preserve existing origins, including UUID-only hosts. The Grammarly popup result applies to fresh installations. Stylus used the worker messaging fallback after a missing generated startup script; this does not add general service-worker fetch interception.
+
+To reproduce, use a fresh extensioncheck directory under Downloads per row and run `VANE_DATA_DIR="$dir" Vane.app/Contents/MacOS/Vane extensioncheck --store '<argument>'`. The three playback rows require a silent 12-second `fixtures/playback.mp4` under 1 MB. All test pages and text are synthetic. Optional runtime prompts are denied by unattended checks.
+
+| Package | Argument | Observation |
+| --- | --- | --- |
+| Stylus 2.4.18 | `clngdbkpkpeebahjckkjfobafhncgmne,/style-check` | Popup rendered. Saved a URL-specific style via the extension's messaging API. CSS appeared, disappeared on pushState, and returned on replaceState. Missing generated data resource still reported. |
+| I still don't care about cookies 1.1.9 | `edibdbjcniadpccecjdfdjjppcpchdlm,/cookie-check` | Popup opened. A matching cookie notice was hidden while the main text remained visible. No real consent choice was made. |
+| Grammarly 14.1356.0 | `kbfnbcaeplbcioakkpcpgfkobkghlhen,/writing-check` | Writing assistant DOM attached to a focused textarea; popup reached signed-out controls. Accepting a correction not verified. Logged a missing cheetah stylesheet, a window query with ID -1 and unauthenticated service errors. |
+| Dark Reader 4.9.135 | `eimadpbcbfnmbkopoojfekhnkhdbieeh,/page,style.darkreader` | Ten darkreader styles appeared on the test page. Popup initially showed loading. |
+| SponsorBlock 6.1.6 | `mnjggcdmjocbbbhaepdhchncahnbgone,/segment-check` | Injected controls and sought to 8 seconds on the 3–8 second synthetic segment. |
+| Video Speed Controller 0.11.2 | `nffaoalbilbmmfgbnbgppjihopabppdk,/speed-check` | Faster button changed playback to 1.1×. |
+| Picture-in-Picture by Google 1.14 | `hkgfoiooedgoejojocmhlaklaeopbecg,/pip-check` | Toolbar action put the local video in PiP. Automatic entry handler unsupported. |
+| GoFullPage 8.13 | `fdpohaocaechififmbbbbbknoalclacl,/capture-check` | Originally timed out. After fixing optional download permission probes, the results page displayed a captured image taller than the viewport. File export not tested. |
+| OneTab 2.24 | `chphlpgkkbolifaimnlloiipkdnihall` | Startup without reported errors. No action popup exposed; tab collection not exercised. |
+| uBlock Origin Lite 2026.1214.1444 | `ddkjiahejlhfcafbddmgiahcphecmpfh,/ad-check` | Before the fix, cold start failed in isolation. The first page and a fresh tab each sent one ad request; a subsequent reload in the original tab sent zero. The control ran on all three. An earlier run with `VANE_EXTENSIONCHECK_SETTLE=120` also blocked the request. After the readiness fix, three isolated fresh installs without a settle interval passed both immediate and post-popup checks (six controls ran; zero ad requests). Those runs allowed the wait up to 90 seconds; it is now a soft 30-second cap. See the first install trace below. |
+| Google Translate 2.0.18 | `aapbdbdomjkkjkaonfhkkikfgjllcleb` | Popup showed translate and options controls. Page translation not tested. |
+| Google Keep 4.26501.600.1 | `lpcaedmchfhocbbapmcbpinfpgnhiddi` | Startup without reported errors. No action popup exposed; saving not tested. |
+| JSON Formatter | `bcjindcccaagfpapjjmafapmmgkkhgoa` | Store download failed; excluded from activated count. |
+| React Developer Tools 8.0.1 | `fmkadmapgofadopljbjfkapdkoienihi` | Popup correctly reported no React on the plain fixture. Inspector not tested. |
+| Vue.js devtools 8.2.1 | `nhdogjmejiglipccpnnnanhbledajbpd` | Popup correctly reported no Vue on the plain fixture. Inspector not tested. |
+| Wappalyzer 6.12.11 | `gppongmhjkpfnbhagpmjfkannfbllamg` | After foreground readiness fix, popup rendered technology and privacy controls. No consent given. |
+| ColorZilla 4.1 | `bhlhnicpbhignbdhedgjhgdocnmhomnp,/picker-check` | The generic popup check missed the menu. After exposing inherited methods to callback adapters, clicking Color Picker displayed its inputs. Pixel sampling not tested. |
+| WhatFont 3.3.0 | `jabopobgcpjmedljpbcaablpmlmfcogm` | Startup without reported errors. No action popup exposed; picking not tested. |
+| AdBlock 6.58.0 | `gighmmpiobklfepjocnamgkkbiglidom` | Popup displayed page counters. Remote configuration error; no blocking verdict. |
+| Decentraleyes 3.0.3 | `ldpochfccmkkmhdbclfhpagapcfdljkj,/prediction-check` | Previously missing network prediction setting now works. Verified the profile veto, its removal on disable, and restoration on re-enable. CDN replacement not tested. |
+| Privacy Badger 2026.9.15.2 | `pkehgijcmpdhfbdbbnkijodmdjhbjlgp` | Welcome popup displayed. No tracking verdict. |
+| Vimium 2.4.2 | `dbepggeogbaibhgnhhndojpepiihcmeb` | Popup displayed key status and exclusion controls. Keyboard navigation not exercised. |
+
+## Embedded menus, login writes and playback — 2026-12-15
+
+Fresh, isolated sandboxed Vane installs, unmodified store packages. New Chromium extension installs use a registered `safari-web-extension:` URL with their own host. Existing installs retain their origin to preserve local data. The generic fetch wrapper now forwards the constructed Request instead of reusing an input whose POST body was transferred.
+
+- **Bitwarden 2026.11.1** — `extensioncheck --store nngceckbapebfimnlniiiahkandclblb,/manual-fill`. Use a disposable vault only; enable inline suggestions in Autofill settings. On the loopback form, the empty menu opened New Login with the correct site. The generator inserted a 14-character password into the editor. With the fixture values (`vane-test`, `fixture-only-42`), Save and Fill, clearing and selecting the inline item, and reloading and selecting the nested right-click item each produced “Both test values match”. Submitting a distinct synthetic login displayed the save bar; saving there and reloading the vault showed both items. The update prompt was displayed but dismissed. The form never submits credentials to the server. Finish test records only whether the pair matched at any point, not what supplied it. Manual permission prompts are interactive. Desktop integration and passkeys were not verified.
+- **SponsorBlock 6.1.6** — place a silent 12-second MP4 under 1 MB at `fixtures/playback.mp4` in a fresh check directory and run `extensioncheck --store mnjggcdmjocbbbhaepdhchncahnbgone,/segment-check`. The real extension injected controls and sought to 8 seconds for a 3–8 second preview segment. This synthetic player uses a YouTube watch base URL; it does not demonstrate live YouTube playback or database retrieval.
+
+## Storage, filter lists and same-document navigation — 2026-12-15
+
+Tested on macOS 27.3 (26C62), debug sandboxed app with an isolated bundle ID and disposable profiles. These are individual workflow observations, not compatibility ratings. The store runs preceded the final storage-order and navigation-lifecycle fixes.
+
+| Chrome Web Store package | Evidence |
+| --- | --- |
+| Dark Reader 4.9.135 | The popup rendered and the loopback page contained ten `style.darkreader` elements. |
+| uBlock Origin Lite 2026.1214.1444 | Its worker started. In the first multi-extension profile the ad script reached the server. With only this package installed and `VANE_EXTENSIONCHECK_SETTLE=120`, the control script ran and the server received no request for `/88/tag.min.js`. The latter run did not obtain popup focus. These runs differ in both timing and installed packages. |
+| Stylus 2.4.18 | The worker started but the popup did not render usable controls within 20 seconds. Style saving and subsequent history changes remain unverified. Its popup requests a generated script through a worker fetch handler; this is a lead, not a confirmed cause. |
+| Bitwarden 2026.11.1 | Static inspection only: the worker and popup use `getKeys` if present, otherwise the inspected code returns an empty list. No vault or account tested. |
+| Grammarly 14.1356.0 | Static inspection only: optional session storage access-level call. No permissions were widened. |
+
+**Generic coverage.** The installed MV3 fixture in `ExtensionAddedAPIsEndToEndTests` checks history, hash and replacement URL changes on a tab that predates worker startup. Events derive from visible top-level URLs; no subframe, unchanged-URL, or regex-filter coverage is claimed. A hash-only URL change is classified as a fragment change regardless of the initiating API. `ExtensionManagedCodeTests` exercises key enumeration after removal and overlapping static ruleset updates in real WebKit. Where native key enumeration is absent, the fallback reads all values in that storage area and returns only keys. It does not expose new storage areas. Ruleset updates serialize within one JavaScript world, not across extension processes.
+
+For a blocking verdict, run `extensioncheck --store ddkjiahejlhfcafbddmgiahcphecmpfh,/ad-check` in a fresh profile without a settle interval. The first navigation starts immediately after installation, before startup diagnostics or popup interaction. A separate navigation follows the popup. Each requires a successful control, no ad script execution and no ad endpoint request. An optional `VANE_EXTENSIONCHECK_SETTLE` affects only the second navigation. With multiple active extensions the verdict applies to the combined profile.
+
+### uBlock Origin Lite — first install trace
+
+A fresh sandboxed profile reported enabled rules before compilation. Waiting for the first compiled list alone still leaked a request. Waiting for the regional static update protected the first page but missed the second. In a traced run the static update completed at +9 s, followed by one dynamic update ending at +14 s and two overlapping dynamic updates ending at +19 s. Both pages then blocked the ad and ran the control. These times are observations, not delay settings.
+
+Vane tracks pending rule-update promises per installing context. For fresh installs with enabled static lists it also looks for WebKit’s initial compilation hash in the context’s own state, read-only. The enabled count is not a completion signal. The hash must be stable across two idle checks. The wait is best effort: after 30 seconds, or with an update that never reports its end, the install finishes anyway and logs a diagnostic; the slowest compile traced (19 seconds above) fits inside it. This depends on WebKit’s storage layout. On unknown layouts only worker updates can be observed. This check does not establish protection before install completes, on cached reinstalls, or on browser restart.
+
 ## Developer-tools panels and offscreen documents — 2026-12-04
 
 WebKit runs an extension's `devtools_page` in Web Inspector and answers `chrome.devtools` itself. Vane opens that inspector through the same `_WKInspector` call as ⌥⌘I and adds no other private API. Vane's shims cover where WebKit differs from Chrome: an empty panel icon, the `inspectedWindow.eval` callback shape and exception keys, `panel.onShown` firing before the panel page has loaded, and the missing `elements`/`sources` selection events and `network.onRequestFinished`.
@@ -515,7 +591,7 @@ The unmodified Bitwarden **2026.9.3 Firefox MV2** package was reviewed and attem
 
 At the exact release commit, [Bitwarden’s browser detector](https://github.com/bitwarden/clients/blob/8246ae9c9a484a0a69f8b27203034555fb872523/apps/browser/src/platform/services/platform-utils/browser-platform-utils.service.ts) recognizes specific Firefox, Chromium-family, DuckDuckGo, and Safari tokens, then returns a null device for an unrecognized browser. The startup client converts that result to a string. The recorded run used bare WebKit identity in extension pages, unlike Vane’s Safari identity in ordinary tabs.
 
-Extension pages now inherit the same selected user agent as ordinary tabs, including the default Safari version/product tokens. The controller’s [basis web-view configuration](https://developer.apple.com/documentation/webkit/wkwebextensioncontroller/configuration-swift.class/webviewconfiguration) supplies the default Safari suffix. Full custom identities and subsequent Develop changes use a guarded WebKit webpage preference, with a guarded creation callback applying the identity before background pages/workers start. Existing extension views receive the public `customUserAgent` update without replacing controllers or changing grants/storage. A running worker can retain the identity from its creation until WebKit recreates it. If WebKit removes the full-identity preference, extension pages fall back to default Safari and the manager discloses that custom extension identity is unavailable.
+The controller's configuration supplies the default Safari suffix. Vane applies the selected user agent to each extension view through `customUserAgent`, so WebKit can load iframe navigations on the same view. Toolbar popups, options pages, and background views get it as Vane creates or retrieves the view. A popup opened by an extension itself can start with the Safari default because WebKit calls Vane after the page loads. Develop changes update tracked views without replacing controllers or changing grants or storage. MV3 worker identity is applied by its synchronous bootstrap. [WebKit controller configuration](https://developer.apple.com/documentation/webkit/wkwebextensioncontroller/configuration-swift.class/webviewconfiguration)
 
 The synthetic `ExtensionUserAgentTests` cover background/worker and popup startup identity, live MV2 background/popup changes, popup recreation, host restoration, and unchanged access. This does not revalidate the historical Bitwarden package or establish authenticated workflows. Selecting Safari branches also introduces [Safari host integration](https://github.com/bitwarden/clients/blob/8246ae9c9a484a0a69f8b27203034555fb872523/apps/browser/src/browser/safariApp.ts), including native messaging that Vane does not implement. Reviewed upstream packages are not patched. Chromium Bitwarden remains parser-only evidence.
 

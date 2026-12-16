@@ -151,6 +151,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     case newLittleArc
     case printPage, settings
     case openFile, savePageAs, sharePage, capturePage, captureFullPage
+    case addToDock
     // View
     case reload, hardReload, openLocation, find, toggleSidebar, toggleToolbar
     case nextFocusArea
@@ -219,6 +220,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         case .openFile: "Open File…"
         case .savePageAs: "Save Page As…"
         case .sharePage: "Share…"
+        case .addToDock: "Add to Dock…"
         case .capturePage: "Capture a Portion of This Page"
         case .captureFullPage: "Capture Full Page"
         case .reload: "Reload Page"
@@ -318,7 +320,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         switch self {
         case .newEasel, .captureToEasel, .showEasels, .newWindow, .newPrivateWindow, .newTab, .newLittleArc, .reopenClosedTab,
              .closeTab, .closeWindow, .printPage, .settings, .openFile, .savePageAs,
-             .sharePage, .capturePage, .captureFullPage: .file
+             .sharePage, .addToDock, .capturePage, .captureFullPage: .file
         case .reload, .hardReload, .openLocation, .find, .findNext, .findPrevious, .nextFocusArea,
              .toggleSidebar, .toggleToolbar, .actualSize,
              .zoomIn, .zoomOut, .fullScreen, .showReader, .biggerReaderText,
@@ -366,6 +368,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         case .openFile:         Keybinding("o", .command)
         // Arc's ⌘S is the sidebar, and Save Page As is one modifier up — see §G.
         case .savePageAs:       Keybinding("s", [.command, .shift])
+        case .addToDock:        .unassigned
         // Like ⌘+, store the shifted glyph that charactersIgnoringModifiers sends.
         case .capturePage:      Keybinding("@", .command) // ⌘⇧2 on a US layout
         case .find:             Keybinding("f", .command)

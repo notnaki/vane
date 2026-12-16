@@ -15,6 +15,15 @@ struct FolderHoverList: View {
     @Environment(\.spaceChromeTheme) private var theme
     @State private var query = ""
     @State private var visited: [Tab.ID: Date] = [:]
+    /// Rows a live folder owns wear the GitHub mark and its check dot, as in the sidebar.
+    @ObservedObject private var live: LiveFoldersState
+
+    init(store: TabStore, folder: Folder, tabs: [Tab], close: @escaping () -> Void,
+         holding: @escaping (Bool) -> Void) {
+        self.store = store; self.folder = folder; self.tabs = tabs
+        self.close = close; self.holding = holding
+        _live = ObservedObject(wrappedValue: LiveFoldersState.shared(for: store.profileID))
+    }
 
     static let rowHeight: CGFloat = 36
     nonisolated static func matches(_ titles: [String], _ query: String) -> [Int] {
@@ -42,6 +51,8 @@ struct FolderHoverList: View {
                 VStack(spacing: 0) {
                     ForEach(shown) { tab in
                         FolderHoverRow(tab: tab, date: visited[tab.id]) { open(tab) }
+                            .environment(\.livePR, folder.live == nil ? nil
+                                : store.rowURL(tab.id.uuidString).flatMap { live.row(of: $0, in: folder) })
                     }
                 }
                 .padding(ChromeMenuLayout.inset)
@@ -81,6 +92,7 @@ private struct FolderHoverRow: View {
     let open: () -> Void
     @State private var hovered = false
     @Environment(\.spaceChromeTheme) private var theme
+    @Environment(\.livePR) private var pr
 
     var body: some View {
         Button(action: open) {
@@ -101,6 +113,7 @@ private struct FolderHoverRow: View {
             .background(hovered ? theme.bubbleHover : .clear, in: .rect(cornerRadius: 6))
         }
         .buttonStyle(.plain)
+        .accessibilityValue(pr.map { [$0.state.says, $0.checks?.says].compactMap(\.self).joined(separator: ", ") } ?? "")
         .onHover { hovered = $0 }
         .animation(Motion.reduced ? nil : Look.quick, value: hovered)
     }

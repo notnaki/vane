@@ -387,6 +387,31 @@ extension GitHub {
         assert("an age survives the trip to disk",
                (try? JSONDecoder().decode(GitHubQuery.self, from: JSONEncoder()
                    .encode(GitHubQuery(age: .quarter))))?.age == .quarter)
+        assert("check dots are on for a query saved before they existed",
+               (try? JSONDecoder().decode(GitHubQuery.self,
+                                          from: Data(#"{"filter": "assigned"}"#.utf8)))?.checks == true)
+        assert("…and turning them off survives the trip to disk",
+               (try? JSONDecoder().decode(GitHubQuery.self, from: JSONEncoder()
+                   .encode(GitHubQuery(checks: false))))?.checks == false)
+        let checked = [GitHub.PR(url: "https://github.com/a/b/pull/1", title: "", draft: false, repo: "a/b", number: 1),
+                       GitHub.PR(url: "https://github.com/a/b/pull/2", title: "", draft: false, repo: "a/b", number: 2),
+                       GitHub.PR(url: "https://github.com/c/d/pull/3", title: "", draft: false, repo: "c\"d", number: 3)]
+        let rollupQuery = GitHub.checksQuery(checked)
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] }?["query"] ?? ""
+        assert("one GraphQL query asks each pull request's check rollup by alias",
+               rollupQuery.contains(#"p0: repository(owner: "a", name: "b") { pullRequest(number: 1)"#)
+                   && rollupQuery.contains("p1: repository") && rollupQuery.contains("statusCheckRollup"))
+        assert("…and an unvalidated repository never reaches it", !rollupQuery.contains("p2:"))
+        let rollups = GitHub.checks(Data(#"""
+            {"data": {"p0": {"pullRequest": {"commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]}}},
+                      "p1": {"pullRequest": {"commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}}},
+                      "p2": null}, "errors": [{"message": "no"}]}
+            """#.utf8), for: checked)
+        assert("a rollup reply becomes dots by pull request, and a missing rollup is no dot",
+               rollups == ["https://github.com/a/b/pull/1": .pending])
+        assert("check states fold to GitHub's three colours",
+               GitHub.Checks(rollup: "ERROR") == .failing && GitHub.Checks(rollup: "SUCCESS") == .passing
+                   && GitHub.Checks(rollup: "PENDING") == .pending && GitHub.Checks(rollup: "EXPECTED") == nil)
         assert("and so does the hidden list",
                (try? JSONDecoder().decode(Folder.self, from: JSONEncoder()
                    .encode(makeFolder("Live", dismissed: [a]))))?.dismissed == [a])

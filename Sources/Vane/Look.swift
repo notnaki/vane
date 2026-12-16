@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Synchronization
 
 /// Vane's look, in one place, so views built in parallel come out matching. Every number a
 /// view would otherwise invent lives here. The numbers are Arc's, measured off the reference
@@ -10,15 +11,38 @@ package enum Look {
     static let developerYellow = Color(red: 1.0, green: 0.82, blue: 0.0)
     package static let sidebarWidth: CGFloat = 228
     /// Interface style: Default, Streamlined — a denser sidebar and command bar — or Mac, set as one
-    /// style rather than separate presets. Read once at launch: the sidebar's native row caches
-    /// are laid out on these numbers, so a change applies the next time Vane opens.
+    /// style rather than separate presets. Default and Streamlined switch live; Mac is read once
+    /// at launch (its glass chrome and row caches are built on its numbers), so moving to or
+    /// from Mac applies the next time Vane opens.
     package static let interfaceStyleKey = "interfaceStyle"
-    private static let interfaceStyle = UserDefaults.vane.string(forKey: interfaceStyleKey)
     /// Interface style › Mac: Safari-like chrome — Liquid Glass buttons in a roomier top row,
     /// Finder's folder icon, a hairline beside a frameless page — on Streamlined's density.
     /// See `MacStyle.swift`.
-    package static let mac = interfaceStyle == "mac"
-    static let streamlined = interfaceStyle == "streamlined" || mac
+    package static let mac = UserDefaults.vane.string(forKey: interfaceStyleKey) == "mac"
+
+    /// SwiftUI tracks the same choice that native layout and hit testing read.
+    /// Geometry helpers also run off the main actor; keep their reads synchronous.
+    @Observable package final class InterfaceStyle: Sendable {
+        private let compact = Atomic(Look.mac || UserDefaults.vane.string(forKey: Look.interfaceStyleKey) == "streamlined")
+
+        var streamlined: Bool {
+            access(keyPath: \.streamlined)
+            return compact.load(ordering: .relaxed)
+        }
+
+        @MainActor package func update(_ style: String) {
+            // Mac is fixed for this launch: a window opened in Mac keeps its density, and
+            // picking Mac waits for the next launch rather than half-applying it now.
+            guard !Look.mac, style != "mac" else { return }
+            let next = style == "streamlined"
+            guard next != streamlined else { return }
+            withMutation(keyPath: \.streamlined) { compact.store(next, ordering: .relaxed) }
+        }
+    }
+
+    package static let interfaceStyle = InterfaceStyle()
+    static var streamlined: Bool { interfaceStyle.streamlined }
+
     /// Settings cards, the find bar, and compact popovers. Arc's card corner is tight —
     /// 5–6pt fitted to the 2x corner profile — while their rows are round; they are not one
     /// family.
@@ -49,11 +73,11 @@ package enum Look {
     /// favourites tile — Arc's, measured off the reference at 2x (36 on a 41 pitch, 36, 46).
     /// Mac style sits between the two, on a roomier pitch than Streamlined's, the way
     /// Safari's sidebar spaces its tabs.
-    package static let rowHeight: CGFloat = mac ? 34 : streamlined ? 30 : 36
+    package static var rowHeight: CGFloat { mac ? 34 : streamlined ? 30 : 36 }
     /// Between rows, so a selected fill never touches its neighbour's. `rowHeight + rowGap`
     /// is the 41pt pitch the whole sidebar is laid out on (Vesta 474 → NoNote 556 → … every
     /// row 82px apart in ref 1).
-    package static let rowGap: CGFloat = mac ? 4 : streamlined ? 2 : 5
+    package static var rowGap: CGFloat { mac ? 4 : streamlined ? 2 : 5 }
     package static let pillHeight: CGFloat = 36
     package static let tileHeight: CGFloat = 46
     /// The go-home badge in a favourite tile's top-right corner: disc, glyph, and inset.
@@ -69,9 +93,9 @@ package enum Look {
     /// Inside a row: from its fill to the favicon, and from the favicon to the title.
     /// Mac style gives the favicon more room from the row's edge, as Safari's sidebar does.
     package static let rowInset: CGFloat = mac ? 14 : 10
-    package static let rowSpacing: CGFloat = mac ? 10 : streamlined ? 9 : 11
+    package static var rowSpacing: CGFloat { mac ? 10 : streamlined ? 9 : 11 }
     /// A wandered pin's Return tile draws around the ordinary favicon slot.
-    static let returnTileSize: CGFloat = rowHeight
+    static var returnTileSize: CGFloat { rowHeight }
     static let returnMarkerGap: CGFloat = 3
     static let returnMarkerWidth: CGFloat = 4
     /// From a row's fill to its trailing edge: the close ×'s target on a tab row, and simply
@@ -116,7 +140,7 @@ package enum Look {
     /// smallest indeterminate spinner is 16pt across and this row is 13pt tall, so it is
     /// scaled to sit inside the line rather than pushing the list down by three points.
     static let tidySpinnerScale: CGFloat = 0.7
-    package static let sectionGap: CGFloat = streamlined ? 12 : 18
+    package static var sectionGap: CGFloat { streamlined ? 12 : 18 }
 
     // The command bar. The one surface allowed rows taller than `rowHeight`: it is a
     // centred sheet the user is typing into, not a dense list they are scanning. The
@@ -127,8 +151,8 @@ package enum Look {
     package static let barRadius: CGFloat = 12
     /// Rows are `barRowHeight` tall on a `barRowHeight + barRowGap` pitch, so a selection
     /// fill has a sliver of ground on every side instead of touching its neighbours.
-    static let barRowHeight: CGFloat = streamlined ? 38 : 46
-    package static let barRowGap: CGFloat = streamlined ? 2 : 4
+    static var barRowHeight: CGFloat { streamlined ? 38 : 46 }
+    package static var barRowGap: CGFloat { streamlined ? 2 : 4 }
     /// How many rows the bar draws before the rest are a scroll away.
     package static let barVisibleRows = 8
     /// Search Settings can show more or fewer rows; never fewer than the bar at rest needs.
@@ -155,7 +179,7 @@ package enum Look {
     /// read against the row count above, which is the only reason either number is a number.
     package static let barEmptyTabs = 5
     /// The text field's row, which is deliberately taller than any result row.
-    package static let barFieldHeight: CGFloat = streamlined ? 52 : 62
+    package static var barFieldHeight: CGFloat { streamlined ? 52 : 62 }
     /// From the bar's edge to a row's fill, and to the ends of the field's divider.
     package static let barInset: CGFloat = 9
     /// From a row fill's edge to its icon. `barInset + barRowInset + rowIcon / 2` is the
@@ -280,7 +304,7 @@ package enum Look {
     /// How far a folder's contents step in from the rows around them. Enough to read as
     /// nesting at a glance, and small enough that three levels still leave a title room in
     /// a 250pt sidebar — which is the same reason `Pins.maxDepth` stops where it does.
-    static let folderIndent: CGFloat = streamlined ? 10 : 14
+    static var folderIndent: CGFloat { streamlined ? 10 : 14 }
 
     /// Arc's 340pt square pad, with a 24pt preset row below it.
     package static let themeWidth: CGFloat = 356
@@ -347,7 +371,7 @@ package enum Look {
     package static let captionGap: CGFloat = 2
     /// A site row's vertical padding. Derived so a row with one line of title is exactly
     /// `rowHeight` tall with a `control` in it, and a row with a caption grows from there.
-    package static let rowPadding: CGFloat = (rowHeight - control) / 2
+    package static var rowPadding: CGFloat { (rowHeight - control) / 2 }
     /// The zoom stepper: a square −/+ a step inside `control` so it is never taller than
     /// the popup buttons beside it, the gap around the label, and the label's own width,
     /// fixed at "100%" so stepping does not shift the buttons under the pointer.
@@ -367,8 +391,8 @@ package enum Look {
         }
 
         static let body = Style(size: 13, weight: .regular)
-        static let sidebar = Style(size: Look.streamlined ? 13 : 14, weight: .regular)
-        static let sidebarHeading = Style(size: Look.streamlined ? 13 : 14, weight: .semibold)
+        static let sidebar = Style(size: 14, weight: .regular)
+        static let sidebarHeading = Style(size: 14, weight: .semibold)
         static let caption = Style(size: 11, weight: .regular)
         package static let secondary = Style(size: 12, weight: .regular)
         static let heading = Style(size: 13, weight: .semibold)
@@ -387,10 +411,12 @@ package enum Look {
     package static let text = Typography.body.font
     /// A sidebar row's title and New Tab: Arc sets these a point larger than
     /// body ("Vesta macOS Terminal" is 288px wide at 2x — 14 regular to the pixel).
-    package static let rowTitle = Typography.sidebar.font
+    private static let defaultRowTitle = Typography.sidebar.font
+    package static var rowTitle: Font { streamlined ? text : defaultRowTitle }
     /// Space headers are compact; folder names keep the row size. Both are semibold.
     package static let spaceTitle = Typography.heading.font
-    package static let folderTitle = Typography.sidebarHeading.font
+    private static let defaultFolderTitle = Typography.sidebarHeading.font
+    package static var folderTitle: Font { streamlined ? spaceTitle : defaultFolderTitle }
     package static let caption = Typography.caption.font
     /// Tidy | Clear: a point under caption, heavy, so the pair stays narrow.
     static let sectionCaption = Typography.compactCaption.font
@@ -616,6 +642,7 @@ package enum Look {
 
     /// The usual glass wash, with a smooth stronger range at the slider's upper end.
     /// A fixed 62% ceiling visibly muted colours compared with Arc at maximum intensity.
+    /// Glass follows this until the user sets a transparency of their own.
     static func groundOpacity(dark: Bool, strength: Double = defaultTint) -> Double {
         let base = dark ? 0.62 : 0.78
         return base + (0.9 - base) * ThemeIntensity.boost(strength)
@@ -679,7 +706,7 @@ package enum Look {
         return (h, d / hi, hi)
     }
 
-    nonisolated static func rgb(h: Double, s: Double, b: Double) -> (r: Double, g: Double, b: Double) {
+    package nonisolated static func rgb(h: Double, s: Double, b: Double) -> (r: Double, g: Double, b: Double) {
         let i = Int(h * 6) % 6, f = h * 6 - Double(Int(h * 6))
         let p = b * (1 - s), q = b * (1 - s * f), t = b * (1 - s * (1 - f))
         switch i {
@@ -698,9 +725,7 @@ package enum Look {
     /// thing on screen. Black rather than a material: it must darken, not blur again.
     /// Light: Arc hardly dims the page, and the bar's own shadow does most of the lifting.
     static let scrimOpacity = 0.12
-    /// The bar's ground: Arc's is #141414 and all but opaque (20 over a black page, 23 over
-    /// a (22,22,24) one). Always dark, whatever the appearance — the bar forces its colour
-    /// scheme — so these are plain white alphas, not `ink`.
+    /// Small floating surfaces keep their dark fill. The command bar uses CommandInk.
     static let barFill = Color(white: 0.08).opacity(0.96)
     /// The one blur allowed on a floating surface, *under* `barFill`. Arc's bar is flat —
     /// no Liquid Glass, no specular rim, no refraction — but the page behind it is still

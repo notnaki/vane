@@ -22,7 +22,11 @@ import vane
           }});
         }
         if (declared.has('topSites') && typeof api.topSites?.get !== 'function')
-          define(api, 'topSites', {get: callback => answer(ask('topSites.get'), callback)});
+          define(api, 'topSites', {get(callback) {
+            if (arguments.length > 1 || (callback !== undefined && typeof callback !== 'function'))
+              throw new TypeError('topSites.get accepts only an optional callback.');
+            return answer(ask('topSites.get'), callback);
+          }});
         """#
 
     nonisolated static func item(_ page: HistoryPage) -> [String: Any] {

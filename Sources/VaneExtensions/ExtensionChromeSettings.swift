@@ -25,6 +25,12 @@ import vane
     static var defaults: UserDefaults = .vane
     /// Swapped by tests for settings that touch nothing real.
     static var settings: [String: Setting] = [
+        "privacy.network.networkPredictionEnabled": Setting(permission: "privacy",
+            read: { !Predictive.predictionBlocked.contains($0) },
+            write: { profile, value in
+                if value as? Bool == false { Predictive.predictionBlocked.insert(profile) }
+                else { Predictive.predictionBlocked.remove(profile) }
+            }, validate: boolean),
         "privacy.services.searchSuggestEnabled": Setting(permission: "privacy",
             // ponytail: one switch for every profile, as in Settings; profiles' extensions share it.
             read: { _ in SearchSuggestions.enabled }, write: { _, value in SearchSuggestions.enabled = value as? Bool ?? false },
@@ -600,7 +606,9 @@ import vane
             onChange: watched('settings.watch', () => ({name}), (listener, value) => listener(value))
           });
           // Only the settings Vane has; the rest of Chrome's stay absent.
-          if (declared.has('privacy')) define(api, 'privacy', {network: {}, websites: {}, services: {
+          if (declared.has('privacy')) define(api, 'privacy', {network: {
+            networkPredictionEnabled: setting('privacy.network.networkPredictionEnabled')
+          }, websites: {}, services: {
             passwordSavingEnabled: setting('privacy.services.passwordSavingEnabled'),
             searchSuggestEnabled: setting('privacy.services.searchSuggestEnabled')
           }});

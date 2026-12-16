@@ -74,8 +74,9 @@ import WebKit
         }
         let check = Runner(directory: directory, syntheticOnly: syntheticOnly, store: store, bitwardenStore: bitwardenStore)
         runner = check
-        DispatchQueue.main.asyncAfter(deadline: .now() + 240) {
-            check.record("overall deadline", .failed, "Exceeded 240 seconds; a platform callback did not finish.")
+        let deadline = check.manualFill ? 660 : 240
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(deadline)) {
+            check.record("overall deadline", .failed, "Exceeded \(deadline) seconds; a platform callback did not finish.")
             check.finish()
         }
         Task { await check.run() }
@@ -115,6 +116,7 @@ import WebKit
         let directory: URL
         let syntheticOnly: Bool
         let storeItems: [String]
+        var manualFill: Bool { storeItems.count == 1 && storeItems[0].hasSuffix(",/manual-fill") }
         let bitwardenStore: Bool
         var profileID: UUID?
         var store: TabStore?
@@ -138,13 +140,13 @@ import WebKit
                 HTTPSOnly.enabled = false
                 let profile = ProfileManager.shared.active
                 profileID = profile.id
-                print("extensioncheck isolated profileID=\(profile.id.uuidString); no real accounts or credentials are used")
+                print("extensioncheck isolated profileID=\(profile.id.uuidString); use disposable test data only")
                 fflush(stdout)
                 // Explicit fixture install consent is injected below. Optional runtime
-                // requests are denied, preventing an unexpected modal from hanging checks.
+                // requests are denied in unattended checks. Manual testers decide normally.
                 let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated {
-                        guard NSApp.modalWindow != nil else { return }
+                        guard self?.manualFill == false, NSApp.modalWindow != nil else { return }
                         self?.record("runtime permission prompt", .unavailable, "Denied by the opt-in fixture harness; no additional access approved.")
                         NSApp.stopModal(withCode: .alertSecondButtonReturn)
                     }
@@ -152,7 +154,11 @@ import WebKit
                 permissionTimer = timer
                 RunLoop.main.add(timer, forMode: .common)
                 RunLoop.main.add(timer, forMode: .modalPanel)
-                let server = try Server()
+                let media = directory.appendingPathComponent("fixtures/playback.mp4").resolvingSymlinksInPath()
+                let info = try? media.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                let video = (media.path.hasPrefix(directory.path + "/") && info?.isRegularFile == true)
+                    && (info?.fileSize ?? Int.max) <= 1_000_000 ? try? Data(contentsOf: media) : nil
+                let server = try Server(video: video)
                 self.server = server
                 try await wait("loopback fixture starts") { server.port != nil || server.error != nil }
                 if let error = server.error { throw Failure(error) }
@@ -554,22 +560,207 @@ import WebKit
                 record("package " + item, .failed, "Expected --store <32-letter ID or fixtures/ folder>[,URL[,CSS selector]]."); return
             }
             let label = "package " + (source?.id ?? parts[0])
+            let checksStylus = source?.id == "clngdbkpkpeebahjckkjfobafhncgmne" && parts.dropFirst().first == "/style-check"
             do {
                 let context: WKWebExtensionContext
                 if let source { context = try await installStore(source, label: label) } else { context = try await install(parts[0]) }
                 record(label + " install", .verified, "\(context.webExtension.displayName ?? "?") \(context.webExtension.version ?? "?") MV\(context.webExtension.manifestVersion) activated.")
+                if parts.dropFirst().first == "/ad-check", let server {
+                    let before = server.requests["/88/tag.min.js"] ?? 0
+                    let first = store.newBlankTab(loading: URL(string: base + "/ad-check?first")!)
+                    try await waitJavaScript("first navigation control", in: first.web,
+                                             script: "document.readyState === 'complete' && location.search === '?first' && window.fixtureAllowed === true")
+                    let absent = try await first.web.evaluateJavaScript("window.fixtureBlocked !== true") as? Bool == true
+                    let count = (server.requests["/88/tag.min.js"] ?? 0) - before
+                    let scope = store.extensions.installed.count == 1 ? label : "Combined profile"
+                    record(scope + " first navigation", absent && count == 0 ? .verified : .failed,
+                           "Control ran; ad script absent=\(absent); ad requests=\(count).")
+                }
                 try? await Task.sleep(for: .seconds(4))
                 record(label + " background", context.errors.isEmpty ? .verified : .unavailable,
                        context.errors.isEmpty ? "No context errors after startup." : ExtensionDiagnostics.describe(context.errors))
+                if parts.dropFirst().first == "/segment-check" {
+                    try await checkSegmentSkipping(tab: store.newBlankTab(), label: label)
+                    return
+                }
+                if parts.dropFirst().first == "/speed-check" || parts.dropFirst().first == "/pip-check" {
+                    guard server?.video != nil else { throw Failure("Add the disposable fixtures/playback.mp4 to run the video check.") }
+                    let page = store.newBlankTab(loading: URL(string: base + "/speed-check")!)
+                    try await waitJavaScript("test video metadata becomes available", in: page.web,
+                                             script: "(document.querySelector('video')?.readyState ?? 0) > 0")
+                    if parts.dropFirst().first == "/pip-check" {
+                        let host = store.extensions
+                        let api = try await evaluate("return typeof HTMLVideoElement.prototype.requestPictureInPicture;", in: page.web)
+                        record(label + " page picture-in-picture API", .verified, "requestPictureInPicture is " + api + " in WebKit.")
+                        host.run(context, for: page, from: nil)
+                        try await wait("the extension puts the video in Picture in Picture") { page.pictureInPicture }
+                        record(label + " picture-in-picture", .verified, "The extension's toolbar action put the fixture video in Picture in Picture.")
+                        return
+                    }
+                    try await waitJavaScript("video controls injected", in: page.web,
+                                             script: "!!document.querySelector('vsc-controller')?.shadowRoot?.querySelector('[data-action=faster]')")
+                    let rate = try await evaluate("""
+                        document.querySelector('vsc-controller').shadowRoot.querySelector('[data-action=faster]').click();
+                        return String(document.querySelector('video').playbackRate);
+                        """, in: page.web)
+                    guard let speed = Double(rate), speed > 1 else { throw Failure("Expected faster playback. Got \(rate).") }
+                    record(label + " playback speed", .verified, "The extension's faster button changed video playback to \(rate)×.")
+                    return
+                }
                 let tab = store.newBlankTab()
                 tab.go(URL(string: base + "/page")!)
                 try await wait("store page loads") { !tab.web.isLoading && tab.web.url?.path == "/page" }
-                if let web = await popup(context, tab: tab, label: label + " popup",
-                                         expected: "[...document.querySelectorAll('button,input,a,h1,h2,p,img,svg')].some(e => e.getClientRects().length > 0)") {
+                if parts.dropFirst().first == "/prediction-check" {
+                    let host = store.extensions
+                    guard storeItems.count == 1, host.installed.count == 1, let profileID,
+                          let path = host.path(of: context) else {
+                        throw Failure("Use one extension in an isolated profile for the prediction check.")
+                    }
+                    try await wait("extension vetoes speculative connections") {
+                        Predictive.predictionBlocked.contains(profileID)
+                    }
+                    try await host.setEnabled(false, for: path)
+                    guard !Predictive.predictionBlocked.contains(profileID) else {
+                        throw Failure("Prediction veto remained after disabling the extension.")
+                    }
+                    try await host.setEnabled(true, for: path)
+                    try await wait("prediction veto returns on reactivation") {
+                        Predictive.predictionBlocked.contains(profileID)
+                    }
+                    record(label + " prediction", .verified, "Profile veto applied, cleared on disable, and restored on reactivation.")
+                    return
+                }
+                if parts.dropFirst().first == "/picker-check" {
+                    guard let panel = await popup(context, tab: tab, label: label + " picker menu",
+                        expected: """
+                            [...document.querySelectorAll('#color-picker-menuitem')].some(item =>
+                                item.checkVisibility({visibilityProperty:true,opacityProperty:true}) &&
+                                item.offsetWidth > 0 && !item.innerText.trim().startsWith('--'))
+                            """) else { throw Failure("No initialized color picker menu.") }
+                    try await waitJavaScript("complete popup", in: panel, script: "document.readyState === 'complete'")
+                    _ = try await panel.evaluateJavaScript("document.querySelector('#color-picker-menuitem').click()")
+                    try await waitJavaScript("color picker opens", in: panel, script: """
+                        [...document.querySelectorAll('#colorpicker input')].some(input =>
+                            input.checkVisibility({visibilityProperty:true,opacityProperty:true}) && input.offsetWidth > 0)
+                        """)
+                    record(label + " picker", .verified, "Opened the popup menu and displayed the color picker inputs.")
+                    return
+                }
+                if parts.dropFirst().first == "/capture-check" {
+                    tab.go(URL(string: base + "/capture-check")!)
+                    try await wait("tall capture fixture is visible") {
+                        tab.web.title == "Vane capture fixture" && !tab.web.isLoading
+                            && tab.existingWeb?.window === store.window && store.window?.isVisible == true
+                    }
+                    store.extensions.run(context, for: tab, from: nil)
+                    var result: WKWebView?
+                    try await wait("extension opens a capture result", seconds: 30) {
+                        result = store.tabs.compactMap(\.existingWeb).first {
+                            $0.url?.host == context.baseURL.host && $0.url?.path == "/capture.html" && !$0.isLoading
+                        }
+                        return result != nil
+                    }
+                    guard let result else { throw Failure("No captured image page.") }
+                    do {
+                        try await waitJavaScript("captured image exceeds the viewport", in: result, script: """
+                            [...document.images, ...document.querySelectorAll('canvas')].some(image =>
+                                (image.naturalWidth ?? image.width) > 200 && (image.naturalHeight ?? image.height) > 1200)
+                            """, seconds: 15)
+                    } catch {
+                        let detail = (try? await evaluate("return document.body.innerText.trim().slice(0, 500);", in: result)) ?? ""
+                        throw Failure(error.localizedDescription + (detail.isEmpty ? "" : "\nCapture result: " + detail))
+                    }
+                    record(label + " full page capture", .verified, "The extension displayed an image of the scrolling fixture beyond one viewport.")
+                    return
+                }
+                let manualFill = parts.dropFirst().first == "/manual-fill"
+                if manualFill {
+                    guard storeItems.count == 1, store.extensions.installed.count == 1 else {
+                        throw Failure("Use one extension in an isolated profile for a manual fill check.")
+                    }
+                    tab.go(URL(string: base + "/test-form")!)
+                    try await wait("isolated login form") { !tab.web.isLoading && tab.web.title == "Vane test form" }
+                    // A standalone extension page allows testing the vault even when a
+                    // native action window would dismiss as focus moves to the form.
+                    if let action = context.webExtension.manifest["action"] as? [String: Any],
+                       let path = action["default_popup"] as? String,
+                       let url = URL(string: path, relativeTo: context.baseURL)?.absoluteURL,
+                       ExtensionHost.ownsPage(url, context: context) {
+                        store.newBlankTab(loading: url, extensionContext: context)
+                    }
+                    store.palette = nil
+                    store.window?.makeKeyAndOrderFront(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                    record(label + " form", .verified, "Local form ready. Open the extension using its toolbar or menu.")
+                    try await waitJavaScript("finish the manual test", in: tab.web,
+                        script: "document.getElementById('done')?.disabled", seconds: 600)
+                    let matched = try await tab.web.evaluateJavaScript("document.getElementById('result')?.dataset.matched === 'yes'") as? Bool == true
+                    record(label + " disposable values", matched ? .verified : .unavailable,
+                           "Manual test (input source unknown): both expected test values observed=\(matched). No form data recorded.")
+                    return
+                }
+                if let check = parts.dropFirst().first, ["/cookie-check", "/writing-check", "/style-check"].contains(check) {
+                    guard storeItems.count == 1, store.extensions.installed.count == 1 else {
+                        throw Failure("Run this page check with only the package under test installed.")
+                    }
+                }
+                if parts.dropFirst().first == "/writing-check" {
+                    let editor = store.newBlankTab(loading: URL(string: base + "/writing-check")!)
+                    try await wait("writing fixture is active") {
+                        store.active === editor && !editor.web.isLoading && editor.web.title == "Writing fixture"
+                    }
+                    try await waitJavaScript("writing assistant on a focused editor", in: editor.web, script: """
+                        document.activeElement === document.querySelector('textarea') &&
+                        document.querySelector('grammarly-extension') !== null
+                        """, seconds: 25)
+                    record(label + " writing", .verified, "Writing assistant DOM attached on a page with a focused textarea.")
+                    guard let panel = await popup(context, tab: editor, label: label + " editor popup",
+                        expected: """
+                            [...document.querySelectorAll('button,input,a[href],[role=button]')].some(e =>
+                              !e.matches(':disabled,[aria-disabled=true]') && e.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+                              e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0)
+                            """)
+                    else { throw Failure("No usable editor popup controls.") }
+                    let summary = try await evaluate("return document.body.innerText.slice(0, 180)", in: panel)
+                    record(label + " editor controls", .verified, summary)
+                    record(label + " errors after page", context.errors.isEmpty ? .verified : .unavailable,
+                           context.errors.isEmpty ? "None." : ExtensionDiagnostics.describe(context.errors))
+                    return
+                }
+                let actionPage = await popup(context, tab: tab, label: label + " popup",
+                                             expected: "[...document.querySelectorAll('button,input,a,h1,h2,p,img,svg')].some(e => e.getClientRects().length > 0)")
+                if let web = actionPage {
                     // VANE_EXTENSIONCHECK_TEXT=<characters> reports more, e.g. an API probe's results.
                     let limit = ProcessInfo.processInfo.environment["VANE_EXTENSIONCHECK_TEXT"].flatMap(Int.init).map { max(1, $0) } ?? 300
                     let text = (try? await evaluate("return document.body.innerText.replace(/\\s+/g, ' ').slice(0, limit);", in: web, arguments: ["limit": limit])) ?? ""
                     record(label + " popup text", .verified, text)
+                }
+                if checksStylus {
+                    guard let actionPage else { throw Failure("Stylus needs its real popup to save the fixture style.") }
+                    let saved = try await evaluate("""
+                        const style = {name: 'Vane fixture', enabled: true,
+                                       sections: [{urls: [url], code: 'body { --vane-audit-style: applied; }'}]};
+                        const reply = await chrome.runtime.sendMessage({data: {method: 'invokeAPI', path: 'styles.editSave',
+                                                                                args: [style]}});
+                        if (reply?.error) throw new Error(reply.error.message);
+                        return Number.isInteger(reply?.data?.id) ? 'saved' : 'missing';
+                        """, in: actionPage, arguments: ["url": base + "/style-check"])
+                    guard saved == "saved" else { throw Failure("Stylus did not return the saved fixture style.") }
+                }
+                if let minimum = ProcessInfo.processInfo.environment["VANE_EXTENSIONCHECK_MIN_DYNAMIC_RULES"].flatMap(Int.init),
+                   minimum > 0 {
+                    guard let actionPage else { throw Failure("The dynamic rule probe needs the extension's popup.") }
+                    let deadline = ContinuousClock.now + .seconds(20)
+                    var count = 0
+                    repeat {
+                        let reply = try await evaluate("return String((await chrome.declarativeNetRequest.getDynamicRules()).length);",
+                                                       in: actionPage)
+                        count = Int(reply) ?? 0
+                        if count >= minimum { break }
+                        try await Task.sleep(for: .milliseconds(200))
+                    } while ContinuousClock.now < deadline
+                    guard count >= minimum else { throw Failure("WebKit loaded \(count) dynamic rules, fewer than the expected \(minimum).") }
+                    record(label + " dynamic rules", .verified, "WebKit loaded \(count) dynamic rules.")
                 }
                 for window in NSApp.windows where window !== store.window && window.isVisible && window.styleMask.contains(.titled)
                     && window.contentView.map({ webView(in: $0, url: context.baseURL) != nil }) == true { window.close() }
@@ -582,6 +773,18 @@ import WebKit
                 server?.requests = [:]
                 tab.go(url)
                 try await wait("content page loads", seconds: 45) { !tab.web.isLoading && tab.web.url != nil }
+                if checksStylus {
+                    try await waitJavaScript("Stylus applies its saved style", in: tab.web,
+                                             script: "getComputedStyle(document.body).getPropertyValue('--vane-audit-style').trim() === 'applied'")
+                    record(label + " style", .verified, "Saved a URL-scoped style and observed its CSS on the loopback page.")
+                    _ = try await tab.web.evaluateJavaScript("history.pushState(null, '', '/style-off')")
+                    try await waitJavaScript("the style stops matching after pushState", in: tab.web,
+                                             script: "getComputedStyle(document.body).getPropertyValue('--vane-audit-style').trim() === ''")
+                    _ = try await tab.web.evaluateJavaScript("history.replaceState(null, '', '/style-check')")
+                    try await waitJavaScript("the style matches again after replaceState", in: tab.web,
+                                             script: "getComputedStyle(document.body).getPropertyValue('--vane-audit-style').trim() === 'applied'")
+                    record(label + " history", .verified, "URL-scoped CSS followed pushState and replaceState without a reload.")
+                }
                 try? await Task.sleep(for: .seconds(12))
                 let origin = context.baseURL.absoluteString
                 let probe = try await evaluate("""
@@ -600,20 +803,94 @@ import WebKit
                 let injected = context.hasInjectedContent(for: url)
                 let requests = server?.requests.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ") ?? ""
                 record(label + " content page", .verified, "\(url.absoluteString): WebKit injected content=\(injected); page probe \(probe); loopback requests [\(requests)]")
+                if parts[1] == "/cookie-check" {
+                    try await waitJavaScript("only the cookie notice is hidden", in: tab.web, script: """
+                        document.title === 'Banner fixture' && document.querySelector('main')?.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+                        document.querySelector('#cookie-notice')?.getClientRects().length === 0
+                        """)
+                    record(label + " cookie notice", .verified, "Banner hidden; unrelated main content remained visible.")
+                }
+                if parts[1] == "/ad-check" {
+                    let allowed = try await tab.web.evaluateJavaScript("window.fixtureAllowed === true") as? Bool == true
+                    let blocked = try await tab.web.evaluateJavaScript("window.fixtureBlocked !== true") as? Bool == true
+                    let requests = server?.requests["/88/tag.min.js"] ?? 0
+                    let scope = store.extensions.installed.count == 1 ? label : "Combined profile"
+                    record(scope + " ad-path blocking", allowed && blocked && requests == 0 ? .verified : .failed,
+                           "Control ran=\(allowed); ad script absent=\(blocked); ad requests=\(requests).")
+                    // Never replace a cold miss with a later success. Compare a new
+                    // web view with a reload to distinguish delayed rule activation.
+                    if allowed && requests > 0, let server {
+                        for fresh in [true, false] {
+                            let before = server.requests["/88/tag.min.js"] ?? 0
+                            let target = fresh ? store.newBlankTab() : tab
+                            let path = fresh ? "fresh tab" : "original tab"
+                            var probeURL = url
+                            probeURL.append(queryItems: [URLQueryItem(name: "retry", value: fresh ? "new" : "original")])
+                            target.go(probeURL)
+                            try await waitJavaScript("ad fixture control in " + path, in: target.web,
+                                                     script: "document.readyState === 'complete' && document.title === 'Vane ad fixture' && window.fixtureAllowed === true && location.search === '?\(probeURL.query ?? "")'")
+                            let absent = try await target.web.evaluateJavaScript("window.fixtureBlocked !== true") as? Bool == true
+                            let delta = (server.requests["/88/tag.min.js"] ?? 0) - before
+                            record(scope + " ad-path " + path, absent && delta == 0 ? .verified : .failed,
+                                   "Control ran; ad script absent=\(absent); ad requests=\(delta).")
+                        }
+                    }
+                }
                 record(label + " errors after page", context.errors.isEmpty ? .verified : .unavailable,
                        context.errors.isEmpty ? "None." : ExtensionDiagnostics.describe(context.errors))
             } catch { record(label, .failed, error.localizedDescription) }
+        }
+
+        /// Use a disposable document with a matching base URL, a generated silent clip,
+        /// and a local preview segment. No submission, vote or remote video is needed.
+        private func checkSegmentSkipping(tab: Tab, label: String) async throws {
+            guard let video = server?.video else { throw Failure("Add fixtures/playback.mp4 (12 seconds, under 1 MB).") }
+            var components = URLComponents(string: "https://www.youtube.com/watch?v=VaneTest001")!
+            components.fragment = #"segments=[{"category":"sponsor","actionType":"skip","segment":[3,8]}]"#
+            guard let url = components.url else { throw Failure("Invalid segment fixture URL.") }
+            let web = tab.web
+            web.loadHTMLString("""
+                <!doctype html><title>Segment fixture</title>
+                <div id="movie_player" class="html5-video-player">
+                <div class="html5-video-container"><video class="html5-main-video video-stream" muted playsinline
+                     width="480" height="270" src="data:video/mp4;base64,\(video.base64EncodedString())"></video></div>
+                <div class="ytp-chrome-bottom"><div class="ytp-progress-bar" style="height:10px;width:480px"></div>
+                <div class="ytp-right-controls" style="height:40px;width:240px"></div></div></div>
+                <script>
+                const clip = document.querySelector('video');
+                window.seeks = [];
+                clip.addEventListener('seeking', () => window.seeks.push(clip.currentTime));
+                </script>
+                """, baseURL: url)
+            try await wait("segment fixture loads") { !web.isLoading && web.title == "Segment fixture" }
+            try await waitJavaScript("test clip metadata", in: web, script: "document.querySelector('video').duration >= 10")
+            try await waitJavaScript("segment controls", in: web,
+                                     script: "!!document.querySelector('[id*=sponsorBlock i], [class*=sponsorBlock i]')")
+            let result = try await evaluate("""
+                const video = document.querySelector('video');
+                video.muted = true;
+                await video.play();
+                return 'playing';
+                """, in: web)
+            guard result == "playing" else { throw Failure("Video failed to start.") }
+            defer { web.pauseAllMediaPlayback(completionHandler: nil) }
+            try await waitJavaScript("extension seeks to the segment end", in: web,
+                                     script: "window.seeks.some(time => Math.abs(time - 8) < 0.3)", seconds: 7)
+            record(label + " segment", .verified, "Observed a seek to 8 seconds for a local 3–8 second preview segment.")
         }
 
         private func popup(_ context: WKWebExtensionContext, tab: Tab, label: String, expected: String) async -> WKWebView? {
             do {
                 guard let profileID, let window = store?.window, let content = window.contentView else { throw Failure("No browser anchor window.") }
                 let host = ExtensionHost.host(for: profileID)
-                guard let action = host.action(context, for: tab), action.presentsPopup,
-                      let web = action.popupWebView else { throw Failure("WebKit exposes no action popup for this context.") }
                 window.makeKeyAndOrderFront(nil)
-                NSApp.activate()
-                try await wait(label + " parent foreground") { NSApp.isActive && window.isVisible && window.isKeyWindow }
+                try await wait(label + " parent foreground") {
+                    if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+                    if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+                    return NSApp.isActive && window.isVisible && window.isKeyWindow
+                }
+                guard let action = host.action(context, for: tab),
+                      let web = host.popupWebView(for: action) else { throw Failure("WebKit exposes no action popup for this context.") }
                 let anchor = NSView(frame: NSRect(x: content.bounds.maxX - 48, y: content.bounds.maxY - 44, width: 28, height: 28))
                 content.addSubview(anchor)
                 popupAnchors.append(anchor)
@@ -726,12 +1003,14 @@ import WebKit
     /// Loopback-only bounded fixture server; it never serves user files or credentials.
     @MainActor private final class Server {
         let listener: NWListener
+        let video: Data?
         var port: UInt16?
         var error: String?
         var requests: [String: Int] = [:]
         private var connections: [NWConnection] = []
 
-        init() throws {
+        init(video: Data?) throws {
+            self.video = video
             let parameters = NWParameters.tcp
             parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
             listener = try NWListener(using: parameters)
@@ -773,6 +1052,58 @@ import WebKit
                     body = "<title>Vane ad fixture</title><body><h1>Controlled ad-path check</h1><script src='/allowed-by-fixture.js'></script><script src='/88/tag.min.js'></script></body>"
                 } else if path == "/block-check" {
                     body = "<title>Vane DNR fixture</title><body><h1>Controlled DNR check</h1><script src='/allowed-by-fixture.js'></script><script src='/blocked-by-fixture.js'></script></body>"
+                } else if path == "/speed-check" {
+                    let payload = self.video?.base64EncodedString() ?? ""
+                    body = "<title>Vane playback fixture</title><body><video muted controls width='320' height='180' src='data:video/mp4;base64,\(payload)'></video></body>"
+                } else if path == "/capture-check" {
+                    body = "<title>Vane capture fixture</title><body><div style='height:2400px;background:linear-gradient(white,teal)'>Tall page</div><p>End of page</p></body>"
+                } else if path == "/cookie-check" {
+                    body = "<title>Banner fixture</title><body><main>Control</main><aside id='cookie-notice'>Cookie notice</aside></body>"
+                } else if path == "/writing-check" {
+                    body = """
+                    <!doctype html><title>Writing fixture</title>
+                    <textarea autofocus spellcheck="true" rows="12" cols="64">This are a example sentence with a mistake.</textarea>
+                    """
+                } else if path == "/test-form" {
+                    body = """
+                    <!doctype html><title>Vane test form</title>
+                    <style>body{font:18px system-ui;margin:60px auto;width:520px}
+                    input,label{display:block;width:100%}input,button{font:inherit;padding:12px;margin:10px 0 24px}</style>
+                    <h1>Sign in</h1>
+                    <form id="form" method="post" action="/test-form">
+                    <label>Username<input id="username" autocomplete="username" required></label>
+                    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+                    <button>Sign in</button></form>
+                    <button id="clear">Clear</button> <button id="signup">Create account form</button>
+                    <button id="done">Finish test</button>
+                    <p id="result">Empty</p>
+                    <script>
+                    const field = id => document.getElementById(id);
+                    field('form').onsubmit = event => {
+                      event.preventDefault();
+                      field('form').hidden = true;
+                      field('result').textContent = 'Local success. No data sent.';
+                    };
+                    field('clear').onclick = () => { field('form').reset(); field('form').hidden = false; };
+                    field('signup').onclick = () => {
+                      const creating = field('password').autocomplete !== 'new-password';
+                      field('password').autocomplete = creating ? 'new-password' : 'current-password';
+                      document.querySelector('h1').textContent = document.querySelector('form button').textContent =
+                        creating ? 'Create account' : 'Sign in';
+                      field('signup').textContent = creating ? 'Sign in form' : 'Create account form';
+                      field('clear').click();
+                    };
+                    field('done').onclick = () => { field('done').disabled = true; };
+                    setInterval(() => {
+                      if (field('form').hidden) return;
+                      const user = field('username').value, pass = field('password').value;
+                      const match = user === 'vane-test' && pass === 'fixture-only-42';
+                      if (match) field('result').dataset.matched = 'yes';
+                      field('result').textContent = match ? 'Both test values match' :
+                        user && pass ? 'Both fields populated' : user || pass ? 'One field populated' : 'Empty';
+                    }, 200);
+                    </script>
+                    """
                 } else if path == "/login" {
                     body = "<title>Vane login fixture</title><body><h1>Sign in</h1><form action='/page' method='get'><label>Username <input id='username' name='username' type='text' autocomplete='username'></label> <label>Password <input id='password' name='password' type='password' autocomplete='current-password'></label> <button type='submit'>Sign in</button></form></body>"
                 } else {

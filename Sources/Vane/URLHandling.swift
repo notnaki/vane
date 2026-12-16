@@ -36,10 +36,17 @@ import AppKit
     ///
     /// The rules are asked per url rather than for the batch: three links arriving together
     /// can perfectly well belong in three different places, which is the point of having them.
-    package static func open(_ urls: [URL], onReady: (@MainActor ([URL]) -> Void)? = nil) {
+    /// `sender`: the bundle id of the app that sent the urls, so a site web app's "Open in
+    /// Vane" is not routed straight back to it.
+    package static func open(_ urls: [URL], sender: String? = nil, onReady: (@MainActor ([URL]) -> Void)? = nil) {
         AppLifecycle.shared.afterBootstrap {
             if let onReady { onReady(urls) }
-            else { LinksHooks.openURLs(urls) }
+            else {
+                // A link to a site installed with Add to Dock opens that app, before Air
+                // Traffic or Little Vane get a say.
+                let rest = urls.filter { !WebApps.open($0, from: sender) }
+                if !rest.isEmpty { LinksHooks.openURLs(rest) }
+            }
         }
     }
 
@@ -60,9 +67,11 @@ import AppKit
         // so only Sendable values (a String, an array of URLs) cross onto the main actor.
         @objc func getURL(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
             let raw = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue
+            let pid = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value
             MainActor.assumeIsolated {
                 guard let raw, let url = URLHandling.normalize(raw) else { return }
-                URLHandling.open([url])
+                let sender = pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+                URLHandling.open([url], sender: sender)
             }
         }
     }

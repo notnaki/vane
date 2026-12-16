@@ -255,6 +255,20 @@ struct PreviewsPane: View {
 
 // MARK: - Profiles
 
+/// Use the Library's existing Space editor, never a private window's Archive fallback.
+struct ManageSpacesButton: View {
+    var body: some View {
+        Button("Manage Spaces…") {
+            let store = TabStore.all.last { !$0.isPrivate && !$0.isLittle && !$0.isParked && $0.window != nil }
+                ?? Windows.open()
+            store.window?.makeKeyAndOrderFront(nil)
+            Library.open(.spaces, in: store)
+        }
+        .fixedSize()
+        .help("Open all Spaces in the Library in a regular browser window")
+    }
+}
+
 struct ProfilesPane: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @ObservedObject var selection: SettingsSelection
@@ -291,8 +305,8 @@ struct ProfilesPane: View {
 
     var body: some View {
         Pane {
-            Text("Profiles keep your browsing separate — history, logins, cookies and "
-                 + "extensions. A Space lives in exactly one Profile.")
+            Text("Profiles keep logins, history and extensions separate. Spaces group tabs inside a profile. "
+                 + "Spaces in the same profile share logins and history.")
                 .font(Look.text)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -305,22 +319,27 @@ struct ProfilesPane: View {
                 // the two columns read as one layout rather than a card and a stack.
                 list.frame(width: 200).frame(maxHeight: .infinity)
                 VStack(alignment: .leading, spacing: Look.inset * 1.5) {
+                    SettingsSection("Spaces in \(profile.name)") {
+                        spacesCard
+                        HStack {
+                            Text("Edit names, icons and themes in the Library.")
+                                .font(Look.footnote).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            ManageSpacesButton()
+                        }.padding(.horizontal, Look.cardInset)
+                    }
+                    SettingsSection("Profile details") { identity }
                     searchCard
                     downloadsCard
                     SettingsSection("Your Data and Settings") { data }
-                    DisclosureGroup("Manage Profile and Spaces") {
-                        VStack(alignment: .leading, spacing: 12) {
-                            identity
-                            spacesCard
-                        }
-                        .padding(.top, 10)
-                    }
-                    .font(Look.text)
-                    .padding(.horizontal, Look.cardInset)
                 }
             }
         }
         .onAppear { reload() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if SettingsWindow.holds(note.object as? NSWindow) { spaces = manager.spaces(for: profile.id) }
+        }
         // Not `renaming = nil` here: creating a profile selects it *and* opens its row for
         // renaming, and this fires after both.
         .onChange(of: selected) { reload() }
@@ -437,7 +456,7 @@ struct ProfilesPane: View {
                     .onSubmit { manager.rename(profile.id, to: name); rebuild() }
                     .settingsField().frame(width: 200)
             }
-            SettingsRow("Colour") {
+            SettingsRow("Profile color") {
                 HStack(spacing: Look.inset) {
                     ForEach(ProfileManager.palette, id: \.self) { hex in
                         // A button, so the keyboard and VoiceOver reach it, drawn as the plain swatch.
@@ -464,11 +483,10 @@ struct ProfilesPane: View {
             ForEach(spaces) { space in
                 SettingsRow(space.name) {
                     Button {
-                        // The sidebar's own Delete Space, minus the alert: the pages go to
-                        // the Archive and the folder shape is forgotten. This used to call
-                        // `deleteSpace` bare, which dropped both.
+                        guard confirm("Delete the Space “\(space.name)”?", "Delete",
+                                      "Its tabs and pinned tabs will move to the Archive.") else { return }
                         Task { @MainActor in
-                            _ = await Spaces.deleteAsync(space.id, in: profile.id)
+                            _ = await Spaces.deleteAsync(space.id, in: space.profileID)
                             reload(); rebuild()
                         }
                     } label: { Image(systemName: "minus.circle") }

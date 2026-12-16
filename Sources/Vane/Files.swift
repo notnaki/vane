@@ -184,6 +184,7 @@ extension Tab {
         if VanePage.route(url, from: .web) == .refuse { return }
         leaveEasel()
         leaveVanePage()
+        leaveExtensionPage(for: url)
         // Before the load, not after it: `didStartProvisionalNavigation` is a runloop turn
         // away and `WKWebView.url` is further still, and the width of that gap is the whole
         // point of the flag. See `Tab.hasEverLoaded`.

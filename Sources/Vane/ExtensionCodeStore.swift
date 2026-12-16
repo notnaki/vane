@@ -21,6 +21,13 @@ package struct ExtensionCodeStore: Sendable {
         package var integratedCapabilities: Set<String>? = nil
         package var safari: SafariExtensionSource? = nil
         package var store: ChromeWebStore? = nil
+        // Older installs retain their original scheme: changing origin strands IndexedDB and localStorage.
+        package var usesSafariWebExtensionScheme: Bool? = nil
+        // Some packages recognize their own popup by a runtime-ID/path suffix.
+        // Keep the UUID prefix for per-install isolation. Never derive this from sync input.
+        package var storeHostSuffix: String? = nil
+        package var pageHost: String { identity.lowercased() + (storeHostSuffix.map { "." + $0 } ?? "") }
+        package var installedAt: Date? = nil
         // Approval of error callbacks only; never native-host authorization.
         package var nativeMessagingErrorCompatibilityVersion: Int? = nil
         // Cloud entity identity is distinct from an existing local runtime/storage identity.
@@ -98,6 +105,7 @@ package struct ExtensionCodeStore: Sendable {
               records.allSatisfy({ key, record in
                   UUID(uuidString: record.identity) != nil && UUID(uuidString: record.revision) != nil
                       && (record.iCloudIdentity.map { UUID(uuidString: $0) != nil } ?? true)
+                      && (record.storeHostSuffix.map(ChromeWebStore.validID) ?? true)
                       && (record.iCloudStoreID.map(ChromeWebStore.validID) ?? true)
                       && (record.safari.map { $0.isValid && $0.key == key } ?? !key.hasPrefix("/safari-extension/"))
                       && (record.store.map { $0.isValid && $0.key == key && record.safari == nil } ?? !key.hasPrefix("/chrome-web-store/"))

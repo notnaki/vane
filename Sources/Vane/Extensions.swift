@@ -4,6 +4,7 @@ import Combine
 import Darwin
 import SwiftUI
 import WebKit
+import NaturalLanguage
 import VaneCore
 
 // MARK: - Wiring (read this before touching Engine.swift)
@@ -145,6 +146,27 @@ import VaneCore
         host.saveManagement()
     }
 
+    /// Update recovery metadata only after committing the inactive package index.
+    /// A leftover identifier alone would recreate the old installation on startup.
+    package static func retireICloudPath(_ old: String, replacingWith path: String?, identity: String,
+                                         profile: UUID, defaults: UserDefaults) {
+        let idsKey = ProfileManager.defaultsKey(identifiersKey, profile)
+        var ids = defaults.dictionary(forKey: idsKey) as? [String: String] ?? [:]
+        if ids.removeValue(forKey: old) != nil {
+            if let path { ids[path] = identity }
+            defaults.set(ids, forKey: idsKey)
+        }
+        let labelsKey = ProfileManager.defaultsKey(namesKey, profile)
+        var names = defaults.dictionary(forKey: labelsKey) ?? [:]
+        names.removeValue(forKey: old)
+        defaults.set(names, forKey: labelsKey)
+        if path == nil {
+            let key = ProfileManager.defaultsKey(schemeIDsKey, profile)
+            let hosts = defaults.stringArray(forKey: key) ?? []
+            defaults.set(hosts.filter { $0 != identity && !$0.hasPrefix(identity + ".") }, forKey: key)
+        }
+    }
+
     /// Do not create a host here: import must never start an extension or initialize
     /// WebKit for an otherwise unopened profile. Normal startup observes disabled keys.
     package static func reloadICloudInstallations(profileID: UUID) throws {
@@ -198,6 +220,12 @@ import VaneCore
     @Published package private(set) var loaded: [(path: String, context: WKWebExtensionContext)] = []
 
     package var installed: [WKWebExtensionContext] { loaded.map(\.context) }
+
+    package static func ownsPage(_ url: URL, context: WKWebExtensionContext) -> Bool {
+        let base = context.baseURL
+        return url.scheme == base.scheme && url.host == base.host && url.port == base.port
+            && url.user == nil && url.password == nil
+    }
 
     /// An installed extension that is not running: turned off, or waiting on a fix.
     package struct Inactive: Identifiable {
@@ -573,6 +601,7 @@ import VaneCore
 
     /// Security-scoped bookmarks, isolated by profile.
     static let baseKey = "extensionFolders"
+    static let schemeIDsKey = "extensionSafariSchemeIDs"
     static let identifiersKey = "extensionIdentifiers"
     package static let namesKey = "extensionNames"
     package nonisolated static let disabledKey = "extensionDisabled"
@@ -586,6 +615,12 @@ import VaneCore
     package var contextIdentifiers: [String: String] {
         get { UserDefaults.vane.dictionary(forKey: ProfileManager.defaultsKey(Self.identifiersKey, profileID)) as? [String: String] ?? [:] }
         set { UserDefaults.vane.set(newValue, forKey: ProfileManager.defaultsKey(Self.identifiersKey, profileID)) }
+    }
+
+    // Recover the origin alongside contextIdentifiers if the installation index is damaged.
+    package var safariSchemeIDs: Set<String> {
+        get { Set(UserDefaults.vane.stringArray(forKey: ProfileManager.defaultsKey(Self.schemeIDsKey, profileID)) ?? []) }
+        set { UserDefaults.vane.set(newValue.sorted(), forKey: ProfileManager.defaultsKey(Self.schemeIDsKey, profileID)) }
     }
 
     package var contextBookmarks: [String: Data] {
@@ -689,10 +724,14 @@ import VaneCore
         if let view, context.action(for: shim)?.presentsPopup == true {
             anchors[ActionKey(context, tab)] = WeakView(view: view)
         }
+        if let action = context.action(for: shim), action.isEnabled { _ = popupWebView(for: action) }
         context.performAction(for: shim)
-        if let action = context.action(for: shim), action.isEnabled, action.presentsPopup, let web = action.popupWebView {
-            userAgent.track(web)
-        }
+    }
+
+    package func popupWebView(for action: WKWebExtension.Action) -> WKWebView? {
+        guard action.presentsPopup, let web = action.popupWebView else { return nil }
+        userAgent.track(web)
+        return web
     }
 
     /// Presentation ownership is separate from the SDK action's view ownership.
@@ -821,7 +860,7 @@ import VaneCore
     }
 
     /// Every installed extension's page host in this profile, running or not.
-    package var extensionHosts: Set<String> { Set(records.values.map { $0.identity.lowercased() }) }
+    package var extensionHosts: Set<String> { Set(records.values.map(\.pageHost)) }
 
     package func path(of context: WKWebExtensionContext) -> String? {
         loaded.first { $0.context === context }?.path
@@ -989,7 +1028,7 @@ import VaneCore
                 }
                 tabPositions[tab.id] = position
                 let state = tab.title + "\u{0}" + (tab.currentURL?.absoluteString ?? "")
-                    + "\u{0}" + (tab.loading ? "L" : "")
+                    + "\u{0}" + (tab.extensionLoading ? "L" : "")
                 let previous = tabState.updateValue(state, forKey: tab.id)
                 if let previous, previous != state {
                     controller.didChangeTabProperties([.title, .URL, .loading], for: shim)
@@ -1268,6 +1307,15 @@ import VaneCore
     }
 
     package func closePages(for context: WKWebExtensionContext) {
+        for store in TabStore.all where store.profileID == profileID {
+            for tab in store.everyTab where tab.extensionPageContext === context {
+                if tab.kind == .today && store.tabs.contains(where: { $0 === tab }) {
+                    store.close(tab.id, byScript: true)
+                } else {
+                    tab.navigate(to: URL(string: "about:blank")!)
+                }
+            }
+        }
         for key in Array(pageUI.keys) where pageUI[key]?.context === context {
             pageUI.removeValue(forKey: key)?.invalidate()
         }
@@ -1429,6 +1477,12 @@ extension View {
 // edit), so these wrap them. Both hold their subject weakly: the tables in ExtensionHost
 // own the adapters, and a dead subject just makes every accessor return its default.
 
+private extension Tab {
+    // WKWebView starts loading before didStartProvisionalNavigation updates
+    // the row. A just-created tab must not advertise an injectable document yet.
+    var extensionLoading: Bool { loading || existingWeb?.isLoading == true }
+}
+
 /// A Vane `Tab`, as an extension sees it.
 @MainActor package final class ExtTab: NSObject, WKWebExtensionTab {
     package private(set) weak var tab: Tab?
@@ -1506,7 +1560,29 @@ extension View {
 
     package func title(for context: WKWebExtensionContext) -> String? { accessible ? tab?.title : nil }
 
-    package func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { accessible && !(tab?.loading ?? false) }
+    /// Return only a language, never page text. Work in an isolated world,
+    /// without waking a discarded tab or consulting frames or form controls.
+    package func detectWebpageLocale(for context: WKWebExtensionContext) async throws -> Locale? {
+        guard let web = webView(for: context), !web.isLoading, let url = web.url,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              [.grantedExplicitly, .grantedImplicitly].contains(context.permissionStatus(for: url, in: self)),
+              let tab, !tab.isPrivate || context.hasAccessToPrivateData else { return nil }
+        let generation = tab.readingDocumentGeneration
+        let sample = try await web.callAsyncJavaScript("""
+            if (location.href !== expectedURL) return null;
+            const lang = document.documentElement?.lang?.trim() || '';
+            if (/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(lang)) return [lang.split('-')[0], ''];
+            return ['', (document.body?.innerText || '').slice(0, 4096)];
+            """, arguments: ["expectedURL": url.absoluteString], in: nil, contentWorld: .defaultClient) as? [String]
+        guard webView(for: context) === web, web.url == url, generation == tab.readingDocumentGeneration,
+              [.grantedExplicitly, .grantedImplicitly].contains(context.permissionStatus(for: url, in: self)),
+              let sample, sample.count == 2 else { return nil }
+        if !sample[0].isEmpty { return Locale(identifier: sample[0]) }
+        guard let language = NLLanguageRecognizer.dominantLanguage(for: sample[1]) else { return nil }
+        return Locale(identifier: language.rawValue)
+    }
+
+    package func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { accessible && !(tab?.extensionLoading ?? false) }
 
     package func isSelected(for context: WKWebExtensionContext) -> Bool {
         guard accessible, let tab, let store else { return false }

@@ -5,28 +5,52 @@ import SwiftUI
 import VaneSettingsKit
 
 struct AppearancePane: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var selection: SettingsSelection
+    private let themes = BrowserThemes.shared
     @AppStorage(Look.interfaceStyleKey, store: .vane) private var interfaceStyle = "default"
-    @AppStorage(BrowserPageFrame.hiddenKey, store: .vane) private var hidesPageFrame = false
     @AppStorage(SpaceFooterPreferences.showIconsKey, store: .vane) private var showSpaceIcons = true
     @AppStorage(SpaceFooterPreferences.iconScaleKey, store: .vane) private var spaceIconScale = 1.0
     @AppStorage(TabRowGlyph.favouriteGoHomeKey, store: .vane) private var favouriteGoHome = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.inset * 1.5) {
-            SettingsSection("Interface") {
-                SettingsCard {
-                    SettingsRow("Hide page frame", icon: "rectangle.inset.filled", tint: .blue) {
-                        Toggle("Hide page frame", isOn: $hidesPageFrame).labelsHidden()
+            let palette = themes.separate ? selection.editingPalette ?? scheme : scheme
+            BrowserLookSettings()
+            SettingsCard {
+                Button {
+                    selection.id = "appearanceColors"
+                } label: {
+                    SettingsRow("Colors", icon: "paintpalette.fill", tint: .pink) {
+                        if let color = themes[palette == .dark].sidebarColor {
+                            Circle().fill(color.color).frame(width: 14, height: 14)
+                                .overlay(Circle().strokeBorder(.secondary.opacity(0.5)))
+                                .accessibilityHidden(true)
+                        }
+                        Text(themes.usesSpaceColors ? "Per Space" : "Global").foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
                     }
-                    SettingsRow("Interface style", icon: "rectangle.compress.vertical", tint: .gray) {
-                        Picker("Interface style", selection: $interfaceStyle) {
-                            Text("Default").tag("default")
-                            Text("Streamlined").tag("streamlined")
-                            Text("Mac").tag("mac")
-                        }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                            .help("Streamlined tightens the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, system colours, and a roomier top row. Applies the next time Vane opens.")
-                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Colors")
+                .accessibilityValue(themes.usesSpaceColors ? "Per Space" : "Global")
+                .help("Customize sidebar, accent, command bar and empty page colors")
+                SettingsRow("Interface style", icon: "rectangle.compress.vertical", tint: .gray) {
+                    Picker("Interface style", selection: $interfaceStyle) {
+                        Text("Default").tag("default")
+                        Text("Streamlined").tag("streamlined")
+                        Text("Mac").tag("mac")
+                    }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                        .onChange(of: interfaceStyle) { Look.interfaceStyle.update(interfaceStyle) }
+                        .help("Streamlined uses smaller sidebar text and tighter spacing in the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, system colours, and a roomier top row; switching to or from Mac applies the next time Vane opens.")
+                }
+                SettingsRow("Window Border", icon: "rectangle.inset.filled", tint: .blue) {
+                    WindowBorderSettings(scheme: palette, themes: themes)
+                }
+                BackgroundSettings(scheme: palette, themes: themes)
+                SettingsRow("Fonts", icon: "textformat", tint: .purple) {
+                    WebFontSettings()
                 }
             }
             SettingsSection("Sidebar") {
@@ -63,8 +87,97 @@ struct AppearancePane: View {
             SettingsCard {
                 AppIconSettings()
             }
+            HStack {
+                Spacer()
+                Button("Reset Browser Theme") {
+                    selection.editingPalette = nil
+                    themes.reset()
+                    BrowserAppearance.system.apply()
+                }
+                .help("Restore System mode, Space colors and default window border. Saved Space themes stay intact.")
+            }
         }
         .padding(.top, Look.inset * 2)
+    }
+}
+
+private struct BrowserLookSettings: View {
+    @AppStorage(BrowserAppearance.key, store: .vane) private var appearance = BrowserAppearance.system
+
+    var body: some View {
+        SettingsCard(divided: false) {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Browser defaults").font(.headline)
+                    Text("Applies to all windows. A Space can override Light or Dark.")
+                        .font(Look.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                modes
+            }
+            .padding(Look.cardInset)
+        }
+    }
+
+    private var modes: some View {
+        HStack(spacing: 10) {
+            ForEach(BrowserAppearance.allCases, id: \.self) { mode in
+                let selected = appearance == mode
+                Button {
+                    appearance = mode
+                    mode.apply()
+                } label: {
+                    VStack(spacing: 4) {
+                        preview(mode)
+                            .frame(width: 80, height: 56)
+                            .clipShape(.rect(cornerRadius: 8))
+                            .padding(3)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                                    .opacity(selected ? 1 : 0)
+                            }
+                            .accessibilityHidden(true)
+                        Text(mode.rawValue.capitalized)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .animation(Motion.reduced ? nil : Look.quick, value: appearance)
+    }
+
+    private func preview(_ mode: BrowserAppearance) -> some View {
+        HStack(spacing: 0) {
+            if mode != .dark { miniature(dark: false) }
+            if mode != .light { miniature(dark: true) }
+        }
+    }
+
+    private func miniature(dark: Bool) -> some View {
+        LinearGradient(colors: dark ? [.indigo, .blue, .black] : [.cyan, .yellow.opacity(0.35), .blue],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color(white: dark ? 0.24 : 0.99))
+                    .overlay(alignment: .topLeading) {
+                        HStack(spacing: 2) {
+                            Circle().fill(.red).frame(width: 3, height: 3)
+                            Circle().fill(.yellow).frame(width: 3, height: 3)
+                            Circle().fill(.green).frame(width: 3, height: 3)
+                            Capsule().stroke(.gray.opacity(0.5)).frame(width: 52, height: 6).padding(.leading, 6)
+                        }
+                        .frame(height: 3)
+                        .fixedSize()
+                        .padding(5)
+                    }
+                    .shadow(radius: 2)
+                    .offset(x: 8, y: 14)
+            }
+            .clipped()
     }
 }
 

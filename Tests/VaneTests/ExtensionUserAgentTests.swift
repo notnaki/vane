@@ -106,7 +106,7 @@ import XCTest
         try await NativeFixtureProfileCleanup.release(released)
     }
 
-    private func install(version: Int, in targetProfile: UUID? = nil, module: Bool = false, generated: Bool = false, workerPath: String = "background.js", hashbang: Bool = false, strict: Bool = false, reusePage: Bool = false, cycle: Bool = false, importsDependency: Bool = false, pageBackground: Bool = false) async throws -> WKWebExtensionContext {
+    private func install(version: Int, in targetProfile: UUID? = nil, module: Bool = false, generated: Bool = false, workerPath: String = "background.js", hashbang: Bool = false, strict: Bool = false, reusePage: Bool = false, cycle: Bool = false, importsDependency: Bool = false, pageBackground: Bool = false, popupContent: String = "") async throws -> WKWebExtensionContext {
         #if DEBUG
         backgroundObservations.removeAll()
         #endif
@@ -144,7 +144,7 @@ import XCTest
               aliases: String(chrome.runtime.id === browser.runtime.id), strict: String(strictAtStartup),
               url: sourceURL, workerURL: self.location.href, entryRuns: String(globalThis.vendorEntryExecutions ?? 1), revision: globalThis.packageRevision ?? 'initial', cache: self.registration?.updateViaCache ?? 'none', scope: self.registration?.scope ?? 'none', activeURL: self.registration?.active?.scriptURL ?? 'none', dependencyURL: globalThis.dependencyURL ?? 'none'}));
             """).utf8).write(to: workerURL)
-        try Data("<title>UA fixture</title><script src='popup.js'></script>".utf8)
+        try Data("<title>UA fixture</title><script src='popup.js'></script>\(popupContent)".utf8)
             .write(to: folder.appendingPathComponent("popup.html"))
         try Data("""
             window.startupUserAgent = navigator.userAgent;
@@ -164,8 +164,9 @@ import XCTest
     }
 
     private func popup(_ context: WKWebExtensionContext, for tab: Tab? = nil) async throws -> (WKWebExtension.Action, WKWebView) {
-        let action = try XCTUnwrap(ExtensionHost.host(for: profile).action(context, for: tab))
-        let web = try XCTUnwrap(action.popupWebView)
+        let host = ExtensionHost.host(for: profile)
+        let action = try XCTUnwrap(host.action(context, for: tab))
+        let web = try XCTUnwrap(host.popupWebView(for: action))
         let deadline = ContinuousClock.now + .seconds(10)
         while ContinuousClock.now < deadline {
             if !web.isLoading {
@@ -279,5 +280,25 @@ import XCTest
             action.closePopup()
             ExtensionHost.host(for: profile).remove(context)
         }
+    }
+
+    func testPopupIframeLoadsWithCustomUserAgent() async throws {
+        let userAgent = "Vane Extension Frame Fixture/1"
+        Settings.userAgent = userAgent
+        try Data("<title>Frame fixture</title>".utf8).write(to: folder.appendingPathComponent("frame.html"))
+        let context = try await install(version: 3, popupContent: "<iframe src='frame.html'></iframe>")
+        let (action, web) = try await popup(context)
+        defer { action.closePopup() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline {
+            let title = try await web.evaluateJavaScript("document.querySelector('iframe').contentDocument?.title")
+            if title as? String == "Frame fixture" {
+                let identity = try await web.evaluateJavaScript("window.startupUserAgent")
+                XCTAssertEqual(identity as? String, userAgent)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTFail("The extension iframe did not load")
     }
 }

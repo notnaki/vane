@@ -11,8 +11,15 @@ package struct SpaceChromeTheme: Equatable {
     var system = false
 
     package init(primary: ThemeColor? = nil) { self.primary = primary }
-    package init(space: Space?, fallback: String) {
-        primary = space.flatMap { Spaces.palette(of: $0).first } ?? ThemeColor(hex: fallback)
+    var sidebar: ThemeColor?
+
+    @MainActor package init(space: Space?, fallback: String, dark: Bool? = nil) {
+        let systemDark = dark ?? (NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        let colors = BrowserThemes.shared[space?.appearance.map { $0 == "dark" } ?? systemDark]
+        sidebar = colors.usesSpaceColors
+            ? space.flatMap { Spaces.palette(of: $0).first } ?? ThemeColor(hex: fallback)
+            : colors.sidebarColor
+        primary = ThemeColor(hex: colors.accent) ?? sidebar
     }
 
     private func tone(_ lightness: Double, saturation: Double = 1) -> Color {
@@ -96,11 +103,13 @@ extension EnvironmentValues {
 
 /// Native floating panels need the same window-local context as the main SwiftUI tree.
 private struct SpaceChromeModifier: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
     @ChromeObserved var store: TabStore
     @ProfileChromeObserved private var profiles = ProfileManager.shared
 
     func body(content: Content) -> some View {
-        let theme = SpaceChromeTheme(space: store.chromeSpace, fallback: store.profile.colorHex)
+        let theme = SpaceChromeTheme(space: store.chromeSpace, fallback: store.profile.colorHex,
+                                     dark: scheme == .dark)
         content.environment(\.spaceChromeTheme, theme)
             .tint(theme.accent)
             .accentColor(theme.accent)

@@ -165,15 +165,28 @@ import SwiftUI
 
 /// An empty layer-backed view whose layer ancestry finds the surface it sits in for
 /// `LayerSlide.movingLayers`. Put it in the surface's `.background`.
+///
+/// The view takes the clicks on its frame. A surface that keeps that frame over the page
+/// while hidden says when to let them by.
 struct LayerSlideMarker: NSViewRepresentable {
+    /// Asked at each click, so nothing updates as the surface hides.
+    var passesClicks: @MainActor (NSWindow?) -> Bool = { _ in false }
     let register: (NSView) -> Void
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+        let view = LayerSlideMarkerView()
+        view.passesClicks = passesClicks
         view.wantsLayer = true
         register(view)
         return view
     }
 
     func updateNSView(_ view: NSView, context: Context) {}
+}
+
+private final class LayerSlideMarkerView: NSView {
+    var passesClicks: @MainActor (NSWindow?) -> Bool = { _ in false }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        passesClicks(window) ? nil : super.hitTest(point)
+    }
 }
