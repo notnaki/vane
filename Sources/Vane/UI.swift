@@ -754,7 +754,6 @@ private struct SidebarSlideInertness: ViewModifier {
 /// Width changes relayout the surface without rebuilding its sidebar content.
 private struct SidebarSurfaceLayout: ViewModifier {
     @WindowSidebarWidth private var width
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let store: TabStore
     let visible: Bool
     let floating: Bool
@@ -772,7 +771,8 @@ private struct SidebarSurfaceLayout: ViewModifier {
             .clipShape(.rect(cornerRadius: floating ? Look.floatingSidebarRadius : 0))
             .background {
                 ZStack {
-                    if floating && !store.isPrivate && !reduceTransparency && BrowserThemes.shared.glass {
+                    // Reduce Transparency is the blur view's own job, as it always was.
+                    if floating && !store.isPrivate && BrowserThemes.shared.glass {
                         WindowGlass()
                     }
                     NativeThemeWashCopy(gesture: store.spaceGesture)
@@ -890,8 +890,8 @@ private struct SpaceGroundContent: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    private var glass: Bool { !store.isPrivate && !reduceTransparency && BrowserThemes.shared.glass }
+    /// Under Reduce Transparency the blur view turns opaque by itself, as it always has.
+    private var glass: Bool { !store.isPrivate && BrowserThemes.shared.glass }
 
     var body: some View {
         let here = gesture.outgoing?.space ?? (store.isLittle ? store.chromeSpace : store.swipeSpace)
@@ -958,7 +958,10 @@ struct WebCard: View {
         let colors = BrowserThemes.shared[scheme == .dark]
         return Color(hex: colors.border) ?? chromeTheme.sidebar?.color ?? .gray
     }
-    @ScreenPref(BrowserPageFrame.opacityKey) private var borderOpacity = BrowserPageFrame.defaultOpacity
+    @ScreenPref(BrowserPageFrame.opacityKey) private var storedBorderOpacity: Double? = nil
+    private var borderOpacity: Double {
+        BrowserPageFrame.opacity(stored: storedBorderOpacity, border: BrowserThemes.shared[scheme == .dark].border)
+    }
     private var showsBorder: Bool { gap > 0 }
     private var loadingOnPage: Bool { gap < Look.loadingPill.height + 2 * Look.loadingInset }
     private var radius: CGFloat { showsBorder ? Look.pageRadius : 0 }
@@ -993,7 +996,7 @@ struct WebCard: View {
                                          radius: radius, edgeToEdge: !showsBorder))
         // Paint outwards into the existing inset, never over the document or its controls.
         .background {
-            if showsBorder {
+            if showsBorder, borderOpacity > 0 {
                 // Docked navigation already supplies the leading gutter. Keep thick
                 // borders out from underneath its controls without moving the page.
                 let docked = store.sidebarShown || store.libraryOpen
@@ -1155,7 +1158,7 @@ struct EmptyPane: View {
         // backdrop, otherwise the two tints stack and halve transparency at 50%.
         shape.fill(fill)
             .animation(Motion.reduced ? nil : Look.quick, value: fill)
-            .opacity(glass ? themes.surface(dark: scheme == .dark).backgroundOpacity(glass: true) : 1)
+            .opacity(glass ? themes.surface(dark: scheme == .dark).backgroundOpacity(glass: true, dark: scheme == .dark) : 1)
             .background {
                 if glass { WindowGlass().clipShape(shape) }
             }

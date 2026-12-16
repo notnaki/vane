@@ -4,7 +4,20 @@ struct BrowserPalettes: Codable {
     var base = BrowserColors()
     var dark: BrowserColors?
     var separate = false
-    var glass: Bool? // Absent in older saved palettes.
+    var glass: Bool? // nil until the user picks Solid or Glass.
+}
+
+extension BrowserPalettes {
+    /// Key by key, so one unreadable value falls back alone instead of resetting every colour.
+    init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        func value<T: Decodable>(_ key: CodingKeys) -> T? { (try? saved.decodeIfPresent(T.self, forKey: key)) ?? nil }
+        self.init()
+        base = value(.base) ?? base
+        dark = value(.dark)
+        separate = value(.separate) ?? separate
+        glass = value(.glass)
+    }
 }
 
 @MainActor struct BrowserThemeStore {
@@ -18,14 +31,8 @@ struct BrowserPalettes: Codable {
             // usesSpaceColors retains the inactive Global swatch for each mode.
             saved.dark?.usesSpaceColors = saved.base.usesSpaceColors
             return saved
-        } else {
-            var colors = BrowserColors()
-            colors.sidebar = .init(stored: defaults.string(forKey: "browserThemeColor") ?? "")
-            colors.empty = defaults.string(forKey: "browserEmptyPageColor") ?? ""
-            colors.separateEmpty = defaults.bool(forKey: "browserSeparateEmptyPageColor")
-            colors.border = defaults.string(forKey: "windowBorderColor") ?? ""
-            return BrowserPalettes(base: colors)
         }
+        return BrowserPalettes()
     }
 
     func save(_ palettes: BrowserPalettes) {
@@ -36,8 +43,7 @@ struct BrowserPalettes: Codable {
 
     func clearOverrides() {
         for key in [BrowserPageFrame.hiddenKey, BrowserPageFrame.thicknessKey, BrowserPageFrame.opacityKey,
-                    BrowserAppearance.key, "browserThemeColor", "browserEmptyPageColor",
-                    "browserSeparateEmptyPageColor", "windowBorderColor"] {
+                    BrowserAppearance.key] {
             defaults.removeObject(forKey: key)
         }
     }

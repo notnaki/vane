@@ -40,18 +40,62 @@ final class BrowserThemesTests: XCTestCase {
         }
     }
 
-    func testBackgroundStyleIsIndependentOfColorSource() throws {
+    func testBackgroundStyleIsIndependentOfColorSource() {
         var colors = BrowserColors()
         for perSpace in [true, false] {
             colors.usesSpaceColors = perSpace
             colors.transparency = 0.75
-            XCTAssertEqual(colors.backgroundOpacity(glass: false), 1)
-            XCTAssertEqual(colors.backgroundOpacity(glass: true), 0.25)
+            XCTAssertEqual(colors.backgroundOpacity(glass: false, dark: true), 1)
+            XCTAssertEqual(colors.backgroundOpacity(glass: true, dark: true), 0.25)
         }
-        let legacy = Data(##"{"sidebar":"#135DB4","opacity":0.5,"accent":"","command":"","border":"","separateEmpty":false,"empty":""}"##.utf8)
-        let restored = try JSONDecoder().decode(BrowserColors.self, from: legacy)
-        XCTAssertEqual(restored.backgroundOpacity(glass: true), 0.2, accuracy: 0.001)
-        XCTAssertEqual(restored.backgroundOpacity(glass: false), 1)
+    }
+
+    /// An update must not change an existing window: unset glass keeps the original wash.
+    @MainActor func testUnsetBackgroundKeepsOriginalGlassWash() throws {
+        let suite = "vane.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let themes = BrowserThemes(defaults: defaults)
+        XCTAssertTrue(themes.glass)
+        let colors = themes[false]
+        XCTAssertNil(colors.transparency)
+        for dark in [false, true] {
+            for strength in [0.0, Look.defaultTint, 1] {
+                XCTAssertEqual(colors.backgroundOpacity(glass: true, dark: dark, strength: strength),
+                               Look.groundOpacity(dark: dark, strength: strength))
+            }
+            XCTAssertEqual(colors.shownTransparency(dark: dark), 1 - Look.groundOpacity(dark: dark))
+        }
+        XCTAssertLessThan(Look.groundOpacity(dark: true, strength: 0), Look.groundOpacity(dark: true, strength: 1))
+        XCTAssertEqual(BrowserPageFrame.opacity(stored: nil, border: ""), 0)
+        XCTAssertEqual(BrowserPageFrame.opacity(stored: nil, border: "#135DB4"), BrowserPageFrame.defaultOpacity)
+        XCTAssertEqual(BrowserPageFrame.opacity(stored: 0.5, border: ""), 0.5)
+
+        themes.glass = false
+        XCTAssertFalse(BrowserThemes(defaults: defaults).glass)
+        themes.glass = true
+        themes[false].transparency = 0.2
+        XCTAssertEqual(BrowserThemes(defaults: defaults)[false].backgroundOpacity(glass: true, dark: true), 0.8,
+                       accuracy: 0.001)
+    }
+
+    @MainActor func testUnreadableKeysFallBackOneByOne() throws {
+        let colors = try JSONDecoder().decode(BrowserColors.self, from: Data(##"{"border":"#135DB4","accent":5}"##.utf8))
+        XCTAssertEqual(colors.border, "#135DB4")
+        XCTAssertEqual(colors.accent, "")
+        XCTAssertTrue(colors.usesSpaceColors)
+        XCTAssertNil(colors.transparency)
+
+        let suite = "vane.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Data(##"{"base":{"sidebar":"#903BA3","separateEmpty":"yes"},"separate":"yes","glass":false}"##.utf8),
+                     forKey: "browserColorPalettes")
+        let themes = BrowserThemes(defaults: defaults)
+        XCTAssertEqual(themes[false].sidebar, .color("#903BA3"))
+        XCTAssertFalse(themes[false].separateEmpty)
+        XCTAssertFalse(themes.separate)
+        XCTAssertFalse(themes.glass)
     }
 
     @MainActor func testColorPreviewOnlyPersistsFinalPalette() throws {
@@ -73,7 +117,7 @@ final class BrowserThemesTests: XCTestCase {
             themes.previewColors(live, dark: true)
         }
         XCTAssertEqual(themes.surface(dark: true), live)
-        XCTAssertEqual(themes.surface(dark: false).transparency, 0.6)
+        XCTAssertNil(themes.surface(dark: false).transparency)
         XCTAssertEqual(BrowserThemes(defaults: defaults)[true], original)
         themes.finishPreview()
         XCTAssertEqual(BrowserThemes(defaults: defaults)[true], live)
@@ -132,15 +176,13 @@ final class BrowserThemesTests: XCTestCase {
         let suite = "vane.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set("#135DB4", forKey: "browserThemeColor")
-        defaults.set(true, forKey: "browserSeparateEmptyPageColor")
-        defaults.set("#12ABCD", forKey: "browserEmptyPageColor")
         let themes = BrowserThemes(defaults: defaults)
+        themes[false].sidebar = .color("#135DB4")
+        themes[false].separateEmpty = true
+        themes[false].empty = "#12ABCD"
         XCTAssertEqual(themes[true], themes[false])
-        XCTAssertEqual(themes[false].sidebar, .color("#135DB4"))
-        XCTAssertTrue(themes[false].separateEmpty)
-        XCTAssertFalse(themes.glass)
-        themes.glass = true
+        XCTAssertTrue(themes.glass)
+        themes.glass = false
         themes.separate = true
         themes[true].accent = "#903BA3"
         themes[true].sidebar = .color("#8E8E93")
@@ -150,7 +192,7 @@ final class BrowserThemesTests: XCTestCase {
         XCTAssertEqual(themes[true], themes[false])
 
         let restored = BrowserThemes(defaults: defaults)
-        XCTAssertTrue(restored.glass)
+        XCTAssertFalse(restored.glass)
         restored.separate = true
         XCTAssertEqual(restored[true].sidebar, .color("#8E8E93"))
         XCTAssertEqual(restored[false].empty, "#12ABCD")
@@ -158,7 +200,7 @@ final class BrowserThemesTests: XCTestCase {
         restored.reset()
         let reset = BrowserThemes(defaults: defaults)
         XCTAssertFalse(reset.separate)
-        XCTAssertFalse(reset.glass)
+        XCTAssertTrue(reset.glass)
         XCTAssertEqual(reset[true], BrowserColors())
         XCTAssertFalse(defaults.bool(forKey: BrowserPageFrame.hiddenKey))
     }

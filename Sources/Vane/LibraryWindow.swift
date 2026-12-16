@@ -2169,7 +2169,8 @@ private struct SpaceCard: View {
     private var ground: some View {
         let systemDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
             .map { $0 == .darkAqua } ?? (scheme == .dark)
-        var wash = ThemeWash.space(space, fallback: store.profile, profiles: profiles.profiles, systemDark: systemDark)
+        var wash = ThemeWash.space(space, fallback: store.profile, profiles: profiles.profiles, systemDark: systemDark,
+                                   glass: BrowserThemes.shared.glass)
         wash.opacity = 1
         return ThemeWashView(wash: wash)
     }

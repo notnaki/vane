@@ -22,14 +22,17 @@ struct BackgroundSettings: View {
                     Footnote("Glass is paused while Reduce Transparency is on in macOS.")
                 } else {
                     let live = themes.binding(for: scheme)
+                    let transparency = Binding {
+                        live.wrappedValue.shownTransparency(dark: scheme == .dark)
+                    } set: { live.wrappedValue.transparency = $0 }
                     SettingsRow(themes.separate ? (scheme == .dark ? "Dark transparency" : "Light transparency") : "Transparency") {
-                        Slider(value: live.transparency, in: 0...1) {
+                        Slider(value: transparency, in: 0...1) {
                             Text("Background transparency")
                         } onEditingChanged: { editing in
                             if !editing { themes.finishPreview() }
                         }
                         .labelsHidden().frame(width: 232)
-                        Text(live.wrappedValue.transparency, format: .percent.precision(.fractionLength(0)))
+                        Text(transparency.wrappedValue, format: .percent.precision(.fractionLength(0)))
                             .monospacedDigit().frame(width: 42, alignment: .trailing)
                     }
                     .padding(.leading, 32)
@@ -52,7 +55,12 @@ struct WindowBorderSettings: View {
         let fallback: Color = palette.usesSpaceColors ? .accentColor : .gray
         return Color(hex: palette.border) ?? palette.sidebarColor?.color ?? fallback
     }
-    @AppStorage(BrowserPageFrame.opacityKey, store: .vane) private var opacity = BrowserPageFrame.defaultOpacity
+    @AppStorage(BrowserPageFrame.opacityKey, store: .vane) private var storedOpacity: Double?
+    private var opacity: Binding<Double> {
+        Binding {
+            BrowserPageFrame.opacity(stored: storedOpacity, border: colors.wrappedValue.border)
+        } set: { storedOpacity = $0 }
+    }
     @AppStorage(BrowserPageFrame.thicknessKey, store: .vane) private var thickness = Double(Look.cardGap)
     @State private var editing = false
 
@@ -63,7 +71,7 @@ struct WindowBorderSettings: View {
                     editing = true
                 } label: {
                     HStack(spacing: 5) {
-                        Circle().fill(preview.opacity(opacity))
+                        Circle().fill(preview.opacity(opacity.wrappedValue))
                             .overlay(Circle().strokeBorder(.secondary.opacity(0.5)))
                             .frame(width: 14, height: 14)
                         Image(systemName: "slider.horizontal.3")
@@ -71,7 +79,14 @@ struct WindowBorderSettings: View {
                 }
                 .accessibilityLabel("Customize window border")
                 .help("Customize window border")
-                .popover(isPresented: $editing) { editor }
+                .popover(isPresented: $editing) {
+                    editor
+                        // A colour choice is a border choice: keep it painting when it later
+                        // goes back to following the sidebar, instead of the untouched 0.
+                        .onChange(of: colors.wrappedValue.border) {
+                            if storedOpacity == nil { storedOpacity = BrowserPageFrame.defaultOpacity }
+                        }
+                }
             }
             Picker("Window Border", selection: $hidden) {
                 Text("No Border").tag(true)
@@ -91,8 +106,8 @@ struct WindowBorderSettings: View {
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
                     Text("Opacity")
-                    Slider(value: $opacity, in: 0...1, step: 0.01) { Text("Opacity") }.labelsHidden()
-                    Text(opacity, format: .percent.precision(.fractionLength(0)))
+                    Slider(value: opacity, in: 0...1, step: 0.01) { Text("Opacity") }.labelsHidden()
+                    Text(opacity.wrappedValue, format: .percent.precision(.fractionLength(0)))
                         .gridColumnAlignment(.trailing)
                 }
                 GridRow {

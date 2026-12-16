@@ -51,19 +51,22 @@ package struct BrowserColors: Codable, Equatable {
         }
     }
 
-    // Older palettes stored the tint opacity before a fixed 40% glass multiplier.
-    private var opacity: Double?
     private var glassTransparency: Double?
-    package var transparency: Double {
-        get { glassTransparency ?? (1 - 0.4 * (opacity ?? 1)) }
-        set {
-            glassTransparency = min(1, max(0, newValue))
-            opacity = nil
-        }
+    /// nil until the user moves the slider: glass then keeps the original wash, whose
+    /// opacity follows the appearance and the Space's tint (`Look.groundOpacity`).
+    package var transparency: Double? {
+        get { glassTransparency }
+        set { glassTransparency = newValue.map { min(1, max(0, $0)) } }
     }
 
-    func backgroundOpacity(glass: Bool) -> Double {
-        glass ? 1 - transparency : 1
+    /// What the transparency slider shows before the user has set one.
+    package func shownTransparency(dark: Bool) -> Double {
+        transparency ?? 1 - Look.groundOpacity(dark: dark)
+    }
+
+    func backgroundOpacity(glass: Bool, dark: Bool, strength: Double = Look.defaultTint) -> Double {
+        guard glass else { return 1 }
+        return transparency.map { 1 - $0 } ?? Look.groundOpacity(dark: dark, strength: strength)
     }
 
     package var accent = ""
@@ -74,6 +77,23 @@ package struct BrowserColors: Codable, Equatable {
 
     package var sidebarColor: ThemeColor? { ThemeColor(hex: globalSwatch) }
     package var accentColor: ThemeColor? { ThemeColor(hex: accent) ?? sidebarColor }
+}
+
+extension BrowserColors {
+    /// Key by key, so one unreadable value falls back alone instead of resetting every colour.
+    package init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        func value<T: Decodable>(_ key: CodingKeys) -> T? { (try? saved.decodeIfPresent(T.self, forKey: key)) ?? nil }
+        self.init()
+        sidebar = value(.sidebar) ?? sidebar
+        previousSidebar = value(.previousSidebar)
+        transparency = value(.glassTransparency)
+        accent = value(.accent) ?? accent
+        command = value(.command) ?? command
+        border = value(.border) ?? border
+        separateEmpty = value(.separateEmpty) ?? separateEmpty
+        empty = value(.empty) ?? empty
+    }
 }
 
 /// One shared palette until the user opts into editing Light and Dark independently.
@@ -125,8 +145,9 @@ package struct BrowserColors: Codable, Equatable {
         preview = nil
     }
 
+    /// Unset means glass: every window had it before Solid existed.
     package var glass: Bool {
-        get { palettes.glass ?? false }
+        get { palettes.glass ?? true }
         set {
             guard newValue != glass else { return }
             palettes.glass = newValue

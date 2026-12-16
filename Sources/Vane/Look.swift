@@ -522,7 +522,7 @@ package enum Look {
     /// flashed headlights.
     ///
     /// Not the Space's ground. `ground` is the Space's own colour — hue kept, tinted by its
-    /// slider — optionally laid over the blurred desktop with the grain on top, so
+    /// slider — laid over the blurred desktop at `groundOpacity` with the grain on top, so
     /// it is translucent, coloured and textured. This one is a flat opaque grey: neutral,
     /// no tint, no grain, nothing behind it. It borrows only `ground`'s two brightnesses,
     /// 14 % in dark and 96 % in light, so the two read as the same room. A page is opaque
@@ -615,6 +615,14 @@ package enum Look {
     package static let defaultTint = 0.8
 
     // MARK: The ground
+
+    /// The usual glass wash, with a smooth stronger range at the slider's upper end.
+    /// A fixed 62% ceiling visibly muted colours compared with Arc at maximum intensity.
+    /// Glass follows this until the user sets a transparency of their own.
+    static func groundOpacity(dark: Bool, strength: Double = defaultTint) -> Double {
+        let base = dark ? 0.62 : 0.78
+        return base + (0.9 - base) * ThemeIntensity.boost(strength)
+    }
 
     /// A tile of static noise, laid over the ground at `grain` × `grainMax`. Arc's themes
     /// have a faint film grain over the wash; this is that, and nothing else.

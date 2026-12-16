@@ -22,7 +22,7 @@ struct ThemeWash: VectorArithmetic {
     /// Resolve gesture endpoints from their captured Spaces, even before SwiftUI has
     /// rendered the first input sample or the newly selected page.
     @MainActor static func space(_ space: Space?, fallback: Profile, profiles: [Profile], systemDark: Bool,
-                                 glass: Bool = false) -> Self {
+                                 glass: Bool) -> Self {
         // Incognito is an opaque black surface, independent of the desktop behind
         // the window and the neutral mixing used by ordinary Space themes.
         if fallback.id == Profile.incognito.id {
@@ -33,9 +33,11 @@ struct ThemeWash: VectorArithmetic {
         // Resolve here so tracking, landing and floating sidebars share the same wash.
         // A browser override must not disappear in a Space whose tint is set to zero.
         let colors = BrowserThemes.shared.surface(dark: dark)
-        // The source controls color, never transparency. Solid always covers the window.
-        let alpha = colors.backgroundOpacity(glass: glass)
-        let grain = (space?.grain ?? 0) * alpha
+        let strength = space?.tint ?? Look.defaultTint
+        // The source controls color, never transparency. Solid always covers the window;
+        // glass keeps the original tint-dependent wash until the user sets a transparency.
+        let alpha = colors.backgroundOpacity(glass: glass, dark: dark, strength: strength)
+        let grain = (space?.grain ?? 0) * (colors.transparency == nil ? 1 : alpha)
         if colors.sidebar == .neutral {
             let white = dark ? 0.14 : 0.96
             return Self(colors: [ThemeColor(red: white, green: white, blue: white)],
@@ -50,13 +52,13 @@ struct ThemeWash: VectorArithmetic {
             let owner = space.flatMap { item in profiles.first { $0.id == item.profileID } } ?? fallback
             palette = [ThemeColor(hex: owner.colorHex) ?? ThemeColor(red: 0.5, green: 0.5, blue: 0.5)]
         }
-        // Darken the default background, not a deliberately authored Space palette.
-        if dark, usesProfile, space?.tint == nil {
+        // A solid window darkens the default background, not a deliberately authored
+        // Space palette. Glass keeps the profile wash every window had before Solid.
+        if dark, !glass, usesProfile, space?.tint == nil {
             palette = palette.map { $0.browserSurface(dark: true) }
             return Self(colors: palette, strength: 1, opacity: alpha, grain: grain)
         }
-        return Self(colors: palette, strength: space?.tint ?? Look.defaultTint,
-                    opacity: alpha, grain: grain, dark: dark)
+        return Self(colors: palette, strength: strength, opacity: alpha, grain: grain, dark: dark)
     }
 
     private init(values: [Double]) { self.values = values }
@@ -399,6 +401,7 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
         let animate = duration > 0 && (target != nil || native != nil)
         target = wash
         grainFadeToken = nil
+        let rate = Float(window?.screen?.maximumFramesPerSecond ?? 60)
         func set(_ layer: CALayer, _ key: String, _ name: String, _ value: Any, _ initial: Any?) {
             let from = animate ? (presentedStart?.values["\(name).\(key)"] ?? initial
                 ?? layer.presentation()?.value(forKeyPath: key) ?? layer.value(forKeyPath: key)) : nil
@@ -418,11 +421,10 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
                     // its endpoint until the owning landing explicitly releases it.
                     animation.fillMode = .forwards
                     animation.isRemovedOnCompletion = false
-                    // Match native Space travel. For ordinary color fades let
-                    // Core Animation choose the display's power-efficient rate.
-                    let rate = Float(window?.screen?.maximumFramesPerSecond ?? 60)
-                    animation.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
                 }
+                // Every fade, native travel or not, at the display's full rate (#437):
+                // left to Core Animation a Space switch's colour fade drops frames.
+                animation.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
                 if name == "grain", native == nil, wash.grain <= 0 {
                     let token = UUID()
                     grainFadeToken = token
@@ -476,7 +478,8 @@ package struct SpaceWashView: View {
     }
 
     package var body: some View {
-        ThemeWashView(wash: ThemeWash.space(space, fallback: fallback, profiles: profiles, systemDark: systemDark))
+        ThemeWashView(wash: ThemeWash.space(space, fallback: fallback, profiles: profiles, systemDark: systemDark,
+                                            glass: BrowserThemes.shared.glass))
     }
 }
 
