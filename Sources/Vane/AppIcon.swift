@@ -117,7 +117,7 @@ import AppKit
     /// Read-only translocation mounts and bare SwiftPM binaries have no persistent target.
     static var canPersist: Bool { shouldPersist(bundlePath: Bundle.main.bundlePath) }
 
-    nonisolated static var isSandboxed: Bool {
+    nonisolated package static var isSandboxed: Bool {
         NSHomeDirectory().contains("/Library/Containers/")
     }
 

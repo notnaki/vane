@@ -238,7 +238,7 @@ import VaneCore
     }
 }
 
-/// The user's real home, for the read-only browser-import exceptions in Vane.entitlements.
+/// The user's real home: where browser import looks for the folders the user allowed (ImportAccess).
 @MainActor package enum LegacyData {
     /// The *real* home directory. `NSHomeDirectory()` is redirected into the container
     /// under the sandbox; the passwd entry is not.
