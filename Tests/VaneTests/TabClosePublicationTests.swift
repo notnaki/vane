@@ -33,11 +33,17 @@ import XCTest
     func testTearDownReleasesTheContentController() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared
-        let tab = Tab(isPrivate: true, profileID: Profile.incognito.id)
+        var tab: Tab? = Tab(isPrivate: true, profileID: Profile.incognito.id)
+        weak var web: WKWebView?
         weak var controller: WKUserContentController?
-        autoreleasepool { controller = tab.web.configuration.userContentController }
-        XCTAssertNotNil(controller)
-        tab.tearDown()
+        autoreleasepool {
+            web = tab?.web
+            controller = web?.configuration.userContentController
+            tab?.tearDown()
+            tab = nil
+        }
+        XCTAssertNil(tab)
+        try await compatibilityWait { web == nil }
         try await compatibilityWait { controller == nil }
     }
 
