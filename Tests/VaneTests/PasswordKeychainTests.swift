@@ -295,6 +295,50 @@ extension PasswordSeal {
         })
     }
 
+    /// Deleting the defaults flag (or restoring an old backup) never reopens trust on first
+    /// use while the key item exists.
+    func testExistingKeyEnforcesSealsWithoutTheDefaultsFlag() throws {
+        TestEnvironment.prepare()
+        let current = try XCTUnwrap(PasswordSeal.key())
+        let previous = UserDefaults.vane.object(forKey: PasswordSeal.stampedKey)
+        defer {
+            PasswordSeal.setLoader { current }
+            UserDefaults.vane.set(previous, forKey: PasswordSeal.stampedKey)
+        }
+        UserDefaults.vane.removeObject(forKey: PasswordSeal.stampedKey)
+        XCTAssertFalse(PasswordSeal.enforced)
+        PasswordSeal.setLoader({ current }, exists: { true })
+        XCTAssertTrue(PasswordSeal.enforced)
+        XCTAssertNotNil(try PasswordSeal.gate().key)
+        var listed = false
+        XCTAssertTrue(Passwords.stampSeals(keychain: .init(copy: { _, _ in listed = true; return errSecItemNotFound },
+            add: { _, _ in errSecParam }, delete: { _ in errSecParam }, update: { _, _ in errSecParam })))
+        XCTAssertFalse(listed, "No stamping pass once the key exists")
+        XCTAssertNil(UserDefaults.vane.object(forKey: PasswordSeal.stampedKey))
+    }
+
+    /// An owned login whose secret the user refused to Vane keeps the pass open, so it is
+    /// not hidden (nor read as deleted by an iCloud snapshot) once seals are enforced.
+    func testRefusedLoginKeepsStampingOpen() throws {
+        TestEnvironment.prepare()
+        let previous = UserDefaults.vane.object(forKey: PasswordSeal.stampedKey)
+        defer { UserDefaults.vane.set(previous, forKey: PasswordSeal.stampedKey) }
+        UserDefaults.vane.removeObject(forKey: PasswordSeal.stampedKey)
+        let domain = Passwords.namespace(profileID: UUID(), dataDir: Store.overrideDirectory)
+        var item: [String: Any] = [kSecAttrServer as String: "fixture.invalid", kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
+            kSecAttrAccount as String: "refused", kSecValuePersistentRef as String: Data([1])]
+        if let domain { item[kSecAttrSecurityDomain as String] = domain }
+        let refusing = IntegrationTokens.Keychain(copy: { query, result in
+            if (query as NSDictionary)[kSecReturnAttributes as String] as? Bool == true {
+                result?.pointee = [item] as CFArray
+                return errSecSuccess
+            }
+            return errSecAuthFailed
+        }, add: { _, _ in errSecParam }, delete: { _ in errSecParam }, update: { _, _ in errSecParam })
+        XCTAssertFalse(Passwords.stampSeals(keychain: refusing))
+        XCTAssertFalse(PasswordSeal.enforced)
+    }
+
     /// The one-time stamping on the real (isolated) keychain: an existing login keeps its
     /// secret and stays visible; an item planted afterwards is never trusted.
     func testStampingSealsExistingLoginsOnceAndLaterPlantsStayHidden() throws {

@@ -184,13 +184,18 @@ package enum Passwords {
     /// Every save, edit, import and iCloud apply writes through here.
     private static func newItem(origin: PasswordOrigin, account: String, password: String,
                                 profileID: UUID) throws -> [String: Any] {
-        guard let key = PasswordSeal.key() else { throw Failure(status: errSecNotAvailable) }
+        // Before the stamping pass there is no key: the item is saved unsealed, trusted like
+        // every item until then, and that pass seals it with the rest.
+        let key = PasswordSeal.key()
+        if key == nil, PasswordSeal.enforced { throw Failure(status: errSecNotAvailable) }
         var add = query(origin: origin, account: account, profileID: profileID)
         if !origin.isDefaultPort { add[kSecAttrPort as String] = origin.port }
         add[kSecValueData as String] = Data(password.utf8)
         add[kSecAttrLabel as String] = "\(origin.url.absoluteString) (Vane)"
-        add[PasswordSeal.attribute] = PasswordSeal.seal(namespace: domain(profileID), origin: origin, account: account,
-                                                        password: password, key: key)
+        if let key {
+            add[PasswordSeal.attribute] = PasswordSeal.seal(namespace: domain(profileID), origin: origin, account: account,
+                                                            password: password, key: key)
+        }
         return add
     }
 

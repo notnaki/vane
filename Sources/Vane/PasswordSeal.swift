@@ -14,7 +14,8 @@ import Security
 /// filled, exported or synced; it is not deleted either.
 ///
 /// Items saved before seals existed are stamped once per data directory (trust on first use,
-/// `Passwords.stampSeals`), and seals are enforced only from then on (`enforced`).
+/// `Passwords.stampSeals`), and seals are enforced only from then on (`enforced`). Until
+/// then saves are unsealed (there is no key yet) and the pass seals them with the rest.
 package enum PasswordSeal {
     /// The attribute holding the seal. Vane writes no other comment on a saved login.
     package static let attribute = kSecAttrComment as String
@@ -74,8 +75,12 @@ package enum PasswordSeal {
     // MARK: Enforcement
 
     /// Set once this data directory's items were stamped; from then on an item needs a seal.
+    /// Not the only signal: a same-user process can delete a defaults key, and restoring an
+    /// old backup replaces the domain, so the key item existing enforces seals too (the key
+    /// is created only at the end of a successful stamping pass, `install`). Kept out of
+    /// backups for the same reason.
     static let stampedKey = "passwordSealsStamped.v1"
-    package static var enforced: Bool { UserDefaults.vane.bool(forKey: stampedKey) }
+    package static var enforced: Bool { UserDefaults.vane.bool(forKey: stampedKey) || keyExists() }
     package static func markStamped() { UserDefaults.vane.set(true, forKey: stampedKey) }
 
     /// What a read path lets through: everything while trust on first use is still open,
@@ -100,19 +105,59 @@ package enum PasswordSeal {
 
     private static let lock = NSLock()
     private nonisolated(unsafe) static var cached: SymmetricKey?
+    private nonisolated(unsafe) static var found = false
     private nonisolated(unsafe) static var load: () -> SymmetricKey? = { PasswordSeal.stored() }
+    private nonisolated(unsafe) static var probe: () -> OSStatus = { PasswordSeal.storedStatus() }
+    private nonisolated(unsafe) static var add: (SymmetricKey) -> OSStatus = { PasswordSeal.store($0) }
 
-    /// Tests use a fixed in-memory key and never touch the real keychain's.
-    package static func setLoader(_ loader: @escaping () -> SymmetricKey?) {
-        lock.withLock { load = loader; cached = nil }
+    /// Tests use a fixed in-memory key and never touch the real keychain's. `exists` stands
+    /// in for the key item being in the keychain; by default it is not, so only the defaults
+    /// flag enforces, and the stamping pass seals with the fixed key.
+    package static func setLoader(_ loader: @escaping () -> SymmetricKey?,
+                                  exists: @escaping () -> Bool = { false }) {
+        lock.withLock {
+            load = loader
+            probe = { exists() ? errSecSuccess : errSecItemNotFound }
+            add = { _ in errSecSuccess }
+            cached = nil
+            found = false
+        }
     }
 
-    /// nil when the keychain can't give the key now; not cached, so the next call retries.
+    /// The existing key; nil when there is none yet or the keychain can't give it now. Never
+    /// creates one (only `install`, at the end of the stamping pass). Not cached when nil, so
+    /// the next call retries.
     package static func key() -> SymmetricKey? {
         lock.withLock { () -> SymmetricKey? in
             if let cached { return cached }
             cached = load()
             return cached
+        }
+    }
+
+    /// Whether the key item is (or may be) in the keychain: an attribute-only lookup, so it
+    /// never prompts. Anything but "not found" counts as present (fail closed); only a
+    /// definite answer is remembered.
+    static func keyExists() -> Bool {
+        lock.withLock { () -> Bool in
+            if found { return true }
+            let status = probe()
+            if status == errSecSuccess { found = true }
+            return status != errSecItemNotFound
+        }
+    }
+
+    /// Stores the key the stamping pass sealed with, which closes trust on first use for
+    /// good. False when an item under this name already exists (it is never replaced).
+    package static func install(_ key: SymmetricKey) -> Bool {
+        lock.withLock { () -> Bool in
+            let status = add(key)
+            guard status == errSecSuccess else {
+                NSLog("[vane] Password seal key could not be stored (status %d)", status)
+                return false
+            }
+            cached = key
+            return true
         }
     }
 
@@ -127,36 +172,39 @@ package enum PasswordSeal {
     /// program reading it gets the macOS "wants to use your confidential information" prompt
     /// naming this item. That is the same boundary that keeps the passwords themselves
     /// private, so the seal adds a check without adding a secret that is easier to reach.
-    /// Residual: an item planted under this name *before* Vane first creates the key would
-    /// be used (the same trust on first use as the stamping), and if the key goes missing
-    /// after stamping, nothing verifies until `stampedKey` is removed from Vane's defaults:
-    /// a new key is never minted then, since that would reopen trust on first use for
-    /// whoever deleted it.
+    /// Residual: an item planted under this name *before* Vane stores its own key closes
+    /// trust on first use without stamping, and is used if Vane can read it (the same trust
+    /// on first use as the stamping). If the key goes missing after stamping, nothing
+    /// verifies while `stampedKey` is set: a new key is never minted then, since that would
+    /// reopen trust on first use for whoever deleted it.
+    private static let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                              kSecAttrService as String: "vane.password-seal",
+                                              kSecAttrAccount as String: SecurityOptOut.account("key"),
+                                              kSecAttrSynchronizable as String: false]
+
     private static func stored() -> SymmetricKey? {
-        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                   kSecAttrService as String: "vane.password-seal",
-                                   kSecAttrAccount as String: SecurityOptOut.account("key"),
-                                   kSecAttrSynchronizable as String: false]
-        func read() -> (OSStatus, SymmetricKey?) {
-            var query = base
-            query[kSecReturnData as String] = true
-            var out: CFTypeRef?
-            let status = SecItemCopyMatching(query as CFDictionary, &out)
-            guard status == errSecSuccess, let data = out as? Data, data.count == 32 else { return (status, nil) }
-            return (status, SymmetricKey(data: data))
-        }
-        let (status, existing) = read()
-        if let existing { return existing }
-        guard status == errSecItemNotFound, !enforced else {
-            NSLog("[vane] Password seal key unavailable (status %d)", status)
+        var query = base
+        query[kSecReturnData as String] = true
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        guard status == errSecSuccess, let data = out as? Data, data.count == 32 else {
+            if status != errSecItemNotFound { NSLog("[vane] Password seal key unavailable (status %d)", status) }
             return nil
         }
-        let key = SymmetricKey(size: .bits256)
+        return SymmetricKey(data: data)
+    }
+
+    private static func storedStatus() -> OSStatus {
+        var query = base
+        query[kSecReturnAttributes as String] = true
+        var out: CFTypeRef?
+        return SecItemCopyMatching(query as CFDictionary, &out)
+    }
+
+    private static func store(_ key: SymmetricKey) -> OSStatus {
         var item = base
         item[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
         item[kSecAttrLabel as String] = "Vane saved-login seal"
-        let added = SecItemAdd(item as CFDictionary, nil)
-        if added == errSecSuccess { return key }
-        return added == errSecDuplicateItem ? read().1 : nil
+        return SecItemAdd(item as CFDictionary, nil)
     }
 }

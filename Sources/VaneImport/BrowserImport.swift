@@ -998,17 +998,19 @@ extension BrowserImport {
         // Saved grants start here, on the import itself; installed browsers without one are
         // offered as "Allow access" rows rather than read.
         let allowed = ImportAccess.allowed()
-        let locked = ImportAccess.needingAccess(allowed: allowed).filter { browser == nil || $0 == browser }
+        let needing = ImportAccess.needingAccess(allowed: allowed)
+        let locked = needing.filter { browser == nil || $0 == browser }
+        let others = browser == nil ? ImportAccess.otherBrowsers(allowed: allowed, needing: needing) : []
         Task {
             let found = await Task.detached(priority: .userInitiated) {
                 discover(home: sourceHome, allowed: allowed).profiles.filter { browser == nil || $0.browser == browser }
             }.value
-            chooseAndImport(found: found, locked: locked)
+            chooseAndImport(found: found, locked: locked, others: others)
         }
     }
 
-    @MainActor private static func chooseAndImport(found: [BrowserProfile], locked: [String]) {
-        guard !found.isEmpty || !locked.isEmpty else {
+    @MainActor private static func chooseAndImport(found: [BrowserProfile], locked: [String], others: [String]) {
+        guard !found.isEmpty || !locked.isEmpty || !others.isEmpty else {
             let a = StyledAlert()
             a.symbol = "tray"
             a.messageText = "No browser data is available to import."
@@ -1030,6 +1032,7 @@ extension BrowserImport {
             if ChromiumCookies.file(at: p.path) != nil || FirefoxCookies.file(at: p.path) != nil { parts.append("optional sessions") }
             return .init(title: "\(p.browser) — \(p.profile)", detail: parts.joined(separator: " · "))
         } + locked.map { StyledAlertPicker.Row(title: "\($0) — Allow Access…", detail: "Vane asks once to read its data folder") }
+            + (others.isEmpty ? [] : [StyledAlertPicker.Row(title: "Allow Another Browser…", detail: "For a browser Vane didn’t find installed")])
 
         let alert = StyledAlert()
         alert.symbol = "square.and.arrow.down"
@@ -1044,11 +1047,27 @@ extension BrowserImport {
         case .alertFirstButtonReturn:
             let index = min(max(0, picked.index), rows.count - 1)
             guard index >= found.count else { return report(importing: found[index]) }
+            guard index - found.count < locked.count else { return allowAnother(others) }
             let browser = locked[index - found.count]
             if ImportAccess.request(browser) { chooseAndImport(browser: browser) }
         case .alertThirdButtonReturn: if let picked = pickProfileFolder() { report(importing: picked) }
         default: return
         }
+    }
+
+    /// The browsers `chooseAndImport` didn't find installed: pick one, then allow its folder.
+    @MainActor private static func allowAnother(_ others: [String]) {
+        let picked = StyledAlertPicker.Selection()
+        let alert = StyledAlert()
+        alert.symbol = "lock"
+        alert.messageText = "Allow another browser"
+        alert.informativeText = "Vane asks once to read the browser’s data folder and changes nothing in it."
+        alert.accessory = AnyView(StyledAlertPicker(rows: others.map { StyledAlertPicker.Row(title: $0) }, selection: picked))
+        alert.addButton(withTitle: "Allow Access…")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let browser = others[min(max(0, picked.index), others.count - 1)]
+        if ImportAccess.request(browser) { chooseAndImport(browser: browser) }
     }
 
     /// What the review card says is and is not copied, as rows.

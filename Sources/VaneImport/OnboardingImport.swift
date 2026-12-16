@@ -169,6 +169,8 @@ import vane
     @Published private(set) var unavailableBrowsers: [String] = []
     /// Installed browsers Vane has no grant to read yet. Empty outside the sandbox.
     @Published private(set) var needsAccess: [String] = []
+    /// Every other browser without a grant, under "Allow Another Browser…".
+    @Published private(set) var otherBrowsers: [String] = []
     @Published private(set) var result = ""
     private let store: TabStore
     private let home: URL
@@ -211,13 +213,14 @@ import vane
         let token = UUID()
         generation = token
         phase = .scanning; status = "Looking for browsers…"; progress = 0
-        candidates = []; selectedID = nil; issues = []; unavailableBrowsers = []; needsAccess = []; result = ""
+        candidates = []; selectedID = nil; issues = []; unavailableBrowsers = []; needsAccess = []; otherBrowsers = []; result = ""
         do {
             let home = home
             let readSource = readSource
             let installed = WelcomeImportSource.installedNames
             let allowed = ImportAccess.allowed()
             needsAccess = ImportAccess.needingAccess(allowed: allowed, home: home)
+            otherBrowsers = ImportAccess.otherBrowsers(allowed: allowed, needing: needsAccess)
             let discovery = try await ImportWork.run {
                 BrowserImport.discover(home: home, installedBrowsers: installed, allowed: allowed)
             }
@@ -305,7 +308,7 @@ import vane
             guard token == generation else { return }
             selectedID = candidates.first?.id
             status = !candidates.isEmpty ? "Ready to bring over."
-                : needsAccess.isEmpty ? "No readable browser data found." : "Allow Vane to read a browser to import from it."
+                : needsAccess.isEmpty && otherBrowsers.isEmpty ? "No readable browser data found." : "Allow Vane to read a browser to import from it."
             phase = .review
         } catch is CancellationError {
             if token == generation { phase = .idle }
@@ -417,7 +420,7 @@ struct OnboardingImportView: View {
                     Text("Nothing in your other browser changes. macOS may ask for its Keychain key if you include Arc passwords or cookies.")
                         .font(.system(size: 12)).foregroundStyle(palette.muted).multilineTextAlignment(.center)
                 }
-                if !flow.needsAccess.isEmpty {
+                if !flow.needsAccess.isEmpty || !flow.otherBrowsers.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(flow.needsAccess, id: \.self) { browser in
                             HStack(spacing: 10) {
@@ -429,6 +432,13 @@ struct OnboardingImportView: View {
                                 Button("Allow Access…") { Task { await flow.allowAccess(browser) } }
                                     .buttonStyle(.bordered).controlSize(.regular)
                             }
+                        }
+                        if !flow.otherBrowsers.isEmpty {
+                            Menu("Allow Another Browser…") {
+                                ForEach(flow.otherBrowsers, id: \.self) { browser in
+                                    Button(browser) { Task { await flow.allowAccess(browser) } }
+                                }
+                            }.menuStyle(.button).buttonStyle(.bordered).controlSize(.regular).fixedSize()
                         }
                         Text("Vane reads another browser’s data only after you allow it, one browser at a time. It asks once per browser and changes nothing in it.")
                             .foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)

@@ -263,6 +263,18 @@ import SQLite3
         XCTAssertEqual(ImportAccess.needingAccess(allowed: nil, home: home), [], "Nothing to ask for outside the sandbox")
     }
 
+    /// A browser whose app wasn't found (uninstalled Arc, a Setapp subfolder) can still be
+    /// allowed: every browser without a grant that isn't already offered on its own row.
+    func testBrowsersNotFoundInstalledCanStillBeAllowed() {
+        XCTAssertEqual(ImportAccess.otherBrowsers(allowed: nil, needing: []), [], "Nothing to ask for outside the sandbox")
+        let others = ImportAccess.otherBrowsers(allowed: ["Chrome"], needing: ["Safari"])
+        XCTAssertTrue(others.contains("Arc"))
+        XCTAssertFalse(others.contains("Chrome"), "Already allowed")
+        XCTAssertFalse(others.contains("Safari"), "Already offered on its own row")
+        XCTAssertEqual(others, ImportAccess.browsers.filter { $0 != "Chrome" && $0 != "Safari" })
+        XCTAssertTrue(others.allSatisfy { ImportAccess.folder(for: $0) != nil })
+    }
+
     func testEachBrowserGrantCoversEveryFolderItsImportReads() {
         let support = "Library/Application Support/"
         XCTAssertEqual(ImportAccess.folder(for: "Arc"), support + "Arc", "Arc's Spaces sit beside User Data")

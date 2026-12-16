@@ -63,6 +63,14 @@ import vane
         return browsers.filter { installed.contains($0) && !allowed.contains($0) }
     }
 
+    /// Every other browser without a grant: one whose app wasn't found (uninstalled, like an
+    /// Arc whose data stayed behind, or in a Setapp subfolder) may still have data, and its
+    /// folder can't be checked without a grant. Offered under "Allow Another Browser…".
+    nonisolated static func otherBrowsers(allowed: Set<String>?, needing: [String]) -> [String] {
+        guard let allowed else { return [] }
+        return browsers.filter { !allowed.contains($0) && !needing.contains($0) }
+    }
+
     /// App names that differ from the browser's name.
     private static let appNames: [String: [String]] = [
         "Chrome": ["Google Chrome"], "Edge": ["Microsoft Edge"], "Brave": ["Brave Browser"],

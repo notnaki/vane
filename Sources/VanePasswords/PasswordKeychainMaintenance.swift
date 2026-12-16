@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
@@ -108,18 +109,21 @@ extension Passwords {
     /// keeps the access list; see `replace`), and nothing is deleted.
     ///
     /// Idempotent and crash-safe: an item that already carries a valid seal is skipped, and
-    /// the flag is set only after the whole pass, so an interrupted pass simply runs again.
-    /// A locked keychain or a cancelled prompt stops the pass for the next launch; an item
-    /// whose secret the user refused to Vane stays unsealed (and so unseen; Keychain Access
-    /// still shows it). Runs at launch, and before the first iCloud snapshot, because a login
-    /// missing from that snapshot would read as deleted. Only for this process's own data
-    /// directory, whose defaults hold the flag.
+    /// the key is stored and the flag set only after the whole pass, so an interrupted pass
+    /// simply runs again with a new key (once the key exists, the pass never runs again; see
+    /// `PasswordSeal.enforced`). A locked keychain, a cancelled prompt, or an owned item whose
+    /// secret the user refused to Vane leaves the pass open for the next launch: enforcing
+    /// then would hide that login. (An item whose secret isn't UTF-8 was never written by
+    /// Vane and stays unsealed.) Runs at launch, and before the first iCloud snapshot. Only
+    /// for this process's own data directory, whose defaults hold the flag.
     @discardableResult package static func stampSeals(dataDir: String? = Store.overrideDirectory,
                                                       keychain: IntegrationTokens.Keychain = .system) -> Bool {
         serialized {
             guard dataDir == Store.overrideDirectory else { return true }
             if PasswordSeal.enforced { return true }
-            guard let key = PasswordSeal.key() else { return false }
+            // No key exists yet (it would enforce), so this pass makes it. Tests supply one.
+            let existing = PasswordSeal.key()
+            let key = existing ?? SymmetricKey(size: .bits256)
             var output: CFTypeRef?
             let status = keychain.copy([kSecClass as String: kSecClassInternetPassword,
                 kSecAttrCreator as String: creator, kSecAttrSynchronizable as String: false,
@@ -127,7 +131,7 @@ extension Passwords {
                 kSecMatchLimit as String: kSecMatchLimitAll] as CFDictionary, &output)
             guard status == errSecSuccess || status == errSecItemNotFound else { return false }
             guard status == errSecItemNotFound || output is [[String: Any]] else { return false }
-            var stamped = 0
+            var stamped = 0, unread = 0
             for item in output as? [[String: Any]] ?? [] {
                 let itemDomain = item[kSecAttrSecurityDomain as String] as? String
                 guard ownsInstance(dataDir: dataDir, itemDomain: itemDomain),
@@ -137,8 +141,11 @@ extension Passwords {
                 var secret: CFTypeRef?
                 let read = keychain.copy([kSecClass as String: kSecClassInternetPassword,
                     kSecValuePersistentRef as String: ref, kSecReturnData as String: true] as CFDictionary, &secret)
-                if read == errSecItemNotFound || read == errSecAuthFailed { continue }
+                if read == errSecItemNotFound { continue }
+                if read == errSecAuthFailed { unread += 1; continue }
                 guard read == errSecSuccess else { return false }
+                // Vane only ever writes UTF-8, so such an item is not a login it saved: left
+                // unsealed rather than holding the pass open (which a planted item could do).
                 guard let data = secret as? Data, let password = String(data: data, encoding: .utf8) else { continue }
                 if PasswordSeal.verifies(item: item, password: password, key: key) { continue }
                 let account = item[kSecAttrAccount as String] as? String ?? ""
@@ -150,6 +157,11 @@ extension Passwords {
                 guard updated == errSecSuccess else { return false }
                 stamped += 1
             }
+            guard unread == 0 else {
+                NSLog("[vane] %d saved logins could not be read to seal; seals stay unenforced", unread)
+                return false
+            }
+            if existing == nil, !PasswordSeal.install(key) { return false }
             PasswordSeal.markStamped()
             if stamped > 0 { NSLog("[vane] Sealed %d saved logins", stamped) }
             invalidate()
@@ -240,8 +252,10 @@ extension Passwords {
                 guard let origin = PasswordOrigin(attributes: item),
                       let ref = item[kSecValuePersistentRef as String] as? Data else { throw Failure(status: errSecDecode) }
                 guard origin != PasswordOrigin.gitHubIntegrationLegacy else { continue }
-                // Never synced as Vane's: an item without Vane's seal (see `PasswordSeal`).
-                guard gate.admits(item) else { continue }
+                // An owned item without Vane's seal (see `PasswordSeal`) is never synced,
+                // nor left out: missing from the snapshot it would read as a deletion and
+                // remove the login on every other Mac. The whole snapshot fails instead.
+                guard gate.admits(item) else { throw Failure(status: errSecDecode) }
                 try admission()
                 var secret: CFTypeRef?
                 let read = SecItemCopyMatching([kSecClass as String: kSecClassInternetPassword,
@@ -249,7 +263,7 @@ extension Passwords {
                     kSecUseAuthenticationContext as String: context] as CFDictionary, &secret)
                 guard read == errSecSuccess else { throw Failure(status: read) }
                 guard let bytes = secret as? Data, let text = String(data: bytes, encoding: .utf8) else { throw Failure(status: errSecDecode) }
-                guard gate.admits(item, password: text) else { continue }
+                guard gate.admits(item, password: text) else { throw Failure(status: errSecDecode) }
                 result[.password(profileID: profileID, origin: origin.url.absoluteString,
                                  account: item[kSecAttrAccount as String] as? String ?? "")] = bytes
             }
