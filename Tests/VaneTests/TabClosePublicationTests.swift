@@ -41,6 +41,11 @@ import XCTest
             controller = web?.configuration.userContentController
             tab?.tearDown()
             tab = nil
+            // The shared process pool holds its last page's controller until the next page
+            // is made; only a controller held past that is leaked.
+            let next = Tab(isPrivate: true, profileID: Profile.incognito.id)
+            _ = next.web
+            next.tearDown()
         }
         XCTAssertNil(tab)
         try await compatibilityWait { web == nil }
