@@ -42,7 +42,9 @@ extension ExtensionHooks {
             do { result = .success(try await host.answer(request, tab: tab, for: context)) } catch { result = .failure(error) }
             return ExtensionChromiumGaps.reply(result)
         }
-        webPageScript = { ExtensionChromiumGaps.webPageScript($0) }
+        // The frame relay goes in even with nothing installed yet: a tab's web view keeps the
+        // scripts it was made with, and an extension installed later still frames pages in it.
+        webPageScript = { ExtensionChromiumGaps.frameScript + (ExtensionChromiumGaps.webPageScript($0) ?? "") }
         minimumFontSize = { ExtensionChromeSettings.minimumFontSize($0) }
         proxySignIn = { await ExtensionChromeSettings.proxySignIn($0, profileID: $1, url: $2) }
         forcedContentSetting = { ExtensionContentSettings.forced(scope: $0, type: $1, effective: $2) }
