@@ -2156,8 +2156,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         else { return [] }
         // Ranked on the title alone: matching the shortcut too would put every ⌘-something
         // under a query like "d", and the Shortcuts pane is where keys are searched.
-        return Palette.rank(typed, PaletteCommand.all(for: store, strip: catalogStrip,
-            ownSpaces: catalogSpaces), key: \.title).map { c in
+        return Palette.rank(typed, PaletteCommand.all(for: store, strip: catalogStrip), key: \.title).map { c in
             PaletteRow(id: "cmd:" + c.id, icon: c.icon, title: c.title,
                        detail: c.shortcut, shortcut: c.shortcut, kind: "Action") { _ in
                 c.run()

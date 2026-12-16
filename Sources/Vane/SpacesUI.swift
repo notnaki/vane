@@ -437,7 +437,9 @@ struct MoveToSpaceMenu: View {
     var body: some View {
         // Never in a private window: it is in no Space, so every Space in the profile would
         // look like somewhere to move to — and moving there writes the page down.
-        let others = store.isPrivate ? [] : store.spaces.filter { $0.id != store.currentSpaceID }
+        let others = store.isPrivate ? [] : store.strip.filter {
+            $0.id != store.currentSpaceID && Spaces.accepts($0, tab, from: store)
+        }
         if !others.isEmpty {
             Menu("Move to Space") {
                 ForEach(others) { space in

@@ -266,7 +266,7 @@ extension TabStore {
             guard let self else { return }
             for id in ids { await Spaces.moveAsync(id, to: space, as: kind, from: self) }
             let gone = ids.filter { id in !tabs.contains { $0.id == id } }.count
-            let name = spaces.first { $0.id == space }?.name ?? "the space"
+            let name = strip.first { $0.id == space }?.name ?? "the space"
             axAnnounce(gone == ids.count ? "Moved \(gone) tab\(gone == 1 ? "" : "s") to \(name)."
                        : "Moved \(gone) of \(ids.count) tabs to \(name).")
         }
@@ -439,7 +439,7 @@ private struct MoveSelectionToSpaceMenu: View {
         // Never in a private window: it is in no Space, so with `currentSpaceID` nil every
         // Space in the profile would look like somewhere to move to — and moving there
         // writes the page down. The same guard `MoveToSpaceMenu` has.
-        let others = store.isPrivate ? [] : store.spaces.filter { $0.id != store.currentSpaceID }
+        let others = store.isPrivate ? [] : store.strip.filter { $0.id != store.currentSpaceID }
         if !others.isEmpty {
             Menu("Move \(count) Tabs to Space") {
                 ForEach(others) { space in

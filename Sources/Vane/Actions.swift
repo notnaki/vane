@@ -72,8 +72,7 @@ extension PaletteCommand {
     ///
     /// The order here is only a tie-break: `Palette.rank` decides everything, and nothing is
     /// listed at all until a letter is typed.
-    @MainActor static func all(for store: TabStore, strip: [Space]? = nil,
-                               ownSpaces: [Space]? = nil) -> [PaletteCommand] {
+    @MainActor static func all(for store: TabStore, strip: [Space]? = nil) -> [PaletteCommand] {
         // Read once: every read scans the window's tabs, and this runs on each keystroke.
         let active = store.active
         var out: [PaletteCommand] = [
@@ -242,7 +241,8 @@ extension PaletteCommand {
             // Arc's "Move to Space ▸" is a submenu, and a search bar has no submenus — so it
             // is one row per Space, which is also the row typing the Space's name lands on.
             if let tab = active, TabAddress.restorable(tab.currentURL) {
-                for space in (ownSpaces ?? store.spaces) where space.id != store.currentSpaceID {
+                for space in (strip ?? store.strip)
+                    where space.id != store.currentSpaceID && Spaces.accepts(space, tab, from: store) {
                     out.append(PaletteCommand("Move Tab to \(space.name)",
                                               icon: space.icon ?? "square.on.square",
                                               id: "moveToSpace:" + space.id.uuidString) {
