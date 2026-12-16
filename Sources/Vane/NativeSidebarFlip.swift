@@ -393,7 +393,10 @@ struct NativeSidebarDecoration<Content: View>: NSViewRepresentable {
     }
 
     private func root(_ context: Context) -> AnyView {
+        // The environment stays live, so setting it again reads as no change and the content
+        // keeps its first ink. The mode, copied out, is what tells it to draw again.
         AnyView(content.environment(\.self, context.environment)
+            .environment(\.colorScheme, context.environment.colorScheme)
             .transaction { $0.animation = nil; $0.disablesAnimations = true })
     }
 

@@ -8,7 +8,7 @@ struct AppearancePane: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var selection: SettingsSelection
     private let themes = BrowserThemes.shared
-    @AppStorage(Look.interfaceStyleKey) private var interfaceStyle = "default"
+    @AppStorage(Look.interfaceStyleKey, store: .vane) private var interfaceStyle = "default"
     @AppStorage(SpaceFooterPreferences.showIconsKey, store: .vane) private var showSpaceIcons = true
     @AppStorage(SpaceFooterPreferences.iconScaleKey, store: .vane) private var spaceIconScale = 1.0
     @AppStorage(TabRowGlyph.favouriteGoHomeKey, store: .vane) private var favouriteGoHome = true
@@ -40,9 +40,10 @@ struct AppearancePane: View {
                     Picker("Interface style", selection: $interfaceStyle) {
                         Text("Default").tag("default")
                         Text("Streamlined").tag("streamlined")
+                        Text("Mac").tag("mac")
                     }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
                         .onChange(of: interfaceStyle) { Look.interfaceStyle.update(interfaceStyle) }
-                        .help("Streamlined uses smaller sidebar text and tighter spacing in the sidebar and command bar.")
+                        .help("Streamlined uses smaller sidebar text and tighter spacing in the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, system colours, and a roomier top row; switching to or from Mac applies the next time Vane opens.")
                 }
                 SettingsRow("Window Border", icon: "rectangle.inset.filled", tint: .blue) {
                     WindowBorderSettings(scheme: palette, themes: themes)

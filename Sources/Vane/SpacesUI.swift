@@ -212,12 +212,24 @@ struct SpaceName: View {
 
 /// The footer's creation menu. Its trigger becomes a close button while the menu is open.
 struct NewSpaceButton: View {
+    /// Where the button stands: Arc's footer, or Mac style's spot beside the address pill.
+    enum Placement {
+        case footer, header
+        /// Inside the top row's glass capsule, beside the sidebar toggle.
+        case toolbar
+    }
     let store: TabStore
     /// `store.editingSpace`, handed down: the button draws nothing else of the store.
     let editingSpace: UUID?
+    var placement: Placement = .footer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var menuAnchor = ChromeMenuAnchor()
     @ObservedObject private var batterySaver = BatterySaver.shared
+
+    /// The footer sets its own font; the top row's glyphs share theirs.
+    @ViewBuilder private var glyph: some View {
+        if placement == .footer { Image(systemName: "plus") } else { Image(systemName: "plus").font(Look.headerIcon) }
+    }
 
     var body: some View {
         Button {
@@ -236,9 +248,9 @@ struct NewSpaceButton: View {
                 },
                 ChromeMenuItem(title: "New Tab", symbol: "plus.square",
                                shortcut: shortcut == .unassigned ? "" : shortcut.display) { store.newTab(nil) },
-            ], above: true, title: "Create", showsPointer: true)
+            ], above: placement == .footer, title: "Create", showsPointer: true)
         } label: {
-            Image(systemName: "plus")
+            glyph
                 .rotationEffect(.degrees(menuAnchor.isPresented ? 45 : 0))
                 .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick,
                            value: menuAnchor.isPresented)
@@ -246,6 +258,7 @@ struct NewSpaceButton: View {
                 .frame(width: Look.footerControl, height: Look.footerControl).contentShape(.rect)
         }
             .buttonStyle(TactileButtonStyle())
+            .chromeGlass(placement == .toolbar ? .none : .circle)
             .vaneMotionPolicy()
             .background(ChromeMenuAnchorView(anchor: menuAnchor))
             .foregroundStyle(Look.inkSecondary)
@@ -254,7 +267,7 @@ struct NewSpaceButton: View {
             .onDisappear { if menuAnchor.isPresented { ChromeMenu.shared.dismiss() } }
             .popover(isPresented: Binding(get: { editingSpace != nil },
                                           set: { if !$0 { store.editingSpace = nil } }),
-                     arrowEdge: .top) {
+                     arrowEdge: placement == .footer ? .top : .bottom) {
                 // The strip, not this profile's list: `+` can make a Space in another
                 // profile, and the editor that opens on it hangs off this same button.
                 if let id = editingSpace, let space = store.strip.first(where: { $0.id == id }) {

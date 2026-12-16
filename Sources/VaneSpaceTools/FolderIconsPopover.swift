@@ -49,7 +49,10 @@ struct FolderIconsPopover: View {
 
     private func tile(_ name: String) -> some View {
         Group {
-            if name == Folder.defaultIcon {
+            if name == Folder.defaultIcon, Look.mac {
+                MacFolderIcon()
+                    .frame(width: Look.tileIcon, height: Look.tileIcon)
+            } else if name == Folder.defaultIcon {
                 FolderIcon(open: false)
                     .frame(width: Look.tileIcon, height: Look.tileIcon)
             } else {

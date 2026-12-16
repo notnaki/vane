@@ -33,7 +33,7 @@ extension XCTestCase {
         return store
     }
 
-    private func mount(_ store: TabStore, width: CGFloat = Look.sidebarWidth - Look.inset * 2)
+    private func mount(_ store: TabStore, width: CGFloat = Look.sidebarWidth - Look.inset * 2, macDock: Bool = false)
         -> (NSWindow, NSView, NativeBottomRowView) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 60), styleMask: [.titled],
                               backing: .buffered, defer: false)
@@ -42,7 +42,8 @@ extension XCTestCase {
         let presentation = SpaceFooterPresentation()
         presentation.activate(store)
         let host = NSHostingView(rootView: NativeBottomRow(store: store, downloadsHover: DownloadsHover(),
-                                                           hasPreviewItems: false, preparePreview: { false })
+                                                           hasPreviewItems: false, preparePreview: { false },
+                                                           macDock: macDock)
             .frame(width: width)
             .frame(height: Look.footer)
             .environment(\.spaceFooterPresentation, presentation)
@@ -248,5 +249,56 @@ extension XCTestCase {
         XCTAssertTrue(row.newSpaceHost.isHidden)
         XCTAssertFalse(row.libraryHost.isHidden)
         XCTAssertTrue(row.strip.dots.isEmpty)
+    }
+
+    /// Mac style's footer: the Spaces alone, in a glass dock as wide as they are and centred,
+    /// with a bubble behind the one on screen that moves with the selection.
+    func testMacDockHoldsOnlyTheSpacesAndMarksTheCurrentOne() throws {
+        let store = fixture()
+        let (_, _, row) = mount(store, macDock: true)
+        settle { row.strip.frame.width == row.strip.fittedWidth }
+        XCTAssertTrue(row.libraryHost.isHidden)
+        XCTAssertTrue(row.newSpaceHost.isHidden)
+        let glass = try XCTUnwrap(row.dockGlass)
+        XCTAssertFalse(glass.isHidden)
+        let item = row.strip.layout.itemWidth
+        XCTAssertEqual(row.strip.frame.width, item * CGFloat(row.strip.dots.count), accuracy: 0.5)
+        XCTAssertEqual(glass.frame, row.strip.frame.insetBy(dx: -Look.macCapsuleInset, dy: 0))
+        XCTAssertEqual(glass.frame.midX, row.bounds.midX, accuracy: 0.5)
+
+        func marked() -> UUID? { row.strip.dots.first { $0.slot.contains(row.strip.bubble.frame) }?.space.id }
+        XCTAssertEqual(marked(), spaces[0].id)
+        store.switchTo(space: spaces[2])
+        settle { marked() == self.spaces[2].id }
+        XCTAssertEqual(marked(), spaces[2].id)
+
+        // Create stands elsewhere, so the new Space's editor has one button to hang off.
+        store.editingSpace = spaces[1].id
+        settle()
+        XCTAssertNil(row.newSpaceHost.rootView.inputs.store)
+        store.editingSpace = nil
+
+        // A Space added later widens the dock around it, with nothing left scrolled away.
+        let count = row.strip.dots.count
+        spaces.append(Space(name: "Row 3", profileID: store.profileID))
+        XCTAssertTrue(ProfileManager.shared.saveSpaces(spaces, for: store.profileID))
+        let wide = row.strip.layout.itemWidth * CGFloat(count + 1)
+        settle { row.strip.dots.count == count + 1 && abs(row.strip.frame.width - wide) < 0.5 }
+        XCTAssertEqual(row.strip.dots.count, count + 1)
+        XCTAssertEqual(row.strip.frame.width, wide, accuracy: 0.5)
+        XCTAssertEqual(glass.frame.midX, row.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(row.strip.scroll.contentView.bounds.minX, 0)
+        XCTAssertEqual(marked(), spaces[2].id)
+
+        // Losing room while it slides for another Space: it still ends centred in what is left.
+        spaces.append(Space(name: "Row 4", profileID: store.profileID))
+        XCTAssertTrue(ProfileManager.shared.saveSpaces(spaces, for: store.profileID))
+        settle { row.strip.dots.count == count + 2 }
+        row.setFrameSize(NSSize(width: row.frame.width - 60, height: row.frame.height))
+        row.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertEqual(glass.frame, row.strip.frame.insetBy(dx: -Look.macCapsuleInset, dy: 0))
+        XCTAssertEqual(glass.frame.midX, row.bounds.midX, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(glass.frame.maxX, row.bounds.maxX)
     }
 }

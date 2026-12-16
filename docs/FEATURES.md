@@ -126,9 +126,18 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 **Themes.** Right-click a Space to edit its colours, gradient, grain, and light/dark
 appearance.
 
-**Interface style.** **Settings → Appearance → Interface style** offers **Default** and
-**Streamlined**. Streamlined uses smaller sidebar text and tighter spacing in the sidebar
-and command bar. Switching styles updates open windows immediately.
+**Interface style.** **Settings → Appearance → Interface style** offers **Default**,
+**Streamlined**, and **Mac**. Streamlined uses smaller sidebar text and tighter spacing in
+the sidebar and command bar. Mac gives the chrome a look closer to Safari's. The sidebar's
+buttons and selected tab sit on Liquid Glass, the address field and favourites on a quieter
+pale fill, with **+** beside the sidebar toggle (or beside the address field in a narrow
+sidebar). The Spaces sit in a glass dock at the bottom with the current one in a lighter
+bubble; the Library opens with ⇧⌘L or the Archive menu, and its button appears in the dock
+only while something downloads. Rows are roomier, folders use Finder's folder, the command
+bar and the sidebar's menus use the system's material and colours with your accent marking
+the selected row, and with the window border hidden a hairline separates the page from the
+sidebar. Switching between Default and Streamlined updates open windows immediately;
+switching to or from Mac takes effect the next time Vane opens.
 
 **Light and Dark.** At the top of **Settings → Appearance**, choose **System**, **Light**,
 or **Dark** for every window. A Space set to Light or Dark keeps its own appearance.

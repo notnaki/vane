@@ -772,11 +772,15 @@ package struct CommandField: NSViewRepresentable {
     }
 }
 
+/// The command bar's ink, which follows the browser's appearance. Mac style takes the
+/// system's label colours and the accent instead, as Safari's suggestions draw theirs.
 private enum CommandInk {
-    static let selected = Color.primary.opacity(0.11)
-    static let hovered = Color.primary.opacity(0.06)
-    static let text = Color.primary.opacity(0.86)
-    static let secondary = Color.primary.opacity(0.64)
+    static let selected = Look.mac ? Color.accentColor : Color.primary.opacity(0.11)
+    /// Text on `selected`: white on the accent, as a selected menu item's is.
+    static let selectedText = Look.mac ? Color.white : Color.primary
+    static let hovered = Look.mac ? MacSurface.hovered : Color.primary.opacity(0.06)
+    static let text = Look.mac ? BarInk.text : Color.primary.opacity(0.86)
+    static let secondary = Look.mac ? BarInk.trailing : Color.primary.opacity(0.64)
 }
 
 /// A result slot owns its pointer state. Hovering must not invalidate the field,
@@ -1037,10 +1041,14 @@ private struct PaletteSuggestionWatch: View, Equatable {
 @MainActor struct PaletteView: View {
     private let profileManager = ProfileManager.shared
     @StateObject private var spaceCatalog = PaletteSpaceCatalog()
-    @Environment(\.spaceChromeTheme) private var chromeTheme
+    @Environment(\.spaceChromeTheme) private var spaceTheme
+    /// Mac style swaps in the system variant (accent selection); otherwise the Space's own.
+    private var chromeTheme: SpaceChromeTheme { spaceTheme.floating }
     @Environment(\.colorScheme) private var scheme
 
     private var commandFill: Color {
+        // Mac style: the system material shows through, as Safari's suggestions do.
+        if Look.mac { return MacSurface.fill }
         let dark = scheme == .dark
         let custom = ThemeColor(hex: BrowserThemes.shared[dark].command)
         guard let tint = custom ?? chromeTheme.sidebar else { return Color(nsColor: Look.pageGround) }
@@ -1356,7 +1364,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                             }
                             Text(keyword.name).font(Look.rowText)
                         }
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(CommandInk.selectedText)
                         .padding(.horizontal, Look.barRowInset)
                         .padding(.vertical, Look.barRowGap)
                         .background(CommandInk.selected, in: .capsule)
@@ -1416,7 +1424,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // sideways the moment ⇥ was pressed, and the caret is where the eye is.
                 if actionsOnly {
                     Text("Actions").font(Look.rowText)
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(CommandInk.selectedText)
                         .padding(.horizontal, Look.barRowGap * 2)
                         .padding(.vertical, Look.barRowGap / 2)
                         .background(CommandInk.selected, in: .rect(cornerRadius: Look.chipRadius))
@@ -1476,8 +1484,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 }
         }
         .background(Look.barMaterial, in: .rect(cornerRadius: Look.barRadius))
-        .hairline(radius: Look.barRadius, Color.primary.opacity(0.18))
-        .shadow(color: Look.barShadow, radius: Look.barShadowRadius, y: Look.barShadowY)
+        .hairline(radius: Look.barRadius, Look.mac ? BarInk.stroke : Color.primary.opacity(0.18))
+        .shadow(color: BarInk.shadow, radius: Look.barShadowRadius, y: Look.barShadowY)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(mode.title)
         // The bar owns the window while it is up, so everything behind it is noise.

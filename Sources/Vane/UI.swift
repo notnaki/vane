@@ -983,6 +983,13 @@ struct WebCard: View {
         }
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
         .modifier(BrowserPageSurface(radius: radius, edgeToEdge: !showsBorder))
+        // Mac style: a frameless page meets the docked sidebar at a hairline, as in Finder
+        // and Safari, so a page the colour of the sidebar still has an edge.
+        .overlay(alignment: .leading) {
+            if !showsBorder, Look.mac, store.sidebarShown, !store.libraryOpen, !store.isLittle {
+                MacSidebarSeparator()
+            }
+        }
         // Not in Little Vane: Arc's welcome back belongs to the browser window.
         .overlay { if !store.isLittle { UpdateSheen().clipShape(.rect(cornerRadius: radius)) } }
         // Arc's pill sits in the margin above the card, centred on it, clear of the page.
@@ -1428,7 +1435,10 @@ private struct Sidebar: View {
     var body: some View {
         SidebarChrome {
             // AppKit's, so a tab or Space change does not re-evaluate it (see `NativeTopRow`).
-            NativeTopRow(store: store, showsNavigation: !toolbar)
+            // Mac style's glass groups are SwiftUI's, so its row stays there.
+            Group {
+                if Look.mac { TopRow(showsNavigation: !toolbar) } else { NativeTopRow(store: store, showsNavigation: !toolbar) }
+            }
                 .overlay(alignment: .bottom) {
                     // Where the pill stood, so empty Favourites still opens its drop tile
                     // under the top row while the toolbar has the pill.
@@ -1447,6 +1457,7 @@ private struct Sidebar: View {
                             delegate: TabDrop(store: store, target: nil, into: .favourite,
                                               axis: .horizontal, extent: 0, marker: dropMarker, side: .constant(nil),
                                               favouritePreview: dragPreview))
+                    .modifier(MacCreateBeside(store: store, headerHasRoom: !toolbar))
                     .transition(.opacity)
             }
             ZStack {
@@ -1490,7 +1501,7 @@ private struct Sidebar: View {
             .padding(.horizontal, -Look.inset)
             // AppKit's, so a tab or Space change does not re-evaluate it (see `NativeBottomRow`).
             NativeBottomRow(store: store, downloadsHover: downloadsHover, hasPreviewItems: !previewItems.isEmpty,
-                            preparePreview: preparePreview)
+                            preparePreview: preparePreview, macDock: Look.mac && !pillAway)
                 .frame(height: Look.footer)
                 .overlay(alignment: .leading) {
                     // Where a download's flight lands: the Library glyph, measured in this
@@ -1668,17 +1679,46 @@ private struct TopRowContent: View {
     var body: some View {
         HStack(spacing: layout.headerSpacing) {
             if !fullScreen { Spacer().frame(width: Look.trafficLights) }
-            // Narrow, the toggle rides with the buttons; with them gone it stands alone.
-            if !layout.usesOverflow || !showsNavigation { toggle }
-            Spacer(minLength: 0)
-            if showsNavigation {
-                ActiveNavButtons(spacing: layout.navigationSpacing, showsSidebarToggle: layout.usesOverflow)
+            if Look.mac, showsNavigation, layout.plusInHeader, !store.isPrivate {
+                // Room for Create: the window's own controls (toggle, +) in one capsule by
+                // the lights, the page's (back, forward, reload) in another at the end.
+                HStack(spacing: Look.macCapsuleGap) {
+                    toggle
+                    MacCreateButton(store: store, placement: .toolbar)
+                }
+                .padding(.horizontal, Look.macCapsuleInset)
+                .chromeGlass(.capsule)
+                .padding(.leading, Look.inset / 2)
+                Spacer(minLength: 0)
+                ActiveNavButtons(spacing: Look.macCapsuleGap, showsSidebarToggle: false)
+                    .padding(.horizontal, Look.macCapsuleInset)
+                    .chromeGlass(.capsule)
                     .transition(.opacity)
+            } else if Look.mac, showsNavigation {
+                // Mac style groups the toggle with the page's buttons in one glass capsule
+                // at the trailing edge, as Safari groups its sidebar's, which leaves the
+                // lights clear room at a default width.
+                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    if !layout.usesOverflow { toggle }
+                    ActiveNavButtons(spacing: 0, showsSidebarToggle: layout.usesOverflow)
+                }
+                .padding(.horizontal, Look.macCapsuleInset)
+                .chromeGlass(.capsule)
+                .transition(.opacity)
+            } else {
+                // Narrow, the toggle rides with the buttons; with them gone it stands alone.
+                if !layout.usesOverflow || !showsNavigation { toggle.chromeGlass(.circle) }
+                Spacer(minLength: 0)
+                if showsNavigation {
+                    ActiveNavButtons(spacing: layout.navigationSpacing, showsSidebarToggle: layout.usesOverflow)
+                        .transition(.opacity)
+                }
             }
         }
         .frame(height: Look.topRow)
         .buttonStyle(TactileButtonStyle())
-        .font(Look.icon)
+        .font(Look.headerIcon)
         .foregroundStyle(Look.inkSecondary)
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: layout.usesOverflow)
         .onAppear { syncFullScreen() }
@@ -1846,9 +1886,9 @@ private struct NavigationTarget: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .frame(width: Look.control, height: Look.control)
+            .frame(width: Look.headerControl, height: Look.headerControl)
             .background(enabled && hovering ? chromeTheme.hovered : .clear,
-                        in: .rect(cornerRadius: Look.cardRadius))
+                        in: ChromeGlassHoverShape(round: Look.mac))
             .contentShape(.rect)
             .searchGatedHover($hovering)
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: enabled && hovering)
@@ -1930,6 +1970,7 @@ struct MainToolbarBar: View {
                     TopRow(showsNavigation: false).fixedSize().transition(.opacity)
                 }
                 NavButtons(tab: tab, reloads: !trimmed)
+                    .chromeGlass(.capsule)
             }
             // The host, then its page actions: two of the row's three parts.
             AddressPill(store: store, tab: tab, plain: true, actions: !trimmed,
@@ -2201,6 +2242,9 @@ private struct PillBody: View {
             } else if plain {
                 RoundedRectangle(cornerRadius: Look.cardRadius)
                     .fill(hovering ? Look.hairline : .clear)
+            } else if Look.mac {
+                // Mac style: Safari's address field, a quiet capsule.
+                MacAddressFill(hovering: hovering)
             } else {
                 RoundedRectangle(cornerRadius: Look.pillRadius)
                     .fill(hovering ? chromeTheme.selected : chromeTheme.pillFill)
@@ -2906,7 +2950,15 @@ package struct FavoriteTileBackground: View {
         return colors.count == 1 ? colors + colors : colors
     }
 
-    package var body: some View {
+    @ViewBuilder package var body: some View {
+        if Look.mac {
+            MacFavoriteTile(selected: selected, hovering: hovering)
+        } else {
+            arcTile
+        }
+    }
+
+    private var arcTile: some View {
         RoundedRectangle(cornerRadius: Look.pillRadius)
             .fill(selected ? chromeTheme.favoriteSelected : hovering ? chromeTheme.selected : chromeTheme.pillFill)
             .overlay {
@@ -4961,6 +5013,9 @@ struct FolderGlyph: View {
     /// The default icon opens on its own layer; see `NativeSidebarDecoration`.
     var native = false
     private var arrivalMark: Bool { showsArrivals && folder.collapsed && !dropOpen }
+    /// Arc's folder artwork, whose front panel a source badge is projected onto. Mac
+    /// style's Finder symbol has no panel, so its badges sit in the corner as on a custom icon.
+    private var faceArtwork: Bool { folder.icon == Folder.defaultIcon && !Look.mac }
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     private var expanded: Bool { !folder.collapsed || dropOpen }
     private var previewing: Bool { allowsHoverPreview && hovering && !reduced }
@@ -4968,7 +5023,10 @@ struct FolderGlyph: View {
     private var openness: CGFloat { iconOpen ? 1 : 0 }
     var body: some View {
         Group {
-            if folder.icon == Folder.defaultIcon, native {
+            if folder.icon == Folder.defaultIcon, Look.mac {
+                MacFolderIcon()
+                    .frame(width: Look.tileIcon, height: Look.tileIcon)
+            } else if folder.icon == Folder.defaultIcon, native {
                 // The colour `FolderIcon` fills with, through the outline its layer draws.
                 NativeSidebarDecoration(.folder(open: iconOpen), reduced: reduced) {
                     // Wider than the box: the open outline leans out past it.
@@ -4990,7 +5048,7 @@ struct FolderGlyph: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 9, weight: .bold))
                 .offset(y: 1.5)
-                .opacity(arrivalMark && (folder.icon != Folder.defaultIcon || live == nil) ? 1 : 0)
+                .opacity(arrivalMark && (!faceArtwork || live == nil) ? 1 : 0)
                 .animation(reduced ? nil : Look.quick, value: arrivalMark)
                 .transaction { if reduced { $0.disablesAnimations = true } }
                 .allowsHitTesting(false)
@@ -5001,7 +5059,7 @@ struct FolderGlyph: View {
         // their corner badge because their artwork has no folder face to project.
         .overlay(alignment: .bottomTrailing) {
             if folder.live != nil, let live {
-                if folder.icon == Folder.defaultIcon {
+                if faceArtwork {
                     LiveBadge(live: live, folder: folder.id, feed: folder.live?.feedURL,
                               showsArrivals: arrivalMark)
                         .offset(FolderFace.badgeOffset)
@@ -5019,7 +5077,7 @@ struct FolderGlyph: View {
             } else if let owner = folder.extensionOwner {
                 // An extension's folder wears its icon, as a live folder wears GitHub's.
                 let badge = ExtensionFolderBadge(owner: owner)
-                if folder.icon == Folder.defaultIcon {
+                if faceArtwork {
                     badge.opacity(arrivalMark ? 0 : 1)
                         .offset(FolderFace.badgeOffset)
                         .frame(width: Look.tileIcon, height: Look.tileIcon)
@@ -5292,7 +5350,14 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
         .padding(.trailing, trailingInset)
         .frame(width: morph?.width, height: morph?.height ?? Look.rowHeight)
         .background {
-            RoundedRectangle(cornerRadius: Look.pillRadius)
+            // Mac style: the selected row is a Liquid Glass capsule, as in Safari's sidebar.
+            if glassSelected {
+                MacRowGlass(radius: highlightRadius)
+                    .opacity(1 - (morph?.progress ?? 0))
+            }
+        }
+        .background {
+            RoundedRectangle(cornerRadius: highlightRadius)
                 // Fade one ink colour rather than interpolating toward transparent black.
                 .fill(Look.ink(1))
                 .padding(.leading, selected || ticked ? 0 : hoverLeadingInset)
@@ -5304,7 +5369,7 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
                            value: highlightOpacity)
                 .id(reduceMotion || batterySaver.isActive)
         }
-        .hairline(radius: Look.pillRadius, ticked && selected
+        .hairline(radius: highlightRadius, ticked && selected
                   ? chromeTheme.selectedEdge.opacity(1 - (morph?.progress ?? 0)) : .clear)
         .overlay {
             if let morph {
@@ -5316,7 +5381,15 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     }
 
     private var highlightOpacity: Double {
-        selected || ticked ? Look.selectedAlpha : ((held || hovering) && hoverHighlight ? Look.hoveredAlpha : 0)
+        if glassSelected { return 0 }
+        return selected || ticked ? Look.selectedAlpha : ((held || hovering) && hoverHighlight ? Look.hoveredAlpha : 0)
+    }
+
+    private var glassSelected: Bool { Look.mac && (selected || ticked) }
+
+    /// Mac style rounds a row's highlight into a capsule; Arc's is a rounded rectangle.
+    private var highlightRadius: CGFloat {
+        Look.mac ? (morph?.height ?? Look.rowHeight) / 2 : Look.pillRadius
     }
 }
 
@@ -5366,7 +5439,7 @@ extension View {
     /// A native row host owns its focus, presentation and window lifecycle.
     /// Copy only the public appearance and Vane row context across that boundary;
     /// replacing EnvironmentValues wholesale also replaces SwiftUI's FocusStore.
-    func nativeSidebarPublicEnvironment(_ inherited: EnvironmentValues) -> some View {
+    func nativeSidebarPublicEnvironment(_ inherited: NativeSidebarRowEnvironment) -> some View {
         modifier(NativeSidebarPublicEnvironment(inherited: inherited))
     }
 
@@ -5376,12 +5449,73 @@ extension View {
     }
 }
 
+/// What a section hands its native rows, copied out value by value. The `EnvironmentValues`
+/// SwiftUI gives a native view stays live: a stored one answers with today's values, so
+/// comparing it against the next update always found nothing changed, and rows kept the old
+/// Light or Dark Mode's ink. Keep the fields in step with `NativeSidebarPublicEnvironment`.
+struct NativeSidebarRowEnvironment {
+    let spaceChromeTheme: SpaceChromeTheme
+    let sidebarDropMarker: SidebarDropMarker?
+    let feedbackOcclusionScope: FeedbackOcclusionScope?
+    let feel02PressFeedbackEnabled: Bool
+    let sidebarRetainsControls: Bool
+    fileprivate let strip: Namespace.ID?
+    let ghostTileMorph: GhostTileMorph?
+    let sidebarDragPreview: SidebarDragPreview?
+    let colorScheme: ColorScheme
+    let displayScale: CGFloat
+    let layoutDirection: LayoutDirection
+    let locale: Locale
+    let font: Font?
+    let dynamicTypeSize: DynamicTypeSize
+    let legibilityWeight: LegibilityWeight?
+    let controlSize: ControlSize
+    let isEnabled: Bool
+    let multilineTextAlignment: TextAlignment
+    let lineSpacing: CGFloat
+    let lineLimit: Int?
+    let truncationMode: Text.TruncationMode
+    let minimumScaleFactor: CGFloat
+    // Read by the native owner itself, not by the rows.
+    let accessibilityReduceMotion: Bool
+    var sidebarNativeReadinessScope: SidebarNativeReadinessScope?
+    var sidebarNativeReadinessOwnerID: UUID?
+
+    init(_ values: EnvironmentValues = EnvironmentValues()) {
+        spaceChromeTheme = values.spaceChromeTheme
+        sidebarDropMarker = values.sidebarDropMarker
+        feedbackOcclusionScope = values.feedbackOcclusionScope
+        feel02PressFeedbackEnabled = values.feel02PressFeedbackEnabled
+        sidebarRetainsControls = values.sidebarRetainsControls
+        strip = values.strip
+        ghostTileMorph = values.ghostTileMorph
+        sidebarDragPreview = values.sidebarDragPreview
+        colorScheme = values.colorScheme
+        displayScale = values.displayScale
+        layoutDirection = values.layoutDirection
+        locale = values.locale
+        font = values.font
+        dynamicTypeSize = values.dynamicTypeSize
+        legibilityWeight = values.legibilityWeight
+        controlSize = values.controlSize
+        isEnabled = values.isEnabled
+        multilineTextAlignment = values.multilineTextAlignment
+        lineSpacing = values.lineSpacing
+        lineLimit = values.lineLimit
+        truncationMode = values.truncationMode
+        minimumScaleFactor = values.minimumScaleFactor
+        accessibilityReduceMotion = values.accessibilityReduceMotion
+        sidebarNativeReadinessScope = values.sidebarNativeReadinessScope
+        sidebarNativeReadinessOwnerID = values.sidebarNativeReadinessOwnerID
+    }
+}
+
 struct NativeSidebarPublicEnvironment: ViewModifier {
-    let inherited: EnvironmentValues
+    let inherited: NativeSidebarRowEnvironment
 
     /// Whether `a` and `b` hand the rows the same values, `isEnabled` aside. Keep in
     /// step with `body`.
-    static func sameRowValues(_ a: EnvironmentValues, _ b: EnvironmentValues) -> Bool {
+    static func sameRowValues(_ a: NativeSidebarRowEnvironment, _ b: NativeSidebarRowEnvironment) -> Bool {
         a.spaceChromeTheme == b.spaceChromeTheme && a.sidebarDropMarker === b.sidebarDropMarker
             && a.feedbackOcclusionScope === b.feedbackOcclusionScope
             && a.feel02PressFeedbackEnabled == b.feel02PressFeedbackEnabled
@@ -7144,13 +7278,15 @@ struct LibraryButton: View {
                 // The bucket's artwork occupies the bottom of its 24pt canvas.
                 .offset(y: -4)
                 .frame(width: Look.footerControl, height: Look.footerControl)
-                .background(hoverActive ? chromeTheme.hovered : .clear, in: .rect(cornerRadius: 8))
+                .background(hoverActive ? chromeTheme.hovered : .clear,
+                            in: Look.mac ? AnyShape(.circle) : AnyShape(.rect(cornerRadius: 8)))
                 .contentShape(.rect)
         }
             // A ring around the glyph while anything is downloading, so progress is visible
             // without opening the Library to look for it.
             .overlay { DownloadRing(downloads: downloads) }
             .buttonStyle(TactileButtonStyle())
+            .chromeGlass(.circle)
     }
 
     var body: some View {

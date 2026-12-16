@@ -26,13 +26,20 @@ struct SidebarChromeLayout {
     var fullScreen = false
     // The address pill has its own compact presentation, independent of header overflow.
     var compact: Bool { width < Look.sidebarWidth }
-    private var fullTargetsWidth: CGFloat { Look.inset * 2 + (fullScreen ? 0 : Look.trafficLights) + Look.control * 4 }
+    private var fullTargetsWidth: CGFloat { Look.inset * 2 + (fullScreen ? 0 : Look.trafficLights) + Look.headerControl * 4 }
     var usesOverflow: Bool { width < fullTargetsWidth }
+    /// Mac style seats Create (+) beside the sidebar toggle when the top row has room for
+    /// it, and beside the address pill when it has not. Decided on the windowed width alone,
+    /// so the top row and the address row always agree on where it is.
+    var plusInHeader: Bool {
+        Look.mac && width >= Look.inset * 2 + Look.trafficLights + Look.headerControl * 5
+            + Look.macCapsuleInset * 4 + Look.macCapsuleGap * 3 + Look.inset * 1.5
+    }
 
     /// Close gaps continuously; never shrink the glyphs or their 24pt hit areas.
     /// Header gaps are twice the navigation gaps, matching the normal 12pt / 6pt rhythm.
     var navigationSpacing: CGFloat {
-        let targets = usesOverflow ? fullTargetsWidth - Look.control : fullTargetsWidth
+        let targets = usesOverflow ? fullTargetsWidth - Look.headerControl : fullTargetsWidth
         let gapUnits: CGFloat = usesOverflow ? 6 : 8
         return min(6, max(0, (width - targets) / gapUnits))
     }

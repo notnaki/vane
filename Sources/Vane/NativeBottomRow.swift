@@ -19,6 +19,8 @@ struct NativeBottomRow: NSViewRepresentable {
     let downloadsHover: DownloadsHover
     let hasPreviewItems: Bool
     let preparePreview: () -> Bool
+    /// Mac style's footer: the Spaces alone in a glass dock, `+` up beside the address.
+    var macDock = false
     @Environment(\.spaceFooterPresentation) private var presentation
     @Environment(\.spaceChromeTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
@@ -35,7 +37,8 @@ struct NativeBottomRow: NSViewRepresentable {
                        preparePreview: preparePreview, presentation: presentation,
                        environment: .init(theme: theme, colorScheme: colorScheme, inSidebar: inSidebar,
                                           enabled: enabled, reduceMotion: reduceMotion,
-                                          retainsControls: retainsControls, pressFeedback: pressFeedback))
+                                          retainsControls: retainsControls, pressFeedback: pressFeedback),
+                       macDock: macDock)
     }
 
     /// The buttons' square: the row stands in a footer-high frame, overhanging it as the
@@ -76,6 +79,14 @@ struct NativeFooterEnvironment: Equatable {
     private var shownLibrary: NativeLibraryButtonHost.Inputs?
     private var shownNewSpace: NativeNewSpaceButtonHost.Inputs?
     private var storeWatch: Set<AnyCancellable> = []
+    private var macDock = false
+    /// Mac style's dock: its glass, and the downloads that bring the Library glyph back.
+    private(set) var dockGlass: NSHostingView<MacDockGlass>?
+    private var downloadsWatch: AnyCancellable?
+    private var downloading = false
+    /// Where the dock is or is moving to, and whether its next move slides.
+    private var dockFrame: CGRect?
+    private var dockSlides = false
 
     override var isFlipped: Bool { true }
 
@@ -97,9 +108,11 @@ struct NativeFooterEnvironment: Equatable {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func configure(store: TabStore, hover: DownloadsHover, hasPreviewItems: Bool, preparePreview: @escaping () -> Bool,
-                   presentation: SpaceFooterPresentation?, environment: NativeFooterEnvironment) {
+                   presentation: SpaceFooterPresentation?, environment: NativeFooterEnvironment, macDock: Bool = false) {
         self.preparePreview = preparePreview
-        if self.store !== store { observe(store) }
+        let storeChanged = self.store !== store
+        if storeChanged { observe(store) }
+        if self.macDock != macDock || (macDock && storeChanged) { setDock(macDock, store: store) }
         self.hover = hover
         self.hasPreviewItems = hasPreviewItems
         self.environment = environment
@@ -108,7 +121,8 @@ struct NativeFooterEnvironment: Equatable {
         // regardless: nothing in the sidebar's chrome may come and go.
         let spaces = !store.isPrivate
         strip.isHidden = !spaces
-        newSpaceHost.isHidden = !spaces
+        newSpaceHost.isHidden = !spaces || macDock
+        dockGlass?.isHidden = !spaces || !macDock
         if spaces { strip.configure(store: store, presentation: presentation, environment: environment) }
         updateLibrary()
         updateNewSpace()
@@ -116,12 +130,51 @@ struct NativeFooterEnvironment: Equatable {
 
     func detach() {
         storeWatch.removeAll()
+        downloadsWatch = nil
         strip.detach()
         store = nil
         shownLibrary = nil
         shownNewSpace = nil
         libraryHost.rootView = NativeLibraryButtonHost(inputs: .init(), preparePreview: { false })
         newSpaceHost.rootView = NativeNewSpaceButtonHost(inputs: .init())
+    }
+
+    private func setDock(_ on: Bool, store: TabStore) {
+        macDock = on
+        downloadsWatch = nil
+        downloading = false
+        strip.docked = on
+        dockFrame = nil
+        strip.fitChanged = on ? { [weak self] animated in
+            self?.dockSlides = animated
+            self?.needsLayout = true
+        } : nil
+        if on {
+            if dockGlass == nil {
+                let glass = NSHostingView(rootView: MacDockGlass())
+                glass.sizingOptions = []
+                glass.safeAreaRegions = []
+                glass.setAccessibilityElement(false)
+                addSubview(glass, positioned: .below, relativeTo: strip)
+                dockGlass = glass
+            }
+            // The Library is ⇧⌘L and the Archive menu; its button comes back only to show a
+            // download's progress ring, then goes again.
+            let downloads = DownloadLibrary.library(for: store.profileID)
+            let read = { [weak self, weak downloads] in
+                guard let self, let downloads else { return }
+                let now = downloads.items.contains { $0.state == .running }
+                guard now != downloading else { return }
+                downloading = now
+                // Its button is going, and the pointer's exit may never come.
+                if !now { hover?.dismiss() }
+                needsLayout = true
+            }
+            read()
+            // Fires before the change lands: read it on the next turn.
+            downloadsWatch = downloads.objectWillChange.sink { _ in DispatchQueue.main.async { read() } }
+        }
+        needsLayout = true
     }
 
     private func observe(_ store: TabStore) {
@@ -147,7 +200,8 @@ struct NativeFooterEnvironment: Equatable {
     }
 
     private func updateNewSpace() {
-        let inputs = NativeNewSpaceButtonHost.Inputs(store: store?.isPrivate == false ? store : nil,
+        // Docked, Create is elsewhere, and the new Space's editor hangs off that one alone.
+        let inputs = NativeNewSpaceButtonHost.Inputs(store: store?.isPrivate == false && !macDock ? store : nil,
                                                      editingSpace: editingSpace, environment: environment)
         guard inputs != shownNewSpace else { return }
         shownNewSpace = inputs
@@ -170,10 +224,50 @@ struct NativeFooterEnvironment: Equatable {
         let control = Look.footerControl
         let width = bounds.width
         libraryHost.frame = CGRect(x: 0, y: 0, width: control, height: control)
+        libraryHost.isHidden = macDock && !downloading
+        if macDock {
+            // As wide as its Spaces, up to the whole footer, and centred in it.
+            let left = downloading ? control + Look.inset : 0
+            let available = max(0, width - left - Look.macCapsuleInset * 2)
+            strip.availableWidth = available
+            let fitted = min(available, strip.fittedWidth)
+            let x = pixel(left + Look.macCapsuleInset + (available - fitted) / 2)
+            placeDock(CGRect(x: x, y: (control - Look.footer) / 2, width: fitted, height: Look.footer))
+            return
+        }
         newSpaceHost.frame = CGRect(x: pixel(width - control), y: 0, width: control, height: control)
         let left = control + Look.inset
         strip.frame = CGRect(x: left, y: (control - Look.footer) / 2,
                              width: max(0, pixel(width - control - Look.inset) - left), height: Look.footer)
+    }
+
+    /// The strip and its glass together, sliding when a Space comes or goes.
+    private func placeDock(_ frame: CGRect) {
+        let slides = dockSlides && dockFrame != nil && window != nil
+        dockSlides = false
+        guard frame != dockFrame else { return }
+        dockFrame = frame
+        let glass = frame.insetBy(dx: -Look.macCapsuleInset, dy: 0)
+        guard slides else {
+            strip.frame = frame
+            dockGlass?.frame = glass
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Look.quickSeconds
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            strip.animator().frame = frame
+            dockGlass?.animator().frame = glass
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated { self?.landDock() }
+        }
+    }
+
+    /// A resize during a slide moved the dock elsewhere, but the slide ran on.
+    private func landDock() {
+        guard let frame = dockFrame, strip.frame != frame else { return }
+        strip.frame = frame
+        dockGlass?.frame = frame.insetBy(dx: -Look.macCapsuleInset, dy: 0)
     }
 
     // The row's bare ground drags the window, as the SwiftUI row's empty stack let it.
@@ -307,6 +401,33 @@ extension View {
     private var storeWatch: Set<AnyCancellable> = []
     private var windowWatch: AnyCancellable?
     private var appWatch: Set<AnyCancellable> = []
+    /// In Mac style's dock: the strip is only as wide as its Spaces, inside a capsule, with
+    /// a bubble behind the Space on screen.
+    var docked = false {
+        didSet {
+            guard docked != oldValue else { return }
+            layer?.cornerRadius = docked ? Look.footer / 2 : 0
+            layer?.masksToBounds = docked
+            if docked, bubble.superview == nil { content.addSubview(bubble, positioned: .below, relativeTo: nil) }
+            else if !docked { bubble.removeFromSuperview() }
+            if configured { refresh() }
+        }
+    }
+    /// The room the dock has; its density follows this, not the width it ends up with.
+    var availableWidth: CGFloat? {
+        didSet { if availableWidth != oldValue, configured { refresh() } }
+    }
+    /// The slots' total width changed, so the dock around them must.
+    var fitChanged: ((_ animated: Bool) -> Void)?
+    private(set) var fittedWidth: CGFloat = 0
+    /// The room the dock was last laid out for.
+    private var laidOutRoom: CGFloat?
+    /// Where a resize wanted the dock scrolled while a glide was still running.
+    private var missedScroll: NSPoint?
+    /// The width the dock settles at around `slots`, which it may still be sliding to.
+    private func dockedWidth(_ slots: CGFloat) -> CGFloat { min(availableWidth ?? bounds.width, slots) }
+    private var visibleWidth: CGFloat { docked ? dockedWidth(fittedWidth) : scroll.contentView.bounds.width }
+    let bubble = MacSpaceBubbleView()
 
     override var isFlipped: Bool { true }
 
@@ -459,11 +580,15 @@ extension View {
         let list = SpaceDragging.arranged(strip, by: order)
         let creating = store.creatingSpace || gesture.pull > 0
         let lit = store.creatingSpace ? 1 : Double(min(1, gesture.pull / Spaces.Swipe.pullFull))
-        let layout = SpaceStripLayout(count: strip.count + (creating ? 1 : 0), availableWidth: bounds.width,
+        let layout = SpaceStripLayout(count: strip.count + (creating ? 1 : 0),
+                                      availableWidth: docked ? availableWidth ?? bounds.width : bounds.width,
                                       showIcons: showIcons, iconScale: iconScale)
         // `.animation(value:)` on the layout, the pull's dot and a drag's order; not as the
-        // strip is first put up.
-        let animated = window != nil && environment.animates && laidOutWidth > 0 && !dots.isEmpty
+        // strip is first put up. A dock given more or less room follows it at once, so it
+        // keeps up with the sidebar's edge as that is dragged.
+        let resized = docked && availableWidth != laidOutRoom
+        laidOutRoom = availableWidth
+        let animated = window != nil && environment.animates && laidOutWidth > 0 && !dots.isEmpty && !resized
             && (layout != self.layout || creating != self.creating || order != shownOrder)
         laidOutWidth = bounds.width
         let layoutChanged = layout != self.layout
@@ -503,6 +628,11 @@ extension View {
         newDot.update(layout: layout, lit: lit, shown: creating, creatingSpace: store.creatingSpace,
                       colorScheme: environment.colorScheme)
         place(animated: animated)
+        let fitted = layout.itemWidth * CGFloat(dots.count + (creating ? 1 : 0))
+        if fitted != fittedWidth {
+            fittedWidth = fitted
+            fitChanged?(animated)
+        }
         // The swipe leaves an overflowing strip's scrolling alone.
         if layout.scrolls { gesture.scrollingFooter = scroll }
         else if gesture.scrollingFooter === scroll { gesture.scrollingFooter = nil }
@@ -511,9 +641,9 @@ extension View {
             // `.defaultScrollAnchor(.center)`, then the Space on screen.
             scrolledInitially = true
             scrollToCurrent(animated: false)
-        } else if layoutChanged || creatingChanged {
-            if creating { scrollToNewDot(animated: environment.animates) }
-            else { scrollToCurrent(animated: environment.animates) }
+        } else if layoutChanged || creatingChanged || resized {
+            let glides = environment.animates && !resized
+            if creating { scrollToNewDot(animated: glides) } else { scrollToCurrent(animated: glides) }
         }
         refreshTooltips()
         reportTargets()
@@ -537,7 +667,8 @@ extension View {
         let item = layout.itemWidth
         let count = dots.count + (creating ? 1 : 0)
         // An overflowing HStack sits centred in a scroll content of whole pixels.
-        let width = max(bounds.width, (item * CGFloat(count) * scale).rounded(.up) / scale)
+        // Docked, the strip is sliding to its Spaces' width: lay them out for where it stops.
+        let width = max(docked ? dockedWidth(item * CGFloat(count)) : bounds.width, (item * CGFloat(count) * scale).rounded(.up) / scale)
         let start = (width - item * CGFloat(count)) / 2
         let contentFrame = NSRect(x: 0, y: 0, width: width, height: Look.footer)
         if content.frame != contentFrame { content.frame = contentFrame }
@@ -550,6 +681,26 @@ extension View {
             dot.place(in: slot(i), animated: animated)
         }
         newDot.place(in: slot(dots.count), animated: animated)
+        placeBubble(animated: animated)
+    }
+
+    /// Mac style's bubble under the Space on screen, as a tab bar marks its tab.
+    private func placeBubble(animated: Bool) {
+        guard docked else { return }
+        guard let dot = dots.first(where: { $0.space.id == currentSpaceID }) else { bubble.isHidden = true; return }
+        let frame = dot.slot.insetBy(dx: MacSpaceBubbleView.inset, dy: MacSpaceBubbleView.inset)
+        let slides = animated && window != nil && !bubble.isHidden && !bubble.frame.isEmpty
+        bubble.isHidden = false
+        guard bubble.frame != frame else { return }
+        if slides {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Look.quickSeconds
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                bubble.animator().frame = frame
+            }
+        } else {
+            bubble.frame = frame
+        }
     }
 
     // MARK: Selection and scrolling
@@ -558,23 +709,24 @@ extension View {
         guard currentSpaceID != id else { return }
         currentSpaceID = id
         for dot in dots { dot.here = dot.space.id == id }
+        placeBubble(animated: environment.animates)
         // `onChange(of: currentSpaceID)`: the Space on screen to the strip's centre.
         scrollToCurrent(animated: environment.animates)
     }
 
     private func scrollToCurrent(animated: Bool) {
         guard let dot = dots.first(where: { $0.space.id == currentSpaceID }) else { return }
-        scroll(to: dot.slot.midX - scroll.contentView.bounds.width / 2, animated: animated)
+        scroll(to: dot.slot.midX - visibleWidth / 2, animated: animated)
     }
 
     private func scrollToNewDot(animated: Bool) {
-        scroll(to: newDot.slot.maxX - scroll.contentView.bounds.width, animated: animated)
+        scroll(to: newDot.slot.maxX - visibleWidth, animated: animated)
     }
 
     /// `ScrollViewReader.scrollTo`, which stops at the strip's ends.
     private func scroll(to x: CGFloat, animated: Bool) {
         let clip = scroll.contentView
-        let limit = max(0, content.frame.width - clip.bounds.width)
+        let limit = docked && !layout.scrolls ? 0 : max(0, content.frame.width - visibleWidth)
         let target = NSPoint(x: min(limit, max(0, x)), y: 0)
         guard abs(clip.bounds.origin.x - target.x) > 0.01 else { return }
         if animated && window != nil {
@@ -583,11 +735,23 @@ extension View {
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 context.allowsImplicitAnimation = true
                 clip.animator().setBoundsOrigin(target)
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated { self?.landMissedScroll() }
             }
+            missedScroll = nil
         } else {
             clip.setBoundsOrigin(target)
+            if docked, abs(clip.bounds.origin.x - target.x) > 0.01 { missedScroll = target }
         }
         scroll.reflectScrolledClipView(clip)
+    }
+
+    /// The clip ignores a resize's scroll while it glides, so it is made once the glide ends.
+    private func landMissedScroll() {
+        guard let missed = missedScroll else { return }
+        missedScroll = nil
+        scroll.contentView.setBoundsOrigin(missed)
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     // MARK: Shared state
@@ -611,7 +775,9 @@ extension View {
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
-        if widthChanged, configured { refresh() }
+        guard widthChanged, configured else { return }
+        // The dock's density follows the room it has, not the width it slides through.
+        if docked, scrolledInitially { reportTargets() } else { refresh() }
     }
 
     override func setFrameOrigin(_ newOrigin: NSPoint) {

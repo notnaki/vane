@@ -610,8 +610,13 @@ struct NativePillContent: View {
             .frame(height: Look.pillHeight)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: Look.pillRadius)
-                    .fill(inputs.hovering ? theme.selected : theme.pillFill)
+                if Look.mac {
+                    // Mac style: Safari's address field, a quiet capsule.
+                    MacAddressFill(hovering: inputs.hovering)
+                } else {
+                    RoundedRectangle(cornerRadius: Look.pillRadius)
+                        .fill(inputs.hovering ? theme.selected : theme.pillFill)
+                }
             }
             .animation(reduced ? nil : Look.quick, value: inputs.hovering)
             .animation(reduced ? nil : Look.quick, value: inputs.compact)
