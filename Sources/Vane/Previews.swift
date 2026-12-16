@@ -115,11 +115,22 @@ import WebKit
 
     /// The preview delegate's whole navigation decision, including the transport policy
     /// it hands WebKit, so the applied preferences are testable without a private bridge.
+    ///
+    /// A hover is not a click: only plain GET loads are followed, never a form, and the main
+    /// frame never leaves `site` (the previewed destination). A page that tries to go
+    /// somewhere else is simply not followed; the card keeps whatever it already painted.
     static func navigationPolicy(_ url: URL?, profileID: UUID?,
-                                 preferences: WKWebpagePreferences) -> WKNavigationActionPolicy {
+                                 preferences: WKWebpagePreferences,
+                                 method: String? = "GET", type: WKNavigationType = .other,
+                                 mainFrame: Bool = true, site: URL? = nil) -> WKNavigationActionPolicy {
         // Internal cancellation unloads the document while keeping the reusable view.
         if url?.absoluteString == "about:blank" { return .allow }
         guard let url, let profileID else { return .cancel }
+        guard (method ?? "GET").uppercased() == "GET",
+              type != .formSubmitted, type != .formResubmitted else { return .cancel }
+        if mainFrame {
+            guard let site, HTTPSOnly.sameSite(site.host(), url) else { return .cancel }
+        }
         // WebKit also enforces upgrades through server redirects, without silently
         // retrying plaintext if TLS fails. No preview can grant an HTTP exception.
         preferences.preferredHTTPSNavigationPolicy = httpsPolicy(url, profileID: profileID)
@@ -198,6 +209,8 @@ import WebKit
     /// What `current` is about, so re-entering the same link mid-load is a no-op instead of
     /// a restart.
     private var showing: String?
+    /// The url actually loaded for `showing`: the site its main frame may not leave.
+    private var site: URL?
     private weak var source: Tab?
 
     private let snapshotCapture: @MainActor (WKWebView) async -> NSImage?
@@ -345,10 +358,13 @@ import WebKit
                 self.edit(id) { $0.loading = false }; return
             }
             let web = self.webView(for: tab)
+            let target = Previews.requestURL(url, profileID: tab.profileID)
             if !tab.isPrivate {
                 // Speculative responses must not mutate the profile session or trigger
                 // our source-session observer. Refresh this ephemeral cookie snapshot
                 // before each destination; real profile changes still cancel the request.
+                // The whole jar is the change detector; only the destination's own site's
+                // cookies are copied in (see `speculative`).
                 let cookies = await ProfileManager.dataStore(for: tab.profileID).httpCookieStore.allCookies()
                 guard !Task.isCancelled, self.latest == id else { return }
                 let state = Set(cookies.map(SessionCookie.init))
@@ -359,7 +375,7 @@ import WebKit
                     guard !Task.isCancelled, self.latest == id else { return }
                     await destination.deleteCookie(cookie)
                 }
-                for cookie in Previews.speculative(cookies) {
+                for cookie in Previews.speculative(cookies, for: target) {
                     guard !Task.isCancelled, self.latest == id else { return }
                     await destination.setCookie(cookie)
                 }
@@ -367,7 +383,8 @@ import WebKit
             guard !Task.isCancelled, self.latest == id, Previews.enabled,
                   !BatterySaver.shared.isActive else { return }
             web.customUserAgent = ActAsChrome.userAgent(for: url, profileID: tab.profileID, isPrivate: tab.isPrivate)
-            self.navigation = web.load(URLRequest(url: Previews.requestURL(url, profileID: tab.profileID)))
+            self.site = target
+            self.navigation = web.load(URLRequest(url: target))
             if !tab.isPrivate { self.monitorSession(id) }
             self.paintTask = Task(priority: .background) { [weak self] in await self?.paint(id: id, web: web) }
             // Preparing pixels never speculatively starts inference. Keep its original
@@ -412,6 +429,7 @@ import WebKit
     private func stop() {
         latest += 1
         showing = nil
+        site = nil
         source = nil
         settled = false
         domReady = false
@@ -918,9 +936,16 @@ import WebKit
     // object here, so this holds Previews weakly — the same reason WeakHandler exists.
 
     /// A hover is not a visit: the page pointing here may be any site, so SameSite=Strict
-    /// cookies stay home, as they do for Chrome's prerendering from another site.
-    nonisolated static func speculative(_ cookies: [HTTPCookie]) -> [HTTPCookie] {
-        cookies.filter { $0.sameSitePolicy != .sameSiteStrict }
+    /// cookies stay home, as they do for Chrome's prerendering from another site. Only the
+    /// destination's own site's cookies go at all: a preview is never a credentialed
+    /// request to a third site (a redirect, a frame, a script) the user did not point at.
+    nonisolated static func speculative(_ cookies: [HTTPCookie], for destination: URL) -> [HTTPCookie] {
+        cookies.filter { cookie in
+            guard cookie.sameSitePolicy != .sameSiteStrict else { return false }
+            var domain = cookie.domain
+            if domain.hasPrefix(".") { domain.removeFirst() }
+            return HTTPSOnly.sameSite(domain, destination)
+        }
     }
 
     @MainActor private final class Bridge: NSObject, WKNavigationDelegate, WKUIDelegate,
@@ -953,13 +978,16 @@ import WebKit
         func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!,
                      withError e: Error) { owner?.failed(w, navigation: n) }
 
-        /// A preview follows redirects and nothing else. No mailto:, no custom scheme
+        /// A preview follows same-site GET loads and redirects and nothing else. No mailto:, no custom scheme
         /// handing the click to another app, no popup.
         func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
                      preferences: WKWebpagePreferences,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
             let policy = Previews.navigationPolicy(action.request.url, profileID: owner?.source?.profileID,
-                                                   preferences: preferences)
+                                                   preferences: preferences, method: action.request.httpMethod,
+                                                   type: action.navigationType,
+                                                   mainFrame: action.targetFrame?.isMainFrame ?? true,
+                                                   site: owner?.site)
             decisionHandler(policy, preferences)
         }
 

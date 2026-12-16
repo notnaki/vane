@@ -81,9 +81,9 @@ import WebKit
         // The delegate's decision: the policy it applies to WebKit, not just the helpers.
         let applied = WKWebpagePreferences()
         applied.preferredHTTPSNavigationPolicy = .keepAsRequested
-        XCTAssertEqual(Previews.navigationPolicy(https, profileID: profile, preferences: applied), .allow)
+        XCTAssertEqual(Previews.navigationPolicy(https, profileID: profile, preferences: applied, site: https), .allow)
         XCTAssertEqual(applied.preferredHTTPSNavigationPolicy, .errorOnFailure, "The upgrade must be applied, not only computed")
-        XCTAssertEqual(Previews.navigationPolicy(http, profileID: profile, preferences: WKWebpagePreferences()), .cancel,
+        XCTAssertEqual(Previews.navigationPolicy(http, profileID: profile, preferences: WKWebpagePreferences(), site: https), .cancel,
                        "A redirect to plaintext is cancelled")
         XCTAssertEqual(Previews.navigationPolicy(https, profileID: nil, preferences: WKWebpagePreferences()), .cancel,
                        "A preview without a source tab loads nothing")

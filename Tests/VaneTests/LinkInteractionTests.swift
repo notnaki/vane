@@ -129,4 +129,30 @@ final class LinkInteractionTests: XCTestCase {
         XCTAssertEqual(store.current, selected)
         XCTAssertEqual(store.activeSplit?.tabs.count, 4)
     }
+
+    func testStatusBarNeverElidesTheRegistrableDomain() {
+        let lookalike = "https://accounts.google.com.secure-login.verify-session.attacker.test/path/to/a/page"
+        let shown = StatusBar.display(lookalike)
+        XCTAssertLessThanOrEqual(shown.count, Look.statusMaxChars)
+        XCTAssertTrue(shown.hasPrefix("accounts.google.com.secure-login.verify-session.attacker.test/"),
+                      "The whole host stays when it fits: \(shown)")
+        let longer = "https://accounts.google.com." + String(repeating: "sub.", count: 20) + "attacker.test/login?next=%2F"
+        let cut = StatusBar.display(longer)
+        XCTAssertEqual(cut.count, Look.statusMaxChars)
+        XCTAssertTrue(cut.hasPrefix("…"), "An overlong host loses its start, as in the pill: \(cut)")
+        XCTAssertTrue(cut.hasSuffix(".attacker.test"), cut)
+        let labels = String(repeating: "a.", count: 45)
+        XCTAssertEqual(StatusBar.display("http://" + labels + "evil.test/"),
+                       "http://…" + String(labels.suffix(55)) + "evil.test", "http:// stays in front")
+        XCTAssertTrue(StatusBar.display("https://example.com/r?u=http://" + labels).hasPrefix("example.com/r?u="),
+                      "A scheme inside the query is not the url's own")
+        let path = StatusBar.display("https://example.com/" + String(repeating: "p", count: 100) + "/file.pdf")
+        XCTAssertEqual(path.count, Look.statusMaxChars)
+        XCTAssertTrue(path.hasPrefix("example.com/"), path)
+        XCTAssertTrue(path.hasSuffix("/file.pdf"), path)
+        XCTAssertEqual(StatusBar.display("https://example.com/"), "example.com")
+        XCTAssertEqual(StatusBar.display("http://example.com/a"), "http://example.com/a")
+        let script = "javascript:" + String(repeating: "void(0);", count: 20)
+        XCTAssertEqual(StatusBar.display(script).count, Look.statusMaxChars, "Hostless urls keep head and tail")
+    }
 }
