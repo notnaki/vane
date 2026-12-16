@@ -297,13 +297,26 @@ Xcode's `appintentsmetadataprocessor` to write `Metadata.appintents` into the ap
 macOS lists the actions of ad-hoc signed builds but rejects some of their App Intents
 requests, since they have no team ID, so try them in a build signed with your team.
 
-## GitHub Live Folders
+## Live Folders
 
-A Live Folder is a pinned folder of GitHub pull requests. Choose **New Live Folder…** from
-a Space's menu, then pick pull requests you're involved in, ones opened on your own repositories (**On My
-Repos**), or one repository, optionally
-only recent ones. It refreshes every five minutes, when you unfold it, or with
-**Refresh Now**. A row you take out stays out. A folder shows up to 200 pull requests.
+A Live Folder is a pinned folder that fills itself. Choose **New Live Folder** from a
+Space's menu or the Pinned section's menu, then one of:
+
+- **GitHub Pull Requests** or **GitHub Issues**: ones you're involved in, ones opened on
+  your own repositories (**On My Repos**), or one repository, optionally only recent ones.
+  **Edit Live Folder…** switches a folder between pull requests and issues. These refresh
+  every five minutes, when you unfold the folder, or with **Refresh Now**, and show up to
+  200 rows.
+- **Feed…**: paste an RSS or Atom feed, or any page that links to one, like a blog, a
+  YouTube channel or a subreddit. The folder shows the newest 25 posts and refreshes at
+  most every 15 minutes. Feeds are fetched without cookies or sign-in.
+
+A row you take out stays out. Feed and Issues folders need this version of Vane. An older
+Vane on another Mac shows them as plain folders with their tabs, and an older Mac that
+renames or moves one may turn it into a plain folder everywhere. The iPhone app shows them
+as plain folders too.
+
+### GitHub sign-in
 
 Release builds sign in to GitHub in your browser; builds from source use a personal
 access token. The token lives in the Keychain for that profile, separate from website

@@ -63,7 +63,10 @@ final class LiveFolderPresentationTests: XCTestCase {
 
     func testDetailRequestsUseOnlyTrustedPRPaths() {
         XCTAssertEqual(GitHub.detailURL(url + "/files")?.absoluteString, "https://api.github.com/repos/notnaki/vane/pulls/195")
-        for bad in ["https://evil.test/notnaki/vane/pull/195", "http://github.com/notnaki/vane/pull/195", "https://github.com@evil.test/notnaki/vane/pull/195", "https://user@github.com/notnaki/vane/pull/195", "https://github.com/notnaki/vane/pull/0", "https://github.com/notnaki/vane/issues/195"] {
+        // Issues folders: an issue page is a trusted path too.
+        XCTAssertEqual(GitHub.detailURL("https://github.com/notnaki/vane/issues/195")?.absoluteString,
+                       "https://api.github.com/repos/notnaki/vane/issues/195")
+        for bad in ["https://evil.test/notnaki/vane/pull/195", "http://github.com/notnaki/vane/pull/195", "https://github.com@evil.test/notnaki/vane/pull/195", "https://user@github.com/notnaki/vane/pull/195", "https://github.com/notnaki/vane/pull/0", "https://github.com/notnaki/vane/issues/0", "https://github.com/notnaki/vane/commits/195"] {
             XCTAssertNil(GitHub.detailURL(bad), bad)
         }
     }
