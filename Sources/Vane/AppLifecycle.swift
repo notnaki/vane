@@ -205,6 +205,7 @@ package enum QuitAsk {
     package private(set) var persistenceExitInProgress = false
     private var exitEventMonitor: Any?
     private var exitProgress: NSPanel?
+    private var exitProgressDelay: DispatchWorkItem?
 
     /// Quiesce new user intent while accepted writes and recovery handoff finish.
     /// External ingress remains FIFO queued and is released if the handoff is cancelled.
@@ -221,20 +222,28 @@ package enum QuitAsk {
             .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
             .scrollWheel, .pressure, .magnify, .rotate, .swipe
         ]) { _ in nil }
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 88),
-                            styleMask: [.titled], backing: .buffered, defer: false)
-        panel.title = "Vane"
-        panel.isReleasedWhenClosed = false
-        let spinner = NSProgressIndicator(frame: NSRect(x: 24, y: 28, width: 24, height: 24))
-        spinner.style = .spinning; spinner.startAnimation(nil)
-        let label = NSTextField(labelWithString: "Saving changes…")
-        label.frame = NSRect(x: 64, y: 28, width: 200, height: 24)
-        panel.contentView?.addSubview(spinner); panel.contentView?.addSubview(label)
-        panel.center(); panel.orderFront(nil)
-        exitProgress = panel
+        // Most saves finish well inside this, so a quit or a restart-to-update just goes
+        // away. The panel is only for a save slow enough that swallowed input would look
+        // like a hang.
+        let show = DispatchWorkItem { [self] in MainActor.assumeIsolated {
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 88),
+                                styleMask: [.titled], backing: .buffered, defer: false)
+            panel.title = "Vane"
+            panel.isReleasedWhenClosed = false
+            let spinner = NSProgressIndicator(frame: NSRect(x: 24, y: 28, width: 24, height: 24))
+            spinner.style = .spinning; spinner.startAnimation(nil)
+            let label = NSTextField(labelWithString: "Saving changes…")
+            label.frame = NSRect(x: 64, y: 28, width: 200, height: 24)
+            panel.contentView?.addSubview(spinner); panel.contentView?.addSubview(label)
+            panel.center(); panel.orderFront(nil)
+            exitProgress = panel
+        } }
+        exitProgressDelay = show
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: show)
         return true
     }
     private func allowPersistenceExitDialog() {
+        exitProgressDelay?.cancel(); exitProgressDelay = nil
         exitProgress?.orderOut(nil); exitProgress = nil
         if let monitor = exitEventMonitor { NSEvent.removeMonitor(monitor); exitEventMonitor = nil }
     }
