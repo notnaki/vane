@@ -3851,6 +3851,7 @@ package struct Stash {
     }
     var addressFocusRequest: AddressFocusRequest?
     /// The actual mounted address control; cached/profile roots never retain it here.
+    let toolbarAddress = ToolbarAddressAnchor()
     weak var mountedAddressEndpoint: MountedAddressButton?
     /// Presentation only, per Space and window: hiding pins never changes their contents.
     @Published private(set) var collapsedPinnedSpaces: Set<UUID> = []

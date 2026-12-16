@@ -1937,6 +1937,12 @@ private struct NavigationTarget: ViewModifier {
     }
 }
 
+// The palette and page are sibling, window-sized hosting views. Share only
+// the active field's rect, not the toolbar or its navigation state.
+@MainActor @Observable final class ToolbarAddressAnchor {
+    var frame: CGRect = .zero
+}
+
 /// The strip itself: the sidebar's own buttons, then the host centred as plain text, and
 /// the pill's page actions at the trailing edge. With the sidebar away the strip in the
 /// window's top-leading corner leads with the lights and the sidebar toggle, the sidebar's
@@ -2228,7 +2234,7 @@ private struct PillBody: View {
         .foregroundStyle(showsProfile ? Color.white.opacity(0.95) : Look.inkSecondary)
         .padding(.horizontal, plain ? Look.inset : Look.pillInset)
         .frame(height: plain ? Look.control : Look.pillHeight)
-        .frame(maxWidth: plain ? nil : .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: plain ? .center : .leading)
         // A step up under the pointer, the way a row does: the pill is a button, and a
         // button that does not react reads as a label.
         .background {
@@ -2260,6 +2266,11 @@ private struct PillBody: View {
 
     private var pill: some View {
         return field
+        .onGeometryChange(for: CGRect?.self) { [active = plain && tab === store.active] proxy in
+            active ? proxy.frame(in: .global) : nil
+        } action: { frame in
+            if let frame { store.toolbarAddress.frame = frame }
+        }
         .animation(reduced ? nil : Look.quick, value: hovering)
         .animation(reduced ? nil : Look.quick, value: compact)
         .vaneMotionPolicy()
@@ -2465,7 +2476,7 @@ private struct PillBody: View {
     private func open() {
         // A split pane's own toolbar points the bar at that pane first.
         if let tab, tab !== store.active { store.focusPane(tab.id) }
-        store.palette = tab == nil ? .newTab : .address
+        store.palette = tab == nil && !(plain && MainToolbar.shown) ? .newTab : .address
     }
 
     private func copyLink() {
