@@ -37,7 +37,9 @@ import XCTest
                 Suggestion(url: "https://saved.example/\($0)",
                            title: count == 1 ? "swift concurrency" : "Saved page \($0)", bookmarked: true)
             }
-            let merged = SearchSuggestions.merge("swift", local: local, remote: ["swift concurrency"])
+            // Eight saved pages: earlier completions take the free slots, pushing this one out.
+            let merged = SearchSuggestions.merge("swift", local: local,
+                remote: (count == 1 ? [] : ["swift a", "swift b", "swift c", "swift d"]) + ["swift concurrency"])
             XCTAssertFalse(merged.contains { $0.id == completion.id })
             let visible = Feel03PaletteLayout.visible(merged, limit: 24,
                 retaining: completion.id, fallback: completion, id: \.id)

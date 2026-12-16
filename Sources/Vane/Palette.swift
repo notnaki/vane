@@ -1966,7 +1966,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// "Open" label; the others are places, shown with their host so two pages with the
     /// same title can be told apart.
     private func suggestionRows() -> [PaletteRow] {
-        store.suggestions.map { (s: Suggestion) -> PaletteRow in
+        // The first row already opens the inline completion; its history twin would repeat it.
+        let completed = completion.map { SearchSuggestions.key($0.url.absoluteString) }
+        return store.suggestions.filter { $0.completion || SearchSuggestions.key($0.url) != completed }
+            .map { (s: Suggestion) -> PaletteRow in
             let title = s.title.isEmpty ? s.url : s.title
             let icon = s.completion ? "magnifyingglass" : (s.bookmarked ? "star.fill" : "clock")
             let host = URL(string: s.url)?.host ?? s.url

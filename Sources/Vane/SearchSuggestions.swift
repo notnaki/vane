@@ -233,23 +233,54 @@ import Foundation
     /// that separates "a search you have not run yet" from "a page you have been to", which
     /// is what lets the command bar draw a magnifying glass here and a clock there.
     package static func merge(_ query: String, local: [Suggestion], remote: [String]) -> [Suggestion] {
-        var seen = Set(local.flatMap { [key($0.title), key($0.url)] })
-        seen.insert(key(query))          // never offer back exactly what was typed
-        var out = local
-        for phrase in remote {
-            guard out.count < limit, let u = Search.search(phrase) else { continue }
-            // Both keys: the phrase against local titles, and the url it would open against
-            // local urls — otherwise two rows could share an id, which ForEach cannot draw.
-            let fresh = seen.insert(key(phrase)).inserted
-            guard seen.insert(key(u.absoluteString)).inserted, fresh else { continue }
-            out.append(Suggestion(url: u.absoluteString, title: phrase, bookmarked: false,
-                                  completion: true))
+        // A results page you visited is a search, not a place: "aa - Google'da Ara" becomes
+        // the phrase "aa". Two pages with the same title on the same host look identical
+        // in the bar, so only the better-ranked one is kept.
+        var pages: [Suggestion] = [], phrases: [String] = [], looks = Set<String>()
+        for s in local {
+            if !s.bookmarked, let phrase = searchedPhrase(s.url) { phrases.append(phrase); continue }
+            let host = URL(string: s.url)?.host.map(key) ?? key(s.url)
+            if s.title.isEmpty || looks.insert(key(s.title) + "\n" + host).inserted { pages.append(s) }
         }
+        var seen = Set(pages.flatMap { [key($0.title), key($0.url)] })
+        seen.insert(key(query))          // never offer back exactly what was typed
+        func searches(_ list: [String], into out: inout [Suggestion]) {
+            for phrase in list {
+                guard out.count < limit, let u = Search.search(phrase) else { continue }
+                // Both keys: the phrase against local titles, and the url it would open against
+                // local urls — otherwise two rows could share an id, which ForEach cannot draw.
+                let fresh = seen.insert(key(phrase)).inserted
+                guard seen.insert(key(u.absoluteString)).inserted, fresh else { continue }
+                out.append(Suggestion(url: u.absoluteString, title: phrase, bookmarked: false,
+                                      completion: true))
+            }
+        }
+        // History leads but never takes every slot: the engine's completions (and your own
+        // past searches) get the rest, and only an unused slot goes back to history.
+        var out = Array(pages.prefix(localShare))
+        searches(phrases + remote, into: &out)
+        out += pages.dropFirst(localShare).prefix(max(0, limit - out.count))
         return out
     }
 
+    /// How many history rows lead before searches get a turn.
+    static let localShare = 4
+
+    /// The phrase a visited results page of the current engine searched for, if it is one.
+    static func searchedPhrase(_ url: String) -> String? {
+        guard let page = URLComponents(string: url),
+              let probe = Search.search("vane"), let template = URLComponents(url: probe, resolvingAgainstBaseURL: false),
+              page.host == template.host, page.path == template.path,
+              let name = template.queryItems?.first(where: { $0.value == "vane" })?.name,
+              // Form encoding: "+" is a space, a real plus arrives as %2B.
+              let phrase = page.percentEncodedQueryItems?.first(where: { $0.name == name })?.value?
+                  .replacingOccurrences(of: "+", with: " ").removingPercentEncoding?
+                  .trimmingCharacters(in: .whitespaces), !phrase.isEmpty else { return nil }
+        return phrase
+    }
+
     /// "https://www.Example.com/" and "example.com" are the same row to a user.
-    private static func key(_ s: String) -> String {
+    static func key(_ s: String) -> String {
         var t = s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         for p in ["https://", "http://"] where t.hasPrefix(p) { t.removeFirst(p.count) }
         if t.hasPrefix("www.") { t.removeFirst(4) }
