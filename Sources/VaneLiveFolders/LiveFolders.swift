@@ -978,7 +978,7 @@ package enum GitHubOAuth {
     private func tick() {
         let due = live().filter { id, q in
             // Only while Vane is in front: nobody is watching a dot turn from behind.
-            NSApp.isActive && q.query?.checks == true && state.rows[id]?.values.contains { $0.checks == .pending } == true
+            NSApp.isActive && q.showsChecks && state.rows[id]?.values.contains { $0.checks == .pending } == true
                 || GitHub.due(last: last[id], now: .now, every: LiveFolders.interval - LiveFolders.minimum / 2)
         }
         requestRefresh(due)
@@ -1094,7 +1094,7 @@ package enum GitHubOAuth {
             let response = await fetchAuthorized(query, token: token)
             let requestedToken = response.token
             var answer = response.answer
-            if query.checks, case .success(let prs) = answer {
+            if query.showsChecks, case .success(let prs) = answer {
                 answer = .success(await LiveFolders.withChecks(prs, token: requestedToken))
             }
             defer { busy.remove(folder) }

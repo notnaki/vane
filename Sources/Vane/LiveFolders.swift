@@ -23,6 +23,8 @@ package enum LiveSource: Codable, Equatable, Sendable {
     package var ignoringChecks: LiveSource {
         switch self {
         case .github(var q): q.checks = true; return .github(q)
+        case .issues(var q): q.checks = true; return .issues(q)
+        case .feed: return self
         }
     }
 
@@ -51,6 +53,8 @@ package enum LiveSource: Codable, Equatable, Sendable {
         }
     }
 
+    /// Only pull requests have CI checks.
+    package var showsChecks: Bool { if case .github(let q) = self { q.checks } else { false } }
     package var isIssues: Bool { if case .issues = self { true } else { false } }
     package var isFeed: Bool { if case .feed = self { true } else { false } }
 }
