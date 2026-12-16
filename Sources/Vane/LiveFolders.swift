@@ -12,21 +12,77 @@ import SwiftUI
 /// `Folder`, the sidebar or the reconcile changes for it. A protocol here would be a
 /// dispatch table with one entry.
 package enum LiveSource: Codable, Equatable, Sendable {
+    /// GitHub pull requests. The only kind stored under `Folder`'s old `live` key.
     case github(GitHubQuery)
+    /// GitHub issues: the same query, searched with `is:issue`.
+    case issues(GitHubQuery)
+    /// An RSS or Atom feed.
+    case feed(FeedSource)
 
     /// The source with the check-dot switch left out: what the search itself asks.
     package var ignoringChecks: LiveSource {
         switch self {
         case .github(var q): q.checks = true; return .github(q)
+        case .issues(var q): q.checks = true; return .issues(q)
+        case .feed: return self
         }
     }
 
     /// What the folder's "Edit…" sheet opens on, and what a nameless folder is called.
     package var title: String {
         switch self {
-        case .github(let q): q.filter.title
+        case .github(let q), .issues(let q): q.filter.title
+        case .feed(let f): f.site
         }
     }
+
+    /// What one row is, for announcements and menu wording.
+    package var noun: String {
+        switch self {
+        case .github: "pull request"
+        case .issues: "issue"
+        case .feed: "post"
+        }
+    }
+
+    /// The GitHub query behind a pull-request or issues folder.
+    package var query: GitHubQuery? {
+        switch self {
+        case .github(let q), .issues(let q): q
+        case .feed: nil
+        }
+    }
+
+    /// Only pull requests have CI checks.
+    package var showsChecks: Bool { if case .github(let q) = self { q.checks } else { false } }
+    package var isIssues: Bool { if case .issues = self { true } else { false } }
+    package var isFeed: Bool { if case .feed = self { true } else { false } }
+    /// A feed folder's address, whose site's favicon the folder wears.
+    package var feedURL: URL? { if case .feed(let f) = self { URL(string: f.url) } else { nil } }
+}
+
+/// Which GitHub folder "New Live Folder" makes, carried through a sign-in.
+package enum LiveKind: Sendable { case pullRequests, issues }
+
+/// What a feed folder follows: the resolved feed address (never the page it was found on)
+/// and the site's name, shown under each row.
+package struct FeedSource: Codable, Equatable, Sendable {
+    package var url: String
+    package var site: String
+
+    package init(url: String, site: String) {
+        self.url = url
+        self.site = site
+    }
+}
+
+/// `Folder.newLive`'s box: a kind this build does not know decodes as nil rather than
+/// throwing, so a folder made by a newer build still loads, as a plain folder.
+struct LenientLiveSource: Codable, Equatable, Sendable {
+    var source: LiveSource?
+    init(_ source: LiveSource) { self.source = source }
+    init(from decoder: Decoder) throws { source = try? LiveSource(from: decoder) }
+    func encode(to encoder: Encoder) throws { try source.encode(to: encoder) }
 }
 
 /// What a GitHub live folder tracks: one of Arc's four "about me" filters, optionally
@@ -153,19 +209,28 @@ package enum GitHub {
 
     /// Presentation metadata belongs to the PR, even when its parked tab has never loaded.
     package struct Row: Equatable, Sendable {
+        /// The pull request's author, or for a feed row the feed's name.
         package var author: String
         package var state: State
         /// The head commit's CI rollup; nil when unknown, switched off, or not open.
         package var checks: Checks? = nil
+        /// When a feed entry was published. Nil for GitHub rows.
+        package var date: Date? = nil
+        /// A feed row: drawn with its own favicon, not GitHub's mark.
+        package var feed = false
 
-        package init(author: String, state: State, checks: Checks? = nil) {
+        package init(author: String, state: State, checks: Checks? = nil, date: Date? = nil, feed: Bool = false) {
             self.author = author
             self.state = state
             self.checks = checks
+            self.date = date
+            self.feed = feed
         }
 
         package var subtitle: String {
-            [author, state.badge].filter { !$0.isEmpty }.joined(separator: " · ")
+            [author, state.badge,
+             date.map { $0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)) } ?? ""]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }
 
@@ -180,12 +245,13 @@ package enum GitHub {
             }
         }
 
-        package var says: String {
+        /// `noun` is the folder's (`LiveSource.noun`): "pull request", "issue" or "post".
+        package func says(_ noun: String = "pull request") -> String {
             switch self {
-            case .open: "Open pull request"
-            case .draft: "Draft pull request"
-            case .merged: "Merged pull request"
-            case .closed: "Closed pull request"
+            case .open: "Open " + noun
+            case .draft: "Draft " + noun
+            case .merged: "Merged " + noun
+            case .closed: "Closed " + noun
             case .unavailable: "No longer in this view"
             }
         }
@@ -232,32 +298,36 @@ package enum GitHub {
         return parts.joined(separator: "/")
     }
 
-    /// Construct credentialed requests only for validated GitHub PR paths.
+    /// Construct credentialed requests only for validated GitHub pull-request or issue paths.
     package static func detailURL(_ row: String) -> URL? {
         guard let url = URL(string: row), url.scheme == "https", url.host == "github.com",
               url.user == nil, url.password == nil, url.port == nil else { return nil }
         let parts = url.pathComponents
-        guard parts.count >= 5, parts[3] == "pull",
+        guard parts.count >= 5, parts[3] == "pull" || parts[3] == "issues",
               let repo = repository(parts[1] + "/" + parts[2]),
               let number = Int(parts[4]), number > 0 else { return nil }
-        return URL(string: api + "/repos/" + repo + "/pulls/" + String(number))
+        return URL(string: api + "/repos/" + repo + (parts[3] == "pull" ? "/pulls/" : "/issues/")
+                   + String(number))
     }
 
     struct MenuPR: Equatable, Sendable {
         package let url: URL
         let number: Int
+        /// An issue rather than a pull request: the menu says "Issue".
+        var issue = false
     }
 
     /// Resolve the folder's PR, independently of refresh metadata or the tab's live page.
     static func menuPR(row: String, in folder: Folder) -> MenuPR? {
-        guard case .github = folder.live,
+        guard let source = folder.live, source.query != nil,
               let owned = folder.owned?.first(where: { GitHub.row(row, isFor: $0) }),
               let detail = detailURL(owned),
               let number = Int(detail.lastPathComponent),
               let url = URL(string: "https://github.com/" + detail.pathComponents[2]
-                            + "/" + detail.pathComponents[3] + "/pull/" + String(number))
+                            + "/" + detail.pathComponents[3]
+                            + (source.isIssues ? "/issues/" : "/pull/") + String(number))
         else { return nil }
-        return MenuPR(url: url, number: number)
+        return MenuPR(url: url, number: number, issue: source.isIssues)
     }
 
     // MARK: Reconciling
@@ -269,8 +339,10 @@ package enum GitHub {
     /// moment you clicked "Files changed" inside its row, and the next refresh would close
     /// the tab out from under you. A prefix is all it takes, and it costs no extra state:
     /// the row's url is written down as it always was.
-    package static func row(_ url: String, isFor pr: String) -> Bool {
-        url == pr || url.hasPrefix(pr + "/") || url.hasPrefix(pr + "#") || url.hasPrefix(pr + "?")
+    /// `exact` for feed folders: a feed's urls are anybody's, and a site-wide entry link must
+    /// not claim every page under it.
+    package static func row(_ url: String, isFor pr: String, exact: Bool = false) -> Bool {
+        url == pr || !exact && url.hasPrefix(pr + "/") || url.hasPrefix(pr + "#") || url.hasPrefix(pr + "?")
     }
 
     /// Which of the rows sitting directly in a live folder are the folder's own work, in
@@ -295,10 +367,10 @@ package enum GitHub {
     /// its × sends it back to the pull request rather than parking it on the link. Only a
     /// row *taken out* of the folder — unpinned, dragged away, archived — stops matching,
     /// and that is what `GitHub.dismissed` reads as the user's hand.
-    package static func mine(_ here: [String], owned: [String]) -> [String] {
+    package static func mine(_ here: [String], owned: [String], exact: Bool = false) -> [String] {
         var seen = Set<String>()
         return here.filter { r in
-            owned.contains { row(r, isFor: $0) } && seen.insert(r).inserted
+            owned.contains { row(r, isFor: $0, exact: exact) } && seen.insert(r).inserted
         }
     }
 
@@ -352,6 +424,7 @@ package enum GitHub {
     /// narrowing to one is a thing you discover you want later, in "Edit Live Folder…",
     /// not a question to be asked first.
     package nonisolated static let pullRequests = "Pull Requests"
+    package nonisolated static let issues = "Issues"
     package nonisolated static let defaultQuery = GitHubQuery(filter: .involved, repo: nil)
 
     private static var byProfile: [UUID: LiveFoldersState] = [:]
@@ -381,9 +454,10 @@ package enum GitHub {
     }
 
     package func row(of row: String, in folder: Folder) -> GitHub.Row? {
+        let exact = folder.live?.isFeed == true
         guard let values = rows[folder.id],
-              !GitHub.mine([row], owned: folder.owned ?? []).isEmpty else { return nil }
-        return values[row] ?? values.first { GitHub.row(row, isFor: $0.key) }?.value
+              !GitHub.mine([row], owned: folder.owned ?? [], exact: exact).isEmpty else { return nil }
+        return values[row] ?? values.first { GitHub.row(row, isFor: $0.key, exact: exact) }?.value
     }
 }
 
@@ -423,7 +497,7 @@ extension TabStore {
         }
         move(id, to: .today)
         close(id)
-        axAnnounce("Pull request archived.")
+        axAnnounce(pr.issue ? "Issue archived." : "Pull request archived.")
     }
 
     /// "New Live Folder…", the whole of it. Arc has one kind of live folder and asks nothing
@@ -434,17 +508,25 @@ extension TabStore {
     /// `sheet` is the way in for a build with no client secret compiled in: there is no
     /// consent page to send anyone to, so the old sheet asks for a personal access token
     /// instead. See `OAuthSecret` and `LiveFolders.route`.
-    func askForLiveFolder(orShow sheet: () -> Void) {
-        LiveFoldersHooks.askForLiveFolder(self, sheet)
+    func askForLiveFolder(_ kind: LiveKind = .pullRequests, orShow sheet: () -> Void) {
+        liveSheetIsFeed = false
+        LiveFoldersHooks.askForLiveFolder(self, kind, sheet)
+    }
+
+    /// "New Live Folder ▸ Feed…": always the sheet, there is nothing to sign in to.
+    func askForFeedFolder(orShow sheet: () -> Void) {
+        liveSheetIsFeed = true
+        sheet()
     }
 
     /// The one live folder there is, made: Arc's name, Arc's contents, every repository the
     /// account can see. "Edit Live Folder…" is where any of that is changed afterwards —
     /// which is the point of not asking first.
     @discardableResult
-    package func newPullRequestsFolder() -> Folder? {
-        let made = newLiveFolder(named: LiveFoldersState.pullRequests,
-                                 source: .github(LiveFoldersState.defaultQuery))
+    package func newGitHubFolder(_ kind: LiveKind = .pullRequests) -> Folder? {
+        let made = kind == .issues
+            ? newLiveFolder(named: LiveFoldersState.issues, source: .issues(LiveFoldersState.defaultQuery))
+            : newLiveFolder(named: LiveFoldersState.pullRequests, source: .github(LiveFoldersState.defaultQuery))
         // The callout is Arc's: a card hanging off the folder that was just made, saying
         // what it is going to do, gone on the next click or after `Look.calloutDuration`.
         // Per window, because the folder was made in this one.

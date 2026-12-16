@@ -3126,7 +3126,7 @@ private struct FavoriteTile: View {
             if folder.live != nil, let url = store.rowURL(tab.id.uuidString),
                let pr = LiveFoldersState.shared(for: store.profileID).row(of: url, in: folder) {
                 if !pr.author.isEmpty { bits.append("by " + pr.author) }
-                bits.append(pr.state.says.lowercased())
+                bits.append(pr.state.says(folder.live?.noun ?? "pull request").lowercased())
                 if let checks = pr.checks { bits.append(checks.says) }
             }
         }
@@ -4136,12 +4136,11 @@ private struct SpaceMenu: View {
         // Arc asks nothing: signed in, the folder is there on the click. Signed out, the
         // click is the sign-in, and the folder follows it. The sheet is the fallback for a
         // build that cannot do the web flow — see `TabStore.askForLiveFolder`.
-        Button("New Live Folder…") {
-            guard let target = spaceMenuTarget(space, from: store) else { return }
-            target.askForLiveFolder {
-                if target === store { open($live) }
-                else { DispatchQueue.main.async { target.liveFolderSheet = true } }
-            }
+        Menu("New Live Folder") {
+            Button("GitHub Pull Requests") { newLiveFolder(.pullRequests, in: space) }
+            Button("GitHub Issues") { newLiveFolder(.issues, in: space) }
+            Divider()
+            Button("Feed…") { newLiveFolder(nil, in: space) }
         }
         Divider()
         // Arc's "Manage Spaces…" opens the Library's Spaces view — every Space's pages side
@@ -4154,6 +4153,17 @@ private struct SpaceMenu: View {
         Button("Space Templates…") { store.showWorkspaceTemplates() }
         Divider()
         Button("Delete Space") { deleteSpace(space, in: store) }
+    }
+
+    /// A GitHub folder (`kind`), or the feed sheet (nil), in the Space this menu hangs off.
+    private func newLiveFolder(_ kind: LiveKind?, in space: Space) {
+        guard let target = spaceMenuTarget(space, from: store) else { return }
+        let sheet = {
+            if target === store { open($live) }
+            else { DispatchQueue.main.async { target.liveFolderSheet = true } }
+        }
+        if let kind { target.askForLiveFolder(kind, orShow: sheet) }
+        else { target.askForFeedFolder(orShow: sheet) }
     }
 }
 
@@ -4666,7 +4676,12 @@ private struct PinnedSection: View {
                 .padding(.bottom, store.pinnedSectionCollapsed ? -Look.rowGap : 0)
                 .contextMenu {
                     Button("New Folder") { store.newFolder() }
-                    Button("New Live Folder…") { store.askForLiveFolder { open($sheet) } }
+                    Menu("New Live Folder") {
+                        Button("GitHub Pull Requests") { store.askForLiveFolder(.pullRequests) { open($sheet) } }
+                        Button("GitHub Issues") { store.askForLiveFolder(.issues) { open($sheet) } }
+                        Divider()
+                        Button("Feed…") { store.askForFeedFolder { open($sheet) } }
+                    }
                 }
                 .sheet(isPresented: $sheet.presented(when: store.profileVisible)) {
                     LiveFoldersHooks.sheet(store, nil)
@@ -5045,7 +5060,8 @@ struct FolderGlyph: View {
         .overlay(alignment: .bottomTrailing) {
             if folder.live != nil, let live {
                 if faceArtwork {
-                    LiveBadge(live: live, folder: folder.id, showsArrivals: arrivalMark)
+                    LiveBadge(live: live, folder: folder.id, feed: folder.live?.feedURL,
+                              showsArrivals: arrivalMark)
                         .offset(FolderFace.badgeOffset)
                         .frame(width: Look.tileIcon, height: Look.tileIcon)
                         .modifier(FolderFaceProjection(openness: openness))
@@ -5055,7 +5071,7 @@ struct FolderGlyph: View {
                         .animation(reduced ? nil : .spring(duration: UIAnimation.feedback.duration(0.35),
                                                            bounce: 0.3), value: arrivalMark)
                 } else {
-                    LiveBadge(live: live, folder: folder.id)
+                    LiveBadge(live: live, folder: folder.id, feed: folder.live?.feedURL)
                         .offset(x: Look.sourceBadgeOffset, y: Look.sourceBadgeOffset)
                 }
             } else if let owner = folder.extensionOwner {
@@ -6497,7 +6513,9 @@ private struct LivePullRequestMenu: View {
 
     var body: some View {
         Button("Copy Link") { copy(pr.url.absoluteString, announcement: "Link copied.") }
-        Button("Copy PR #") { copy(String(pr.number), announcement: "PR number copied.") }
+        Button(pr.issue ? "Copy Issue #" : "Copy PR #") {
+            copy(String(pr.number), announcement: pr.issue ? "Issue number copied." : "PR number copied.")
+        }
         ShareLink(item: pr.url) { Text("Share") }
         RegenerateTitleItem(tab: tab)
         Divider()
@@ -6510,7 +6528,7 @@ private struct LivePullRequestMenu: View {
                                     && store.activeSplit?.contains(tab.id) != true)
                   || (store.current == tab.id && store.activeSplit?.isFull == true))
         Divider()
-        Button("Archive Pull Request") { store.archivePullRequest(tab.id) }
+        Button(pr.issue ? "Archive Issue" : "Archive Pull Request") { store.archivePullRequest(tab.id) }
     }
 
     private func copy(_ value: String, announcement: String) {
@@ -7129,7 +7147,7 @@ struct SidebarPageIcon: View {
 
     var body: some View {
         Group {
-            if pr != nil { GitHubMark().fill(Look.inkPrimary) }
+            if let pr, !pr.feed { GitHubMark().fill(Look.inkPrimary) }
             else if easel { EaselIcon().frame(width: 16, height: 16) }
             else if let icon {
                 SiteIcon(icon: icon,

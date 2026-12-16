@@ -1,6 +1,7 @@
 import Foundation
 import Security
 import vane
+import VaneCore
 
 // Moved out of Sources/Vane/LiveFolders.swift: `vane selfcheck`'s live folder checks.
 
@@ -62,6 +63,24 @@ extension GitHub {
                    == ["involves:@me", "review-requested:@me", "assignee:@me", "author:@me", "mentions:@me", "user:@me"])
         assert("a repository narrows it",
                terms(GitHubQuery(repo: "apple/swift")) == "is:pr is:open involves:@me repo:apple/swift")
+        // Issues: the same search, `is:issue`, and no "Review Requested" (issues have no reviews).
+        assert("an issues folder asks for open issues",
+               terms(GitHubQuery(), issues: true) == "is:issue is:open involves:@me")
+        assert("…and reads Review Requested as Involving Me",
+               terms(GitHubQuery(filter: .reviewRequested), issues: true) == "is:issue is:open involves:@me")
+        assert("…and narrows to a repository the same way",
+               terms(GitHubQuery(repo: "apple/swift"), issues: true)
+                   == "is:issue is:open involves:@me repo:apple/swift")
+        assert("an issue page has a detail endpoint",
+               detailURL("https://github.com/a/b/issues/7")?.absoluteString
+                   == "https://api.github.com/repos/a/b/issues/7")
+        let mixed = Data(#"{"items":[{"html_url":"https://github.com/a/b/issues/1","title":"I","number":1},{"html_url":"https://github.com/a/b/pull/2","title":"P","number":2}]}"#.utf8)
+        assert("an issues folder keeps only issue pages",
+               decode(mixed, issues: true)?.map(\.url) == ["https://github.com/a/b/issues/1"])
+        assert("…and a pull-request folder only pull-request pages",
+               decode(mixed)?.map(\.url) == ["https://github.com/a/b/pull/2"])
+        assert("a closed issue says Closed",
+               detail(Data(#"{"state":"closed","user":{"login":"x"}}"#.utf8))?.state == .closed)
         assert("the search url escapes the spaces rather than sending them",
                search(GitHubQuery())?.absoluteString
                    == "https://api.github.com/search/issues?q=is:pr%20is:open%20involves:@me&per_page=100")
@@ -631,6 +650,76 @@ extension GitHub {
                !ExternalApps.webSchemes.contains(ExternalApps.ownScheme))
 
         out += LiveCredentialCache.check()
+        out += LiveSource.storageCheck()
+        out += Feeds.check()
         return out
+    }
+}
+
+/// The shape an older build decodes a folder with: `live` is the only source it knows, and
+/// `.github` the only case. A new kind must come through it as a plain folder.
+private struct OldFolder: Codable {
+    enum OldSource: Codable { case github(GitHubQuery) }
+    var id: UUID
+    var name: String
+    var live: OldSource?
+}
+
+extension LiveSource {
+    static func storageCheck() -> [(String, Bool)] {
+        func json(_ source: LiveSource?) -> Data? {
+            var f = Folder(id: UUID(), name: "x")
+            f.live = source
+            return try? JSONEncoder().encode(f)
+        }
+        func old(_ source: LiveSource) -> OldFolder? {
+            json(source).flatMap { try? JSONDecoder().decode(OldFolder.self, from: $0) }
+        }
+        func roundTrip(_ source: LiveSource) -> LiveSource? {
+            json(source).flatMap { try? JSONDecoder().decode(Folder.self, from: $0) }?.live
+        }
+        // iCloud merges a folder key by key and never removes one: what this Mac had, with
+        // every key the other Mac sent laid over it.
+        func synced(from local: LiveSource, to remote: LiveSource) -> LiveSource? {
+            let id = UUID()
+            func fields(_ s: LiveSource) -> [String: Data]? {
+                var f = Folder(id: id, name: "x"); f.live = s
+                return try? ICloudItem.encodedFields(f)
+            }
+            guard let mine = fields(local), let theirs = fields(remote) else { return nil }
+            let merged = mine.merging(theirs) { _, remote in remote }
+            let object = merged.compactMapValues { try? JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) }
+            return (try? JSONSerialization.data(withJSONObject: object))
+                .flatMap { try? JSONDecoder().decode(Folder.self, from: $0) }?.live
+        }
+        let feed = LiveSource.feed(FeedSource(url: "https://ex.com/feed.xml", site: "Ex"))
+        let issues = LiveSource.issues(GitHubQuery(filter: .assigned))
+        var oldPR = false
+        if case .github? = old(.github(GitHubQuery()))?.live { oldPR = true }
+        let future = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"x","icon":"folder","collapsed":false,"liveSource":{"linear":{}}}"#
+        let futureFolder = try? JSONDecoder().decode(Folder.self, from: Data(future.utf8))
+        var switched = Folder(id: UUID(), name: "x")
+        switched.live = .github(GitHubQuery())
+        switched.live = issues
+        let switchedJSON = (try? JSONEncoder().encode(switched))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        return [
+            ("an issues folder reads as a plain folder on an older build",
+             old(issues) != nil && old(issues)?.live == nil),
+            ("a feed folder reads as a plain folder on an older build",
+             old(feed) != nil && old(feed)?.live == nil),
+            ("a pull-request folder keeps the key older builds read", oldPR),
+            ("new kinds round-trip", roundTrip(issues) == issues && roundTrip(feed) == feed
+                && roundTrip(.github(GitHubQuery())) == .github(GitHubQuery())),
+            ("an unknown future kind decodes as no source, not a failure",
+             futureFolder != nil && futureFolder?.live == nil),
+            ("another Mac's switch to issues wins over this Mac's stale pull-request key",
+             synced(from: .github(GitHubQuery()), to: issues) == issues),
+            ("…and a switch back to pull requests wins over a stale new-kind key",
+             synced(from: issues, to: .github(GitHubQuery())) == .github(GitHubQuery())),
+            ("switching pull requests to issues leaves no old key behind",
+             switchedJSON?["live"] is NSNull && switchedJSON?["liveSource"] is [String: Any]
+                && switched.live == issues),
+        ]
     }
 }

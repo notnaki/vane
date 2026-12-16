@@ -3677,6 +3677,9 @@ package struct Stash {
     @Published var announcing: UUID?
     /// Fallback token sheet requested from a foreign Space dot after its window has hopped.
     @Published var liveFolderSheet = false
+    /// Whether the next "new live folder" sheet is the feed one. Set just before the sheet
+    /// opens, by whichever menu item opened it; not published, it draws nothing itself.
+    package var liveSheetIsFeed = false
     @Published var tidyPreview: TidyPreview?
     @Published package var organizationSheet = false
     /// The window's split views: 2–4 of the tabs above shown side by side in one page card

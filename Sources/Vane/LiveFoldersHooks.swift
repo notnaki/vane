@@ -10,7 +10,7 @@ import SwiftUI
     }
     /// "New Live Folder…": make it, send the user to GitHub, or show the sheet
     /// (`LiveFolders.route`).
-    package static var askForLiveFolder: (_ store: TabStore, _ sheet: () -> Void) -> Void = { _, _ in }
+    package static var askForLiveFolder: (_ store: TabStore, _ kind: LiveKind, _ sheet: () -> Void) -> Void = { _, _, _ in }
     /// The `vane://oauth/github` redirect, caught in `decidePolicyFor` (`LiveFolders.finish`).
     package static var finish: (_ profileID: UUID, _ redirect: URL, _ tab: Tab, _ isMainFrame: Bool) -> Void = { _, _, _, _ in }
     /// A tab closed: if it was the consent page, the sign-in is abandoned (`forget(authTab:)`).

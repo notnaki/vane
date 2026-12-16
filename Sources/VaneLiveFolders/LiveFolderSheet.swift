@@ -21,6 +21,8 @@ struct LiveFolderSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var query = GitHubQuery()
+    /// Issues rather than pull requests. Same sign-in, same search, `is:issue`.
+    @State private var issues = false
     @State private var name = ""
     @State private var repo = ""
     @State private var token = ""
@@ -46,8 +48,8 @@ struct LiveFolderSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Look.inset * 1.5) {
             Text(editing == nil ? "New Live Folder" : "Edit Live Folder").font(Look.heading)
-            Text("A folder that keeps itself filled with the GitHub pull requests you care "
-                 + "about. Rows appear and vanish as pull requests open and close.")
+            Text("A folder that keeps itself filled with the GitHub pull requests or issues "
+                 + "you care about. Rows appear and vanish as they open and close.")
                 .font(Look.footnote).foregroundStyle(Look.inkQuiet)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -80,7 +82,7 @@ struct LiveFolderSheet: View {
             if OAuthSecret.gitHub != nil {
                 SettingsRow("GitHub") {
                     Button(live.needsReconnect ? "Reconnect…" : "Connect…") {
-                        live.connect(in: store, thenCreate: false)
+                        live.connect(in: store, thenCreate: nil)
                         dismiss()
                     }
                 }
@@ -129,9 +131,21 @@ struct LiveFolderSheet: View {
                 Text(login ?? "").font(Look.text).foregroundStyle(Look.inkSecondary)
                 Button("Sign Out") { signOut() }.buttonStyle(.link)
             }
-            SettingsRow("Pull requests") {
+            SettingsRow("Shows") {
+                Picker("", selection: $issues) {
+                    Text("Pull Requests").tag(false)
+                    Text("Issues").tag(true)
+                }
+                .labelsHidden().fixedSize()
+                .accessibilityLabel("Pull requests or issues")
+                // Issues have no reviews: Review Requested would always be empty.
+                .onChange(of: issues) { if issues, query.filter == .reviewRequested { query.filter = .involved } }
+            }
+            SettingsRow("Which") {
                 Picker("", selection: $query.filter) {
-                    ForEach(GitHubQuery.Filter.allCases) { Text($0.title).tag($0) }
+                    ForEach(GitHubQuery.Filter.allCases.filter { !issues || $0 != .reviewRequested }) {
+                        Text($0.title).tag($0)
+                    }
                 }
                 .labelsHidden().fixedSize()
                 .accessibilityLabel("What the folder tracks")
@@ -142,7 +156,7 @@ struct LiveFolderSheet: View {
                     ForEach(GitHubQuery.Age.allCases) { Text($0.title).tag(Optional($0)) }
                 }
                 .labelsHidden().fixedSize()
-                .accessibilityLabel("How recently the pull requests were touched")
+                .accessibilityLabel("How recently they were touched")
             }
             SettingsRow("In repository") {
                 TextField("Every repository", text: $repo)
@@ -150,10 +164,13 @@ struct LiveFolderSheet: View {
                     .frame(width: 220)
                     .accessibilityLabel("Repository, owner slash name")
             }
-            SettingsRow("Check status") {
-                Toggle("", isOn: $query.checks)
-                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                    .accessibilityLabel("Show a dot for each pull request’s CI checks")
+            // Issues have no CI checks.
+            if !issues {
+                SettingsRow("Check status") {
+                    Toggle("", isOn: $query.checks)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        .accessibilityLabel("Show a dot for each pull request’s CI checks")
+                }
             }
             SettingsRow("Folder name") {
                 TextField(query.filter.title, text: $name)
@@ -182,9 +199,10 @@ struct LiveFolderSheet: View {
 
     private func load() {
         login = live.connectedLogin
-        guard let editing, case .github(let q)? = editing.live else { return }
+        guard let editing, let source = editing.live, let q = source.query else { return }
         hidden = editing.dismissed ?? []
         query = q
+        issues = source.isIssues
         repo = q.repo ?? ""
         name = editing.name
     }
@@ -217,9 +235,9 @@ struct LiveFolderSheet: View {
     }
 
     private func commit() {
-        let source = LiveSource.github(GitHubQuery(filter: query.filter,
-                                                   repo: GitHub.repository(repo),
-                                                   age: query.age, checks: query.checks))
+        let q = GitHubQuery(filter: query.filter, repo: GitHub.repository(repo),
+                            age: query.age, checks: !issues && query.checks)
+        let source: LiveSource = issues ? .issues(q) : .github(q)
         if let editing {
             store.editLiveFolder(editing.id, named: folderName, source: source)
             // After the edit, so its refresh asks the folder's new search, not the old one.

@@ -38,6 +38,8 @@ extension GitHub {
         package var author: String = ""
         /// Filled after the search by `LiveFolders.withChecks`, when the folder shows them.
         package var checks: Checks? = nil
+        /// A feed entry's publication date; nil for GitHub.
+        package var date: Date? = nil
     }
 
     /// Why a refresh came back with nothing. Never a reason to empty a folder — see
@@ -51,6 +53,15 @@ extension GitHub {
         case badQuery
         case refused(Int)
         case offline
+
+        /// The same, for a feed folder: no token, no GitHub.
+        package var feedSays: String {
+            switch self {
+            case .badQuery: "That address is no longer a feed. The folder kept what it had."
+            case .refused(let code): "The feed answered \(code). The folder kept what it had."
+            default: "Could not reach the feed. The folder kept what it had."
+            }
+        }
 
         package var says: String {
             switch self {
@@ -112,8 +123,10 @@ extension GitHub {
     /// Library's job, and `is:open` is also what makes a row's disappearance mean something.
     /// `now` is a parameter so the whole query is provable offline: an age turns into a date
     /// on the wire, and a check against "seven days before whenever this ran" proves nothing.
-    package static func terms(_ q: GitHubQuery, now: Date = .now) -> String {
-        var out = ["is:pr", "is:open", q.filter.qualifier]
+    package static func terms(_ q: GitHubQuery, issues: Bool = false, now: Date = .now) -> String {
+        // Issues have no reviews: a Review Requested issues folder would always be empty.
+        let filter = issues && q.filter == .reviewRequested ? .involved : q.filter
+        var out = [issues ? "is:issue" : "is:pr", "is:open", filter.qualifier]
         if let repo = q.repo.flatMap(repository) { out.append("repo:" + repo) }
         // GitHub reads a bare `updated:>=` date in UTC, so the day is counted in UTC too —
         // in the user's own calendar the folder would quietly hold a day more or less
@@ -134,9 +147,9 @@ extension GitHub {
 
     /// `URLComponents` does the escaping — the terms carry spaces, `:` and `/`, and hand
     /// rolling that is exactly how a repo name ends up meaning two qualifiers.
-    package static func search(_ q: GitHubQuery) -> URL? {
+    package static func search(_ q: GitHubQuery, issues: Bool = false) -> URL? {
         var c = URLComponents(string: api + "/search/issues")
-        c?.queryItems = [URLQueryItem(name: "q", value: terms(q, now: .now)),
+        c?.queryItems = [URLQueryItem(name: "q", value: terms(q, issues: issues, now: .now)),
                          URLQueryItem(name: "per_page", value: String(perPage))]
         return c?.url
     }
@@ -210,12 +223,15 @@ extension GitHub {
     /// nil when the body is not a search reply at all; an empty array is a real answer
     /// ("no pull requests"), and the two must not be confused — one keeps the rows, the
     /// other empties the folder.
-    package static func decode(_ data: Data) -> [PR]? {
+    package static func decode(_ data: Data, issues: Bool = false) -> [PR]? {
         let d = JSONDecoder()
         d.keyDecodingStrategy = .convertFromSnakeCase
         guard let reply = try? d.decode(Reply.self, from: data) else { return nil }
-        // Only real pull-request pages become rows: a row is a tab, so never javascript:, file: or vane:.
-        return reply.items.filter { detailURL($0.htmlUrl) != nil }.map {
+        // Only real pull-request (or issue) pages become rows: a row is a tab, so never
+        // javascript:, file: or vane:. The search endpoint answers both kinds; keep the one asked for.
+        return reply.items.filter {
+            detailURL($0.htmlUrl)?.pathComponents.dropLast().last == (issues ? "issues" : "pulls")
+        }.map {
             PR(url: $0.htmlUrl, title: $0.title, draft: $0.draft ?? false,
                // "https://api.github.com/repos/owner/name" → "owner/name". Falls back to
                // nothing rather than to a wrong name: it is only ever shown, never queried.
@@ -252,14 +268,14 @@ extension GitHub {
     }
 
     static func presentation(_ prs: [PR], goodbyes: Set<String>, previous: [String: Row],
-                             details: [String: Row]) -> [String: Row] {
+                             details: [String: Row], feed: Bool = false) -> [String: Row] {
         var rows = Dictionary(prs.map { ($0.url, Row(author: $0.author,
                                                   state: $0.draft ? .draft : .open,
-                                                  checks: $0.checks)) },
+                                                  checks: $0.checks, date: $0.date, feed: feed)) },
                               uniquingKeysWith: { first, _ in first })
         for url in goodbyes {
-            let old = previous[url] ?? previous.first { row(url, isFor: $0.key) }?.value
-            var value = details[url] ?? old ?? Row(author: "", state: .unavailable)
+            let old = previous[url] ?? previous.first { row(url, isFor: $0.key, exact: feed) }?.value
+            var value = details[url] ?? old ?? Row(author: "", state: .unavailable, feed: feed)
             if details[url] == nil, value.state == .open || value.state == .draft {
                 value.state = .unavailable
             }
@@ -297,12 +313,12 @@ extension GitHub {
     /// request — is still in it and still the folder's. Only a row taken out of the folder
     /// is missing, which is what makes "missing but still open" mean the user's hand.
     package static func dismissed(previous: [String], owned: [String], have: [String],
-                          want: [String]) -> [String] {
+                          want: [String], exact: Bool = false) -> [String] {
         var out = previous.filter { want.contains($0) }
         var seen = Set(out)
         for pr in want where !seen.contains(pr) {
-            guard owned.contains(where: { row($0, isFor: pr) }),
-                  !have.contains(where: { row($0, isFor: pr) })
+            guard owned.contains(where: { row($0, isFor: pr, exact: exact) }),
+                  !have.contains(where: { row($0, isFor: pr, exact: exact) })
             else { continue }
             out.append(pr)
             seen.insert(pr)
@@ -312,21 +328,22 @@ extension GitHub {
 
     /// `have` are the folder's row urls in order, `want` the search's pull request urls in
     /// order, `closing` the rows already in the goodbye cycle.
-    package static func plan(have: [String], want: [String], closing: Set<String>) -> Plan {
+    package static func plan(have: [String], want: [String], closing: Set<String>,
+                             exact: Bool = false) -> Plan {
         var seen = Set<String>()
         let wanted = want.filter { seen.insert($0).inserted }
         var out = Plan()
         for pr in wanted {
-            if let row = have.first(where: { row($0, isFor: pr) }) {
+            if let row = have.first(where: { row($0, isFor: pr, exact: exact) }) {
                 out.order.append(row)
             } else {
                 out.add.append(pr)
                 out.order.append(pr)          // the row is made at the pull request's url
             }
         }
-        let gone = have.filter { r in !wanted.contains { row(r, isFor: $0) } }
-        out.remove = gone.filter { r in closing.contains { row(r, isFor: $0) } }
-        out.closing = gone.filter { r in !closing.contains { row(r, isFor: $0) } }
+        let gone = have.filter { r in !wanted.contains { row(r, isFor: $0, exact: exact) } }
+        out.remove = gone.filter { r in closing.contains { row(r, isFor: $0, exact: exact) } }
+        out.closing = gone.filter { r in !closing.contains { row(r, isFor: $0, exact: exact) } }
         out.order += out.closing              // the ones on their way out sink to the bottom
         return out
     }
@@ -535,6 +552,9 @@ package enum GitHubOAuth {
     /// is nowhere near it, and a minute's floor keeps a bad afternoon from getting there.
     package nonisolated static let interval: TimeInterval = 300
     package nonisolated static let minimum: TimeInterval = 60
+    /// A feed changes on a scale of hours and is somebody else's server: every fifteen minutes
+    /// at most, unless the user asks.
+    package nonisolated static let feedMinimum: TimeInterval = 900
 
     /// See `LiveFoldersState.pullRequests`.
     package nonisolated static let pullRequests = LiveFoldersState.pullRequests
@@ -600,7 +620,7 @@ package enum GitHubOAuth {
     private let systemDeleteCredential: Bool
     private let credentialAccess: IntegrationTokens.Access
     private let integrationTokens: IntegrationTokens
-    private let fetchPullRequests: (GitHubQuery, String) async -> Result<[GitHub.PR], GitHub.Trouble>
+    private let fetchPullRequests: (LiveSource, String) async -> Result<[GitHub.PR], GitHub.Trouble>
     private let renewal: GitHubTokenRenewal
     private var credentialVersion = 0
     private var signingOut = false
@@ -614,7 +634,7 @@ package enum GitHubOAuth {
          credentialAccess: IntegrationTokens.Access = .system,
          oauthSecret: (() -> String?)? = nil,
          sendRefresh: GitHubTokenRenewal.Send? = nil,
-         fetchPullRequests: ((GitHubQuery, String) async -> Result<[GitHub.PR], GitHub.Trouble>)? = nil) {
+         fetchPullRequests: ((LiveSource, String) async -> Result<[GitHub.PR], GitHub.Trouble>)? = nil) {
         self.profileID = profileID
         self.state = state ?? LiveFoldersState(profileID: profileID)
         self.systemStoreCredential = storeCredential == nil
@@ -855,10 +875,10 @@ package enum GitHubOAuth {
 
     /// `TabStore.askForLiveFolder`, the whole of it: signed in, the folder is made there and
     /// then; signed out, the click is a sign-in; a build with no secret shows the sheet.
-    func ask(in store: TabStore, orShow sheet: () -> Void) {
+    func ask(_ kind: LiveKind = .pullRequests, in store: TabStore, orShow sheet: () -> Void) {
         switch LiveFolders.route(signedIn: connectedLogin != nil, hasSecret: OAuthSecret.gitHub != nil) {
-        case .create:  store.newPullRequestsFolder()
-        case .connect: connect(in: store, thenCreate: true)
+        case .create:  store.newGitHubFolder(kind)
+        case .connect: connect(in: store, thenCreate: kind)
         case .sheet:   sheet()
         }
     }
@@ -867,7 +887,7 @@ package enum GitHubOAuth {
     /// made when it comes back, and the tab GitHub's consent page was opened in. One at a
     /// time — a second "New Live Folder…" while the consent page is still up shows the user
     /// that page again rather than starting another sign-in behind it.
-    package var pending: (state: String, verifier: String, thenCreate: Bool, tab: vane.Tab.ID)?
+    package var pending: (state: String, verifier: String, thenCreate: LiveKind?, tab: vane.Tab.ID)?
 
     /// The tab the consent page is on.
     package var authTab: vane.Tab.ID? { pending?.tab }
@@ -958,13 +978,20 @@ package enum GitHubOAuth {
     private func tick() {
         let due = live().filter { id, q in
             // Only while Vane is in front: nobody is watching a dot turn from behind.
-            NSApp.isActive && q.checks && state.rows[id]?.values.contains { $0.checks == .pending } == true
+            NSApp.isActive && q.showsChecks && state.rows[id]?.values.contains { $0.checks == .pending } == true
                 || GitHub.due(last: last[id], now: .now, every: LiveFolders.interval - LiveFolders.minimum / 2)
         }
         requestRefresh(due)
     }
 
-    private func requestRefresh(_ requested: [UUID: GitHubQuery], force: Bool = false) {
+    private func requestRefresh(_ requested: [UUID: LiveSource], force: Bool = false) {
+        // Feeds need no sign-in: they refresh whether or not GitHub is connected.
+        var requested = requested
+        for (id, source) in requested {
+            guard case .feed(let feed) = source else { continue }
+            refreshFeed(id, feed, force: force)
+            requested[id] = nil
+        }
         guard !requested.isEmpty, !signingOut else { return }
         if let saved = credential.cached {
             for (id, query) in requested { refresh(id, query: query, token: saved.token, force: force) }
@@ -1008,12 +1035,12 @@ package enum GitHubOAuth {
     /// strip and `savePins`, so the answer for a stashed folder would be fetched and thrown
     /// away. Doing it properly means teaching the apply to edit a `Stash`, which is a good
     /// deal more than a wider query.
-    private func live() -> [UUID: GitHubQuery] {
-        var out: [UUID: GitHubQuery] = [:]
+    private func live() -> [UUID: LiveSource] {
+        var out: [UUID: LiveSource] = [:]
         for store in stores() {
             for entry in store.pins.entries {
-                guard let folder = entry.folder, case .github(let q)? = folder.live else { continue }
-                out[folder.id] = q
+                guard let folder = entry.folder, let source = folder.live else { continue }
+                out[folder.id] = source
             }
         }
         return out
@@ -1029,7 +1056,7 @@ package enum GitHubOAuth {
         Toasts.show(text, in: stores().first { $0.window?.isKeyWindow == true } ?? stores().last)
     }
 
-    private func refresh(_ folder: UUID, query: GitHubQuery, token: String?, force: Bool = false) {
+    private func refresh(_ folder: UUID, query: LiveSource, token: String?, force: Bool = false) {
         // A rate limit holds Refresh Now too: GitHub would only refuse it, and a refused
         // request can push the reset further out. Say when, rather than nothing.
         if let token, let until = Self.rateLimitedUntil[token], until > .now {
@@ -1067,7 +1094,7 @@ package enum GitHubOAuth {
             let response = await fetchAuthorized(query, token: token)
             let requestedToken = response.token
             var answer = response.answer
-            if query.checks, case .success(let prs) = answer {
+            if query.showsChecks, case .success(let prs) = answer {
                 answer = .success(await LiveFolders.withChecks(prs, token: requestedToken))
             }
             defer { busy.remove(folder) }
@@ -1113,9 +1140,52 @@ package enum GitHubOAuth {
         }
     }
 
+    private func refreshFeed(_ folder: UUID, _ feed: FeedSource, force: Bool) {
+        guard !busy.contains(folder),
+              force || GitHub.due(last: last[folder], now: .now, every: LiveFolders.feedMinimum),
+              let url = URL(string: feed.url) else { return }
+        busy.insert(folder)
+        last[folder] = .now
+        Task {
+            let answer = await Feeds.fetch(url)
+            busy.remove(folder)
+            receive(answer, for: folder, feed: feed)
+        }
+    }
+
+    /// `receive`, for a feed: the same hold while the folder is mid fold/unfold, no token.
+    func receive(_ answer: Result<Feeds.Parsed, GitHub.Trouble>, for folder: UUID, feed: FeedSource) {
+        // Edited or deleted while the reply was in the air: it answers a question nobody asks now.
+        guard live()[folder] == .feed(feed) else { return }
+        switch answer {
+        case .failure(let trouble):
+            if state.failing.insert(folder).inserted { say(trouble.feedSays) }
+        case .success(let parsed):
+            let wait = (stores().map(\.folderDisclosureSettles).max() ?? 0) - ProcessInfo.processInfo.systemUptime
+            if wait > 0 {
+                holds &+= 1
+                let generation = holds
+                held[folder] = generation
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                    guard let self, held[folder] == generation else { return }
+                    held[folder] = nil
+                    receive(answer, for: folder, feed: feed)
+                }
+                return
+            }
+            held[folder] = nil
+            state.failing.remove(folder)
+            let entries = Feeds.newest(parsed).map {
+                GitHub.PR(url: $0.url, title: $0.title, draft: false, repo: "", number: 0,
+                          author: feed.site, date: $0.date)
+            }
+            apply(entries, to: folder, details: [:], feed: true)
+        }
+    }
+
     /// Renew before expiry; a rejection also allows one renewal/replacement and retry.
     /// Keeping this path testable verifies the same token selection used by folder refresh.
-    func fetchAuthorized(_ query: GitHubQuery, token: String) async
+    func fetchAuthorized(_ query: LiveSource, token: String) async
         -> (answer: Result<[GitHub.PR], GitHub.Trouble>, token: String) {
         var requested = token
         if credential.grant?.needsRenewal(at: .now) == true {
@@ -1191,7 +1261,7 @@ package enum GitHubOAuth {
         }
     }
 
-    private func apply(_ prs: [GitHub.PR], to folder: UUID, details: [String: GitHub.Row]) {
+    private func apply(_ prs: [GitHub.PR], to folder: UUID, details: [String: GitHub.Row], feed: Bool = false) {
         let found = prs.map(\.url)
         var mine = Set<String>()
         var hidden = Set<String>()
@@ -1203,17 +1273,17 @@ package enum GitHubOAuth {
             let record = store.pins.folder(folder)
             let owned = record?.owned ?? []
             let have = GitHub.mine(store.pins.children(of: folder).compactMap(store.rowURL),
-                                   owned: owned)
+                                   owned: owned, exact: feed)
             // Finish the previous window's reconciliation before reading the shared rows.
             // A dismissed pull request stays out in every presentation of the Space, and a
             // refresh never creates a second identity for an existing row.
             let gone = GitHub.dismissed(previous: record?.dismissed ?? [], owned: owned,
-                                        have: have, want: found)
+                                        have: have, want: found, exact: feed)
             hidden.formUnion(gone)
             let want = found.filter { !gone.contains($0) }
             mine.formUnion(want)
             let closing = departures[folder] ?? []
-            var plan = GitHub.plan(have: have, want: want, closing: closing)
+            var plan = GitHub.plan(have: have, want: want, closing: closing, exact: feed)
             plan.titles = Dictionary(prs.map { ($0.url, $0.title) }, uniquingKeysWith: { a, _ in a })
             // A row still on its way out keeps its own url as its identity for one more
             // refresh, so the folder still owns it and still draws its goodbye. So does one
@@ -1237,7 +1307,7 @@ package enum GitHubOAuth {
         let taken = hidden.sorted()
         state.rows[folder] = GitHub.presentation(prs.filter { !hidden.contains($0.url) },
                                           goodbyes: goodbyes, previous: state.rows[folder] ?? [:],
-                                          details: details)
+                                          details: details, feed: feed)
         departures[folder] = goodbyes
         // Written down with the folder, in every window showing it, because it is the one
         // thing a relaunch cannot guess. `applyLive` has already saved the shape around the

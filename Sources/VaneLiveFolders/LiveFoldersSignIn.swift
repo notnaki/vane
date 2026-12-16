@@ -18,7 +18,7 @@ extension LiveFolders {
 
     /// Open GitHub's consent page in a tab of this window. Nothing is stored yet; the tab is
     /// closed and the token saved when `finish` reads the redirect out of it.
-    func connect(in store: TabStore, thenCreate: Bool) {
+    func connect(in store: TabStore, thenCreate: LiveKind?) {
         if case .show(let id) = LiveFolders.consent(pending: authTab,
                                                     open: TabStore.all.flatMap { $0.tabs.map(\.id) }) {
             if let owner = TabStore.all.first(where: { $0.tabs.contains { $0.id == id } }) {
@@ -51,7 +51,7 @@ extension LiveFolders {
         let answer = GitHubOAuth.read(url, expecting: pending?.state)
         guard answer != .notOurs else { return }
         let store = TabStore.all.first { $0.tabs.contains { $0 === tab } }
-        let thenCreate = pending?.thenCreate ?? false
+        let thenCreate = pending?.thenCreate
         let verifier = pending?.verifier
         pending = nil
         store?.close(tab.id)
@@ -70,7 +70,7 @@ extension LiveFolders {
     }
 
     /// Code → token → login → keychain, and then the folder the click asked for.
-    private func exchange(_ code: String, verifier: String, in store: TabStore?, thenCreate: Bool) async {
+    private func exchange(_ code: String, verifier: String, in store: TabStore?, thenCreate: LiveKind?) async {
         guard let secret = OAuthSecret.gitHub,
               let request = GitHubOAuth.exchange(code: code, secret: secret, verifier: verifier) else { return }
         let session = URLSession(configuration: .ephemeral, delegate: GitHub.Redirects(), delegateQueue: nil)
@@ -90,8 +90,8 @@ extension LiveFolders {
             say("The keychain would not store the GitHub token.")
             return
         }
-        if thenCreate, let store {
-            store.newPullRequestsFolder()
+        if let thenCreate, let store {
+            store.newGitHubFolder(thenCreate)
         } else {
             say("Connected to GitHub as \(who).")
         }
@@ -160,11 +160,12 @@ extension LiveFolders {
 
     static func rateLimited(_ token: String, at now: Date) -> Bool { rateLimitedUntil[token].map { $0 > now } ?? false }
 
-    static func fetch(_ q: GitHubQuery, token: String) async -> Result<[GitHub.PR], GitHub.Trouble> {
-        guard var url = GitHub.search(q) else { return .failure(.offline) }
+    static func fetch(_ source: LiveSource, token: String) async -> Result<[GitHub.PR], GitHub.Trouble> {
+        let issues = source.isIssues
+        guard let q = source.query, var url = GitHub.search(q, issues: issues) else { return .failure(.offline) }
         var prs: [GitHub.PR] = [], seen = Set<String>()
         for page in 1...GitHub.maximumPages {
-            let reply = await send(url, token: token, shape: GitHub.decode)
+            let reply = await send(url, token: token, shape: { GitHub.decode($0, issues: issues) })
             // Any page failing fails the answer, rate limit included: half a folder would
             // read as the other half merged.
             guard case .success(let found) = reply.answer else { return reply.answer }
