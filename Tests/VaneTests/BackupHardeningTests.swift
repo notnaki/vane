@@ -189,7 +189,7 @@ import SQLite3
     }
     func testCorruptSavedProfileColorUsesNeutralWash() {
         let profile = Profile(id: ProfileManager.defaultID, name: "Broken", colorHex: "invalid")
-        let wash = ThemeWash.space(nil, fallback: profile, profiles: [profile], systemDark: false)
+        let wash = ThemeWash.space(nil, fallback: profile, profiles: [profile], systemDark: false, glass: true)
         XCTAssertTrue(wash.colors.allSatisfy { $0.isValid })
         XCTAssertTrue(wash.colors.allSatisfy { $0.red == $0.green && $0.green == $0.blue })
     }

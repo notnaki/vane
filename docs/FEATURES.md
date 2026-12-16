@@ -127,12 +127,25 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 appearance.
 
 **Interface style.** **Settings → Appearance → Interface style** offers **Default** and
-**Streamlined**. Streamlined tightens the sidebar and command bar. It takes effect the
-next time Vane opens.
+**Streamlined**. Streamlined uses smaller sidebar text and tighter spacing in the sidebar
+and command bar. Switching styles updates open windows immediately.
 
-**Page frame.** Turn on **Settings → Appearance → Hide page frame** to
-remove the coloured margin around pages in the main window. With the sidebar hidden,
-the page reaches all four window edges.
+**Light and Dark.** At the top of **Settings → Appearance**, choose **System**, **Light**,
+or **Dark** for every window. A Space set to Light or Dark keeps its own appearance.
+
+**Colors.** **Settings → Appearance → Colors** sets the sidebar colour **Per Space** (each
+Space's theme) or **Global** (one colour for every Space), plus accent, command bar, and
+empty page colours. **Separate colors for Light and Dark** keeps a palette for each.
+
+**Background.** **Solid** or **Glass** sets whether the desktop shows through the sidebar
+and empty page; Glass has a **Transparency** slider. Glass is the default.
+
+**Window border.** **Settings → Appearance → Window Border** shows or removes the margin
+around pages in the main window, and sets its colour, opacity, and thickness. With **No
+Border** and the sidebar hidden, the page reaches all four window edges.
+
+**Website fonts.** **Settings → Appearance → Fonts** sets the default and monospace font
+and size that pages use when they don't name their own.
 
 **App icon.** In **Settings → Appearance → App Icon**, scroll horizontally and click an icon.
 A ring marks the current choice. Options include Normal, Dark, Galaxy, Candy, Neon, Fluted Glass,
@@ -145,8 +158,8 @@ Shortcuts are covered in [shortcut settings](BROWSING.md#shortcuts-and-keyboard-
 
 Press <kbd>⌘,</kbd>. Click any card's header to expand it. **General** holds everyday
 choices, **Previews**, Windows and Tabs, Media and Notifications, and **Updates**; **Max** holds
-the AI features and asking from the address bar; **Appearance** holds interface style, page
-frame, the sidebar, the command bar, **UI Animations**, and app icons; **Advanced** groups
+the AI features and asking from the address bar; **Appearance** holds Light and Dark, colours,
+interface style, window border, background, fonts, the sidebar, the command bar, **UI Animations**, and app icons; **Advanced** groups
 Performance, Developer, Backup and Restore, and Reset.
 
 Passwords, privacy, website data, search engines, and extensions open in a browser tab

@@ -765,7 +765,7 @@ extension Look {
     static let cardRow: CGFloat = 28
     /// How far a folder's contents step in on a card. Half the sidebar's `folderIndent`:
     /// the card is two thirds the sidebar's width and the same nesting has to fit.
-    static let cardIndent: CGFloat = folderIndent / 2
+    static var cardIndent: CGFloat { folderIndent / 2 }
     /// The media masonry: two columns of pictures at their own heights, an `inset` apart and
     /// an `inset` in from each edge of the list column.
     static let mediaColumns = 2
@@ -2165,18 +2165,14 @@ private struct SpaceCard: View {
         return Library.label(for: url)
     }
 
-    /// Render the Space's own base and overlay colours. Cards remain opaque so the
-    /// current window's wash cannot leak into a different Space's preview.
+    /// Match the effective window palette without letting the current Space bleed through.
     private var ground: some View {
-        let mine = Spaces.palette(of: space)
-        let list = mine.isEmpty
-            ? [ThemeColor(hex: profiles.profiles.first { $0.id == space.profileID }?.colorHex ?? store.profile.colorHex)!]
-            : mine
         let systemDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
             .map { $0 == .darkAqua } ?? (scheme == .dark)
-        let dark = space.appearance == "dark" || (space.appearance == nil && systemDark)
-        return ThemeWashView(wash: ThemeWash(colors: list, strength: space.tint ?? Look.defaultTint,
-                                             opacity: 1, grain: space.grain ?? 0, dark: dark))
+        var wash = ThemeWash.space(space, fallback: store.profile, profiles: profiles.profiles, systemDark: systemDark,
+                                   glass: BrowserThemes.shared.glass)
+        wash.opacity = 1
+        return ThemeWashView(wash: wash)
     }
 
     var body: some View {
@@ -2276,7 +2272,7 @@ private struct SpaceCard: View {
             }
             Button { _ = beginEditing() } label: { Image(systemName: "pencil") }
                 .buttonStyle(.plain).font(Look.caption).foregroundStyle(Look.inkTertiary)
-                .vaneTooltip("Edit Space", hint: "Rename, icon, and colour")
+                .vaneTooltip("Edit Space", hint: "Name, icon, appearance and sidebar colors")
                 .accessibilityLabel("Edit \(space.name)")
                 .disabled(catalog.editable(space, manager: profiles) == nil && editing?.isCurrent != true)
                 .popover(item: $editing, arrowEdge: .bottom) { session in

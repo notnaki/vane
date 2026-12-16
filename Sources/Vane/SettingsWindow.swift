@@ -173,6 +173,7 @@ package enum LinkTarget {
             toolbar?.selectedItemIdentifier = NSToolbarItem.Identifier(tab.toolbarID)
         }
     }
+    @Published package var editingPalette: ColorScheme?
     @Published package var profileID: UUID?
     /// A dialog Privacy and Security opens on arrival (vane://settings/clearBrowserData).
     package enum PrivacyRequest: Sendable { case clearData, websiteData }

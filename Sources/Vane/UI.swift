@@ -486,9 +486,7 @@ struct TabPage: View {
 
 // MARK: - Window
 
-/// The window: a sidebar and the page as a floating card, on a ground of behind-window blur
-/// tinted by the current space. Nothing here is opaque — `WindowGlass` is the only ground,
-/// so the desktop shows through everything the sidebar does not cover.
+/// The sidebar and page share a solid or glass background beneath the page card.
 struct BrowserWindow: View {
     // BrowserWindowHost presents search above its native Space-swipe surfaces.
     // Standalone SwiftUI hosts retain the inline presentation.
@@ -532,8 +530,9 @@ private struct BrowserWindowContent: View {
     private var showsToolbar: Bool { MainToolbar.setting.shown }
     @Environment(\.splitShown) private var splitShown
     /// Not `@AppStorage`, for the reason `MainToolbar.setting` gives.
-    @ScreenPref(BrowserPageFrame.hiddenKey) private var hidesPageFrame = false
-    private var pageGap: CGFloat { hidesPageFrame ? 0 : Look.cardGap }
+    @ScreenPref(BrowserPageFrame.hiddenKey) private var hidesWindowBorder = false
+    @ScreenPref(BrowserPageFrame.thicknessKey) private var borderThickness = Double(Look.cardGap)
+    private var pageGap: CGFloat { BrowserPageFrame.gap(hidden: hidesWindowBorder, thickness: borderThickness) }
 
     /// Whether the window is showing any chrome at all, which is what the traffic lights
     /// follow. The Library counts: it stands where the sidebar does, with the lights' own
@@ -558,7 +557,6 @@ private struct BrowserWindowContent: View {
         let chromeLayout = PageResizeLayout(librarySection: library.section, spaces: spaceCount,
                                             isPrivate: store.isPrivate)
         return ZStack(alignment: .leading) {
-            WindowGlass()
             SpaceGround()
             LibraryNavigationLayout(gesture: store.libraryGesture,
                 libraryOpen: store.libraryOpen, sidebarShown: store.sidebarShown,
@@ -566,7 +564,7 @@ private struct BrowserWindowContent: View {
                 slideState: store.sidebarSlideState, pageGap: pageGap,
                 panelWidth: libraryWidth, palettePresented: store.palette != nil,
                 monitor: store.librarySwipeMonitor,
-                page: WebCard(store: store, showsFrame: !hidesPageFrame)
+                page: WebCard(store: store, gap: pageGap)
                     .modifier(SidebarPageResizeMetadata(sidebarShown: store.sidebarShown,
                         layout: PageResizeLayout(librarySection: store.libraryOpen ? library.section : nil,
                             spaces: spaceCount, isPrivate: store.isPrivate,
@@ -589,7 +587,7 @@ private struct BrowserWindowContent: View {
         // safe area at the top. Without this the sidebar's first row sits *below* the
         // traffic lights instead of beside them, and the card loses its top inset.
         .ignoresSafeArea()
-        .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: hidesPageFrame)
+        .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: hidesWindowBorder)
         // Inside the sidebar animations below: a slide on the render server lands at once here.
         .sidebarServerSlide(store)
         .modifier(PeekContentTracking(area: store.peekContent))
@@ -773,7 +771,10 @@ private struct SidebarSurfaceLayout: ViewModifier {
             .clipShape(.rect(cornerRadius: floating ? Look.floatingSidebarRadius : 0))
             .background {
                 ZStack {
-                    WindowGlass()
+                    // Reduce Transparency is the blur view's own job, as it always was.
+                    if floating && !store.isPrivate && BrowserThemes.shared.glass {
+                        WindowGlass()
+                    }
                     NativeThemeWashCopy(gesture: store.spaceGesture)
                 }
                 .clipShape(.rect(cornerRadius: Look.floatingSidebarRadius))
@@ -889,30 +890,36 @@ private struct SpaceGroundContent: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Under Reduce Transparency the blur view turns opaque by itself, as it always has.
+    private var glass: Bool { !store.isPrivate && BrowserThemes.shared.glass }
+
     var body: some View {
         let here = gesture.outgoing?.space ?? (store.isLittle ? store.chromeSpace : store.swipeSpace)
         let systemDark = here?.appearance == nil ? scheme == .dark
             : NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let mine = surface(of: here, systemDark: systemDark)
-        let pull = pulled(from: here, systemDark: systemDark)
+        let pull = pulled(from: mine, systemDark: systemDark)
         let wash = mine.mixed(towards: pull.surface, fraction: pull.fraction)
         ZStack {
+            if glass { WindowGlass() }
             if store.isPrivate { Color(hex: Profile.incognito.colorHex) }
             NativeThemeWash(wash: wash, reduced: reduceMotion, gesture: gesture,
                             origin: mine, destination: pull.surface, fallback: store.profile,
-                            profiles: profiles.profiles, systemDark: systemDark)
+                            profiles: profiles.profiles, systemDark: systemDark, glass: glass)
         }
         // Gesture transactions already own the travel and cancellation timing. Only a
         // direct Space change or a theme edit needs a local animation.
         .animation(reduceMotion || gesture.swiping ? nil : Look.spaceSlide, value: store.currentSpaceID)
         .animation(reduceMotion ? nil : Look.appear, value: store.spaceRevision)
         .animation(reduceMotion ? nil : Look.appear, value: store.littleDestinationSpace)
+        .animation(Motion.reduced ? nil : Look.quick, value: glass)
+        .animation(Motion.reduced ? nil : Look.quick, value: BrowserThemes.shared[scheme == .dark].sidebar)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
     private func surface(of space: Space?, systemDark: Bool) -> ThemeWash {
-        ThemeWash.space(space, fallback: store.profile, profiles: profiles.profiles, systemDark: systemDark)
+        ThemeWash.space(space, fallback: store.profile, profiles: profiles.profiles, systemDark: systemDark, glass: glass)
     }
 
     /// The Space the fingers are pulling in, its grain, and how much of it is already
@@ -923,13 +930,12 @@ private struct SpaceGroundContent: View {
     /// The strip, so the wash pulls the *neighbour's* colour whichever profile owns it: at a
     /// profile boundary the ground has to arrive with the sections, or the window would cut
     /// to the new profile's colour after having slid to it.
-    private func pulled(from here: Space?, systemDark: Bool) -> (surface: ThemeWash, fraction: Double) {
-        let idle = (surface(of: here, systemDark: systemDark), 0.0)
+    private func pulled(from here: ThemeWash, systemDark: Bool) -> (surface: ThemeWash, fraction: Double) {
         let width = sidebarWidth
         let drag = gesture.nativeDrag ?? gesture.drag
         // Zero progress still needs the destination: native tracking can advance the
         // wash without publishing another SwiftUI body update after a click starts.
-        guard width > 0, let target = gesture.neighbour else { return idle }
+        guard width > 0, let target = gesture.neighbour else { return (here, 0) }
         return (surface(of: target, systemDark: systemDark), Double(min(1, abs(drag / width))))
     }
 }
@@ -945,9 +951,20 @@ struct WebCard: View {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @ProfileChromeObserved private var profileManager = ProfileManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let showsFrame: Bool
-    private var gap: CGFloat { showsFrame ? Look.cardGap : 0 }
-    private var radius: CGFloat { showsFrame ? Look.pageRadius : 0 }
+    let gap: CGFloat
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.spaceChromeTheme) private var chromeTheme
+    private var borderColor: Color {
+        let colors = BrowserThemes.shared[scheme == .dark]
+        return Color(hex: colors.border) ?? chromeTheme.sidebar?.color ?? .gray
+    }
+    @ScreenPref(BrowserPageFrame.opacityKey) private var storedBorderOpacity: Double? = nil
+    private var borderOpacity: Double {
+        BrowserPageFrame.opacity(stored: storedBorderOpacity, border: BrowserThemes.shared[scheme == .dark].border)
+    }
+    private var showsBorder: Bool { gap > 0 }
+    private var loadingOnPage: Bool { gap < Look.loadingPill.height + 2 * Look.loadingInset }
+    private var radius: CGFloat { showsBorder ? Look.pageRadius : 0 }
     private var showsToolbar: Bool { MainToolbar.setting.shown }
     /// View › Show Toolbar belongs to the browser window; Little Vane has its own bar.
     private var toolbar: Bool { showsToolbar && !store.isLittle }
@@ -965,18 +982,33 @@ struct WebCard: View {
             page.anchorPreference(key: PeekContentBounds.self, value: .bounds) { $0 }
         }
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: toolbar)
-        .modifier(BrowserPageSurface(radius: radius, edgeToEdge: !showsFrame))
+        .modifier(BrowserPageSurface(radius: radius, edgeToEdge: !showsBorder))
         // Not in Little Vane: Arc's welcome back belongs to the browser window.
         .overlay { if !store.isLittle { UpdateSheen().clipShape(.rect(cornerRadius: radius)) } }
         // Arc's pill sits in the margin above the card, centred on it, clear of the page.
         .overlay(alignment: .top) {
-            if showsFrame, let tab = store.active {
+            if !loadingOnPage, let tab = store.active {
                 LoadingBar(tab: tab).id(tab.id)
-                    .offset(y: Look.loadingInset - gap)
+                    .offset(y: -(gap + Look.loadingPill.height) / 2)
             }
         }
         .modifier(ExtensionSidePanelDock(host: store.extensions, store: store, current: store.current,
-                                         radius: radius, edgeToEdge: !showsFrame))
+                                         radius: radius, edgeToEdge: !showsBorder))
+        // Paint outwards into the existing inset, never over the document or its controls.
+        .background {
+            if showsBorder, borderOpacity > 0 {
+                // Docked navigation already supplies the leading gutter. Keep thick
+                // borders out from underneath its controls without moving the page.
+                let docked = store.sidebarShown || store.libraryOpen
+                let excess = docked ? max(0, gap - Look.inset) : 0
+                RoundedRectangle(cornerRadius: radius + gap)
+                    .strokeBorder(borderColor.opacity(borderOpacity), lineWidth: gap)
+                    .mask { Rectangle().padding(.leading, excess) }
+                    .padding(-gap)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         // The visible card, not its outer gaps: the download box keeps equal insets from it.
         .modifier(DownloadFeedbackAnchor(target: .page))
         // No inset on the leading edge while the sidebar is docked — its own padding
@@ -1018,15 +1050,15 @@ struct WebCard: View {
                 // the bare card is the one part of the page area that can take one: dropping
                 // a PDF on a window showing nothing is not ambiguous. Everywhere else files
                 // go to the sidebar — see `SidebarDrop`.
-                EmptyPane(radius: radius, fill: store.isPrivate ? .black : Look.emptyPaneFill)
+                EmptyPane(radius: radius, isPrivate: store.isPrivate)
                     .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                         Files.openDropped(providers, in: store)
                         return true
                     }
             }
             OffscreenPages()
-            // Without a frame, the loading pill sits inside the page.
-            if !showsFrame, let tab = store.active {
+            // A thin border cannot fit the loading pill either.
+            if loadingOnPage, let tab = store.active {
                 LoadingBar(tab: tab, onPage: true, hidden: store.findOpen).id(tab.id)
                     .padding(.top, Look.loadingInset)
             }
@@ -1109,15 +1141,27 @@ struct WebCard: View {
 /// just fills with a page. One of these and never two: a window with no tab has no split to
 /// divide, and the branch that draws it is the one where there is no tab at all. Little Vane
 /// gets it too — ⌥⌘N opens one empty, and its card is this same `WebCard`.
-///
-/// ponytail: a shape, not a `Color` with a `.background` and a `.hairline` — a fill and a
-/// stroke on one rounded rectangle is the whole of it.
 struct EmptyPane: View {
     var radius: CGFloat = Look.pageRadius
-    var fill: Color = Look.emptyPaneFill
+    var isPrivate = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
-        RoundedRectangle(cornerRadius: radius)
-            .fill(fill)
+        let themes = BrowserThemes.shared
+        let separate = !isPrivate && themes[scheme == .dark].separateEmpty
+        let glass = separate && !reduceTransparency && themes.glass
+        let shape = RoundedRectangle(cornerRadius: radius)
+        let fill = separate ? Color(hex: themes[scheme == .dark].empty) ?? Color(nsColor: Look.pageGround)
+                            : (isPrivate ? Color.black : Look.emptyPaneFill)
+        // Linked pages reveal the live Space wash. A separate tint needs its own
+        // backdrop, otherwise the two tints stack and halve transparency at 50%.
+        shape.fill(fill)
+            .animation(Motion.reduced ? nil : Look.quick, value: fill)
+            .opacity(glass ? themes.surface(dark: scheme == .dark).backgroundOpacity(glass: true, dark: scheme == .dark) : 1)
+            .background {
+                if glass { WindowGlass().clipShape(shape) }
+            }
             .hairline(radius: radius)
             // Decoration. The window already says it has no tabs — the sidebar's empty list
             // and the command bar over it — and a second element saying so is noise.
@@ -3885,7 +3929,7 @@ private struct SpaceRow: View {
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Rename Space") { renameSpace(space, in: store) }
             .accessibilityAction(named: "Change Space Icon") { icons = true }
-            .accessibilityAction(named: "Edit Theme Color") { theme = true }
+            .accessibilityAction(named: "Edit Space Appearance") { theme = true }
             .onChange(of: icons || theme || live) { _, open in if open { openedOn = space.id } }
             // What belonged to the Space left behind closes with it.
             .onChange(of: space.id) { icons = false; theme = false; live = false }
@@ -4023,7 +4067,7 @@ private struct SpaceMenu: View {
     var body: some View {
         Button("Change Space Icon…") { open($icons) }
         Button("Rename Space…") { renameSpace(space, in: store) }
-        Button("Edit Theme Color…") { open($theme) }
+        Button("Edit Space Appearance…") { open($theme) }
         Menu("Set Profile") {
             ForEach(ProfileManager.shared.profiles) { profile in
                 Button { Task { @MainActor in await moveSpaceAsync(space, to: profile, from: store) } } label: {
@@ -4066,7 +4110,7 @@ private struct SpaceMenu: View {
 /// A menu item's action runs while the menu is still on its way out, and a popover asked for
 /// there is asked for against a view AppKit has not given the pointer back to yet: SwiftUI
 /// takes the flag and drops the presentation. The panel then only turns up when something
-/// else happens to redraw the row it hangs off — which is why "Edit Theme Color…" showed
+/// else happens to redraw the row it hangs off — which is why "Edit Space Appearance…" showed
 /// nothing until the space's name was pressed again. By the next turn the menu has gone and
 /// the popover opens where it was asked for.
 @MainActor private func open(_ flag: Binding<Bool>) {

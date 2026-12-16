@@ -394,15 +394,14 @@ struct LittleArcView: View {
 
     var body: some View {
         ZStack {
-            WindowGlass()
             SpaceGround()
             CompactBarStack(shownChanged: showLights) {
                 LittleArcBar()
                     .padding(.bottom, Look.littleTopInset)
                     // Over the page it needs a ground of its own; above it, the window's shows.
-                    .background { if autoHide { ZStack { WindowGlass(); SpaceGround() } } }
+                    .background { if autoHide { SpaceGround() } }
             } page: {
-                WebCard(store: store, showsFrame: false)
+                WebCard(store: store, gap: 0)
             }
             // Last, so ⌘L's bar composites over the bar as well as the page.
             if let mode = store.palette {

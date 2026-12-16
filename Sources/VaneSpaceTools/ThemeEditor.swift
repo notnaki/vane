@@ -14,7 +14,7 @@ import vane
 /// writes spaces.json.
 ///
 /// ponytail: one view for both routes into it. The footer's `+` opens it with the name field
-/// (a new Space still has to be called something), the dot's "Edit Theme Color…" without;
+/// (a new Space still has to be called something), the dot's "Edit Space Appearance…" without;
 /// two panels that drift apart is exactly what this file is replacing.
 package struct ThemeEditor: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
@@ -75,6 +75,26 @@ package struct ThemeEditor: View {
     package var body: some View {
         VStack(spacing: Look.inset) {
             if naming { nameRow }
+            else {
+                Label("Space: \(current.name)", systemImage: "square.stack")
+                    .font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Picker("This Space", selection: Binding(
+                get: { current.appearance },
+                set: { mode in edit { $0.appearance = mode } })) {
+                Text("Follow browser").tag(String?.none)
+                Text("Light").tag(Optional("light"))
+                Text("Dark").tag(Optional("dark"))
+            }
+            .pickerStyle(.segmented)
+            if !BrowserThemes.shared.usesSpaceColors {
+                HStack {
+                    Text("Global sidebar colors are on. Choose Per Space in Colors to show this Space’s saved colors.")
+                        .font(Look.footnote).fixedSize(horizontal: false, vertical: true)
+                    Button("Colors…") { SettingsWindow.show(tab: "appearanceColors") }
+                        .help("Change the sidebar color source for all windows")
+                }
+            }
             canvas
             presets
             HStack(spacing: Look.inset * 1.5) {
@@ -114,7 +134,7 @@ package struct ThemeEditor: View {
             store.previewSpace = nil
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(naming ? "New Space" : "Space theme")
+        .accessibilityLabel("Space appearance")
     }
 
     // MARK: The name
@@ -154,7 +174,7 @@ package struct ThemeEditor: View {
     /// The colour field: hue around the centre and lightness along the radius, so it
     /// reads as a surface a dot has been *put on* rather than as an empty panel.
     ///
-    /// The dots are the last overlay on purpose: the appearance row and the `−`/`+` sit over
+    /// The dots are the last overlay on purpose: the `−`/`+` buttons sit over
     /// the field, and layered the other way round they would swallow the drag of a dot parked
     /// underneath one of them.
     private var canvas: some View {
@@ -162,7 +182,6 @@ package struct ThemeEditor: View {
             .equatable()
             .frame(height: Look.themeCanvas)
             .background(chromeTheme.pillFill, in: .rect(cornerRadius: Look.pillRadius))
-            .overlay(alignment: .top) { appearance.padding(.top, Look.inset * 1.5) }
             .overlay(alignment: .bottom) { steps.padding(.bottom, Look.inset * 1.5) }
             .overlay {
                 GeometryReader { geo in
@@ -231,31 +250,6 @@ package struct ThemeEditor: View {
         let list = ThemeWheel.palette(color, count: palette.count, offsets: hueOffsets)
         for j in list.indices { placed[j] = positions[j] }
         slide { Spaces.setPalette(list, on: &$0, harmony: harmony) }
-    }
-
-    /// The three appearance toggles across the canvas' top: automatic, light, dark.
-    private var appearance: some View {
-        HStack(spacing: Look.inset) {
-            mode(nil, "sparkles", "Automatic")
-            mode("light", "sun.max", "Light")
-            mode("dark", "moon", "Dark")
-        }
-    }
-
-    private func mode(_ value: String?, _ symbol: String, _ label: String) -> some View {
-        Button { edit { $0.appearance = value } } label: {
-            Image(systemName: symbol)
-                .font(Look.symbol)
-                .frame(width: Look.control + Look.inset, height: Look.control + Look.inset)
-                .background(current.appearance == value ? chromeTheme.selected : .clear,
-                            in: .rect(cornerRadius: Look.cardRadius))
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(current.appearance == value ? Look.inkPrimary : Look.inkTertiary)
-        .help(label)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(current.appearance == value ? [.isButton, .isSelected] : .isButton)
     }
 
     /// − and + at the canvas' foot: how many colours the ground is mixed from. `−` on the last

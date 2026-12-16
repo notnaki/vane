@@ -74,6 +74,15 @@ package struct ThemeColor: Codable, Equatable, Hashable, Sendable {
         return ThemeColor(red: rgb.0 + m, green: rgb.1 + m, blue: rgb.2 + m)
     }
 
+    /// Preset and custom browser colors share a lighter canvas in Light mode.
+    /// Leave the original Space editor's tint range alone.
+    func browserSurface(dark: Bool) -> ThemeColor {
+        // A single cutoff would collapse different shades of the same hue.
+        let lightness = hsl.l
+        let range = dark ? 0...(0.025 + 0.05 * lightness) : (0.43 + 0.16 * lightness)...1
+        return ground(strength: Look.defaultTint).bounded(luminance: range)
+    }
+
     /// `dark` nil paints the raw colour (preset swatches). An appearance bounds the ground's
     /// luminance so the ink stays readable: black-on-near-black in Light, white-on-pale in Dark.
     func ground(strength: Double, dark: Bool? = nil) -> ThemeColor {

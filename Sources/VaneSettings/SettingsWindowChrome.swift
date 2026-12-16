@@ -52,7 +52,7 @@ import VaneSettingsKit
         toolbar.allowsUserCustomization = false
         w.toolbarStyle = .preference
         w.toolbar = toolbar
-        toolbar.selectedItemIdentifier = NSToolbarItem.Identifier(selection.id)
+        toolbar.selectedItemIdentifier = NSToolbarItem.Identifier(SettingsTab.all.first { $0.id == selection.id }?.toolbarID ?? selection.id)
         selection.toolbar = toolbar
         // Before the hosting view: the pane retitles the window as it appears, and it can
         // only do that once `window` is the one it is inside.
@@ -110,6 +110,7 @@ import VaneSettingsKit
 }
 
 private struct SettingsView: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var selection: SettingsSelection
 
     private var current: SettingsTab {
@@ -128,6 +129,7 @@ private struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(.windowBackground)
+        .accentColor(BrowserThemes.shared[scheme == .dark].accentColor.map { SpaceChromeTheme(primary: $0).accent })
         .toggleStyle(SettingsToggleStyle())
         .controlSize(.regular)
         .onAppear { SettingsWindowChrome.retitle(current.title) }
