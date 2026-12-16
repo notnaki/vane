@@ -112,53 +112,9 @@ import VaneSettingsKit
                     }
                 }
             } else {
-                header
-                SettingsCard {
-                    PasswordSavingPreference(profileID: profileID)
-                    VStack(alignment: .leading, spacing: Look.captionGap) {
-                        SettingsRow("Require Touch ID to view passwords") {
-                            Toggle("Require Touch ID to view passwords", isOn: Binding(
-                                get: { _ = requiresUnlock; return PasswordPaneLock.required },
-                                set: { on in
-                                    // Already looking at the list: turning the lock on must
-                                    // not snap it shut on the person who just turned it on.
-                                    if on { lock.keepOpen(profileID) }
-                                    SecurityOptOut.set(PasswordPaneLock.requiredKey, required: on)
-                                })).labelsHidden()
-                        }
-                        Footnote("Applies to every profile.")
-                    }
-                }
-                HStack(spacing: Look.inset) {
-                    search
-                    Picker("Sort passwords", selection: $sort) {
-                        Text("Website").tag(PasswordSort.website)
-                        Text("Username").tag(PasswordSort.username)
-                        Text("Recently used").tag(PasswordSort.recent)
-                    }
-                    .pickerStyle(.menu).labelsHidden().fixedSize()
-                    .help("Sort passwords")
-                }
-                if metadata.busy && logins.isEmpty {
-                    // This pane is also the hosting view's intrinsic content. An
-                    // unbounded Spacer during loading can grow the retained window.
-                    Color.clear.frame(height: 160).accessibilityHidden(true)
-                } else if groups.isEmpty && neverShown.isEmpty {
-                    VStack(spacing: Look.inset) {
-                        Image(systemName: searching ? "magnifyingglass" : "key.fill")
-                            .font(.system(size: 28)).foregroundStyle(Look.inkSecondary)
-                        Text(searching ? "No passwords found" : "Your passwords in one place")
-                            .font(Look.heading)
-                        quiet(searching ? "Try another website or username."
-                              : "Save a password when you sign in, add one here, or import from another browser.")
-                        if searching { Button("Clear search") { query = "" } }
-                    }
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity).padding(.vertical, 28)
-                } else {
-                    if !groups.isEmpty { list }
-                    else { ScrollView { neverCard } }
-                }
+                // One scroll view for the whole page: the controls scroll with the list.
+                PasswordManagerList(groups: groups, selected: $selected, profileID: profileID,
+                                    open: { navigate(to: $0) }) { controls } footer: { listFooter }
             }
             if unlocked, let problem = problem ?? deletion.failure ?? metadata.error {
                 Text(problem).font(Look.text).foregroundStyle(Look.warning)
@@ -334,10 +290,55 @@ import VaneSettingsKit
                             label: "Search saved logins", focus: $searchFocused)
     }
 
-    private var list: some View {
-        PasswordManagerList(groups: groups, selected: $selected, profileID: profileID,
-                            open: { navigate(to: $0) }) {
-            if !neverShown.isEmpty { neverCard }
+    @ViewBuilder private var controls: some View {
+        header
+        SettingsCard {
+            PasswordSavingPreference(profileID: profileID)
+            VStack(alignment: .leading, spacing: Look.captionGap) {
+                SettingsRow("Require Touch ID to view passwords") {
+                    Toggle("Require Touch ID to view passwords", isOn: Binding(
+                        get: { _ = requiresUnlock; return PasswordPaneLock.required },
+                        set: { on in
+                            // Already looking at the list: turning the lock on must
+                            // not snap it shut on the person who just turned it on.
+                            if on { lock.keepOpen(profileID) }
+                            SecurityOptOut.set(PasswordPaneLock.requiredKey, required: on)
+                        })).labelsHidden()
+                }
+                Footnote("Applies to every profile.")
+            }
+        }
+        HStack(spacing: Look.inset) {
+            search
+            Picker("Sort passwords", selection: $sort) {
+                Text("Website").tag(PasswordSort.website)
+                Text("Username").tag(PasswordSort.username)
+                Text("Recently used").tag(PasswordSort.recent)
+            }
+            .pickerStyle(.menu).labelsHidden().fixedSize()
+            .help("Sort passwords")
+        }
+    }
+
+    @ViewBuilder private var listFooter: some View {
+        if metadata.busy && logins.isEmpty {
+            // This pane is also the hosting view's intrinsic content. An
+            // unbounded Spacer during loading can grow the retained window.
+            Color.clear.frame(height: 160).accessibilityHidden(true)
+        } else if groups.isEmpty && neverShown.isEmpty {
+            VStack(spacing: Look.inset) {
+                Image(systemName: searching ? "magnifyingglass" : "key.fill")
+                    .font(.system(size: 28)).foregroundStyle(Look.inkSecondary)
+                Text(searching ? "No passwords found" : "Your passwords in one place")
+                    .font(Look.heading)
+                quiet(searching ? "Try another website or username."
+                      : "Save a password when you sign in, add one here, or import from another browser.")
+                if searching { Button("Clear search") { query = "" } }
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity).padding(.vertical, 28)
+        } else if !neverShown.isEmpty {
+            neverCard
         }
     }
 
@@ -757,13 +758,15 @@ struct PasswordAddForm: View {
     }
 }
 
-/// A bounded list keeps the manager's search in place and keyboard selection visible.
-@MainActor struct PasswordManagerList<Footer: View>: View {
+/// The manager's one scroll view: the controls above, the sites, then the footer. Keyboard
+/// selection scrolls its row into view.
+@MainActor struct PasswordManagerList<Header: View, Footer: View>: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     let groups: [(host: String, logins: [Passwords.Login])]
     @Binding var selected: String?
     let profileID: UUID
     let open: (String) -> Void
+    @ViewBuilder var header: Header
     @ViewBuilder var footer: Footer
     @FocusState private var listFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -773,7 +776,8 @@ struct PasswordAddForm: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: Look.inset * 2) {
-                    SettingsCard(divided: false) {
+                    header
+                    if !groups.isEmpty { SettingsCard(divided: false) {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(groups, id: \.host) { group in
                                 Button { open(group.host) } label: {
@@ -802,6 +806,17 @@ struct PasswordAddForm: View {
                         }
                         .clipShape(.rect(cornerRadius: Look.cardRadius))
                     }
+                    .focusable().focused($listFocused)
+                    .overlay { RoundedRectangle(cornerRadius: Look.cardRadius).strokeBorder(listFocused ? Color.accentColor : .clear, lineWidth: 2).allowsHitTesting(false) }
+                    .onKeyPress(.upArrow) { moveSite(-1) }
+                    .onKeyPress(.downArrow) { moveSite(1) }
+                    .onKeyPress(.return) {
+                        guard let selected, groups.contains(where: { $0.host == selected }) else { return .ignored }
+                        open(selected)
+                        return .handled
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Saved passwords") }
                     footer
                 }
             }
@@ -812,17 +827,6 @@ struct PasswordAddForm: View {
                 }
             }
         }
-        .focusable().focused($listFocused)
-        .overlay { RoundedRectangle(cornerRadius: Look.cardRadius).stroke(listFocused ? Color.accentColor : .clear, lineWidth: 2).allowsHitTesting(false) }
-        .onKeyPress(.upArrow) { moveSite(-1) }
-        .onKeyPress(.downArrow) { moveSite(1) }
-        .onKeyPress(.return) {
-            guard let selected, groups.contains(where: { $0.host == selected }) else { return .ignored }
-            open(selected)
-            return .handled
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Saved passwords")
     }
 
     private func moveSite(_ delta: Int) -> KeyPress.Result {
