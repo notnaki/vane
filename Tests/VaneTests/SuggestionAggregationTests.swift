@@ -49,6 +49,41 @@ import SQLite3
         XCTAssertEqual(added.map(\.title), ["New"])
     }
 
+    func testIncrementalRankingHandlesMovesRetitlesDeletesAndRollback() async throws {
+        let (store, db) = try fixture()
+        let a = try XCTUnwrap(URL(string: "https://a.example/"))
+        let b = try XCTUnwrap(URL(string: "https://b.example/"))
+        _ = await store.frequentSites(limit: 2)
+        XCTAssertEqual(store.record([(a, "A", Date(timeIntervalSince1970: 1)),
+                                     (b, "B", Date(timeIntervalSince1970: 2)),
+                                     (a, "Latest", Date(timeIntervalSince1970: 3))]), 3)
+        let initial = await store.frequentSites(limit: 2)
+        XCTAssertEqual(initial.map(\.title), ["Latest", "B"])
+        XCTAssertTrue(store.retitle(a, title: "Renamed"))
+        let renamed = await store.frequentSites(limit: 1)
+        XCTAssertEqual(renamed.first?.title, "Renamed")
+        XCTAssertEqual(sqlite3_exec(db, """
+            BEGIN;
+            DELETE FROM visits;
+            ROLLBACK;
+            UPDATE visits SET url='https://b.example/', at=4 WHERE title='Renamed';
+            """, nil, nil, nil), SQLITE_OK)
+        let moved = await store.frequentSites(limit: 2)
+        XCTAssertEqual(moved.map(\.url), [b.absoluteString, a.absoluteString])
+        XCTAssertEqual(moved.map(\.title), ["Renamed", "A"])
+        XCTAssertEqual(sqlite3_exec(db, "DELETE FROM visits WHERE at=4", nil, nil, nil), SQLITE_OK)
+        let remaining = await store.frequentSites(limit: 2)
+        XCTAssertEqual(remaining.map(\.title), ["B", "A"])
+        // Check the materialized rows, not just the fallback query.
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT SUM(hits), MAX(latest) FROM visit_rank",
+                                          -1, &statement, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        XCTAssertEqual(sqlite3_column_int(statement, 0), 2)
+        XCTAssertEqual(sqlite3_column_int(statement, 1), 2)
+    }
+
     func testTitleUsesBestScoreThenNewestMatchingTimestampThenVisitIdentity() throws {
         let (store, _) = try fixture()
         let page = URL(string: "https://renamed.example")!

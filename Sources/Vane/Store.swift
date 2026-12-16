@@ -979,7 +979,15 @@ package final class StoreConnection {
     /// date — a stored visit with a broken timestamp must not survive "clear everything".
     @discardableResult func clearHistory(since: Date? = nil) -> Bool {
         guard let since else {
-            guard historyWritten({ exec("DELETE FROM visits") }) else { return false }
+            // All-time erasure can discard the derived ranking as a unit. Keep
+            // DELETE last for sqlite3_changes and roll back schema and rows together.
+            guard historyWritten({ exec("""
+                DROP TRIGGER IF EXISTS visit_rank_add;
+                DROP TRIGGER IF EXISTS visit_rank_remove;
+                DROP TRIGGER IF EXISTS visit_rank_move;
+                DROP TABLE IF EXISTS visit_rank;
+                DELETE FROM visits;
+                """) }) else { return false }
             // DELETE scrubs current pages; old WAL frames still hold earlier copies.
             // The C API reports SQLITE_BUSY when a reader prevents truncation, unlike
             // sqlite3_exec on the checkpoint PRAGMA, which can succeed with a busy row.

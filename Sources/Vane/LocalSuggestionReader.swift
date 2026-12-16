@@ -29,55 +29,83 @@ package actor LocalSuggestionReader {
         return Self.read(db, query: query, limit: limit, scopedTo: engine)
     }
 
-    // This connection is read-only. SQLite changes its data_version when another
-    // connection commits, including sync, imports, retitles and history removals.
-    private var frequentCache: (version: Int64, limit: Int, sites: [Suggestion])?
-
-    private func dataVersion(_ db: OpaquePointer) -> Int64? {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "PRAGMA data_version", -1, &statement, nil) == SQLITE_OK,
-              let statement else { return nil }
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
-        return sqlite3_column_int64(statement, 0)
+    // Build once, only when Frequent Sites is requested. The reader stays read-only.
+    // Backfill and trigger installation commit together, so no writer can fall
+    // between the initial snapshot and incremental maintenance.
+    private func prepareRanking(_ reader: OpaquePointer) -> Bool {
+        var check: OpaquePointer?
+        let lookup = "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='visit_rank'"
+        guard sqlite3_prepare_v2(reader, lookup, -1, &check, nil) == SQLITE_OK else { return false }
+        let status = sqlite3_step(check)
+        sqlite3_finalize(check)
+        if status == SQLITE_ROW { return true }
+        guard status == SQLITE_DONE else { return false }
+        guard !Task.isCancelled else { return false }
+        var writer: OpaquePointer?
+        defer { sqlite3_close(writer) }
+        guard sqlite3_open_v2(path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+              let writer else { return false }
+        sqlite3_progress_handler(writer, 1000, { _ in Task.isCancelled ? 1 : 0 }, nil)
+        let add = """
+            INSERT INTO visit_rank(url,hits,latest)
+            SELECT NEW.url,1,NEW.at WHERE NEW.url LIKE 'https://%' OR NEW.url LIKE 'http://%'
+            ON CONFLICT(url) DO UPDATE SET hits=hits+1, latest=max(latest,NEW.at);
+            """
+        let remove = """
+            DELETE FROM visit_rank WHERE url=OLD.url AND hits=1;
+            UPDATE visit_rank SET hits=hits-1,
+                latest=CASE WHEN OLD.at=latest THEN
+                    (SELECT MAX(at) FROM visits WHERE url=OLD.url)
+                ELSE latest END
+            WHERE url=OLD.url;
+            """
+        let setup = """
+            PRAGMA synchronous=NORMAL;
+            PRAGMA temp_store=MEMORY;
+            BEGIN;
+            CREATE TEMP TABLE seed AS
+                SELECT url, COUNT(*) AS hits, MAX(at) AS latest FROM visits
+                WHERE url LIKE 'https://%' OR url LIKE 'http://%' GROUP BY url;
+            CREATE TABLE visit_rank(url TEXT PRIMARY KEY, hits INTEGER NOT NULL, latest REAL NOT NULL) WITHOUT ROWID;
+            INSERT INTO visit_rank SELECT * FROM seed;
+            CREATE INDEX visit_rank_order ON visit_rank(hits DESC, latest DESC, url);
+            CREATE TRIGGER visit_rank_add AFTER INSERT ON visits BEGIN
+                \(add)
+            END;
+            CREATE TRIGGER visit_rank_remove AFTER DELETE ON visits BEGIN
+                \(remove)
+            END;
+            CREATE TRIGGER visit_rank_move AFTER UPDATE OF url,at ON visits
+            WHEN OLD.url <> NEW.url OR OLD.at <> NEW.at BEGIN
+                \(remove)
+                \(add)
+            END;
+            COMMIT;
+            """
+        return sqlite3_exec(writer, setup, nil, nil, nil) == SQLITE_OK
     }
 
     func frequentSites(limit: Int) -> [Suggestion] {
         guard limit > 0, connect(), let db else { return [] }
         defer { sqlite3_progress_handler(db, 0, nil, nil) }
-        guard let version = dataVersion(db) else { return [] }
-        if let cached = frequentCache, cached.version == version, cached.limit >= limit {
-            return Array(cached.sites.prefix(limit))
-        }
-        frequentCache = nil
-        // Aggregate on the covering (url, at) index. Fetch titles only for winners.
-        let sql = """
+        // A concurrent write may prevent the initial WAL snapshot from being
+        // promoted. Fall back to an exact read and retry setup on the next open.
+        let source = prepareRanking(db) ? "visit_rank" : """
+            (SELECT url, COUNT(*) AS hits, MAX(at) AS latest FROM visits
+             WHERE url LIKE 'https://%' OR url LIKE 'http://%' GROUP BY url)
+            """
+        var sites: [Suggestion] = []
+        Self.rows(db, sql: """
             SELECT ranked.url, (
                 SELECT title FROM visits WHERE url = ranked.url
                 ORDER BY at DESC, id DESC LIMIT 1
             )
-            FROM (
-                SELECT url, COUNT(*) AS hits, MAX(at) AS latest FROM visits
-                WHERE url LIKE 'https://%' OR url LIKE 'http://%'
-                GROUP BY url ORDER BY hits DESC, latest DESC, url LIMIT ?1
-            ) AS ranked
-            ORDER BY ranked.hits DESC, ranked.latest DESC, ranked.url
-            """
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK,
-              let statement else { return [] }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_int64(statement, 1, Int64(limit))
-        var sites: [Suggestion] = []
-        var result = sqlite3_step(statement)
-        while result == SQLITE_ROW {
-            guard !Task.isCancelled else { return [] }
-            sites.append(Suggestion(url: Self.text(statement, 0), title: Self.text(statement, 1), bookmarked: false))
-            result = sqlite3_step(statement)
+            FROM \(source) AS ranked
+            ORDER BY ranked.hits DESC, ranked.latest DESC, ranked.url LIMIT ?2
+            """, pattern: "", limit: limit) {
+            sites.append(Suggestion(url: Self.text($0, 0), title: Self.text($0, 1), bookmarked: false))
         }
-        guard result == SQLITE_DONE, !Task.isCancelled, dataVersion(db) == version else { return [] }
-        frequentCache = (version, limit, sites)
-        return sites
+        return Task.isCancelled ? [] : sites
     }
 
     func history(_ query: String, limit: Int, interval: DateInterval?) -> [Visit] {
