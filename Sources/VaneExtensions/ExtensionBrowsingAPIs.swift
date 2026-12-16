@@ -18,7 +18,7 @@ import vane
     nonisolated static let script = #"""
         const feed = op => {
           const sets = {};
-          let polling = false;
+          let polling = false, baseline = Promise.resolve();
           const listening = () => Object.values(sets).some(set => set.size > 0);
           const poll = async () => {
             if (polling) return;
@@ -26,7 +26,9 @@ import vane
             let cursor;
             while (listening()) {
               try {
-                const reply = await ask(op, cursor === undefined ? {} : {after: cursor});
+                const asking = ask(op, cursor === undefined ? {} : {after: cursor});
+                if (cursor === undefined) baseline = asking.catch(() => {});
+                const reply = await asking;
                 if (cursor !== undefined) for (const [type, ...args] of reply.events)
                   for (const listener of [...(sets[type] ?? [])]) try { listener(...args); } catch (error) { console.error(error); }
                 cursor = reply.cursor;
@@ -37,7 +39,9 @@ import vane
             }
             polling = false;
           };
-          return type => Object.freeze({
+          // Calls wait for the baseline: WebKit may deliver a later call first, and a change
+          // the baseline already counts never reaches the listener added before it.
+          const on = type => Object.freeze({
             addListener(listener) {
               if (typeof listener !== 'function') throw new TypeError('Listener must be a function');
               (sets[type] ??= new Set()).add(listener);
@@ -47,6 +51,8 @@ import vane
             hasListener: listener => sets[type]?.has(listener) === true,
             hasListeners: () => (sets[type]?.size ?? 0) > 0
           });
+          on.settled = () => baseline;
+          return on;
         };
         // An optional leading argument: `(callback)` means `(undefined, callback)`.
         const optional = (value, callback) => typeof value === 'function' ? [undefined, value] : [value, callback];

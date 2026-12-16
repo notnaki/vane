@@ -9,8 +9,8 @@ import vane
 @MainActor enum ExtensionHistoryAPI {
     nonisolated static let script = #"""
         if (declared.has('history') && typeof api.history?.search !== 'function') {
-          const call = (op, args = {}) => ask('history.' + op, args);
           const on = feed('history.watch');
+          const call = (op, args = {}) => on.settled().then(() => ask('history.' + op, args));
           Object.defineProperty(api, 'history', {configurable: true, value: {
             search(query, callback) { return answer(call('search', JSON.parse(JSON.stringify(query ?? {}))), callback); },
             getVisits(details, callback) { return answer(call('visits', {url: details?.url}), callback); },
