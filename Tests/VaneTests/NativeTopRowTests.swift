@@ -18,7 +18,8 @@ import XCTest
         return store
     }
 
-    private func mount(_ store: TabStore, available: CGFloat = .infinity) -> (NSWindow, NSView, NativeTopRowView) {
+    private func mount(_ store: TabStore, available: CGFloat = .infinity,
+                       inSidebar: Bool = false) -> (NSWindow, NSView, NativeTopRowView) {
         let sidebar = SidebarWidth.fitting(SidebarWidth.shared.width, in: available)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: sidebar, height: 60), styleMask: [.titled],
                               backing: .buffered, defer: false)
@@ -26,6 +27,7 @@ import XCTest
         let host = NSHostingView(rootView: NativeTopRow(store: store)
             .frame(width: sidebar - Look.inset * 2)
             .environment(\.sidebarWindowWidth, available)
+            .environment(\.windowDragGroundInSidebar, inSidebar)
             .frame(maxWidth: .infinity, maxHeight: .infinity))
         window.contentView = host
         host.layoutSubtreeIfNeeded()
@@ -90,5 +92,19 @@ import XCTest
         XCTAssertEqual(row.overflow.frame.maxX, row.bounds.maxX, accuracy: 0.5)
         XCTAssertEqual(row.overflow.accessibilityLabel(), "Navigation Actions")
         _ = window
+    }
+
+    /// A hidden sidebar is only slid away, so the row keeps its frame over the page's
+    /// top-left corner. Its buttons must leave those clicks to the page (Google Docs' menus).
+    func testHiddenSidebarLeavesClicksToThePage() {
+        let store = fixture()
+        let (window, host, row) = mount(store, inSidebar: true)
+        store.window = window
+        let glyph = row.back.convert(NSPoint(x: Look.control / 2, y: Look.control / 2), to: nil)
+        XCTAssertTrue(host.hitTest(glyph) === row.back)
+        store.sidebarShown = false
+        XCTAssertNil(host.hitTest(glyph).flatMap { $0.isDescendant(of: row) ? $0 : nil })
+        store.sidebarShown = true
+        XCTAssertTrue(host.hitTest(glyph) === row.back)
     }
 }
