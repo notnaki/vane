@@ -327,12 +327,13 @@ import WebKit
             // The page moves on the snapshot or a deadline, whichever comes first: WebKit
             // may never answer for a window ⌘N just covered, and waiting for it left the
             // new window blank while the old one kept the page.
-            let handOff: @MainActor (NSImage?) -> Void = { [weak tab, weak store, weak web] image in
+            let handOff: @MainActor @Sendable (NSImage?) -> Void = { [weak tab, weak store, weak web] image in
                 guard let tab, let store, let web,
                       tab.presentationGeneration == generation, tab.existingWeb === web,
                       TabStore.all.contains(where: { $0 === store }),
                       store.everyTab.contains(where: { $0 === tab }) else { return }
-                if let image { tab.windowSnapshot = image }
+                // A deadline win drops an older handoff's picture rather than show it.
+                if image != nil || tab.presentationOwner != store.windowID { tab.windowSnapshot = image }
                 if tab.presentationOwner != store.windowID { install(tab, in: store) }
             }
             let configuration = WKSnapshotConfiguration()
