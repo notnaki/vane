@@ -348,6 +348,7 @@ installation and upgrade still need to be exercised separately.
 - Review [compatibility evidence](REAL-SITE-COMPATIBILITY.md); do not convert skipped/account/device checks into passes.
 - Confirm all task-owned browser/helper processes exited and remove only owned test resources.
 - For a stable release, add its section to `release-notes.html` on the `website` branch, with `id` set to the exact tag (for example `v0.2.6`). Updated apps open `https://vane.so/release-notes.html#<tag>` from the "See What's New" button on their "Update Complete" card; user-facing changes only.
+- Make each stable release's notes visual, not a wall of bullets. Lead with its 3–5 biggest features, each with a short heading, one sentence and a screenshot or short muted looping video (`<video autoplay loop muted playsinline>`, MP4 under about 5 MB, with a poster image). Give every image `alt` text plus `width`/`height` so the page doesn't jump while it loads. Show light and dark captures, or pick the one that reads best. Put the media in `release-notes/<tag>/` on the `website` branch. List the smaller changes and fixes under the features as short bullets without media. Agents never screenshot the user's screen or running app. Capture from an isolated demo copy, or ask the user for the captures.
 
 Passkeys additionally need Apple’s managed browser entitlement approval, matching
 provisioning, and registration/sign-in validation. A Developer ID certificate or
