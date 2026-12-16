@@ -49,8 +49,8 @@ import XCTest
     }
 
     /// A browser window as the host counts one: a store with a window, not parked.
-    private func browser(private isPrivate: Bool = false) -> TabStore {
-        let store = TabStore(isPrivate: isPrivate, profileID: profile, session: [])
+    private func browser(private isPrivate: Bool = false, space: Space? = nil) -> TabStore {
+        let store = TabStore(isPrivate: isPrivate, profileID: profile, space: space, session: [])
         let window = NSWindow(contentRect: NSRect(x: 120, y: 150, width: 600, height: 400),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -156,6 +156,44 @@ import XCTest
         XCTAssertEqual(store.todayShape.folder(holding: c.id.uuidString)?.id, nested.id)
         XCTAssertNil(store.todayShape.folder(holding: d.id.uuidString), "A refused group moves no tab")
         XCTAssertEqual(pinned.kind, .pinned)
+    }
+
+    /// Windows on one Space share its folders, so a group moves to another such window as
+    /// within its own; a window on another Space is refused.
+    func testAGroupMovesToAWindowOnItsSpaceOnly() async throws {
+        let spaces = [Space(name: "Shared", profileID: profile), Space(name: "Other", profileID: profile)]
+        XCTAssertTrue(ProfileManager.shared.saveSpaces(spaces, for: profile))
+        let first = browser(space: spaces[0]), second = browser(space: spaces[0]), other = browser(space: spaces[1])
+        addTeardownBlock { @MainActor [profile] in
+            for store in [first, second, other] { SharedTabs.release(store.everyTab) }
+            for space in spaces { TabStore.forgetShape(space: space.id, profileID: profile) }
+            try? FileManager.default.removeItem(at: ProfileManager.spacesURL(for: profile, in: Store.directory))
+        }
+        _ = first.newBlankTab()
+        _ = first.newBlankTab()
+        _ = other.newBlankTab()
+        SharedTabs.flush()
+        let host = ExtensionHost.host(for: profile)
+        _ = try await host.load(folder, installing: true) { _ in true }
+        let context = try XCTUnwrap(host.installed.first)
+        host.sync()
+        let page = try await page(context)
+        defer { page.stopLoading() }
+
+        let result = try await run("""
+            // The shared Space's windows show two tabs; the other Space's, one.
+            const windows = await chrome.windows.getAll({populate: true});
+            const group = await chrome.tabs.group({tabIds: [windows.find(window => window.tabs.length === 2).tabs[0].id]});
+            const out = [];
+            let last;
+            for (const window of windows)
+              out.push(await chrome.tabGroups.move(group, {windowId: window.id, index: -1})
+                .then(moved => { last = window.id; return moved.windowId === window.id ? 'moved' : 'wrong window'; }, error => error.message));
+            out.sort();
+            out.push((await chrome.tabGroups.get(group)).windowId === last);
+            return JSON.stringify(out);
+            """, in: page)
+        XCTAssertEqual(result, #"["That window shows another Space; Vane cannot move tab groups between Spaces.","moved","moved",true]"#)
     }
 
     func testAnUnlockedTouchIDFolderIsNeverAGroup() throws {

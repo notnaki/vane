@@ -608,4 +608,48 @@ import XCTest
         }
         XCTAssertEqual(js.evaluateScript("results.join(',')")?.toString(), "true,true,false,true,false,callback:true")
     }
+
+    /// WebKit stores `when` as a delay from now, so its scheduledTime is a few ms off;
+    /// Chrome hands back `when` itself, from get, getAll and onAlarm alike.
+    func testAlarmsReportTheTimeTheyWereCreatedFor() async throws {
+        let web = WKWebView()
+        let result = try await web.callAsyncJavaScript("""
+            const stored = {}, times = {}, fired = new Set(), results = [];
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3, permissions: ['alarms']}), getURL: path => 'webkit-extension://abc' + path, id: 'abc'},
+              // The host's side of the bridge, as ExtensionExtrasAnswer keeps it.
+              tabs: {create: async ({url}) => {
+                const query = new URL(url).searchParams, args = JSON.parse(query.get('args'));
+                if (query.get('op') === 'alarms.when') { if (args.when === null) delete times[args.name]; else times[args.name] = args.when; }
+                throw new Error('[vane-gaps] ' + JSON.stringify({value: query.get('op') === 'alarms.times' ? times : null}));
+              }},
+              alarms: {
+                create: (name, info) => { stored[name] = {name, scheduledTime: (info.when ?? 600000 + info.delayInMinutes * 60000) + 3}; },
+                get: async name => stored[name],
+                getAll: async () => Object.values(stored),
+                onAlarm: {addListener: f => fired.add(f), removeListener: f => fired.delete(f), hasListener: f => fired.has(f)}
+              }
+            };
+            \(ExtensionChromiumGaps.script)
+            const alarms = chrome.alarms, listener = alarm => results.push('fired:' + alarm.scheduledTime);
+            const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+            await alarms.create('once', {when: 1000});
+            alarms.create('later', {delayInMinutes: 1}, () => results.push('callback'));
+            await settle();
+            results.push((await alarms.get('once')).scheduledTime, (await alarms.get('later')).scheduledTime,
+                         (await alarms.getAll()).map(alarm => alarm.scheduledTime).join('/'), String(await alarms.get('missing')));
+            alarms.onAlarm.addListener(listener);
+            results.push(alarms.onAlarm.hasListener(listener));
+            for (const fire of fired) fire({...stored.once});
+            alarms.get('once', alarm => results.push('get:' + alarm.scheduledTime));
+            await settle();
+            // A periodic alarm past its first fire is far from `when`: WebKit's time stands.
+            stored.once.scheduledTime = 61000;
+            results.push((await alarms.get('once')).scheduledTime);
+            alarms.onAlarm.removeListener(listener);
+            results.push(fired.size);
+            return results.join(',');
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? String, "callback,1000,660003,1000/660003,undefined,true,fired:1000,get:1000,61000,0")
+    }
 }

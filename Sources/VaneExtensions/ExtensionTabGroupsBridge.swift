@@ -165,9 +165,19 @@ extension ExtensionTabGroupsAPI {
                   return settle((async () => {
                     const {index, windowId} = properties ?? {};
                     if (!Number.isInteger(index)) throw new Error('A group moves to an integer index.');
-                    if (Number.isInteger(windowId) && windowId !== (await api.tabGroups.get(groupId)).windowId)
-                      throw new Error('Vane cannot move a group to another window.');
-                    return place(await call('move', {}, {groupId: String(groupId), index: String(index)}));
+                    // Windows on one Space share its folders: the host moves the group there
+                    // and refuses a window on another Space.
+                    const values = {groupId: String(groupId), index: String(index)};
+                    let target = windowId;
+                    if (windowId !== undefined) {
+                      if (!Number.isInteger(windowId)) throw new Error('Invalid group destination.');
+                      if (windowId === -2) target = (await api.windows.getCurrent()).id;
+                      values.targetWindow = 'true';
+                    }
+                    const group = await call('move', {windowId: target}, values);
+                    // Its tabs may all report the other window, so learn this one's number here.
+                    if (values.targetWindow) windowIds.set(group.window, target);
+                    return place(group);
                   })(), callback);
                 },
                 onCreated: event(listeners.created),

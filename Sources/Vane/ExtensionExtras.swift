@@ -9,6 +9,9 @@ import WebKit
     private(set) var badgeTextColors: [Key: [Int]] = [:]
     private var requests: [Key: AccessRequest] = [:]
     package var updateChecks: [ObjectIdentifier: Date] = [:]
+    /// Each extension's alarms created with `when`, by name: the time it asked for, in
+    /// Chrome's milliseconds. WebKit's own is a few ms off (`ExtensionChromiumGaps.script`).
+    package var alarmTimes: [ObjectIdentifier: [String: Double]] = [:]
     /// Each extension's `tabs.createSplit` ids, naming the tabs it split. Vane's splits have no
     /// id of their own: the id names the split holding exactly those tabs, so one the user has
     /// since grown or remade with other tabs is not the extension's to undo.
@@ -87,5 +90,6 @@ import WebKit
         requests = requests.filter { $0.key.context != id }
         updateChecks[id] = nil
         splitPanes[id] = nil
+        alarmTimes[id] = nil
     }
 }
