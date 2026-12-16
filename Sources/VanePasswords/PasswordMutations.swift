@@ -27,9 +27,16 @@ extension Passwords {
             guard status == errSecSuccess, let items = out as? [[String: Any]] else {
                 throw PasswordImport.Failure("Could not read saved passwords from Keychain. No file was exported.")
             }
+            // Unsealed items are not Vane's logins (see `PasswordSeal`): never exported, and
+            // their secrets are not even read.
+            let gate: PasswordSeal.Gate
+            do { gate = try PasswordSeal.gate() } catch {
+                throw PasswordImport.Failure("Could not read saved passwords from Keychain. No file was exported.")
+            }
             var entries: [PasswordImport.Entry] = []
             for item in items where owns(scope: scope, itemDomain: item[kSecAttrSecurityDomain as String] as? String) {
                 if PasswordOrigin(attributes: item) == IntegrationTokens.legacyOrigin { continue }
+                guard gate.admits(item) else { continue }
                 guard let origin = PasswordOrigin(attributes: item),
                       let ref = item[kSecValuePersistentRef as String] as? Data else {
                     throw PasswordImport.Failure("A saved login has unsupported attributes. No file was exported.")
@@ -44,6 +51,7 @@ extension Passwords {
                       let password = String(data: data, encoding: .utf8) else {
                     throw PasswordImport.Failure("Could not read every saved password from Keychain. No file was exported.")
                 }
+                guard gate.admits(item, password: password) else { continue }
                 entries.append(PasswordImport.Entry(origin: origin,
                     account: item[kSecAttrAccount as String] as? String ?? "", password: password))
             }
