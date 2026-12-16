@@ -66,54 +66,17 @@
 
   <!-- ...and the per-user one beside it, for anyone who keeps their apps in ~/Applications.
        A different key because the sandbox spells a home-relative path differently; the same
-       one directory's worth of access. -->
+       one directory's worth of access. Browser import also looks in both for an installed
+       browser's app, so it knows whom to ask about without opening any browser's data. -->
   <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
   <array>
     <string>/Applications/</string>
-    <!-- Automatic browser import: known source locations only, always read-only.
-         Scans run on explicit import/onboarding entry; Keychain and macOS privacy
-         consent remain separate. No blanket home or Library access. -->
-    <string>/Library/Application Support/Arc/</string>
-    <string>/Library/Application Support/Google/Chrome/</string>
-    <string>/Library/Application Support/Chromium/</string>
-    <string>/Library/Application Support/Microsoft Edge/</string>
-    <string>/Library/Application Support/BraveSoftware/Brave-Browser/</string>
-    <string>/Library/Application Support/Vivaldi/</string>
-    <string>/Library/Application Support/com.operasoftware.Opera/</string>
-    <string>/Library/Application Support/Firefox/Profiles/</string>
-    <string>/Library/Application Support/zen/Profiles/</string>
-    <string>/Library/Application Support/Orion/</string>
-    <!-- Magnetite: Spaces from state.json, history and bookmarks from cef/. -->
-    <string>/Library/Application Support/Magnetite/</string>
-    <!-- The other Arc replacements IndieImport.swift reads, each its own folder. None of
-         them is sandboxed (checked in each one's source, Dec 2026), so this is where they
-         write. Office Browser is Search's old name; woven is ilo's new one. -->
-    <string>/Library/Application Support/Search/</string>
-    <string>/Library/Application Support/Office Browser/</string>
-    <string>/Library/Application Support/Quo/</string>
-    <string>/Library/Application Support/Zigzag/</string>
-    <string>/Library/Application Support/Compass/</string>
-    <string>/Library/Application Support/in.krishkalaria.bay/</string>
-    <string>/Library/Application Support/Airc/</string>
-    <string>/Library/Application Support/Crest/</string>
-    <string>/Library/Application Support/Cra/</string>
-    <string>/Library/Application Support/Orbit/</string>
-    <string>/Library/Application Support/yalqen-electron-prototype/</string>
-    <string>/Library/Application Support/woven/</string>
-    <string>/Library/Application Support/ilo/</string>
-    <!-- Named Chromium and Gecko forks in BrowserImport.swift. -->
-    <string>/Library/Application Support/net.imput.helium/</string>
-    <string>/Library/Application Support/Dia/User Data/</string>
-    <string>/Library/Application Support/Thorium/</string>
-    <string>/Library/Application Support/Floorp/Profiles/</string>
-    <string>/Library/Application Support/librewolf/Profiles/</string>
-    <string>/Library/Application Support/Waterfox/Profiles/</string>
-    <string>/Library/Safari/</string>
   </array>
 
   <!-- ...and this is what makes those picks survive a relaunch. Without it a folder the
        user chose is readable for exactly one launch, and every extension silently fails to
-       load on the next one. See `ScopedPaths` in Profiles.swift. -->
+       load on the next one. Browser import keeps each browser's allowed folder the same way.
+       See `ScopedPaths` in Profiles.swift. -->
   <key>com.apple.security.files.bookmarks.app-scope</key><true/>
 
   <!-- Safe Browsing. WebKit asks Safari's service whether a URL is a known phishing or
@@ -141,6 +104,9 @@
          "$(AppIdentifierPrefix)io.github.notnaki.vane" the day a Developer ID exists.
        * cs.allow-jit — WebKit JITs in its own XPC services; in-process JSContext falls
          back to the interpreter under Hardened Runtime (measured).
-       * downloads access beyond ~/Downloads, or blanket home/Library exceptions. -->
+       * downloads access beyond ~/Downloads, or blanket home/Library exceptions.
+       * other browsers' data folders. Import asks for each browser's
+         folder in the open panel the first time and keeps that one pick as an app-scoped
+         bookmark (ImportAccess.swift); Vane reads no browser the user hasn't allowed. -->
 </dict>
 </plist>

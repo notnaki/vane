@@ -100,6 +100,44 @@ if !CommandLine.arguments.contains("--unsigned") {
         check("invalid existing signature cannot become rollback backup", fm.fileExists(atPath: corruptTarget.appendingPathComponent("Contents/Resources/old-version").path))
     }
 }
+// The transaction journal and the stage beside Vane.app are files any
+// same-user process can plant. Rollback restores and launches the previous bundle, so an
+// ad-hoc copy carrying Vane's identifier must never qualify, though it may still be kept.
+let adhocPrevious = try oldTarget(root.appendingPathComponent("adhoc-previous"))
+check("ad-hoc Vane is never a rollback candidate", !UpdateInstallation.recoverablePrevious(adhocPrevious))
+check("ad-hoc Vane is never relaunched", (try? UpdateInstallation.verifyForRelaunch(adhocPrevious)) == nil)
+check("ad-hoc Vane may still be retained after a healthy launch", UpdateInstallation.retainablePrevious(adhocPrevious))
+check("unsandboxed signature is detected", !UpdateInstallation.appSandboxed(adhocPrevious))
+let sandboxedPrevious = try oldTarget(root.appendingPathComponent("sandboxed-previous"))
+let entitle = Process()
+entitle.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+entitle.arguments = ["--force", "--sign", "-", "--entitlements", "Vane.entitlements", sandboxedPrevious.path]
+try entitle.run(); entitle.waitUntilExit()
+check("app sandbox entitlement is read from the signature",
+      entitle.terminationStatus == 0 && UpdateInstallation.appSandboxed(sandboxedPrevious))
+check("sandboxed ad-hoc Vane is still never a rollback candidate", !UpdateInstallation.recoverablePrevious(sandboxedPrevious))
+for scene in ["planted-rollback", "retained-adhoc"] {
+    // A launching record whose stage is an ad-hoc Vane is exactly what a planted journal
+    // looks like; build it through a real transaction so every digest and inode matches.
+    let previous = try oldTarget(root.appendingPathComponent(scene))
+    let replacement = try oldTarget(root.appendingPathComponent(scene + "-new"))
+    try Data("new".utf8).write(to: replacement.appendingPathComponent("Contents/Resources/new-version"))
+    try BundleReplacement.install(source: replacement, at: previous, keepPrevious: false,
+        verify: { _ in true }, mayReplaceTarget: { _ in true })
+    let started = BundleReplacement.beginLaunch(at: previous, verifyRecovery: { _ in true },
+        verifyPrevious: UpdateInstallation.recoverablePrevious)
+    if scene == "planted-rollback" {
+        let again = BundleReplacement.beginLaunch(at: previous, processAlive: { _, _, _ in false },
+            verifyRecovery: { _ in true }, verifyPrevious: UpdateInstallation.recoverablePrevious)
+        check("planted journal cannot roll back to an ad-hoc Vane", started == .waitingForHealth && again == .needsAttention
+              && fm.fileExists(atPath: previous.appendingPathComponent("Contents/Resources/new-version").path))
+    } else {
+        check("healthy launch still retires an ad-hoc previous copy", started == .waitingForHealth
+              && BundleReplacement.markHealthy(at: previous, verifyRecovery: { _ in true },
+                  verifyPrevious: UpdateInstallation.retainablePrevious)
+              && !BundleReplacement.hasPendingRecord(at: previous))
+    }
+}
 let target = try oldTarget(root)
 let nestedTarget = root.appendingPathComponent("Browsers/Vane.app")
 do {

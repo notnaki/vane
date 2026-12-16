@@ -317,6 +317,11 @@ echo "$ENTS" | grep -q "temporary-exception.files.home-relative-path.read-only" 
 if echo "$ENTS" | grep -Eq 'temporary-exception.files.(absolute-path|home-relative-path).read-write'; then
   echo "FAIL: browser has broad application-folder write access"; exit 1
 fi
+# Other browsers' data is read only through a folder the user allowed for that import
+# (ImportAccess.swift), never through a standing exception.
+if echo "$ENTS" | grep -Eq '<string>/Library/(Application Support|Safari)'; then
+  echo "FAIL: entitlements grant standing read access to another browser's data"; exit 1
+fi
 
 codesign --verify --deep --strict "$APP"
 INSTALLER_ENTS="$(codesign -d --entitlements - --xml "$INSTALLER" 2>&1)"

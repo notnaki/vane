@@ -2839,6 +2839,12 @@ package struct TitleReveal: Equatable, Sendable {
         #endif
         if navigationResponse.isForMainFrame { navigationState.receivedResponse = true }
         let http = navigationResponse.response as? HTTPURLResponse
+        // Private browsing leaves no trace, HSTS included. The exception scan runs only
+        // when the stored entry would change (see `noteHSTS`).
+        if !isPrivate, let http, let url = http.url, let host = url.host() {
+            CertificateTrust.noteHSTS(http, profileID: profileID,
+                                      servedWithException: CertificateTrust.servedWithException(host: host, port: url.port ?? 443, in: self))
+        }
         let disposition = (http?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased()
         // The server asked for a save, or WebKit has no way to display it.
         let save = disposition.hasPrefix("attachment") || !navigationResponse.canShowMIMEType
@@ -2998,7 +3004,7 @@ package struct TitleReveal: Equatable, Sendable {
             guard subframe == nil, Tab.isPasswordFrameToken(nonce), let x = body["x"] as? Double, let y = body["y"] as? Double,
                   let sx = body["sx"] as? Double, let sy = body["sy"] as? Double,
                   x.isFinite, y.isFinite, sx.isFinite, sy.isFinite, sx > 0, sy > 0 else { return }
-            receivePasswordFramePlacement(nonce, ["x": x, "y": y, "sx": sx, "sy": sy])
+            receivePasswordFramePlacement(nonce, ["x": x, "y": y, "sx": sx, "sy": sy, "hidden": body["hidden"] as? Double ?? 0])
             return
         }
         if let rejected = body["rejectedAttempt"] as? String {
@@ -3101,6 +3107,11 @@ package struct TitleReveal: Equatable, Sendable {
                 // Its anchor is in the frame's own viewport; the main frame says where that is.
                 rememberPasswordFrame(target, subframe)
                 placePasswordFrame(subframe) { [weak self] placement in
+                    // A frame the page hides or covers is not filled, now or by a later command.
+                    if (placement["hidden"] ?? 0) != 0 {
+                        if self?.passwordFrames[target]?.info === subframe.info { self?.passwordFrames[target] = nil }
+                        return
+                    }
                     guard let self, self.passwordFrames[target]?.info === subframe.info,
                           !self.passwordFillInFlight || self.passwordReadFrame.map(subframe.same) == true,
                           let x = anchor["x"], let y = anchor["y"], let w = anchor["w"],

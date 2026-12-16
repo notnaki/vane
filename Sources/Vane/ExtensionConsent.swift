@@ -14,7 +14,7 @@ package struct ExtensionAccess: Codable, Equatable, Sendable {
         "debugger", "management", "downloads", "downloads.open", "notifications", "tabGroups", "userScripts",
         "contentSettings", "privacy", "proxy", "fontSettings", "system.cpu", "system.memory", "system.storage",
         "system.display", "power", "idle", "tts", "ttsEngine",
-        "bookmarks", "history", "topSites", "sessions", "browsingData", "search", "pageCapture"
+        "bookmarks", "history", "topSites", "sessions", "browsingData", "search", "pageCapture", "identity", "offscreen"
     ]
 
     /// The required ones a manifest declares. The stand-ins are MV3-only; `debugger` was always listed.
@@ -35,7 +35,7 @@ package struct ExtensionAccess: Codable, Equatable, Sendable {
 
     /// Permissions Vane answered before the review named them (main before the Chrome API
     /// bundle). An extension already using them gains nothing new, so they need no second review.
-    package nonisolated static let answeredBeforeReview: Set<String> = ["downloads", "downloads.open", "notifications", "tabGroups", "idle"]
+    package nonisolated static let answeredBeforeReview: Set<String> = ["downloads", "downloads.open", "notifications", "tabGroups", "idle", "identity", "offscreen"]
 
     /// `previous` as if it had named what Vane already answered for the accepted manifest's
     /// `declared` permissions. Only those: an update that newly asks for one is still reviewed.

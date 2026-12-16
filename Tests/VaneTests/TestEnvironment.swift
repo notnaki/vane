@@ -41,6 +41,7 @@ import XCTest
             SecurityOptOut.markers = .memory()
             let fixed = SymmetricKey(size: .bits256)
             LocalSecret.load = { _ in fixed }
+            PasswordSeal.setLoader { fixed }
             markersSwapped = true
         }
         _ = resourceBaseline

@@ -289,6 +289,34 @@ import XCTest
         XCTAssertFalse(capture.messages.contains { $0.body["frameRect"] as? String == early })
     }
 
+    /// Clickjacking: a frame the page fades out or covers is reported hidden, so no list opens.
+    func testHiddenOrCoveredFrameIsPlacedAsHidden() async throws {
+        let (listener, port) = try await serve(Self.widget)
+        defer { listener.cancel() }
+        let (web, capture) = try await fixture(port: port)
+        let frame = try frame(capture)
+        func placement() async throws -> [String: Any] {
+            let nonce = Tab.passwordFrameNonce()
+            _ = try await js(web, Autofill.armPlacementJS(nonce: nonce), world: Autofill.world)
+            _ = try await js(web, Autofill.locateJS(nonce: nonce), frame: frame, world: Autofill.world)
+            try await wait { capture.messages.contains { $0.body["frameRect"] as? String == nonce } }
+            return try XCTUnwrap(capture.messages.last { $0.body["frameRect"] as? String == nonce }?.body)
+        }
+        let visible = try await placement()
+        XCTAssertNil(visible["hidden"], "A plainly visible frame")
+        _ = try await js(web, "document.getElementById('embedded').style.opacity = '0.01'; true")
+        let faded = try await placement()
+        XCTAssertEqual(faded["hidden"] as? Int, 1, "Faded out")
+        _ = try await js(web, """
+            document.getElementById('embedded').style.opacity = '1';
+            var c = document.createElement('div');
+            c.style.cssText = 'position:absolute;left:0;top:0;width:800px;height:600px;background:white;z-index:9';
+            document.body.appendChild(c); true
+            """)
+        let covered = try await placement()
+        XCTAssertEqual(covered["hidden"] as? Int, 1, "Covered")
+    }
+
     /// Show/hide eyes, Cancel, Back and "another way in" sit beside a password; pressing
     /// one and then the field going away is not a sign-in.
     func testFormlessCaptureIgnoresEyeCancelAndOtherButtons() async throws {

@@ -9,6 +9,41 @@ import XCTest
 @testable import VaneLiveFolders
 
 @MainActor final class SecurityPolicyTests: XCTestCase {
+    func testHSTSHostsHaveNoCertificateClickThrough() throws {
+        let suite = "vane-hsts-\(UUID())"
+        let previous = CertificateTrust.defaults, clock = CertificateTrust.now
+        CertificateTrust.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        var time = Date(timeIntervalSince1970: 1_000_000)
+        CertificateTrust.now = { time }
+        defer { CertificateTrust.defaults = previous; CertificateTrust.now = clock; UserDefaults.dropScratchSuite(suite) }
+        let profile = UUID(), other = UUID()
+        func response(_ raw: String, _ header: String) -> HTTPURLResponse {
+            HTTPURLResponse(url: URL(string: raw)!, statusCode: 200, httpVersion: nil,
+                            headerFields: ["Strict-Transport-Security": header])!
+        }
+        XCTAssertEqual(CertificateTrust.parseHSTS("max-age=31536000; includeSubDomains; preload")?.maxAge, 31_536_000)
+        XCTAssertEqual(CertificateTrust.parseHSTS("max-age=\"60\"")?.subdomains, false)
+        XCTAssertNil(CertificateTrust.parseHSTS("includeSubDomains"))
+        XCTAssertTrue(CertificateTrust.isHSTS("accounts.google.com", profileID: profile), "Preloaded parent")
+        XCTAssertTrue(CertificateTrust.isHSTS("example.dev", profileID: profile), "Preloaded TLD")
+        XCTAssertFalse(CertificateTrust.isHSTS("example.test", profileID: profile))
+
+        CertificateTrust.noteHSTS(response("https://bank.test/", "max-age=3600"), profileID: profile, servedWithException: false)
+        CertificateTrust.noteHSTS(response("https://wide.test/", "max-age=3600; includeSubDomains"), profileID: profile, servedWithException: false)
+        CertificateTrust.noteHSTS(response("https://excepted.test/", "max-age=3600"), profileID: profile, servedWithException: true)
+        CertificateTrust.noteHSTS(response("http://plain.test/", "max-age=3600"), profileID: profile, servedWithException: false)
+        XCTAssertTrue(CertificateTrust.isHSTS("bank.test", profileID: profile))
+        XCTAssertFalse(CertificateTrust.isHSTS("www.bank.test", profileID: profile), "No includeSubDomains")
+        XCTAssertTrue(CertificateTrust.isHSTS("a.wide.test", profileID: profile))
+        XCTAssertFalse(CertificateTrust.isHSTS("excepted.test", profileID: profile), "Ignored over a clicked-through certificate")
+        XCTAssertFalse(CertificateTrust.isHSTS("plain.test", profileID: profile), "Ignored over http")
+        XCTAssertFalse(CertificateTrust.isHSTS("bank.test", profileID: other), "Per profile")
+        CertificateTrust.noteHSTS(response("https://wide.test/", "max-age=0"), profileID: profile, servedWithException: false)
+        XCTAssertFalse(CertificateTrust.isHSTS("a.wide.test", profileID: profile), "max-age=0 clears it")
+        time += 3601
+        XCTAssertFalse(CertificateTrust.isHSTS("bank.test", profileID: profile), "Expires")
+    }
+
     func testHTTPLoginRequiresTheMainDocumentOriginForBasicAndDigest() {
         for method in [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest] {
             let space = URLProtectionSpace(host: "example.test", port: 443, protocol: "https",

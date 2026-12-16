@@ -83,8 +83,10 @@ enum StatusBar {
 
     /// What the capsule shows for a url. The `https://` every link has is dropped, the way
     /// Chrome and Arc drop it; `http://` stays, because a plain-http link is worth seeing.
-    /// A bare `/` path goes too. Anything longer than `max` keeps its head and its tail with
-    /// an ellipsis between — the host and the file are the parts that say where a link goes.
+    /// A bare `/` path goes too. Anything longer than `max` never elides the end of the host —
+    /// that is where the registrable domain is, so a long lookalike subdomain cannot push it
+    /// out of sight. As in the address pill (`FadingHost`), an overlong host loses its start;
+    /// otherwise the whole host stays and the path keeps its head and tail around an ellipsis.
     nonisolated static func display(_ raw: String, max: Int = Look.statusMaxChars) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.lowercased().hasPrefix("https://") { s = String(s.dropFirst(8)) }
@@ -92,9 +94,25 @@ enum StatusBar {
             s = String(s.dropLast())
         }
         guard s.count > max, max >= 8 else { return s }
-        let head = (max - 1) * 3 / 5
-        let tail = max - 1 - head
-        return String(s.prefix(head)) + "…" + String(s.suffix(tail))
+        guard URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines))?.host != nil else {
+            let head = (max - 1) * 3 / 5
+            let tail = max - 1 - head
+            return String(s.prefix(head)) + "…" + String(s.suffix(tail))
+        }
+        // `https://` is already gone; any other scheme (`http://`) is shown and kept whole.
+        let lead = s.prefix { $0.isLetter || $0.isNumber || "+-.".contains($0) }
+        let scheme = s.dropFirst(lead.count).hasPrefix("://") ? String(lead) + "://" : ""
+        let rest = s.dropFirst(scheme.count)
+        let authority = String(rest.prefix { !"/?#".contains($0) })
+        let path = rest.dropFirst(authority.count)
+        let budget = max - scheme.count - authority.count - 1
+        // Too long to show whole even with no path: keep the end of the host, drop the rest.
+        guard budget >= 2 else {
+            let shown = scheme.count + 8 <= max ? scheme : ""
+            return shown + "…" + String(authority.suffix(max - shown.count - 1))
+        }
+        let head = budget / 2
+        return scheme + authority + String(path.prefix(head)) + "…" + String(path.suffix(budget - head))
     }
 }
 

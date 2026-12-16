@@ -118,6 +118,15 @@ package enum Passwords {
 
     static func referenceChecked(origin: PasswordOrigin, account: String, profileID: UUID,
         copyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching) throws -> Data? {
+        try itemChecked(origin: origin, account: account, profileID: profileID, copyMatching: copyMatching)?.reference
+    }
+
+    /// `referenceChecked` with the item's attributes, which its seal is checked against.
+    /// Not filtered by seal, so a save still takes the place of an unsealed item squatting
+    /// on the login; where two items match, a sealed one is preferred.
+    static func itemChecked(origin: PasswordOrigin, account: String, profileID: UUID,
+        copyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching)
+        throws -> (reference: Data, attributes: [String: Any])? {
         var q = query(origin: origin, account: account, profileID: profileID)
         q[kSecReturnAttributes as String] = true
         q[kSecReturnPersistentRef as String] = true
@@ -128,12 +137,14 @@ package enum Passwords {
         guard status == errSecSuccess else { throw Failure(status: status) }
         guard let items = out as? [[String: Any]] else { throw Failure(status: errSecDecode) }
         let scope = domain(profileID)
-        guard let item = items.first(where: {
+        let candidates = items.filter {
             owns(scope: scope, itemDomain: $0[kSecAttrSecurityDomain as String] as? String)
                 && PasswordOrigin(attributes: $0) == origin
-        }) else { return nil }
+        }
+        let gate: PasswordSeal.Gate? = candidates.count > 1 ? (try? PasswordSeal.gate()) : nil
+        guard let item = candidates.first(where: { gate?.admits($0) ?? false }) ?? candidates.first else { return nil }
         guard let ref = item[kSecValuePersistentRef as String] as? Data else { throw Failure(status: errSecDecode) }
-        return ref
+        return (ref, item)
     }
 
     // MARK: Reading and writing
@@ -153,7 +164,7 @@ package enum Passwords {
         return try serviceLane.sync {
             defer { invalidate() }
             guard origin != PasswordOrigin.gitHubIntegrationLegacy else { throw Failure(status: errSecParam) }
-            let add = newItem(origin: origin, account: account, password: password, profileID: profileID)
+            let add = try newItem(origin: origin, account: account, password: password, profileID: profileID)
             try checkServiceCancellation()
             try admission()
             let status = SecItemAdd(add as CFDictionary, nil)
@@ -169,13 +180,22 @@ package enum Passwords {
         }
     }
 
-    /// The attributes of a fresh Vane-created item for this login.
+    /// The attributes of a fresh Vane-created item for this login, sealed (`PasswordSeal`).
+    /// Every save, edit, import and iCloud apply writes through here.
     private static func newItem(origin: PasswordOrigin, account: String, password: String,
-                                profileID: UUID) -> [String: Any] {
+                                profileID: UUID) throws -> [String: Any] {
+        // Before the stamping pass there is no key: the item is saved unsealed, trusted like
+        // every item until then, and that pass seals it with the rest.
+        let key = PasswordSeal.key()
+        if key == nil, PasswordSeal.enforced { throw Failure(status: errSecNotAvailable) }
         var add = query(origin: origin, account: account, profileID: profileID)
         if !origin.isDefaultPort { add[kSecAttrPort as String] = origin.port }
         add[kSecValueData as String] = Data(password.utf8)
         add[kSecAttrLabel as String] = "\(origin.url.absoluteString) (Vane)"
+        if let key {
+            add[PasswordSeal.attribute] = PasswordSeal.seal(namespace: domain(profileID), origin: origin, account: account,
+                                                            password: password, key: key)
+        }
         return add
     }
 
@@ -204,7 +224,7 @@ package enum Passwords {
             guard let ref = try referenceChecked(origin: login.origin, account: login.account, profileID: profileID)
             else { throw Failure(status: errSecItemNotFound) }
             try checkServiceCancellation()
-            let add = newItem(origin: origin, account: account, password: password, profileID: profileID)
+            let add = try newItem(origin: origin, account: account, password: password, profileID: profileID)
             if origin == login.origin && account == login.account {
                 try replace(ref, with: add)
             } else {
@@ -266,10 +286,14 @@ package enum Passwords {
         copyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemCopyMatching) throws -> String? {
         guard origin != PasswordOrigin.gitHubIntegrationLegacy else { return nil }
         try admission()
-        guard let ref = try referenceChecked(origin: origin, account: account, profileID: profileID, copyMatching: copyMatching)
+        guard let found = try itemChecked(origin: origin, account: account, profileID: profileID, copyMatching: copyMatching)
         else { return nil }
+        let (ref, attributes) = found
         try checkServiceCancellation()
         try admission()
+        // Before the secret is read: an item without Vane's seal is not Vane's login.
+        let gate = try PasswordSeal.gate()
+        guard gate.admits(attributes) else { return nil }
         var out: CFTypeRef?
         let status = copyMatching([
             kSecClass as String: kSecClassInternetPassword,
@@ -277,7 +301,8 @@ package enum Passwords {
         ] as CFDictionary, &out)
         guard status == errSecSuccess else { throw Failure(status: status) }
         guard let data = out as? Data, let text = String(data: data, encoding: .utf8) else { throw Failure(status: errSecDecode) }
-        return text
+        // A secret changed outside Vane breaks the seal's second tag.
+        return gate.admits(attributes, password: text) ? text : nil
     }
 
     /// The order rule itself, taking its inputs rather than reading them, so it is provable
@@ -347,10 +372,14 @@ package enum Passwords {
         if status == errSecItemNotFound { return [] }
         guard status == errSecSuccess else { throw Failure(status: status) }
         guard let items = out as? [[String: Any]] else { throw Failure(status: errSecDecode) }
+        // Only sealed items are Vane's logins (see `PasswordSeal`): an item another program
+        // added with Vane's creator code is never listed or offered in the chooser.
+        let gate = try PasswordSeal.gate()
 
         return items.compactMap { item -> Login? in
             guard let origin = PasswordOrigin(attributes: item), origin != PasswordOrigin.gitHubIntegrationLegacy,
-                  owns(scope: scope, itemDomain: item[kSecAttrSecurityDomain as String] as? String)
+                  owns(scope: scope, itemDomain: item[kSecAttrSecurityDomain as String] as? String),
+                  gate.admits(item)
             else { return nil }
             return Login(origin: origin, account: item[kSecAttrAccount as String] as? String ?? "")
         }.sorted { ($0.host, $0.account) < ($1.host, $1.account) }

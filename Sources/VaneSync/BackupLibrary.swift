@@ -43,7 +43,8 @@ package struct BackupLibrary: @unchecked Sendable {
 
     static func isLocalPreference(_ key: String) -> Bool {
         key.hasPrefix("backup.") || key.hasPrefix("icloud.") || key.hasPrefix("extensionFilterBridge.")
-            || ["blockerLastGoodList", "blockerLastGoodSnapshot", "firstLaunchWelcome", "lastLaunchedVersion"].contains(key)
+            || ["blockerLastGoodList", "blockerLastGoodSnapshot", "firstLaunchWelcome", "lastLaunchedVersion",
+                PasswordSeal.stampedKey].contains(key)
     }
     private static func isRememberedSecurityDecision(_ key: String) -> Bool {
         if ["certException.", "sitePermission.", "externalApp.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }
@@ -70,9 +71,16 @@ package struct BackupLibrary: @unchecked Sendable {
     private static func isLocalExtensionState(_ key: String) -> Bool {
         localExtensionStateKeys.contains { isProfileKey(key, base: $0) }
     }
+    /// Which sites and usernames have saved logins: passwords stay out of backups, so the
+    /// list of them does too. And which sites sent HSTS, a list of sites visited. A restore
+    /// keeps this Mac's.
+    static let savedLoginIndexKeys = ["passwordsLastUsed", "passwordsNeverSaved", CertificateTrust.hstsKey]
+    static func isSavedLoginIndex(_ key: String) -> Bool {
+        savedLoginIndexKeys.contains { isProfileKey(key, base: $0) }
+    }
     func currentPreferences(includeLocal: Bool = false) throws -> Data {
         let all = defaults.persistentDomain(forName: domain) ?? [:]
-        let kept = includeLocal ? all : all.filter { !Self.isLocalPreference($0.key) }
+        let kept = includeLocal ? all : all.filter { !Self.isLocalPreference($0.key) && !Self.isSavedLoginIndex($0.key) }
         return try PropertyListSerialization.data(fromPropertyList: kept, format: .binary, options: 0)
     }
     func applyPreferences(_ data: Data, includeLocal: Bool = false) throws {
@@ -81,6 +89,7 @@ package struct BackupLibrary: @unchecked Sendable {
         }
         var incoming = includeLocal ? values : values.filter {
             !Self.isLocalPreference($0.key) && !Self.isRememberedSecurityDecision($0.key) && !Self.isLocalExtensionState($0.key)
+                && !Self.isSavedLoginIndex($0.key)
         }
         if !includeLocal {
             var connections = try aiConnections(incoming)
@@ -125,7 +134,7 @@ package struct BackupLibrary: @unchecked Sendable {
                 })
             }
             for (key, value) in defaults.persistentDomain(forName: domain) ?? [:]
-            where Self.isLocalPreference(key) || Self.isLocalExtensionState(key) {
+            where Self.isLocalPreference(key) || Self.isLocalExtensionState(key) || Self.isSavedLoginIndex(key) {
                 incoming[key] = value
             }
             for (key, value) in values where Self.isProfileKey(key, base: ExtensionHost.disabledKey) {

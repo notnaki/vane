@@ -8,6 +8,7 @@ import SwiftUI
 /// Passwords live only in the modal controls and the in-flight backup operation;
 /// they are never written to preferences, Keychain, or a recovery point.
 @MainActor enum BackupPasswordPrompt {
+    static let minimumPasswordLength = 8
     enum ExportChoice { case encrypted(String), unencrypted, cancelled }
 
     static func export() -> ExportChoice {
@@ -40,6 +41,10 @@ import SwiftUI
             guard response == .alertFirstButtonReturn else { return true }
             if password.stringValue.isEmpty {
                 error.text = "Enter a password, or choose Export Without Password."
+                return false
+            }
+            if password.stringValue.count < Self.minimumPasswordLength {
+                error.text = "Use at least \(Self.minimumPasswordLength) characters, or choose Export Without Password."
                 return false
             }
             if password.stringValue != confirmation.stringValue {

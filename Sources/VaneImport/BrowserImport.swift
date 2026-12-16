@@ -19,7 +19,7 @@ extension BrowserImport {
 
     /// Vendor directory per browser. Opera and Arc are the odd ones — Opera keeps its data
     /// in the vendor directory itself, Arc hides its profiles one level down in "User Data".
-    private static let chromiumVendors: [(String, String)] = [
+    static let chromiumVendors: [(String, String)] = [
         ("Chrome",   "Google/Chrome"),
         ("Chromium", "Chromium"),
         ("Edge",     "Microsoft Edge"),
@@ -46,7 +46,11 @@ extension BrowserImport {
         ("Circa",     "Orbit/Chromium"),
     ]
 
-    static func detect() -> [BrowserProfile] { detect(home: sourceHome) }
+    /// Firefox and its forks: each keeps its profiles in one folder.
+    static let geckoVendors: [(String, String)] = [
+        ("Firefox", "Firefox/Profiles"), ("Zen", "zen/Profiles"), ("Floorp", "Floorp/Profiles"),
+        ("LibreWolf", "librewolf/Profiles"), ("Waterfox", "Waterfox/Profiles"),
+    ]
 
     struct Discovery: Sendable {
         var profiles: [BrowserProfile] = []
@@ -55,12 +59,15 @@ extension BrowserImport {
 
     static func detect(home: URL) -> [BrowserProfile] { discover(home: home).profiles }
 
-    static func discover(home: URL, installedBrowsers: Set<String> = []) -> Discovery {
+    /// `allowed` names the browsers whose folders Vane holds a grant for (`ImportAccess`);
+    /// nil means every folder is readable, outside the sandbox. A browser not in it is not
+    /// looked at at all, not even to check that its folder exists.
+    static func discover(home: URL, installedBrowsers: Set<String> = [], allowed: Set<String>? = nil) -> Discovery {
         let appSupport = home.appendingPathComponent("Library/Application Support", isDirectory: true)
         let fm = FileManager.default
         var discovery = Discovery()
         func readable(_ root: URL, browser: String) -> Bool {
-            guard fm.fileExists(atPath: root.path) else { return false }
+            guard allowed?.contains(browser) ?? true, fm.fileExists(atPath: root.path) else { return false }
             do { _ = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil); return true }
             catch {
                 // Helpers can leave support folders for browsers never installed.
@@ -78,8 +85,7 @@ extension BrowserImport {
             discovery.profiles += chromiumProfiles(browser: name, root: root)
         }
 
-        for (browser, vendor) in [("Firefox", "Firefox/Profiles"), ("Zen", "zen/Profiles"), ("Floorp", "Floorp/Profiles"),
-                                  ("LibreWolf", "librewolf/Profiles"), ("Waterfox", "Waterfox/Profiles")] {
+        for (browser, vendor) in geckoVendors {
             let firefox = appSupport.appendingPathComponent(vendor)
             guard readable(firefox, browser: browser) else { continue }
             for dir in (try? fm.contentsOfDirectory(at: firefox, includingPropertiesForKeys: nil)) ?? []
@@ -95,18 +101,21 @@ extension BrowserImport {
             // A Chromium-based one with no Chromium profile yet (Crest used only on WebKit)
             // still gets its Spaces through its library folder.
             let root = appSupport.appendingPathComponent(indie.folder)
-            guard fm.fileExists(atPath: root.appendingPathComponent(indie.marker).path),
-                  readable(root, browser: indie.name) else { continue }
+            guard readable(root, browser: indie.name),
+                  fm.fileExists(atPath: root.appendingPathComponent(indie.marker).path) else { continue }
             discovery.profiles.append(BrowserProfile(browser: indie.name, profile: "Library", path: root,
                                                      hasHistory: true, hasBookmarks: true))
         }
 
         // Every named root, so the shape scan never lists a browser twice (Opera's profile
-        // *is* its root; Airc keeps a Chromium folder inside its library).
+        // *is* its root; Airc keeps a Chromium folder inside its library). Only outside the
+        // sandbox: it walks all of Application Support, which no grant names.
         let named = chromiumVendors.map(\.1) + IndieImport.browsers.map(\.folder)
-            + ["Firefox", "zen", "Floorp", "librewolf", "Waterfox"]
-        discovery.profiles += otherBrowsers(in: appSupport, known: Set(named.map {
-            appSupport.appendingPathComponent($0).standardizedFileURL.path }))
+            + geckoVendors.map { String($0.1.split(separator: "/")[0]) }
+        if allowed == nil {
+            discovery.profiles += otherBrowsers(in: appSupport, known: Set(named.map {
+                appSupport.appendingPathComponent($0).standardizedFileURL.path }))
+        }
 
         let orion = appSupport.appendingPathComponent("Orion")
         if readable(orion, browser: "Orion") {
@@ -123,8 +132,9 @@ extension BrowserImport {
         // Safari is listed on existence alone: TCC lets us stat these files but not open
         // them, so whether they are actually readable only comes out at import time.
         let safari = home.appendingPathComponent("Library/Safari")
-        let hasHistory = fm.fileExists(atPath: safari.appendingPathComponent("History.db").path)
-        let hasMarks = fm.fileExists(atPath: safari.appendingPathComponent("Bookmarks.plist").path)
+        let safariAllowed = allowed?.contains("Safari") ?? true
+        let hasHistory = safariAllowed && fm.fileExists(atPath: safari.appendingPathComponent("History.db").path)
+        let hasMarks = safariAllowed && fm.fileExists(atPath: safari.appendingPathComponent("Bookmarks.plist").path)
         if hasHistory || hasMarks {
             discovery.profiles.append(BrowserProfile(browser: "Safari", profile: "Default", path: safari,
                                       hasHistory: hasHistory, hasBookmarks: hasMarks))
@@ -985,16 +995,22 @@ extension BrowserImport {
     // MARK: UI
 
     @MainActor static func chooseAndImport(browser: String? = nil) {
+        // Saved grants start here, on the import itself; installed browsers without one are
+        // offered as "Allow access" rows rather than read.
+        let allowed = ImportAccess.allowed()
+        let needing = ImportAccess.needingAccess(allowed: allowed)
+        let locked = needing.filter { browser == nil || $0 == browser }
+        let others = browser == nil ? ImportAccess.otherBrowsers(allowed: allowed, needing: needing) : []
         Task {
             let found = await Task.detached(priority: .userInitiated) {
-                detect().filter { browser == nil || $0.browser == browser }
+                discover(home: sourceHome, allowed: allowed).profiles.filter { browser == nil || $0.browser == browser }
             }.value
-            chooseAndImport(found: found)
+            chooseAndImport(found: found, locked: locked, others: others)
         }
     }
 
-    @MainActor private static func chooseAndImport(found: [BrowserProfile]) {
-        guard !found.isEmpty else {
+    @MainActor private static func chooseAndImport(found: [BrowserProfile], locked: [String], others: [String]) {
+        guard !found.isEmpty || !locked.isEmpty || !others.isEmpty else {
             let a = StyledAlert()
             a.symbol = "tray"
             a.messageText = "No browser data is available to import."
@@ -1015,7 +1031,8 @@ extension BrowserImport {
             if p.hasBookmarks { parts.append(parts.isEmpty ? "Bookmarks" : "bookmarks") }
             if ChromiumCookies.file(at: p.path) != nil || FirefoxCookies.file(at: p.path) != nil { parts.append("optional sessions") }
             return .init(title: "\(p.browser) — \(p.profile)", detail: parts.joined(separator: " · "))
-        }
+        } + locked.map { StyledAlertPicker.Row(title: "\($0) — Allow Access…", detail: "Vane asks once to read its data folder") }
+            + (others.isEmpty ? [] : [StyledAlertPicker.Row(title: "Allow Another Browser…", detail: "For a browser Vane didn’t find installed")])
 
         let alert = StyledAlert()
         alert.symbol = "square.and.arrow.down"
@@ -1027,10 +1044,30 @@ extension BrowserImport {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Choose Profile Folder…")
         switch alert.runModal() {
-        case .alertFirstButtonReturn: report(importing: found[min(max(0, picked.index), found.count - 1)])
+        case .alertFirstButtonReturn:
+            let index = min(max(0, picked.index), rows.count - 1)
+            guard index >= found.count else { return report(importing: found[index]) }
+            guard index - found.count < locked.count else { return allowAnother(others) }
+            let browser = locked[index - found.count]
+            if ImportAccess.request(browser) { chooseAndImport(browser: browser) }
         case .alertThirdButtonReturn: if let picked = pickProfileFolder() { report(importing: picked) }
         default: return
         }
+    }
+
+    /// The browsers `chooseAndImport` didn't find installed: pick one, then allow its folder.
+    @MainActor private static func allowAnother(_ others: [String]) {
+        let picked = StyledAlertPicker.Selection()
+        let alert = StyledAlert()
+        alert.symbol = "lock"
+        alert.messageText = "Allow another browser"
+        alert.informativeText = "Vane asks once to read the browser’s data folder and changes nothing in it."
+        alert.accessory = AnyView(StyledAlertPicker(rows: others.map { StyledAlertPicker.Row(title: $0) }, selection: picked))
+        alert.addButton(withTitle: "Allow Access…")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let browser = others[min(max(0, picked.index), others.count - 1)]
+        if ImportAccess.request(browser) { chooseAndImport(browser: browser) }
     }
 
     /// What the review card says is and is not copied, as rows.

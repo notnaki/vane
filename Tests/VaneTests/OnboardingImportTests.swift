@@ -238,6 +238,85 @@ import SQLite3
         XCTAssertEqual(Set(BrowserImport.detect(home: home).map(\.browser)), ["Zen", "Orion"])
     }
 
+    func testDiscoveryOpensOnlyTheBrowsersTheUserAllowed() throws {
+        TestEnvironment.prepare()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("allowed-browsers-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: home) }
+        for (directory, file) in [("zen/Profiles/test.default", "places.sqlite"), ("Orion/Defaults", "history"),
+                                  ("Google/Chrome/Default", "History"),
+                                  ("Atlas/Default", "History"), ("Atlas/Default/Sessions", "Session_1"), ("Atlas", "Local State")] {
+            let folder = home.appendingPathComponent("Library/Application Support/" + directory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data().write(to: folder.appendingPathComponent(file))
+        }
+        let safari = home.appendingPathComponent("Library/Safari")
+        try FileManager.default.createDirectory(at: safari, withIntermediateDirectories: true)
+        try Data().write(to: safari.appendingPathComponent("History.db"))
+
+        XCTAssertEqual(Set(BrowserImport.discover(home: home).profiles.map(\.browser)),
+                       ["Zen", "Orion", "Chrome", "Atlas", "Safari"], "Unsandboxed, every folder is readable")
+        XCTAssertEqual(Set(BrowserImport.discover(home: home, allowed: ["Orion", "Chrome"]).profiles.map(\.browser)),
+                       ["Orion", "Chrome"], "Only allowed browsers are opened, and the shape scan doesn't run")
+        let none = BrowserImport.discover(home: home, installedBrowsers: ["Zen", "Safari"], allowed: [])
+        XCTAssertTrue(none.profiles.isEmpty)
+        XCTAssertTrue(none.unavailable.isEmpty, "A browser without a grant needs access; it isn't a macOS denial")
+        XCTAssertEqual(ImportAccess.needingAccess(allowed: nil, home: home), [], "Nothing to ask for outside the sandbox")
+    }
+
+    /// A browser whose app wasn't found (uninstalled Arc, a Setapp subfolder) can still be
+    /// allowed: every browser without a grant that isn't already offered on its own row.
+    func testBrowsersNotFoundInstalledCanStillBeAllowed() {
+        XCTAssertEqual(ImportAccess.otherBrowsers(allowed: nil, needing: []), [], "Nothing to ask for outside the sandbox")
+        let others = ImportAccess.otherBrowsers(allowed: ["Chrome"], needing: ["Safari"])
+        XCTAssertTrue(others.contains("Arc"))
+        XCTAssertFalse(others.contains("Chrome"), "Already allowed")
+        XCTAssertFalse(others.contains("Safari"), "Already offered on its own row")
+        XCTAssertEqual(others, ImportAccess.browsers.filter { $0 != "Chrome" && $0 != "Safari" })
+        XCTAssertTrue(others.allSatisfy { ImportAccess.folder(for: $0) != nil })
+    }
+
+    func testEachBrowserGrantCoversEveryFolderItsImportReads() {
+        let support = "Library/Application Support/"
+        XCTAssertEqual(ImportAccess.folder(for: "Arc"), support + "Arc", "Arc's Spaces sit beside User Data")
+        XCTAssertEqual(ImportAccess.folder(for: "Chrome"), support + "Google/Chrome")
+        XCTAssertEqual(ImportAccess.folder(for: "Dia"), support + "Dia/User Data")
+        XCTAssertEqual(ImportAccess.folder(for: "Crest"), support + "Crest", "The library folder holds its Chromium profile")
+        XCTAssertEqual(ImportAccess.folder(for: "Firefox"), support + "Firefox/Profiles")
+        XCTAssertEqual(ImportAccess.folder(for: "Orion"), support + "Orion")
+        XCTAssertEqual(ImportAccess.folder(for: "Safari"), "Library/Safari")
+        XCTAssertNil(ImportAccess.folder(for: "Atlas"), "A browser found by shape has no known folder to ask for")
+        XCTAssertEqual(Set(ImportAccess.browsers).count, ImportAccess.browsers.count)
+        for browser in ImportAccess.browsers {
+            let folder = ImportAccess.folder(for: browser)
+            XCTAssertNotNil(folder, browser)
+            let read = BrowserImport.chromiumVendors.filter { $0.0 == browser }.map(\.1)
+                + BrowserImport.geckoVendors.filter { $0.0 == browser }.map(\.1)
+                + IndieImport.browsers.filter { $0.name == browser }.map(\.folder)
+            for vendor in read {
+                XCTAssertTrue((support + vendor + "/").hasPrefix((folder ?? "") + "/"), "\(browser)'s \(vendor) is outside its grant")
+            }
+        }
+    }
+
+    func testAccessIsKeptOnlyForExactlyTheBrowsersFolder() {
+        let home = URL(fileURLWithPath: "/Users/import-access-test")
+        let expected = home.appendingPathComponent("Library/Application Support/Google/Chrome")
+        func accepts(_ path: String) -> Bool {
+            ImportAccess.accepts(URL(fileURLWithPath: path), expected: expected, home: home)
+        }
+        for path in ["Library/Application Support/Google/Chrome", "Library/Application Support/Google/Chrome/"] {
+            XCTAssertTrue(accepts(home.path + "/" + path), path)
+        }
+        for path in [home.path, "/Users", "/", home.path + "/Library/Application Support/Google/Chrome/Default",
+                     home.path + "/Library/Application Support/Google", home.path + "/Library/Application Support",
+                     home.path + "/Library",
+                     home.path + "/Library/Application Support/Google/Chrome Beta",
+                     home.path + "/Library/Application Support/Microsoft Edge",
+                     "/Volumes/Backup/Library/Application Support/Google/Chrome"] {
+            XCTAssertFalse(accepts(path), path)
+        }
+    }
+
     func testDiscoveryReportsAnUninspectableBrowserInsteadOfSilentlyHidingIt() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("blocked-browser-\(UUID())")
         let root = home.appendingPathComponent("Library/Application Support/Google")

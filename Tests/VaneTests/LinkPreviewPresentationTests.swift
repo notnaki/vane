@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 import XCTest
 @testable import vane
 
@@ -10,8 +11,47 @@ import XCTest
             return try XCTUnwrap(HTTPCookie(properties: properties))
         }
         let sent = Previews.speculative([try cookie("session", sameSite: .sameSiteStrict),
-                                         try cookie("prefs", sameSite: .sameSiteLax), try cookie("plain", sameSite: nil)])
+                                         try cookie("prefs", sameSite: .sameSiteLax), try cookie("plain", sameSite: nil)],
+                                        for: URL(string: "https://bank.test/")!)
         XCTAssertEqual(sent.map(\.name), ["prefs", "plain"])
+    }
+
+    func testAHoverSendsOnlyTheDestinationSitesCookies() throws {
+        func cookie(_ name: String, _ domain: String, sameSite: HTTPCookieStringPolicy? = nil) throws -> HTTPCookie {
+            var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: "1", .domain: domain, .path: "/"]
+            if let sameSite { properties[.sameSitePolicy] = sameSite.rawValue }
+            return try XCTUnwrap(HTTPCookie(properties: properties))
+        }
+        let jar = [try cookie("site", ".news.example.com"), try cookie("apex", "example.com"),
+                   try cookie("www", "www.example.com", sameSite: .sameSiteLax),
+                   try cookie("strict", "example.com", sameSite: .sameSiteStrict),
+                   try cookie("bank", ".bank.test"), try cookie("other", "evil-example.com"),
+                   try cookie("lookalike", "example.com.evil.test"), try cookie("suffix", "co.uk")]
+        XCTAssertEqual(Previews.speculative(jar, for: URL(string: "https://www.example.com/story")!).map(\.name),
+                       ["apex", "www"], "Not a sibling subdomain's")
+        XCTAssertEqual(Previews.speculative(jar, for: URL(string: "http://bank.test/")!).map(\.name), ["bank"])
+        XCTAssertEqual(Previews.speculative([try cookie("uk", ".bbc.co.uk"), try cookie("other", "shop.co.uk")],
+                                            for: URL(string: "https://www.bbc.co.uk/news")!).map(\.name), ["uk"])
+        XCTAssertEqual(Previews.speculative([try cookie("shared", ".github.io"), try cookie("victim", "victim.github.io")],
+                                            for: URL(string: "https://evil.github.io/")!).map(\.name), ["shared"],
+                       "Another github.io site's cookies stay home")
+    }
+
+    func testAPreviewFollowsOnlyGetLoads() {
+        let profile = UUID()
+        func policy(_ raw: String, method: String? = "GET", type: WKNavigationType = .other) -> WKNavigationActionPolicy {
+            Previews.navigationPolicy(URL(string: raw), profileID: profile, preferences: WKWebpagePreferences(),
+                                      method: method, type: type)
+        }
+        XCTAssertEqual(policy("https://example.com/story"), .allow, "The previewed load itself")
+        XCTAssertEqual(policy("https://www.example.com/story?amp=1"), .allow, "A redirect")
+        XCTAssertEqual(policy("https://example.com/next", type: .linkActivated), .allow)
+        XCTAssertEqual(policy("https://news.example/article"), .allow,
+                       "Another site loads, signed out: the store holds only the destination's cookies")
+        XCTAssertEqual(policy("https://example.com/post", method: "POST"), .cancel, "A POST is never sent from a hover")
+        XCTAssertEqual(policy("https://example.com/form", type: .formSubmitted), .cancel)
+        XCTAssertEqual(policy("https://example.com/form", type: .formResubmitted), .cancel)
+        XCTAssertEqual(policy("about:blank", method: "POST"), .allow, "Internal unloads stay allowed")
     }
 
     func testChangedAISettingsRejectCachedSummaryOnRehover() {
