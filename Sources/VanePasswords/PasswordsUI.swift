@@ -807,7 +807,7 @@ struct PasswordAddForm: View {
                         .clipShape(.rect(cornerRadius: Look.cardRadius))
                     }
                     .focusable().focused($listFocused)
-                    .overlay { RoundedRectangle(cornerRadius: Look.cardRadius).stroke(listFocused ? Color.accentColor : .clear, lineWidth: 2).allowsHitTesting(false) }
+                    .overlay { RoundedRectangle(cornerRadius: Look.cardRadius).strokeBorder(listFocused ? Color.accentColor : .clear, lineWidth: 2).allowsHitTesting(false) }
                     .onKeyPress(.upArrow) { moveSite(-1) }
                     .onKeyPress(.downArrow) { moveSite(1) }
                     .onKeyPress(.return) {
