@@ -160,17 +160,22 @@ import WebKit
         snapshot = .zero
         show(false)
         guard !cover.isHidden else { return }
-        let token = covers
-        let hide: @MainActor @Sendable () -> Void = { [weak self] in
-            guard let self, self.covers == token else { return }
-            self.hideCover()
-        }
+        let hide = hider()
         let presented = NSSelectorFromString("_doAfterNextPresentationUpdate:")
         if web.responds(to: presented) {
             let block: @convention(block) () -> Void = { MainActor.assumeIsolated { hide() } }
             web.perform(presented, with: block)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { hide() } }
+    }
+
+    /// Takes down the cover showing now, and only that one.
+    private func hider() -> @MainActor @Sendable () -> Void {
+        let token = covers
+        return { [weak self] in
+            guard let self, self.covers == token else { return }
+            self.hideCover()
+        }
     }
 
     /// Copies WebKit's snapshot of where the swipe goes, from the hidden shield, to the
@@ -244,6 +249,10 @@ import WebKit
         released = true
         guard let item else { return }
         showCover()
+        // Should WebKit never end the swipe (its page crashed mid-slide), the picture
+        // must not stay over the live page.
+        let hide = hider()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { MainActor.assumeIsolated { hide() } }
         if item != web.backForwardList.currentItem { web.go(to: item) }
     }
 
