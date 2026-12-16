@@ -140,9 +140,12 @@ extension NSHostingView: Feel02PressHostingContainer {}
         let previous = pressed
         pressed = nil
         guard afterLayout else { previous?.changed?(false); return }
+        // Hold the callback, not just the view: a dismantled anchor (a row turning
+        // non-interactive, as for an inline rename) must still clear its decoration.
+        let notify = previous?.changed
         DispatchQueue.main.async { [weak self, weak previous] in
-            guard let previous, self?.pressed !== previous else { return }
-            previous.changed?(false)
+            if let previous, self?.pressed === previous { return }
+            notify?(false)
         }
     }
 
@@ -163,9 +166,11 @@ extension NSHostingView: Feel02PressHostingContainer {}
         guard afterLayout else { previous?.hoverChanged?(false); return }
         // Representable updates and AppKit layout can revoke a target while SwiftUI
         // is rendering. Revoke input now, then clear decoration after that update.
+        // As in `release`: an anchor gone before this runs still unlights its row.
+        let notify = previous?.hoverChanged
         DispatchQueue.main.async { [weak self, weak previous] in
-            guard let previous, self?.hovered !== previous else { return }
-            previous.hoverChanged?(false)
+            if let previous, self?.hovered === previous { return }
+            notify?(false)
         }
     }
 
