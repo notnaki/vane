@@ -302,7 +302,10 @@ import XCTest
             self.tab.loading && self.tab.web.title == "Slow"
                 && self.server.requests.contains { $0.hasPrefix("GET /held ") }
         }
-        tab.expectNavigation(WKNavigation())
+        // A real navigation (a bare WKNavigation() traps when weakly retired) whose
+        // callbacks go to another view, so this tab never sees it finish.
+        let elsewhere = WKWebView()
+        tab.expectNavigation(elsewhere.loadHTMLString("", baseURL: nil))
         server.heldPaths.remove("/held")
         try await compatibilityWait { !self.tab.web.isLoading }
         try await compatibilityWait { !self.tab.loading }
