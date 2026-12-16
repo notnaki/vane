@@ -26,7 +26,6 @@ extension ExtensionDiagnostics {
         for key in ["action", "browser_action", "page_action"] {
             if let action = manifest[key] as? [String: Any] { single(action["default_popup"], "\(key).default_popup", pageURL: true, allowEmpty: true) }
         }
-        single((manifest["chrome_url_overrides"] as? [String: Any])?["newtab"], "chrome_url_overrides.newtab", pageURL: true)
         single(manifest["options_page"], "options_page", pageURL: true)
         single((manifest["options_ui"] as? [String: Any])?["page"], "options_ui.page", pageURL: true)
         if let dnr = manifest["declarative_net_request"] as? [String: Any] {

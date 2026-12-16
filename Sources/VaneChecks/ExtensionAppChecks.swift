@@ -579,18 +579,6 @@ import WebKit
                 try? await Task.sleep(for: .seconds(4))
                 record(label + " background", context.errors.isEmpty ? .verified : .unavailable,
                        context.errors.isEmpty ? "No context errors after startup." : ExtensionDiagnostics.describe(context.errors))
-                if parts.dropFirst().first == "/newtab-check" {
-                    store.newTab(nil)
-                    guard let page = store.active else { throw Failure("New Tab did not create an extension page.") }
-                    try await wait("new tab loads the extension page", seconds: 20) {
-                        page.web.url?.host == context.baseURL.host && !page.web.isLoading
-                    }
-                    try await waitJavaScript("new tab renders its content", in: page.web,
-                                             script: "document.body?.innerText.trim().length > 20")
-                    let text = try await evaluate("return document.body.innerText.trim().slice(0, 180);", in: page.web)
-                    record(label + " new tab", .verified, "New Tab rendered the installed extension page: \(text)")
-                    return
-                }
                 if parts.dropFirst().first == "/segment-check" {
                     try await checkSegmentSkipping(tab: store.newBlankTab(), label: label)
                     return

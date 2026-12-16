@@ -83,7 +83,8 @@ import XCTest
         // Saved records hold these lines verbatim, so the wording must not drift.
         let tabCapture = try await limitations(["permissions": ["tabCapture"]])
         XCTAssertEqual(tabCapture, ["tabCapture: this WebKit version does not recognize this capability."])
-        for extra: [String: Any] in [["permissions": ["tabCapture"]], ["permissions": ["nativeMessaging"]], ["omnibox": [:]]] {
+        for extra: [String: Any] in [["permissions": ["tabCapture"]], ["permissions": ["nativeMessaging"]], ["omnibox": [:]],
+                                     ["chrome_url_overrides": ["newtab": "newtab.html"]]] {
             let missing = try await limitations(extra)
             XCTAssertTrue(missing.contains(where: ExtensionDiagnostics.isUnsupported), "\(extra): \(missing)")
         }
@@ -118,53 +119,6 @@ import XCTest
         let result = try await tab.web.evaluateJavaScript("window.result")
         XCTAssertEqual(result as? [String], ["safari-web-extension:", context.baseURL.absoluteString,
                                               "safari-web-extension://" + (try XCTUnwrap(context.baseURL.host))])
-    }
-
-    func testNewTabOpensTheEnabledExtensionsOwnPage() async throws {
-        let manifestURL = folder.appendingPathComponent("manifest.json")
-        let bytes = try Data(contentsOf: manifestURL)
-        var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-        manifest["chrome_url_overrides"] = ["newtab": "options.html?mode=newtab"]
-        manifest["permissions"] = ["storage", "system.cpu"]
-        try JSONSerialization.data(withJSONObject: manifest).write(to: manifestURL)
-        let context = try await load()
-        let host = ExtensionHost.host(for: profile)
-        let path = try XCTUnwrap(host.path(of: context))
-        defer { try? host.remove(folder: path) }
-        let target = try XCTUnwrap(host.newTabOverride?.url)
-        XCTAssertEqual(target.host, context.baseURL.host)
-        XCTAssertEqual(target.path, "/options.html")
-        XCTAssertEqual(target.query, "mode=newtab")
-
-        let store = TabStore(profileID: profile, session: [])
-        defer { TabStore.all.removeAll { $0 === store } }
-        store.newTab(nil)
-        XCTAssertNil(store.palette)
-        let tab = try XCTUnwrap(store.active)
-        defer { tab.tearDown() }
-        let deadline = ContinuousClock.now + .seconds(8)
-        while tab.web.title != "Extension fixture", ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTAssertEqual(tab.web.title, "Extension fixture")
-        XCTAssertEqual(tab.web.url, target)
-        let version = try await tab.web.evaluateJavaScript("globalThis.browser?.runtime?.getManifest().version")
-        XCTAssertEqual(version as? String, "1.0")
-        let bridge = try await tab.web.evaluateJavaScript("typeof chrome.system?.cpu?.getInfo")
-        XCTAssertEqual(bridge as? String, "function")
-
-        let extensionWeb = tab.web
-        let ordinaryURL = URL(string: "about:blank?ordinary-tab")!
-        tab.go(ordinaryURL)
-        XCTAssertFalse(tab.web === extensionWeb)
-        XCTAssertNil(tab.extensionPageContext)
-
-        store.newTab(nil)
-        let replacement = try XCTUnwrap(store.active)
-        try host.disable(path)
-        XCTAssertNil(host.newTabOverride?.url)
-        XCTAssertFalse(store.tabs.contains { $0 === replacement })
-        XCTAssertTrue(store.tabs.contains { $0 === tab })
     }
 
     func testApprovedContentScriptExecutesOnlyInItsProfileAndMatchingOrigin() async throws {

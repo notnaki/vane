@@ -78,16 +78,20 @@ import XCTest
     func testInitialRulesRequireCompilationAndLiveInstall() async throws {
         let state = folder.appendingPathComponent("State.plist")
         try PropertyListEncoder().encode(["LastLoadedDeclarativeNetRequestHash": ""]).write(to: state)
-        do {
-            try await ExtensionHost.waitForInitialRules(state, timeout: .zero) {}
-            XCTFail("An empty hash is not a compiled list.")
-        } catch is ExtensionHost.Failure {}
+        let empty = try await ExtensionHost.waitForInitialRules(state, timeout: .zero) {}
+        XCTAssertFalse(empty, "An empty hash is not a compiled list.")
         try PropertyListEncoder().encode(["LastLoadedDeclarativeNetRequestHash": "compiled"]).write(to: state)
         var polls = 0
-        try await ExtensionHost.waitForInitialRules(state, pending: { polls == 1 }) { polls += 1 }
+        let settled = try await ExtensionHost.waitForInitialRules(state, pending: { polls == 1 }) { polls += 1 }
+        XCTAssertTrue(settled)
         XCTAssertGreaterThanOrEqual(polls, 3)
+        // An unbalanced rules.begin gives up at the deadline instead of holding the install open.
+        let start = ContinuousClock.now
+        let unbalanced = try await ExtensionHost.waitForInitialRules(state, timeout: .milliseconds(300), pending: { true }) {}
+        XCTAssertFalse(unbalanced)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(2))
         do {
-            try await ExtensionHost.waitForInitialRules(state) { throw CancellationError() }
+            _ = try await ExtensionHost.waitForInitialRules(state) { throw CancellationError() }
             XCTFail("A removed extension cannot complete installation.")
         } catch is CancellationError {}
     }

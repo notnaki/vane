@@ -85,15 +85,8 @@ extension ExtensionDiagnostics {
         if mv3, manifest["declarative_net_request"] != nil {
             issues.append("declarativeNetRequest: WebKit can toggle entire static rulesets. Changing individual static rules is unavailable. Dynamic and session rules targeting only object, CSP report, WebTransport or WebBundle requests are skipped.")
         }
-        if let overrides = manifest["chrome_url_overrides"] as? [String: Any] {
-            if overrides["newtab"] is String {
-                issues.append("chrome_url_overrides: This extension supplies the page shown by New Tab in regular windows.")
-            }
-            if overrides.keys.contains(where: { $0 != "newtab" }) {
-                issues.append("chrome_url_overrides: " + notProvided + "replacement history or bookmark pages.")
-            }
-        }
         for (key, detail) in [
+            ("chrome_url_overrides", "replacement browser pages"),
             ("omnibox", "extension search keywords"),
             ("oauth2", "Chrome identity integration")
         ] where manifest[key] != nil && !(key == "omnibox" && ExtensionOmniboxAPI.keyword(manifest) != nil) {

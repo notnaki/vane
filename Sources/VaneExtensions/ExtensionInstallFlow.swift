@@ -467,11 +467,15 @@ extension ExtensionHost {
                 if ext.hasBackgroundContent { try await ExtensionBackgroundStartup.load(context, checkLifetime: checkLifetime) }
                 if preparesRules {
                     let state = Self.initialRuleState(controller: controller, context: context)
-                    try await Self.waitForInitialRules(state, pending: { Self.installingRules[key] != 0 }) {
+                    let settled = try await Self.waitForInitialRules(state, pending: { Self.installingRules[key] != 0 }) {
                         try checkLifetime()
                         guard context.isLoaded else { throw CancellationError() }
                         let errors = ExtensionDiagnostics.blockingErrors(context.errors, manifest: manifest)
                         guard errors.isEmpty else { throw Failure(ExtensionDiagnostics.describe(errors)) }
+                    }
+                    if !settled {
+                        NSLog("[vane] extension network rules not confirmed ready within %ld s; finishing install (pending updates: %ld, state observable: %@)",
+                              Int(Self.initialRulesTimeout.components.seconds), Self.installingRules[key] ?? 0, state == nil ? "no" : "yes")
                     }
                 }
                 try checkLifetime()
@@ -1218,8 +1222,13 @@ extension ExtensionHost {
         return hash
     }
 
-    static func waitForInitialRules(_ state: URL?, timeout: Duration = .seconds(90),
-                                    pending: () -> Bool = { false }, check: () throws -> Void) async throws {
+    // A best-effort wait: the hash is private WebKit state and an extension can leave a
+    // rules.begin unbalanced, so a timeout finishes the install rather than failing it.
+    static let initialRulesTimeout: Duration = .seconds(5)
+
+    /// false when the deadline passed before the rules were seen to settle.
+    static func waitForInitialRules(_ state: URL?, timeout: Duration = initialRulesTimeout,
+                                    pending: () -> Bool = { false }, check: () throws -> Void) async throws -> Bool {
         let deadline = ContinuousClock.now + timeout
         var observed: String?
         while true {
@@ -1229,11 +1238,9 @@ extension ExtensionHost {
             // of the same compilation, not a fixed delay after background startup.
             // On unknown storage layouts we can only observe worker updates.
             let current = pending() ? nil : (state.map { compiledRuleHash($0) } ?? "unobservable")
-            if let current, observed == current { return }
+            if let current, observed == current { return true }
             observed = current
-            guard ContinuousClock.now < deadline else {
-                throw Failure("WebKit did not finish preparing the extension’s network rules. Retry the installation.")
-            }
+            guard ContinuousClock.now < deadline else { return false }
             try await Task.sleep(for: .milliseconds(150))
         }
     }

@@ -473,7 +473,7 @@ package struct TitleReveal: Equatable, Sendable {
         preparedFirstPage = nil
     }
 
-    /// Only app-owned New Tab and tabs.create for the owning extension set this.
+    /// Only tabs.create for the owning extension sets this.
     fileprivate(set) weak var extensionPageContext: WKWebExtensionContext?
 
     @discardableResult
@@ -482,6 +482,17 @@ package struct TitleReveal: Equatable, Sendable {
         extensionPageContext = nil
         release()
         return true
+    }
+
+    /// A main-frame navigation the extension does not own never loads in its web view: it is
+    /// sent again from a fresh ordinary one, with the body only where an HTTPS-Only upgrade
+    /// would carry it (`HTTPSOnly.request(upgrading:)`), or dropped. Other schemes are dropped too.
+    private func leaveExtensionPage(sending request: URLRequest, from source: String?) {
+        guard let url = request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              var handoff = HTTPSOnly.request(upgrading: request, to: url, from: source),
+              leaveExtensionPage(for: url) else { return }
+        handoff.timeoutInterval = request.timeoutInterval
+        expectNavigation(web.load(handoff))
     }
 
     package var web: WKWebView {
@@ -2756,11 +2767,9 @@ package struct TitleReveal: Equatable, Sendable {
         case .allow:
             if navigationAction.targetFrame?.isMainFrame == true {
                 let request = navigationAction.request
-                if let url = request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-                   request.httpMethod == nil || request.httpMethod == "GET",
-                   let context = extensionPageContext, !ExtensionHost.ownsPage(url, context: context) {
+                if let context = extensionPageContext, !(request.url.map { ExtensionHost.ownsPage($0, context: context) } ?? false) {
                     decisionHandler(.cancel)
-                    if leaveExtensionPage(for: url) { expectNavigation(web.load(request)) }
+                    leaveExtensionPage(sending: request, from: (navigationAction.sourceFrame as WKFrameInfo?)?.securityOrigin.host)
                     return
                 }
                 if navigationAction.request.url != httpsOnlyContinuation?.target { httpsOnlyContinuation = nil }
@@ -2777,22 +2786,23 @@ package struct TitleReveal: Equatable, Sendable {
             // a body only when the posting frame is same-site (see `request(upgrading:)`).
             // Optional on purpose: WebKit can hand over no source frame despite the header.
             let source = (navigationAction.sourceFrame as WKFrameInfo?)?.securityOrigin.host
+            // Upgrades are main-frame only, so an extension's tab always leaves its web view here.
+            let destination = leaveExtensionPage(for: to) ? web : w
             guard let request = HTTPSOnly.request(upgrading: navigationAction.request, to: to,
                                                   from: source) else {
                 if let from = navigationAction.request.url {
-                    show(HTTPSOnly.refuseUnsendable(from, profileID: profileID), in: w)
+                    show(HTTPSOnly.refuseUnsendable(from, profileID: profileID), in: destination)
                 }
                 return
             }
             let downloads = autoDownloads   // the page's own navigation, re-issued
-            let destination = navigationAction.targetFrame?.isMainFrame == true
-                && request.httpMethod == "GET" && leaveExtensionPage(for: to) ? web : w
             expectNavigation(destination.load(request))  // a shorter leash than the 60s default
             autoDownloads = downloads
         case .block(let at):
             decisionHandler(.cancel)
+            let view = leaveExtensionPage(for: at) ? web : w
             let sentinel = HTTPSOnly.sentinel(for: at)!
-            navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: at),
+            navigationState.simulated = view.loadSimulatedRequest(URLRequest(url: at),
                                    responseHTML: HTTPSOnly.interstitial(for: at, sentinel: sentinel))
             httpsOnlyContinuation = (at, sentinel)
             expectNavigation(navigationState.simulated)
@@ -4274,7 +4284,7 @@ package struct Stash {
     /// A new tab with nowhere to go loads *nothing* and opens the command bar instead. Arc's
     /// bet, and the right one: the homepage is a page nobody asked for, and about:blank at
     /// least stays out of the way while the user types where they actually meant to go.
-    /// Without an extension's New Tab page, ⌘T opens the search bar over whatever is showing, and the
+    /// There is no new-tab page. ⌘T opens the search bar over whatever is showing, and the
     /// tab only comes into being when the user searches or opens something from it — a
     /// dismissed bar leaves nothing behind.
     /// `newTab` for a url Vane itself saved (the Archive, the Library): an internal page
@@ -4300,9 +4310,6 @@ package struct Stash {
         if isLittle { LittleArc.open(url, isPrivate: isPrivate, profileID: profileID); return }
         if let url {
             newBlankTab(loading: url)
-        } else if !isPrivate, let page = extensions.newTabOverride {
-            palette = nil
-            newBlankTab(loading: page.url, extensionContext: page.context)
         } else {
             openPalette(.newTab)
         }

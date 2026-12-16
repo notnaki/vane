@@ -78,9 +78,8 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         }
         let store = (configuration.window as? ExtWindow)?.store ?? myFocusedStore ?? myStores.last
             ?? Windows.open(profile: ProfileManager.shared.profiles.first { $0.id == profileID })
-        let replacement = !store.isPrivate && configuration.url == nil ? newTabOverride : nil
-        let url = configuration.url ?? replacement?.url
-        let owner = replacement?.context ?? (url.flatMap { Self.ownsPage($0, context: context) ? context : nil })
+        let url = configuration.url
+        let owner = url.flatMap { Self.ownsPage($0, context: context) ? context : nil }
         let tab = store.newBlankTab(focus: configuration.shouldBeActive, loading: url,
                                     parent: (configuration.parentTab as? ExtTab)?.tab,
                                     extensionContext: store.isPrivate ? nil : owner)
