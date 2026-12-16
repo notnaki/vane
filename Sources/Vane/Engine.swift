@@ -1187,9 +1187,13 @@ package struct TitleReveal: Equatable, Sendable {
     /// When ownership moved mid-load to a navigation WebKit never finishes (a same-document
     /// or abandoned policy answer on macOS 27), the real load's didFinish is dropped and the
     /// bar and stop button stay up on a loaded page. WebKit's own `isLoading` is the truth:
-    /// one turn after it goes false — past any didFinish/didFail it precedes — settle.
+    /// still idle a moment after it goes false — past any didFinish/didFail it precedes, and
+    /// past the gap between a cancelled load stopping and its replacement starting — settle.
+    /// ponytail: only the pill and stop button; the dropped didFinish's history/favicon work
+    /// stays skipped. Replay it if that shows up as a real gap.
     private func settleStrandedLoad(in observedWeb: WKWebView) {
         Task { @MainActor [weak self, weak observedWeb] in
+            try? await Task.sleep(for: .milliseconds(500))
             guard let self, let observedWeb, self.existingWeb === observedWeb, !self.tornDown,
                   self.loading, !observedWeb.isLoading else { return }
             self.progress = 1

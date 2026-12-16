@@ -293,13 +293,18 @@ import XCTest
     /// Ownership handed mid-load to a navigation WebKit never finishes (a same-document
     /// policy answer) used to drop the real load's didFinish and leave the page "loading".
     func testLoadStrandedByUnfinishedOwnedNavigationStillSettles() async throws {
-        try await load("/old")
+        // Committed, still loading a held image: past the response policy, so only the
+        // didFinish is dropped (as on a loaded page whose bar never cleared).
+        server.pages["/slow"] = "<title>Slow</title><img src='/held'>"
         server.heldPaths.insert("/held")
-        tab.go(try server.url("/held"))
-        try await compatibilityWait { self.tab.loading && self.server.requests.contains { $0.hasPrefix("GET /held ") } }
+        tab.go(try server.url("/slow"))
+        try await compatibilityWait {
+            self.tab.loading && self.tab.web.title == "Slow"
+                && self.server.requests.contains { $0.hasPrefix("GET /held ") }
+        }
         tab.expectNavigation(WKNavigation())
         server.heldPaths.remove("/held")
-        try await compatibilityWait { !self.tab.web.isLoading && self.tab.web.title == "Page /held" }
+        try await compatibilityWait { !self.tab.web.isLoading }
         try await compatibilityWait { !self.tab.loading }
     }
 
