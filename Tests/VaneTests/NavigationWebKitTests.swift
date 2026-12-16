@@ -290,6 +290,19 @@ import XCTest
         XCTAssertEqual(tab.currentURL, destination)
     }
 
+    /// Ownership handed mid-load to a navigation WebKit never finishes (a same-document
+    /// policy answer) used to drop the real load's didFinish and leave the page "loading".
+    func testLoadStrandedByUnfinishedOwnedNavigationStillSettles() async throws {
+        try await load("/old")
+        server.heldPaths.insert("/held")
+        tab.go(try server.url("/held"))
+        try await compatibilityWait { self.tab.loading && self.server.requests.contains { $0.hasPrefix("GET /held ") } }
+        tab.expectNavigation(WKNavigation())
+        server.heldPaths.remove("/held")
+        try await compatibilityWait { !self.tab.web.isLoading && self.tab.web.title == "Page /held" }
+        try await compatibilityWait { !self.tab.loading }
+    }
+
     func testFirstHeldLoadSurvivesSessionSnapshotAndPinning() async throws {
         let profile = UUID()
         nativeFixtureProfiles.insert(profile)
