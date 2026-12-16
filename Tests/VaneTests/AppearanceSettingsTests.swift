@@ -9,6 +9,9 @@ import XCTest
         TestEnvironment.prepare()
         _ = NSApplication.shared
         let loop = try await NativeFixtureApplicationLoop.acquire(activationPolicy: .accessory)
+        // Look.mac is read once per process: settle it before writing "mac", or every
+        // test after this one in the shard would run in the Mac style.
+        _ = Look.mac
         let oldStyle = UserDefaults.vane.object(forKey: Look.interfaceStyleKey)
         defer { UserDefaults.vane.set(oldStyle, forKey: Look.interfaceStyleKey) }
         do {
