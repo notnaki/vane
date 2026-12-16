@@ -14,6 +14,13 @@ import SwiftUI
 package enum LiveSource: Codable, Equatable, Sendable {
     case github(GitHubQuery)
 
+    /// The source with the check-dot switch left out: what the search itself asks.
+    package var ignoringChecks: LiveSource {
+        switch self {
+        case .github(var q): q.checks = true; return .github(q)
+        }
+    }
+
     /// What the folder's "Edit…" sheet opens on, and what a nameless folder is called.
     package var title: String {
         switch self {
@@ -94,11 +101,14 @@ package struct GitHubQuery: Codable, Equatable, Sendable {
     package var repo: String?
     /// How recently the pull request was touched, or nil for any time.
     package var age: Age? = nil
+    /// Whether rows wear a dot for their CI checks. On unless turned off in the sheet.
+    package var checks = true
 
-    package init(filter: Filter = .involved, repo: String? = nil, age: Age? = nil) {
+    package init(filter: Filter = .involved, repo: String? = nil, age: Age? = nil, checks: Bool = true) {
         self.filter = filter
         self.repo = repo
         self.age = age
+        self.checks = checks
     }
 }
 
@@ -108,7 +118,7 @@ package struct GitHubQuery: Codable, Equatable, Sendable {
 /// So `onMyRepos` goes out as `involved` plus a key older builds ignore — they show
 /// "Involving Me" instead of nothing — and an unknown filter coming in reads as `involved`.
 extension GitHubQuery {
-    private enum Keys: String, CodingKey { case filter, repo, age, onMyRepos }
+    private enum Keys: String, CodingKey { case filter, repo, age, onMyRepos, hideChecks }
 
     package init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -116,6 +126,7 @@ extension GitHubQuery {
         if try c.decodeIfPresent(Bool.self, forKey: .onMyRepos) == true { filter = .onMyRepos }
         repo = try c.decodeIfPresent(String.self, forKey: .repo)
         age = try c.decodeIfPresent(Age.self, forKey: .age)
+        checks = try c.decodeIfPresent(Bool.self, forKey: .hideChecks) != true
     }
 
     package func encode(to encoder: Encoder) throws {
@@ -124,6 +135,7 @@ extension GitHubQuery {
         if filter == .onMyRepos { try c.encode(true, forKey: .onMyRepos) }
         try c.encodeIfPresent(repo, forKey: .repo)
         try c.encodeIfPresent(age, forKey: .age)
+        if !checks { try c.encode(true, forKey: .hideChecks) }
     }
 }
 
@@ -143,10 +155,13 @@ package enum GitHub {
     package struct Row: Equatable, Sendable {
         package var author: String
         package var state: State
+        /// The head commit's CI rollup; nil when unknown, switched off, or not open.
+        package var checks: Checks? = nil
 
-        package init(author: String, state: State) {
+        package init(author: String, state: State, checks: Checks? = nil) {
             self.author = author
             self.state = state
+            self.checks = checks
         }
 
         package var subtitle: String {
@@ -172,6 +187,30 @@ package enum GitHub {
             case .merged: "Merged pull request"
             case .closed: "Closed pull request"
             case .unavailable: "No longer in this view"
+            }
+        }
+    }
+
+    /// GitHub's `statusCheckRollup`, folded to the three colours its own favicon wears.
+    package enum Checks: String, Sendable {
+        case pending, passing, failing
+
+        package init?(rollup: String) {
+            switch rollup {
+            case "SUCCESS": self = .passing
+            case "FAILURE", "ERROR": self = .failing
+            case "PENDING": self = .pending
+            // EXPECTED (a required status nobody has posted yet) can stay that way for good,
+            // and a pending dot would keep the folder on the one-minute clock forever.
+            default: return nil
+            }
+        }
+
+        package var says: String {
+            switch self {
+            case .pending: "checks running"
+            case .passing: "checks passed"
+            case .failing: "checks failed"
             }
         }
     }
@@ -456,7 +495,8 @@ extension TabStore {
             // A different search is a different view, and what was hidden from the old one
             // has nothing to say about this one. A rename is not: the folder still shows the
             // same pull requests, minus the ones taken out of it.
-            if $0.live != source { $0.dismissed = nil }
+            // Neither is the check-dot switch.
+            if $0.live?.ignoringChecks != source.ignoringChecks { $0.dismissed = nil }
             $0.name = name
             $0.live = source
         }

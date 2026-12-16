@@ -102,20 +102,32 @@ extension LiveFolders {
     /// One request, one answer: the body decoded by `shape`, or why not. Ephemeral, like
     /// every other request Vane makes on the user's behalf that is not a page load — the
     /// token is the credential, and a cookie jar shared with github.com is not wanted.
-    static func ask<T>(_ url: URL, token: String,
+    static func ask<T>(_ url: URL, token: String, body: Data? = nil,
                        shape: @Sendable (Data) -> [T]?) async -> Result<[T], GitHub.Trouble> {
-        await send(url, token: token, shape: shape).answer
+        await send(url, token: token, body: body, shape: shape).answer
+    }
+
+    /// The search's pull requests, each wearing its check rollup. A failed lookup keeps
+    /// the pull requests and loses only the dots: checks never fail a refresh.
+    static func withChecks(_ prs: [GitHub.PR], token: String) async -> [GitHub.PR] {
+        guard let body = GitHub.checksQuery(prs), let url = URL(string: GitHub.api + "/graphql"),
+              case .success(let found) = await ask(url, token: token, body: body,
+                                                   shape: { GitHub.checks($0, for: prs).map { [$0] } }),
+              let rollups = found.first else { return prs }
+        return prs.map { var pr = $0; pr.checks = rollups[pr.url]; return pr }
     }
 
     /// `ask`, plus the next page the reply links to.
-    private static func send<T>(_ url: URL, token: String,
+    private static func send<T>(_ url: URL, token: String, body: Data? = nil,
                                 shape: @Sendable (Data) -> [T]?) async -> (answer: Result<[T], GitHub.Trouble>, next: URL?) {
         // Until the time GitHub named, asking again only spends the next allowance.
         if rateLimited(token, at: .now) { return (.failure(.rateLimited), nil) }
         let session = URLSession(configuration: .ephemeral, delegate: GitHub.Redirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         do {
-            let (data, reply) = try await session.data(for: GitHub.request(url, token: token))
+            var request = GitHub.request(url, token: token)
+            if let body { request.httpMethod = "POST"; request.httpBody = body }
+            let (data, reply) = try await session.data(for: request)
             let http = reply as? HTTPURLResponse
             let status = http?.statusCode ?? 0
             let message = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["message"] as? String
@@ -129,7 +141,9 @@ extension LiveFolders {
             let retryAfter = http?.value(forHTTPHeaderField: "Retry-After")
             if let trouble = GitHub.trouble(status: status, remaining: remaining,
                                            retryAfter: retryAfter, message: message) {
-                if trouble == .rateLimited {
+                // GraphQL (the one request with a body) has its own allowance; running it
+                // out must not hold up the search.
+                if trouble == .rateLimited, body == nil {
                     let resume = GitHub.rateLimitResume(retryAfter: retryAfter,
                         reset: http?.value(forHTTPHeaderField: "X-RateLimit-Reset"),
                         remaining: remaining, now: .now)
