@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The template every site web app is copied from (Contents/Library/WebAppHost.app).
+     WebAppInstaller rewrites the name, identifier and VaneWebApp* keys per install. -->
+<plist version="1.0"><dict>
+  <key>CFBundleName</key>               <string>Web App</string>
+  <key>CFBundleDisplayName</key>        <string>Web App</string>
+  <key>CFBundleExecutable</key>         <string>VaneWebApp</string>
+  <key>CFBundleIconFile</key>           <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>         <string>io.github.notnaki.vane.webapp.template</string>
+  <key>CFBundlePackageType</key>        <string>APPL</string>
+  <key>CFBundleShortVersionString</key> <string>1</string>
+  <key>CFBundleVersion</key>            <string>1</string>
+  <key>LSMinimumSystemVersion</key>     <string>26.0</string>
+  <key>NSHighResolutionCapable</key>    <true/>
+  <key>NSSupportsAutomaticTermination</key> <false/>
+  <!-- Vane's one-shot login hand-off (WebAppRules.cookiesExtension). Rank None: declared so
+       Launch Services hands the file over, never offered as a handler for anything. -->
+  <key>CFBundleDocumentTypes</key>
+  <array><dict>
+    <key>CFBundleTypeName</key>       <string>Vane Web App Login</string>
+    <key>CFBundleTypeRole</key>       <string>Viewer</string>
+    <key>LSHandlerRank</key>          <string>None</string>
+    <key>CFBundleTypeExtensions</key> <array><string>vanewebappcookies</string></array>
+  </dict></array>
+  <key>VaneWebAppStartURL</key>         <string>about:blank</string>
+  <key>VaneWebAppScope</key>            <string>about:blank</string>
+  <key>NSCameraUsageDescription</key>     <string>This site can ask to use your camera.</string>
+  <key>NSMicrophoneUsageDescription</key> <string>This site can ask to use your microphone.</string>
+  <key>NSSpeechRecognitionUsageDescription</key> <string>This site can ask to use speech recognition, which uses your microphone.</string>
+  <key>NSLocationUsageDescription</key> <string>This site can ask for your location.</string>
+  <key>NSLocationWhenInUseUsageDescription</key> <string>This site can ask for your location.</string>
+</dict></plist>

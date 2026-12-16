@@ -185,7 +185,24 @@ Battery Saver and while pages are over their memory budget.
 Web pages animate at your display's full refresh rate, including ProMotion, unless Battery
 Saver or Reduce Motion is on.
 
-## Limits
+## Site web apps
+
+File ▸ Add to Dock… (also in the command bar) turns the current site into its own app in
+`~/Applications`, with its own Dock icon, ⌘-Tab entry and one window with no tabs or sidebar.
+It works like Safari's Add to Dock:
+
+- The name and icon come from the site's web app manifest or touch icon. You can change the
+  name before adding.
+- The app starts signed in. Vane copies the site's cookies, and those of the sign-in site it
+  uses (for example google.com for YouTube), when it first opens. After that the two logins
+  are separate.
+- Links to the site from other apps, and plain link clicks from other sites in Vane, open in
+  the app. Links that leave the site go to your default browser.
+- The app has no extensions, password autofill or iCloud sync. To remove it, move it to the
+  Trash.
+
+Adding the same site again from the same profile rebuilds the app in place.
+
 
 - Reader and offline saves work on articles. Very short, paywalled, or embedded content
   isn't captured. The queue holds up to 1,000 articles per profile, 20 MB each; some

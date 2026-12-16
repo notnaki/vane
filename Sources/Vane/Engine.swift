@@ -2664,6 +2664,14 @@ package struct TitleReveal: Equatable, Sendable {
                                activated: Popup.readsGesture ? Popup.userInitiated(navigationAction) : nil)
             return
         }
+        // A plain click from another site into an installed site web app (Add to Dock)
+        // opens that app, as Safari does with its web apps. Never in a private tab.
+        if !isPrivate, let url = navigationAction.request.url,
+           WebApps.shouldRoute(navigationAction, from: currentURL, profile: profileID),
+           WebApps.open(url, profile: profileID) {
+            decisionHandler(.cancel)
+            return
+        }
         if navigationAction.navigationType == .linkActivated,
            let url = navigationAction.request.url {
             guard LinkInteraction.allows(url, from: navigationAction.sourceFrame.request.url) else {
