@@ -221,7 +221,7 @@ import Foundation
                 // In the same turn as the rows, so a reader never sees a half marked in
                 // before its rows are, or an empty answer mistaken for one still coming.
                 arrived(localIn, remoteIn)
-                publish(merge(query, local: saved, remote: phrases, remoteDone: remoteIn))
+                publish(merge(query, local: saved, remote: phrases))
             }
         }
     }
@@ -232,8 +232,7 @@ import Foundation
     /// `url` is where pressing Return on it goes, and `completion` is true — the one field
     /// that separates "a search you have not run yet" from "a page you have been to", which
     /// is what lets the command bar draw a magnifying glass here and a clock there.
-    package static func merge(_ query: String, local: [Suggestion], remote: [String],
-                              remoteDone: Bool = true) -> [Suggestion] {
+    package static func merge(_ query: String, local: [Suggestion], remote: [String]) -> [Suggestion] {
         // A results page you visited is a search, not a place: "aa - Google'da Ara" becomes
         // the phrase "aa" — when the phrase is what matched, not the engine's url ("goo").
         // Two pages with the same title on the same host look identical in the bar, so only
@@ -261,11 +260,11 @@ import Foundation
             }
         }
         // History leads but never takes every slot: the engine's completions (and your own
-        // past searches) get the rest, and only a slot they leave unused goes back to history —
-        // once the engine has answered, so a row never shows and then vanishes under it.
+        // past searches) get the rest, and the remaining history follows them — still listed,
+        // so no row vanishes when the engine answers and inline completion sees all of it.
         var out = Array(pages.prefix(localShare))
         searches(phrases + remote, into: &out)
-        if remoteDone { out += pages.dropFirst(localShare).prefix(max(0, limit - out.count)) }
+        out += pages.dropFirst(localShare)
         return out
     }
 

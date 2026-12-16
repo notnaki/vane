@@ -393,12 +393,9 @@ extension SearchSuggestions {
         let twins = [Suggestion(url: "https://news.example/", title: "News", bookmarked: false),
                      Suggestion(url: "https://news.example/tr", title: "News", bookmarked: false)]
         results += [
-            ("a completion gets a slot when history alone would fill the list",
-             crowded.count == limit && crowded.contains { $0.title == "swift actors" }
-                && crowded.prefix(4) == many.prefix(4)),
-            ("history fills slots completions leave free", merge("swift", local: many, remote: []) == many),
-            ("history waits for the engine before taking its slots",
-             merge("swift", local: many, remote: [], remoteDone: false) == Array(many.prefix(4))),
+            ("a completion comes before the fifth history row",
+             crowded.map(\.title) == many.prefix(4).map(\.title) + ["swift actors"] + many.dropFirst(4).map(\.title)),
+            ("without completions history is listed as it came", merge("swift", local: many, remote: []) == many),
             ("a results page found only by the engine's url stays a page",
              merge("goo", local: [serp], remote: []) == [serp]),
             ("a visited results page becomes its phrase",
