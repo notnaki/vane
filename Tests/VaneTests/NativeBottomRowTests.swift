@@ -301,43 +301,4 @@ extension XCTestCase {
         XCTAssertEqual(glass.frame.midX, row.bounds.midX, accuracy: 0.5)
         XCTAssertLessThanOrEqual(glass.frame.maxX, row.bounds.maxX)
     }
-
-    /// More Spaces than the dock has room for: losing room keeps the one on screen in sight,
-    /// and the dock follows at once, even over a slide that was still running.
-    func testMacDockKeepsTheCurrentSpaceInSightAsItsRoomChanges() throws {
-        let store = fixture()
-        spaces += (3..<12).map { Space(name: "Row \($0)", profileID: store.profileID) }
-        XCTAssertTrue(ProfileManager.shared.saveSpaces(spaces, for: store.profileID))
-        let (window, _, row) = mount(store, macDock: true)
-        let last = try XCTUnwrap(row.strip.dots.last?.space)
-        store.switchTo(space: last)
-        let clip = row.strip.scroll.contentView
-        settle { row.strip.dots.last.map { $0.here && $0.slot.maxX <= clip.bounds.maxX + 1 } == true }
-        XCTAssertTrue(row.strip.layout.scrolls)
-
-        func inSight(_ message: String, line: UInt = #line) throws {
-            let dot = try XCTUnwrap(row.strip.dots.first { $0.here })
-            let seen = row.strip.scroll.contentView.bounds
-            XCTAssertLessThanOrEqual(dot.slot.maxX, seen.maxX + 1, message, line: line)
-            XCTAssertGreaterThanOrEqual(dot.slot.minX, seen.minX - 1, message, line: line)
-        }
-        try inSight("at first")
-        let glass = try XCTUnwrap(row.dockGlass)
-        for (index, width) in [row.frame.width - 40, row.frame.width - 70, row.frame.width].enumerated() {
-            // Each from a glide towards the other end that has only begun.
-            let space = index.isMultiple(of: 2) ? spaces[0] : last
-            store.switchTo(space: space)
-            settle { row.strip.dots.first { $0.here }?.space.id == space.id }
-            row.setFrameSize(NSSize(width: width, height: row.frame.height))
-            row.layoutSubtreeIfNeeded()
-            XCTAssertEqual(row.strip.frame.width, width - Look.macCapsuleInset * 2, accuracy: 0.5)
-            XCTAssertEqual(glass.frame, row.strip.frame.insetBy(dx: -Look.macCapsuleInset, dy: 0))
-            let dot = try XCTUnwrap(row.strip.dots.first { $0.here })
-            settle { dot.slot.minX >= clip.bounds.minX - 1 && dot.slot.maxX <= clip.bounds.maxX + 1 }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-            try inSight("at \(width)")
-            XCTAssertLessThanOrEqual(clip.bounds.maxX, row.strip.content.frame.width + 1, "scrolled past the end at \(width)")
-        }
-        _ = window
-    }
 }

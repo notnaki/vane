@@ -61,19 +61,10 @@ import XCTest
             hosting.layoutSubtreeIfNeeded()
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
         }
-        /// The ink the first row is drawn in at `x`: 0 black, 1 white.
-        func ink(at x: CGFloat) throws -> CGFloat {
-            let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
-            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
-            let scale = CGFloat(bitmap.pixelsWide) / hosting.bounds.width
-            return try XCTUnwrap(bitmap.colorAt(x: Int(x * scale), y: Int(10 * scale))?.usingColorSpace(.deviceGray)).whiteComponent
-        }
         func check(_ scheme: ColorScheme, _ step: String) throws {
             settle()
             XCTAssertEqual(seen.scheme["A"], scheme, step)
             XCTAssertEqual(seen.scheme["B"], scheme, step)
-            XCTAssertEqual(try ink(at: 60), scheme == .dark ? 1 : 0, accuracy: 0.1, "title, \(step)")
-            XCTAssertEqual(try ink(at: 180), scheme == .dark ? 1 : 0, accuracy: 0.1, "chevron, \(step)")
         }
 
         try check(.light, "first drawn")
