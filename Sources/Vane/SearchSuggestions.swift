@@ -221,7 +221,7 @@ import Foundation
                 // In the same turn as the rows, so a reader never sees a half marked in
                 // before its rows are, or an empty answer mistaken for one still coming.
                 arrived(localIn, remoteIn)
-                publish(merge(query, local: saved, remote: phrases))
+                publish(merge(query, local: saved, remote: phrases, remoteDone: remoteIn))
             }
         }
     }
@@ -232,13 +232,18 @@ import Foundation
     /// `url` is where pressing Return on it goes, and `completion` is true — the one field
     /// that separates "a search you have not run yet" from "a page you have been to", which
     /// is what lets the command bar draw a magnifying glass here and a clock there.
-    package static func merge(_ query: String, local: [Suggestion], remote: [String]) -> [Suggestion] {
+    package static func merge(_ query: String, local: [Suggestion], remote: [String],
+                              remoteDone: Bool = true) -> [Suggestion] {
         // A results page you visited is a search, not a place: "aa - Google'da Ara" becomes
-        // the phrase "aa". Two pages with the same title on the same host look identical
-        // in the bar, so only the better-ranked one is kept.
+        // the phrase "aa" — when the phrase is what matched, not the engine's url ("goo").
+        // Two pages with the same title on the same host look identical in the bar, so only
+        // the better-ranked one is kept.
+        let match = SearchMatch(query)
         var pages: [Suggestion] = [], phrases: [String] = [], looks = Set<String>()
         for s in local {
-            if !s.bookmarked, let phrase = searchedPhrase(s.url) { phrases.append(phrase); continue }
+            if !s.bookmarked, let phrase = searchedPhrase(s.url), match.score(phrase, fuzzy: false) != nil {
+                phrases.append(phrase); continue
+            }
             let host = URL(string: s.url)?.host.map(key) ?? key(s.url)
             if s.title.isEmpty || looks.insert(key(s.title) + "\n" + host).inserted { pages.append(s) }
         }
@@ -256,10 +261,11 @@ import Foundation
             }
         }
         // History leads but never takes every slot: the engine's completions (and your own
-        // past searches) get the rest, and only an unused slot goes back to history.
+        // past searches) get the rest, and only a slot they leave unused goes back to history —
+        // once the engine has answered, so a row never shows and then vanishes under it.
         var out = Array(pages.prefix(localShare))
         searches(phrases + remote, into: &out)
-        out += pages.dropFirst(localShare).prefix(max(0, limit - out.count))
+        if remoteDone { out += pages.dropFirst(localShare).prefix(max(0, limit - out.count)) }
         return out
     }
 

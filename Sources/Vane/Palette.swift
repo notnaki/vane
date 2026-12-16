@@ -1958,7 +1958,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
         // Held is always what is on screen: typing faster than the engine answers must
         // still carry the newest history forward, not the list from before it arrived.
         heldSuggestions = shown
-        return shown
+        // The first row already opens the inline completion; its history twin would repeat it.
+        // Dropped only here: the held rows keep it, so the completion survives the next keystroke.
+        guard let completed = completion.map({ SearchSuggestions.key($0.url.absoluteString) }) else { return shown }
+        return shown.filter { $0.kind == "Search suggestion" || SearchSuggestions.key($0.detail) != completed }
     }
 
     /// History, bookmarks and engine completions, in the order `TabStore.suggest` merged
@@ -1966,10 +1969,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// "Open" label; the others are places, shown with their host so two pages with the
     /// same title can be told apart.
     private func suggestionRows() -> [PaletteRow] {
-        // The first row already opens the inline completion; its history twin would repeat it.
-        let completed = completion.map { SearchSuggestions.key($0.url.absoluteString) }
-        return store.suggestions.filter { $0.completion || SearchSuggestions.key($0.url) != completed }
-            .map { (s: Suggestion) -> PaletteRow in
+        store.suggestions.map { (s: Suggestion) -> PaletteRow in
             let title = s.title.isEmpty ? s.url : s.title
             let icon = s.completion ? "magnifyingglass" : (s.bookmarked ? "star.fill" : "clock")
             let host = URL(string: s.url)?.host ?? s.url

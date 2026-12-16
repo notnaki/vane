@@ -397,6 +397,10 @@ extension SearchSuggestions {
              crowded.count == limit && crowded.contains { $0.title == "swift actors" }
                 && crowded.prefix(4) == many.prefix(4)),
             ("history fills slots completions leave free", merge("swift", local: many, remote: []) == many),
+            ("history waits for the engine before taking its slots",
+             merge("swift", local: many, remote: [], remoteDone: false) == Array(many.prefix(4))),
+            ("a results page found only by the engine's url stays a page",
+             merge("goo", local: [serp], remote: []) == [serp]),
             ("a visited results page becomes its phrase",
              merge("swift", local: [serp], remote: []).map(\.url)
                 == ["https://www.google.com/search?q=swift%20actors"]),
