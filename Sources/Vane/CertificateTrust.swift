@@ -360,7 +360,9 @@ extension CertificateTrust {
            now().timeIntervalSince1970 + policy.maxAge - oldUntil < 86_400 { return }
         if policy.maxAge <= 0, old == nil { return }
         guard !servedWithException() else { return }
-        let entry: [String: Any] = ["until": now().timeIntervalSince1970 + policy.maxAge, "subdomains": policy.subdomains]
+        let current = now().timeIntervalSince1970
+        stored = stored.filter { ($0.value as? [String: Any])?["until"] as? Double ?? 0 > current }   // prune expired
+        let entry: [String: Any] = ["until": current + policy.maxAge, "subdomains": policy.subdomains]
         stored[host] = policy.maxAge > 0 ? entry : nil
         defaults.set(stored, forKey: key)
     }

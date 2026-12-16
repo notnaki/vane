@@ -1019,9 +1019,11 @@ import vane
           for (var el = frame; el; el = el.parentElement || (el.getRootNode() && el.getRootNode().host) || null) {
             var s = view.getComputedStyle(el);
             opacity *= parseFloat(s.opacity);
-            // Only a filter that can hide or wash out the frame: a dark-mode invert() on
-            // <html> or a drop-shadow on a wrapper is ordinary.
-            if (s.filter && /opacity\\(|blur\\(|brightness\\(\\s*0*(\\.\\d+)?\\)|contrast\\(\\s*0*(\\.\\d+)?\\)/.test(s.filter)) return false;
+            // Only a filter that can hide or wash out the frame, and not on the root: a
+            // dark-mode invert() or dim brightness(0.9) on <html>, or a drop-shadow on a
+            // wrapper, is ordinary. Brightness or contrast counts only below 0.5.
+            if (el !== el.ownerDocument.documentElement && s.filter
+                && /opacity\\(|blur\\(|brightness\\(\\s*0*(\\.[0-4]\\d*)?\\)|contrast\\(\\s*0*(\\.[0-4]\\d*)?\\)/.test(s.filter)) return false;
           }
           if (!(opacity >= 0.9)) return false;
           // Most of it must be on top: a banner over one part is ordinary, a cover over the

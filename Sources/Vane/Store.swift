@@ -442,8 +442,9 @@ package struct BookmarkImportResult: Equatable, Sendable {
         removing([url], mutate(true, rejected: false, operation: { $0.forget(url: url) }, immediate: { $0.forget(url: url) }))
     }
     @discardableResult package func clearHistory(since: Date? = nil) -> Bool {
-        // Which sites sent HSTS is a list of sites visited; it goes with the history.
-        if let profileID { CertificateTrust.forgetHSTS(profileID: profileID) }
+        // Which sites sent HSTS is a list of sites visited; it goes with all of the history.
+        // ponytail: a partial clear keeps it, since entries carry no visit time to cut by.
+        if since == nil, let profileID { CertificateTrust.forgetHSTS(profileID: profileID) }
         let urls = since.map { connection.urlsLeaving("v.at >= ?1", [$0.timeIntervalSince1970]) }
         return removing(urls, mutate(true, rejected: false, operation: { $0.clearHistory(since: since) }, immediate: { $0.clearHistory(since: since) }))
     }
