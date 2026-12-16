@@ -5002,7 +5002,7 @@ struct FolderGlyph: View {
         .overlay(alignment: .bottomTrailing) {
             if folder.live != nil, let live {
                 if folder.icon == Folder.defaultIcon {
-                    LiveBadge(live: live, folder: folder.id, feed: folder.live?.isFeed == true,
+                    LiveBadge(live: live, folder: folder.id, feed: folder.live?.feedURL,
                               showsArrivals: arrivalMark)
                         .offset(FolderFace.badgeOffset)
                         .frame(width: Look.tileIcon, height: Look.tileIcon)
@@ -5013,7 +5013,7 @@ struct FolderGlyph: View {
                         .animation(reduced ? nil : .spring(duration: UIAnimation.feedback.duration(0.35),
                                                            bounce: 0.3), value: arrivalMark)
                 } else {
-                    LiveBadge(live: live, folder: folder.id, feed: folder.live?.isFeed == true)
+                    LiveBadge(live: live, folder: folder.id, feed: folder.live?.feedURL)
                         .offset(x: Look.sourceBadgeOffset, y: Look.sourceBadgeOffset)
                 }
             } else if let owner = folder.extensionOwner {

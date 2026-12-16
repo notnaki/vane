@@ -118,17 +118,16 @@ struct GitHubMark: Shape {
 struct LiveBadge: View {
     @ObservedObject var live: LiveFoldersState
     let folder: UUID
-    /// A feed folder wears the feed glyph, not GitHub's mark.
-    var feed = false
+    /// A feed folder wears its site's favicon, not GitHub's mark.
+    var feed: URL? = nil
     var showsArrivals = false
 
     var body: some View {
         Group {
             if showsArrivals {
                 FolderArrivalDots().transition(Self.swap)
-            } else if feed {
-                Image(systemName: "dot.radiowaves.up.forward").resizable().scaledToFit()
-                    .transition(Self.swap)
+            } else if let feed {
+                FeedMark(favicons: Favicons.cache(for: live.profileID), url: feed).transition(Self.swap)
             } else {
                 GitHubMark().fill(.foreground).transition(Self.swap)
             }
@@ -140,6 +139,20 @@ struct LiveBadge: View {
 
     /// The dots and the mark shrink out and spring in, so the swap reads at badge size.
     private static let swap = AnyTransition.opacity.combined(with: .scale(scale: 0.5))
+}
+
+/// The site's favicon, the same one its rows wear; the feed glyph until it arrives.
+private struct FeedMark: View {
+    @ObservedObject var favicons: Favicons
+    let url: URL
+
+    var body: some View {
+        if let icon = favicons.icon(for: url) {
+            Image(nsImage: icon).resizable().scaledToFit().clipShape(.rect(cornerRadius: 2))
+        } else {
+            Image(systemName: "dot.radiowaves.up.forward").resizable().scaledToFit()
+        }
+    }
 }
 
 /// Arc's "Live Folder Created": a card hanging off the folder the click just made, saying

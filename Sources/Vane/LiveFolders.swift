@@ -57,6 +57,8 @@ package enum LiveSource: Codable, Equatable, Sendable {
     package var showsChecks: Bool { if case .github(let q) = self { q.checks } else { false } }
     package var isIssues: Bool { if case .issues = self { true } else { false } }
     package var isFeed: Bool { if case .feed = self { true } else { false } }
+    /// A feed folder's address, whose site's favicon the folder wears.
+    package var feedURL: URL? { if case .feed(let f) = self { URL(string: f.url) } else { nil } }
 }
 
 /// Which GitHub folder "New Live Folder" makes, carried through a sign-in.
