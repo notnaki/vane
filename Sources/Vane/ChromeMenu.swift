@@ -258,6 +258,7 @@ private struct ChromeMenuSurface: View {
 
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     /// Mac style draws the menu in system material and colours; see `SpaceChromeTheme.floating`.
+    @ScreenPref(SidebarToolPreferences.glassKey) private var glassMenus = false
     private var surfaceTheme: SpaceChromeTheme { theme.floating }
 
     var body: some View {
@@ -322,8 +323,13 @@ private struct ChromeMenuSurface: View {
             }
         }
         .padding(ChromeMenuLayout.inset)
-        .background(surfaceTheme.bubble, in: .rect(cornerRadius: 10))
-        .background { if Look.mac { Rectangle().fill(Look.barMaterial) } }
+        .background {
+            if glassMenus {
+                Color.clear.glassEffect(.regular.tint(surfaceTheme.bubble.opacity(0.12)), in: .rect(cornerRadius: 10))
+            } else {
+                surfaceTheme.bubble.background { if Look.mac { Rectangle().fill(Look.barMaterial) } }
+            }
+        }
         .clipShape(.rect(cornerRadius: 10))
     }
 

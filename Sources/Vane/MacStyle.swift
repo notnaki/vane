@@ -90,6 +90,7 @@ struct MacSidebarSeparator: View {
 /// colours, which follow Light and Dark Mode, with the accent colour for the selected row,
 /// as Safari's address suggestions and AppKit's menus draw theirs.
 enum MacSurface {
+    static let controlInk = Look.mac ? Look.inkPrimary : Look.inkSecondary
     /// Thin enough over `Look.barMaterial` that the blur, not a flat ground, is the surface.
     static let fill = Color(nsColor: .windowBackgroundColor).opacity(0.55)
     static let hovered = Color(nsColor: .labelColor).opacity(0.06)

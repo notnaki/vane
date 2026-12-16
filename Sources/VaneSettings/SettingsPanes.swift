@@ -654,6 +654,7 @@ struct LinksPane: View {
     @AppStorage(LinkInteraction.Preferences.littleKey) private var littleLinks = true
     @AppStorage(LinkInteraction.Preferences.shiftKey) private var shiftPeek = true
     @AppStorage(CompactBar.prefKey) private var autoHideBar = false
+    @AppStorage(TabBranches.preference) private var tabTrees = false
     @AppStorage(Peek.prefKey) private var peekLinks = true
 
     var body: some View {
@@ -670,6 +671,13 @@ struct LinksPane: View {
                          + "it, then close it with \u{2318}W — or press \u{2318}O to keep it as a "
                          + "tab in a Space. Current Space puts every link straight into the "
                          + "window you already have open.")
+            }
+
+            SettingsCard {
+                SettingsRow("Group linked tabs in trees", icon: "list.bullet.indent", tint: .green) {
+                    Toggle("Group linked tabs in trees", isOn: $tabTrees).labelsHidden()
+                }
+                Footnote("New links opened beside a Today tab nest under it. Turning this off keeps existing trees.")
             }
 
             SettingsCard {

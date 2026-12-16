@@ -1,7 +1,103 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import vane
 
 final class SpaceStripLayoutTests: XCTestCase {
+    @MainActor func testSidebarPinsWrapOnlyWhenNeeded() {
+        for mode in [SidebarToolPreferences.Pins.separate, .menu] {
+            XCTAssertEqual(SidebarPageActions.inlineWidth(pins: 1, width: 300, target: 32, layout: mode), 0)
+        }
+        XCTAssertEqual(SidebarPageActions.inlineWidth(pins: 0, width: 228, target: 32), 0)
+        XCTAssertEqual(SidebarPageActions.inlineWidth(pins: 1, width: 228, target: 32), 40)
+        XCTAssertEqual(SidebarPageActions.inlineWidth(pins: 1, width: 164, target: 32), 0)
+        XCTAssertEqual(SidebarPageActions.inlineWidth(pins: 3, width: 228, target: 32), 0)
+        XCTAssertEqual(SidebarPageActions.inlineWidth(pins: 3, width: 300, target: 32), 104)
+    }
+
+    @MainActor func testSidebarPageToolsFitWithoutShrinkingToolbarButtons() {
+        for mac in [true, false] {
+            let normal = QuickSiteTools.buttonWidth(sidebarWidth: nil, mac: mac)
+            XCTAssertEqual(normal, mac ? 32 : 30)
+            XCTAssertEqual(QuickSiteTools.buttonSpacing(sidebarWidth: nil, mac: mac), 0)
+            let gap = QuickSiteTools.buttonSpacing(sidebarWidth: Look.sidebarWidth, mac: mac)
+            XCTAssertEqual(4 * gap + 3 * normal + 68 + 2 * Look.inset, Look.sidebarWidth)
+            XCTAssertEqual(QuickSiteTools.buttonWidth(sidebarWidth: Look.sidebarWidth, mac: mac), normal)
+            let compact = QuickSiteTools.buttonWidth(sidebarWidth: SidebarWidth.minimum, mac: mac)
+            XCTAssertGreaterThanOrEqual(compact, 24)
+            XCTAssertLessThanOrEqual(compact * 3 + 68 + 2 * Look.inset, SidebarWidth.minimum)
+        }
+    }
+
+    func testCountsSpaceTabsNotSharedFavourites() {
+        XCTAssertEqual(SpaceTabCount([]).label, "0 Tabs")
+        XCTAssertEqual(SpaceTabCount([.favourite, .pinned]).label, "1 Tab")
+        XCTAssertEqual(SpaceTabCount([.today, .today, .pinned, .favourite]).label, "3 Tabs")
+    }
+
+    func testSpaceIdentityHasOneVisibleOwner() {
+        XCTAssertEqual(ToolbarSpacePlacement(leads: true, docked: true, peeking: false, library: false), .absent)
+        XCTAssertEqual(ToolbarSpacePlacement(leads: true, docked: false, peeking: false, library: false), .visible)
+        XCTAssertEqual(ToolbarSpacePlacement(leads: true, docked: false, peeking: true, library: false), .reserved)
+        // The Library replaces the tab list, even when the sidebar preference stays on.
+        XCTAssertEqual(ToolbarSpacePlacement(leads: true, docked: true, peeking: false, library: true), .visible)
+        XCTAssertEqual(ToolbarSpacePlacement(leads: false, docked: false, peeking: false, library: false), .absent)
+    }
+
+    @MainActor func testSpaceChipDoesNotCrowdOutTheAddress() {
+        let row = MainToolbarRow(spacing: 8)
+        let slot = row.addressSlot(width: 764, lead: 380, trail: 210)
+        XCTAssertEqual(slot.minX, 388)
+        XCTAssertEqual(slot.width, 140)
+        XCTAssertLessThanOrEqual(slot.maxX, 764 - 210 - 8)
+        let narrow = row.addressSlot(width: 450, lead: 210, trail: 180)
+        XCTAssertEqual(narrow.width, 44)
+        XCTAssertEqual(row.addressSlot(width: 1050, lead: 380, trail: 210).midX, 525)
+    }
+
+    @MainActor func testGlassFieldKeepsEqualGuttersWithUnevenGroups() {
+        XCTAssertEqual(ToolbarDensity(width: 180, lights: true), .menuOnly)
+        XCTAssertEqual(ToolbarDensity(width: 260, lights: false), .compact)
+        XCTAssertEqual(ToolbarDensity(width: 490, lights: true), .compact)
+        XCTAssertEqual(ToolbarDensity(width: 490, lights: false), .full)
+        let row = MainToolbarRow(spacing: 8, fillsAddress: true)
+        for (lead, trail) in [(380, 210), (95, 250)] {
+            let slot = row.addressSlot(width: 1050, lead: CGFloat(lead), trail: CGFloat(trail))
+            XCTAssertEqual(slot.minX, CGFloat(lead + 8))
+            XCTAssertEqual(slot.maxX, CGFloat(1050 - trail - 8))
+        }
+        XCTAssertEqual(row.addressSlot(width: 260, lead: 155, trail: 130).width, 0)
+    }
+
+    func testToolbarMakesRoomForWindowControls() {
+        for lights in [true, false] {
+            let inset: CGFloat = lights ? 120 : 0
+            XCTAssertEqual(ToolbarSpaceSize(width: 459 + inset, lights: lights), .hidden)
+            XCTAssertEqual(ToolbarSpaceSize(width: 460 + inset, lights: lights), .icon)
+            XCTAssertEqual(ToolbarSpaceSize(width: 659 + inset, lights: lights), .icon)
+            XCTAssertEqual(ToolbarSpaceSize(width: 660 + inset, lights: lights), .counted)
+        }
+    }
+
+    @MainActor
+    func testHeadingKeepsSpaceNameAtCompactWidths() throws {
+        for total in [0, 1, 10, 123] {
+            let count = SpaceTabCount(Array(repeating: TabKind.today, count: total))
+            for width in [70, 220] {
+                let text = SpaceHeadingText(name: "Personal", count: count)
+                    .frame(width: CGFloat(width), height: 32)
+                let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: text).cgImage))
+                func hasInk(_ columns: Range<Int>) -> Bool {
+                    columns.contains { x in
+                        (0..<pixels.pixelsHigh).contains { y in (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 }
+                    }
+                }
+                XCTAssertTrue(hasInk(0..<30), "Missing leading text for \(total) tabs at \(width)pt")
+                XCTAssertTrue(hasInk(32..<width), "Do not replace the Space name with digits")
+            }
+        }
+    }
+
     func testIconScaleResizesIconsAndDotsOnly() {
         let base = SpaceStripLayout(count: 3, availableWidth: 200)
         let large = SpaceStripLayout(count: 3, availableWidth: 200, iconScale: 1.5)

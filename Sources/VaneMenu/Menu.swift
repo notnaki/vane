@@ -618,6 +618,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 /// Menus carry live state (checkmarks, the bookmarks and history lists), so they are
 /// rebuilt rather than mutated in place: vane's `rebuild()` lands here through `MenuHooks`.
 @MainActor package func buildMenu() -> NSMenu {
+    WebApps.installPage = { AddToDock.addToDock($0) }
     let root = ShortcutMenu()
     let bookmarkProfileID = BookmarkManager.currentActionProfile
     let makeDefaultApp = item(.makeDefaultBrowser) { URLHandling.makeDefaultBrowser() }

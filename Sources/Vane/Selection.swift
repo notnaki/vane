@@ -122,6 +122,10 @@ extension TabStore {
     /// Only rows that are actually on screen: a run the user cannot see is not a run they
     /// can draw, and a bulk action over one archives pages they were never shown.
     func section(_ kind: TabKind) -> Selection.Section {
+        if kind == .today, todayShape.entries.contains(where: { $0.folded == true }) {
+            let rows = SidebarRows(tabs: accessibleTabs, splits: splits, shape: todayShape, unlocked: unlockedFolders)
+            return .init(kind: kind, ids: rows.rows.compactMap { $0.tab?.id })
+        }
         guard kind == .pinned else {
             return .init(kind: kind, ids: tabs.filter { $0.kind == kind && hasRow($0.id) }.map(\.id))
         }
@@ -256,7 +260,10 @@ extension TabStore {
 
     /// "Move N Tabs to Space ▸". The tabs leave this window, so the selection goes with them.
     func moveSelection(toSpace space: UUID, as kind: TabKind) {
-        let ids = selectedTabs.map(\.id)
+        moveTabs(selectedTabs.map(\.id), toSpace: space, as: kind)
+    }
+
+    func moveTabs(_ ids: [UUID], toSpace space: UUID, as kind: TabKind) {
         guard !ids.isEmpty else { return }
         // `Spaces.move` closes each tab, and `close` prunes the selection — so it empties
         // itself. Counted afterwards rather than before: a blank or file tab has no url to

@@ -714,6 +714,12 @@ package struct BookmarkImportResult: Equatable, Sendable {
     package func visits(after id: Int64) -> [Visit] { connection.visits("id > ?1 ORDER BY id LIMIT 500", [id]) }
     package func mostVisited(limit: Int) -> [Suggestion] { connection.mostVisited(limit: limit) }
     package func lastVisitID() -> Int64 { connection.visits("1 ORDER BY id DESC LIMIT 1", []).first?.id ?? 0 }
+    func frequentSites(limit: Int) async -> [Suggestion] {
+        // A queued history deletion may not be visible on the reader connection yet.
+        guard !hasPendingWrites else { return [] }
+        return await suggestionReader.frequentSites(limit: limit)
+    }
+
     func suggestAsync(_ query: String, limit: Int = 8, scopedTo engine: SearchEngine? = nil) async -> [Suggestion] {
         await suggestionReader.suggest(query, limit: limit, scopedTo: engine)
     }

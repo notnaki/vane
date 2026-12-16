@@ -7,6 +7,8 @@ import VaneSettingsKit
 struct AppearancePane: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var selection: SettingsSelection
+    @AppStorage(SidebarToolPreferences.arrowsKey, store: .vane) private var arrows = false
+    @AppStorage(SidebarToolPreferences.glassKey, store: .vane) private var glass = false
     private let themes = BrowserThemes.shared
     @AppStorage(Look.interfaceStyleKey, store: .vane) private var interfaceStyle = "default"
     @AppStorage(SpaceFooterPreferences.showIconsKey, store: .vane) private var showSpaceIcons = true
@@ -45,6 +47,8 @@ struct AppearancePane: View {
                         .onChange(of: interfaceStyle) { Look.interfaceStyle.update(interfaceStyle) }
                         .help("Streamlined uses smaller sidebar text and tighter spacing in the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, system colours, and a roomier top row; switching to or from Mac applies the next time Vane opens.")
                 }
+                SettingsRow("Glass menus and command bar") { Toggle("Glass menus", isOn: $glass).labelsHidden() }
+                SettingsRow("Icon-only command bar actions") { Toggle("Icon-only actions", isOn: $arrows).labelsHidden() }
                 SettingsRow("Window Border", icon: "rectangle.inset.filled", tint: .blue) {
                     WindowBorderSettings(scheme: palette, themes: themes)
                 }
@@ -54,6 +58,7 @@ struct AppearancePane: View {
                 }
             }
             SettingsSection("Sidebar") {
+                SidebarToolsSettings()
                 SettingsCard {
                     SettingsRow("Space icons in the footer", icon: "square.grid.2x2.fill", tint: .purple) {
                         Toggle("Show Space icons in the footer", isOn: $showSpaceIcons).labelsHidden()
@@ -98,6 +103,45 @@ struct AppearancePane: View {
             }
         }
         .padding(.top, Look.inset * 2)
+    }
+}
+
+private struct SidebarToolsSettings: View {
+    @AppStorage(SidebarToolPreferences.countKey, store: .vane) private var counts = false
+    @AppStorage(SidebarToolPreferences.sleepingKey, store: .vane) private var sleeping = false
+    private typealias Pins = SidebarToolPreferences.Pins
+    @AppStorage(SidebarToolPreferences.toolsKey, store: .vane) private var enabled = false
+    @AppStorage(SidebarToolPreferences.pinsKey, store: .vane) private var pins = Pins.automatic
+    @AppStorage(SidebarToolPreferences.popupKey, store: .vane) private var beside = true
+
+    var body: some View {
+        SettingsCard {
+            SettingsRow("Page tools", icon: "sidebar.left", tint: .blue) {
+                Toggle("Show page tools in the sidebar", isOn: $enabled).labelsHidden()
+            }
+            if enabled {
+                SettingsRow("Pinned extensions", icon: "puzzlepiece.extension", tint: .blue) {
+                    Picker("Pinned extensions", selection: $pins) {
+                        Text("Automatic").tag(Pins.automatic)
+                        Text("Separate row").tag(Pins.separate)
+                        Text("Menu only").tag(Pins.menu)
+                    }
+                    .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                    .help("Automatic places pins beside the tools when they fit. Menu only keeps your pins saved.")
+                }
+                SettingsRow("Extension popups", icon: "macwindow", tint: .blue) {
+                    Picker("Extension popups", selection: $beside) {
+                        Text("Beside sidebar").tag(true)
+                        Text("Below button").tag(false)
+                    }
+                    .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                }
+            }
+            SettingsRow("Show tab count next to Space name") { Toggle("Show tab count", isOn: $counts).labelsHidden() }
+            SettingsRow("Show moon on sleeping tabs") { Toggle("Show moon", isOn: $sleeping).labelsHidden() }
+        }
+        Text("Page tools appear in the docked sidebar when the toolbar is hidden (⇧⌘D) and Split View is off.")
+            .font(.caption).foregroundStyle(.secondary)
     }
 }
 

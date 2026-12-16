@@ -164,6 +164,30 @@ extension Look {
 
 // MARK: - The Space's name
 
+/// Keep the Space icon outside this fit decision and the rename field out of it.
+struct SpaceHeadingText: View {
+    let name: String
+    let count: SpaceTabCount?
+
+    var body: some View {
+        HStack(spacing: Look.rowSpacing) {
+            Text(verbatim: name).font(Look.spaceTitle).lineLimit(1).layoutPriority(1)
+            Spacer(minLength: 0)
+            if let count {
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: count.label).fixedSize()
+                    Text(verbatim: String(count.value)).fixedSize()
+                    Color.clear.frame(width: 0)
+                }
+                .font(Look.caption.weight(.medium)).monospacedDigit()
+                .foregroundStyle(Look.inkSecondary)
+                .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// The space's name in the sidebar header, which is a label until it is being renamed and a
 /// field while it is. Arc renames in place; an OS alert for two words is a modal dialog for
 /// something the user is already looking at.
@@ -172,6 +196,7 @@ struct SpaceName: View {
     package let space: Space?
     /// What a window outside any Space shows instead — the profile's name.
     let fallback: String
+    let count: SpaceTabCount?
     @State private var draft = ""
     @FocusState private var focused: Bool
 
@@ -193,7 +218,7 @@ struct SpaceName: View {
                 .onChange(of: focused) { _, now in if !now { commit(space) } }
                 .accessibilityLabel("Space name")
         } else {
-            Text(space?.name ?? fallback).font(Look.spaceTitle)
+            SpaceHeadingText(name: space?.name ?? fallback, count: count)
         }
     }
 

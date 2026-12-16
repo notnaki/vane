@@ -712,19 +712,18 @@ import VaneCore
         }
         let key = ActionKey(context, tab)
         if let existing = actionWindows[key], !existing.isClosed {
+            if let view, let anchor = PopupAnchor(view, owner: tab.flatMap { store(holding: $0) }?.window),
+               let parent = anchor.owner { existing.position(below: anchor, parent: parent) }
             context.performAction(for: shim(tab))
             existing.show()
             return
         }
         for presentation in Array(actionWindows.values) { presentation.close() }
-        let shim = shim(tab)
-        // Only an action that *has* a popup will ever ask for its anchor. Recording one for
-        // an onClicked-only extension would leave it in the table with nothing to consume
-        // it, and the next popup would come up on a button nobody pressed.
-        if let view, context.action(for: shim)?.presentsPopup == true {
-            anchors[ActionKey(context, tab)] = WeakView(view: view)
-        }
-        if let action = context.action(for: shim), action.isEnabled { _ = popupWebView(for: action) }
+        let parent = tab.flatMap { store(holding: $0) }
+        let shim = tab.flatMap { tab in parent.map { adapter(for: tab, in: $0) } }
+        let action = context.action(for: shim)
+        let web = action.flatMap { $0.isEnabled ? popupWebView(for: $0) : nil }
+        anchors[key] = web == nil ? nil : view.flatMap { PopupAnchor($0, owner: parent?.window) }
         context.performAction(for: shim)
     }
 
@@ -750,9 +749,8 @@ import VaneCore
     /// WebKit calls `presentActionPopup` once the popup has finished loading, not on the
     /// next turn of the loop, so two clicks can be in flight at once — and one shared slot
     /// would open a slow popup on whichever button was pressed last, in whichever window.
-    /// Weak, because the row that was clicked can be gone by then, and the fallback below
-    /// is what that falls back to.
-    package var anchors: [ActionKey: WeakView] = [:]
+    /// Keep a weak owner and the screen rectangle, not the transient row itself.
+    package var anchors: [ActionKey: PopupAnchor] = [:]
 
     /// One extension's action on one tab: what an anchor and a cached icon are both about.
     /// A `nil` tab is the default action, which is what an empty pill draws.
@@ -769,7 +767,22 @@ import VaneCore
         }
     }
 
-    package struct WeakView { package weak var view: NSView? }
+    /// Capture before the launching menu or Site Controls popover disappears.
+    @MainActor package struct PopupAnchor {
+        package weak var owner: NSWindow?
+        package weak var button: NSView?
+        package let rect: CGRect
+        let sidebar: CGRect?
+        init?(_ view: NSView, owner: NSWindow?) {
+            guard let source = view.window, !view.bounds.isEmpty else { return nil }
+            self.owner = owner ?? source
+            self.button = view
+            sidebar = (view as? AnchorView)?.sidebarWidth.map {
+                CGRect(x: source.frame.minX, y: source.frame.minY, width: $0, height: source.frame.height)
+            }
+            rect = source.convertToScreen(view.convert(view.bounds, to: nil))
+        }
+    }
 
     private var icons: [ActionKey: NSImage] = [:]
 
@@ -787,9 +800,8 @@ import VaneCore
         anchors = anchors.filter { $0.key.tab != id }
     }
 
-    /// Everything remembered about one extension's buttons. `tab` of `.some(id)` forgets one
-    /// tab's, `.some(nil)` the default action's, and `nil` the lot — which is what unloading
-    /// an extension does.
+    /// A badge refresh invalidates the icon, not an in-flight popup's launch point.
+    /// Unloading (nil) forgets everything, including pending anchors.
     package func forget(_ context: WKWebExtensionContext, tab: Tab.ID??) {
         let id = ObjectIdentifier(context)
         guard case .some(let one) = tab else {
@@ -798,7 +810,6 @@ import VaneCore
             return
         }
         icons[ActionKey(id, one)] = nil
-        anchors[ActionKey(id, one)] = nil
     }
 
     // MARK: Pinned to the pill
@@ -833,10 +844,19 @@ import VaneCore
     /// allowed there. Takes the window's privacy rather than a tab, because a window with no
     /// tab still draws its pinned glyphs; the pill's chrome does not come and go.
     func pinned(private isPrivate: Bool) -> [WKWebExtensionContext] {
-        let allowed = visible(private: isPrivate)
-        let live = loaded.filter { pair in allowed.contains { $0 === pair.context } }
-        return ExtensionPins.visible(stored: pins, installed: live.map(\.path))
-            .compactMap { path in live.first { $0.path == path }?.context }
+        guard !loaded.isEmpty else { return [] }
+        // Saved order, at most three results. Avoid building a second installed
+        // list and looking up every loaded context in it on each chrome update.
+        let saved = pins
+        guard !saved.isEmpty else { return [] }
+        var result: [WKWebExtensionContext] = []
+        for path in saved {
+            guard let item = loaded.first(where: { $0.path == path }),
+                  !isPrivate || item.context.hasAccessToPrivateData else { continue }
+            result.append(item.context)
+            if result.count == ExtensionPins.cap { break }
+        }
+        return result
     }
 
     package func isPinned(_ context: WKWebExtensionContext) -> Bool {
@@ -963,7 +983,7 @@ import VaneCore
     /// URL and title changes arrive many times a navigation. Coalesce them into one `sync`
     /// on the next main-queue turn; structural changes still call `sync()` directly, which
     /// also takes over any scheduled one.
-    func setNeedsSync() {
+    package func setNeedsSync() {
         guard !syncScheduled else { return }
         syncScheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -1445,14 +1465,21 @@ package struct ActionIcon: View {
     fileprivate func adopt(_ view: NSView) { self.view = view }
 }
 
+extension EnvironmentValues {
+    @Entry var extensionSidebarWidth: CGFloat? = nil
+}
+
 private struct ActionAnchorView: NSViewRepresentable {
+    @Environment(\.extensionSidebarWidth) private var sidebarWidth
     let holder: ActionAnchor
     func makeNSView(context: Context) -> NSView {
         let view = AnchorView()
         holder.adopt(view)
         return view
     }
-    func updateNSView(_ view: NSView, context: Context) {}
+    func updateNSView(_ view: NSView, context: Context) {
+        (view as? AnchorView)?.sidebarWidth = sidebarWidth
+    }
 }
 
 /// Nothing but a rectangle for a popover to point at. It must be invisible to the mouse:
@@ -1461,6 +1488,7 @@ private struct ActionAnchorView: NSViewRepresentable {
 /// wrapped around the button fire instead. Measured: with this returning `self`, clicking a
 /// pinned glyph opened the pill's search bar rather than the extension.
 private final class AnchorView: NSView {
+    var sidebarWidth: CGFloat?
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 

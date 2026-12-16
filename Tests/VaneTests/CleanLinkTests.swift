@@ -8,6 +8,13 @@ final class CleanLinkTests: XCTestCase {
         XCTAssertEqual(CleanLink.string(for: url), "https://example.com/article?id=42&q=swift#section")
     }
 
+    func testShareUsesTheSameCleanURLAsCopy() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com/a%2Fb?utm_medium=email&q=a%20b&q=c#section"))
+        let shared = CleanLink.shareURL(for: url)
+        XCTAssertEqual(shared.absoluteString, "https://example.com/a%2Fb?q=a%20b&q=c#section")
+        XCTAssertEqual(shared.absoluteString, CleanLink.string(for: url))
+    }
+
     func testTrackingNamesAreCaseInsensitiveAndPercentDecoded() throws {
         let url = try XCTUnwrap(URL(string: "https://example.com/?UTM_campaign=sale&%66bclid=click&gclid=one&gclid=two&msclkid=three&mc_cid=four&mc_eid=five"))
         XCTAssertEqual(CleanLink.string(for: url), "https://example.com/")

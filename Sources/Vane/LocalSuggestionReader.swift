@@ -29,6 +29,23 @@ package actor LocalSuggestionReader {
         return Self.read(db, query: query, limit: limit, scopedTo: engine)
     }
 
+    func frequentSites(limit: Int) -> [Suggestion] {
+        guard connect(), let db else { return [] }
+        defer { sqlite3_progress_handler(db, 0, nil, nil) }
+        var sites: [Suggestion] = []
+        Self.rows(db, sql: """
+            -- Bound work before grouping. visits_at supplies the latest rows in order.
+            SELECT url, title, MAX(at) FROM (
+                SELECT url, title, at FROM visits ORDER BY at DESC LIMIT 2048
+            )
+            WHERE url LIKE 'https://%' OR url LIKE 'http://%'
+            GROUP BY url ORDER BY COUNT(*) DESC, MAX(at) DESC LIMIT ?2
+            """, pattern: "", limit: limit) {
+            sites.append(Suggestion(url: Self.text($0, 0), title: Self.text($0, 1), bookmarked: false))
+        }
+        return sites
+    }
+
     func history(_ query: String, limit: Int, interval: DateInterval?) -> [Visit] {
         guard connect() else { return [] }
         defer { sqlite3_progress_handler(db, 0, nil, nil) }

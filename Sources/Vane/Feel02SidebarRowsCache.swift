@@ -119,7 +119,7 @@ import Foundation
             // still run before constructing retained surfaces, including nested locks.
             expandedRows = SidebarRows(tabs: accessible, splits: store.splits,
                 shape: expanded, unlocked: unlocked).rows.map { row in
-                    SidebarRows.Row(visible: Pins.Visible(entry: originals[row.id] ?? row.visible.entry,
+                    SidebarRows.Row(visible: Pins.Visible(entry: row.tab == nil ? originals[row.id] ?? row.visible.entry : row.visible.entry,
                         depth: row.visible.depth), tab: row.tab)
                 }
         }

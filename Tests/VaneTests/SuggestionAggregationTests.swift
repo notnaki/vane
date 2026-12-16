@@ -12,6 +12,31 @@ import SQLite3
         return (store, try StoreSQLiteFixture.writer(store))
     }
 
+    func testToolbarSitesPreferVisitCountAndLatestTitle() async throws {
+        let (store, _) = try fixture()
+        let frequent = URL(string: "https://often.example")!
+        XCTAssertEqual(store.record([
+            (frequent, "Old", Date(timeIntervalSince1970: 1)),
+            (frequent, "Recent", Date(timeIntervalSince1970: 2)),
+            (URL(string: "https://once.example")!, "Once", Date(timeIntervalSince1970: 3))
+        ]), 3)
+        let sites = await store.frequentSites(limit: 1)
+        XCTAssertEqual(sites.map(\.title), ["Recent"])
+    }
+
+    func testToolbarSitesBoundHistoryBeforeCounting() async throws {
+        let (store, db) = try fixture()
+        let sql = """
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 5000)
+            INSERT INTO visits(url, title, at)
+            SELECT CASE WHEN i <= 2952 THEN 'https://old.example/' ELSE 'https://recent.example/' END,
+                   'Page', i FROM n
+            """
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+        let sites = await store.frequentSites(limit: 24)
+        XCTAssertEqual(sites.map(\.url), ["https://recent.example/"])
+    }
+
     func testTitleUsesBestScoreThenNewestMatchingTimestampThenVisitIdentity() throws {
         let (store, _) = try fixture()
         let page = URL(string: "https://renamed.example")!
