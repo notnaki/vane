@@ -1007,6 +1007,25 @@ import vane
           }
           return null;
         };
+        // Clickjacking (GHSA-3q55-53j5-c8rx): a frame the page has hidden, faded, filtered
+        // or covered gets no saved-login list. ponytail: a cover with pointer-events: none
+        // still passes the hit test; WebKit has no IntersectionObserver v2 to see paint.
+        var shown = function (frame, view, r) {
+          var left = Math.max(r.left, 0), top = Math.max(r.top, 0);
+          var right = Math.min(r.right, view.innerWidth), bottom = Math.min(r.bottom, view.innerHeight);
+          if (right - left < 8 || bottom - top < 8) return false;
+          if (view.getComputedStyle(frame).visibility !== 'visible') return false;
+          var opacity = 1;
+          for (var el = frame; el; el = el.parentElement || (el.getRootNode() && el.getRootNode().host) || null) {
+            var s = view.getComputedStyle(el);
+            opacity *= parseFloat(s.opacity);
+            if (s.filter && s.filter !== 'none') return false;
+          }
+          if (!(opacity >= 0.9)) return false;
+          var root = frame.getRootNode();
+          var hit = (root.elementFromPoint ? root : frame.ownerDocument).elementFromPoint((left + right) / 2, (top + bottom) / 2);
+          return hit === frame;
+        };
         var placement = function (source) {
           var chain = [], w = source;
           try {
@@ -1018,6 +1037,7 @@ import vane
             var frame = frameElementIn(doc, chain[i]);
             if (!frame || !frame.offsetWidth || !frame.offsetHeight) return null;
             var view = frame.ownerDocument.defaultView, r = frame.getBoundingClientRect(), cs = view.getComputedStyle(frame);
+            if (!shown(frame, view, r)) return { x: 0, y: 0, sx: 1, sy: 1, hidden: 1 };
             if (cs.transform !== 'none') {
               var matrix = new topWindow.DOMMatrixReadOnly(cs.transform);
               if (!matrix.is2D || matrix.b !== 0 || matrix.c !== 0 || matrix.a <= 0 || matrix.d <= 0) return null;
