@@ -1091,6 +1091,7 @@ package struct TitleReveal: Equatable, Sendable {
                     }
                     self.reconcileIdleDocument(in: w)
                     self.scheduleTitleSettle(for: w)
+                    self.settleStrandedLoad(in: w)
                 }
             },
             web.observe(\.url, options: [.new]) { [weak self] w, _ in
@@ -1180,6 +1181,24 @@ package struct TitleReveal: Equatable, Sendable {
         // A row pinned before its document was named takes the first real title.
         TidyTitles.note(self)
         extensions.setNeedsSync()
+    }
+
+    /// `loading` is cleared only by a finish or failure for the navigation this tab owns.
+    /// When ownership moved mid-load to a navigation WebKit never finishes (a same-document
+    /// or abandoned policy answer on macOS 27), the real load's didFinish is dropped and the
+    /// bar and stop button stay up on a loaded page. WebKit's own `isLoading` is the truth:
+    /// still idle a moment after it goes false — past any didFinish/didFail it precedes, and
+    /// past the gap between a cancelled load stopping and its replacement starting — settle.
+    /// ponytail: only the pill and stop button; the dropped didFinish's history/favicon work
+    /// stays skipped. Replay it if that shows up as a real gap.
+    private func settleStrandedLoad(in observedWeb: WKWebView) {
+        Task { @MainActor [weak self, weak observedWeb] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, let observedWeb, self.existingWeb === observedWeb, !self.tornDown,
+                  self.loading, !observedWeb.isLoading else { return }
+            self.progress = 1
+            self.loading = false
+        }
     }
 
     /// A restored page reports `isLoading == false` before its final title KVO. Give that
