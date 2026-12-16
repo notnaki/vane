@@ -52,6 +52,23 @@ import VaneCore
         XCTAssertEqual(try restore.recoverAtLaunch(), .none)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: target.root.appendingPathComponent("Recovery/Points").path).filter { $0.hasSuffix(".vanebackup") }.count, 1)
     }
+    func testBackupsLeaveOutSavedLoginIndexAndRestoreKeepsThisMacs() throws {
+        let source = try fixture(), target = try fixture()
+        let id = UUID()
+        let lastUsed = ProfileManager.defaultsKey("passwordsLastUsed", id)
+        let neverSaved = ProfileManager.defaultsKey("passwordsNeverSaved", id)
+        source.defaults.set(["bank.example\nalice": 1.0], forKey: lastUsed)
+        source.defaults.set(["mail.example"], forKey: neverSaved)
+        target.defaults.set(["local.example\nbob": 2.0], forKey: lastUsed)
+        let exported = try XCTUnwrap(PropertyListSerialization.propertyList(
+            from: source.library.currentPreferences(), format: nil) as? [String: Any])
+        XCTAssertNil(exported[lastUsed]); XCTAssertNil(exported[neverSaved])
+        let restore = BackupRestore(library: target.library)
+        try restore.prepare(source.library.capture(reason: .manual))
+        XCTAssertEqual(try restore.recoverAtLaunch(), .restored)
+        XCTAssertEqual(target.defaults.dictionary(forKey: lastUsed) as? [String: Double], ["local.example\nbob": 2.0])
+        XCTAssertNil(target.defaults.object(forKey: neverSaved))
+    }
     func testRestoreInvalidatesOldFallbacksAndInterruptedRestoreRollsThemBack() throws {
         for interrupted in [false, true] {
             let source = try fixture(), target = try fixture()

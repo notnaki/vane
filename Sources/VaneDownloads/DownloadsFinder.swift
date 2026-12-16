@@ -98,7 +98,16 @@ extension Downloads {
             markMissing(item)
             return
         }
-        NSWorkspace.shared.open(url)
+        openQuarantined(url, item)
+    }
+
+    /// Gatekeeper only checks a file that carries quarantine. Finishing a download stamps it,
+    /// but that can fail; stamp it again here, and if it still won't take, show the file in
+    /// Finder rather than open it unchecked (GHSA-3q55-53j5-c8rx).
+    private func openQuarantined(_ url: URL, _ item: Item) {
+        let stamped = (try? url.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties != nil
+            || Self.quarantine(url, source: item.source, page: nil, isPrivate: profileID == Profile.incognito.id)
+        if stamped { NSWorkspace.shared.open(url) } else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
     func revealFile(_ item: Item) {
@@ -127,7 +136,7 @@ extension Downloads {
             item.inspectedDestination = destinationRequest(item)
             saveList()
             if reveal { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            else { NSWorkspace.shared.open(url) }
+            else { openQuarantined(url, item) }
         }
     }
 }

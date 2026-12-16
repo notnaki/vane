@@ -70,9 +70,15 @@ package struct BackupLibrary: @unchecked Sendable {
     private static func isLocalExtensionState(_ key: String) -> Bool {
         localExtensionStateKeys.contains { isProfileKey(key, base: $0) }
     }
+    /// Which sites and usernames have saved logins. Passwords stay out of backups, so the
+    /// list of them does too; a restore keeps this Mac's (GHSA-3q55-53j5-c8rx).
+    static let savedLoginIndexKeys = ["passwordsLastUsed", "passwordsNeverSaved"]
+    static func isSavedLoginIndex(_ key: String) -> Bool {
+        savedLoginIndexKeys.contains { isProfileKey(key, base: $0) }
+    }
     func currentPreferences(includeLocal: Bool = false) throws -> Data {
         let all = defaults.persistentDomain(forName: domain) ?? [:]
-        let kept = includeLocal ? all : all.filter { !Self.isLocalPreference($0.key) }
+        let kept = includeLocal ? all : all.filter { !Self.isLocalPreference($0.key) && !Self.isSavedLoginIndex($0.key) }
         return try PropertyListSerialization.data(fromPropertyList: kept, format: .binary, options: 0)
     }
     func applyPreferences(_ data: Data, includeLocal: Bool = false) throws {
@@ -81,6 +87,7 @@ package struct BackupLibrary: @unchecked Sendable {
         }
         var incoming = includeLocal ? values : values.filter {
             !Self.isLocalPreference($0.key) && !Self.isRememberedSecurityDecision($0.key) && !Self.isLocalExtensionState($0.key)
+                && !Self.isSavedLoginIndex($0.key)
         }
         if !includeLocal {
             var connections = try aiConnections(incoming)
@@ -125,7 +132,7 @@ package struct BackupLibrary: @unchecked Sendable {
                 })
             }
             for (key, value) in defaults.persistentDomain(forName: domain) ?? [:]
-            where Self.isLocalPreference(key) || Self.isLocalExtensionState(key) {
+            where Self.isLocalPreference(key) || Self.isLocalExtensionState(key) || Self.isSavedLoginIndex(key) {
                 incoming[key] = value
             }
             for (key, value) in values where Self.isProfileKey(key, base: ExtensionHost.disabledKey) {
