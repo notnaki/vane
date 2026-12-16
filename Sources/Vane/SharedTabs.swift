@@ -324,13 +324,24 @@ import WebKit
         }
         if tab.presentationOwner != nil, let web = tab.existingWeb, web.window != nil,
            !web.isHiddenOrHasHiddenAncestor, !tab.suspended {
-            web.takeSnapshot(with: nil) { [weak tab, weak store, weak web] image, _ in
+            // The page moves on the snapshot or a deadline, whichever comes first: WebKit
+            // may never answer for a window ⌘N just covered, and waiting for it left the
+            // new window blank while the old one kept the page.
+            let handOff: @MainActor (NSImage?) -> Void = { [weak tab, weak store, weak web] image in
                 guard let tab, let store, let web,
                       tab.presentationGeneration == generation, tab.existingWeb === web,
                       TabStore.all.contains(where: { $0 === store }),
                       store.everyTab.contains(where: { $0 === tab }) else { return }
                 if let image { tab.windowSnapshot = image }
-                install(tab, in: store)
+                if tab.presentationOwner != store.windowID { install(tab, in: store) }
+            }
+            let configuration = WKSnapshotConfiguration()
+            configuration.afterScreenUpdates = false
+            web.takeSnapshot(with: configuration) { image, _ in
+                MainActor.assumeIsolated { handOff(image) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                MainActor.assumeIsolated { handOff(nil) }
             }
         } else {
             install(tab, in: store)
