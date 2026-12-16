@@ -22,16 +22,19 @@ import XCTest
             if let sameSite { properties[.sameSitePolicy] = sameSite.rawValue }
             return try XCTUnwrap(HTTPCookie(properties: properties))
         }
-        let jar = [try cookie("site", ".news.example.com"), try cookie("apex", "example.com", sameSite: .sameSiteNone),
+        let jar = [try cookie("site", ".news.example.com"), try cookie("apex", "example.com"),
                    try cookie("www", "www.example.com", sameSite: .sameSiteLax),
                    try cookie("strict", "example.com", sameSite: .sameSiteStrict),
-                   try cookie("bank", ".bank.test", sameSite: .sameSiteNone), try cookie("other", "evil-example.com"),
+                   try cookie("bank", ".bank.test"), try cookie("other", "evil-example.com"),
                    try cookie("lookalike", "example.com.evil.test"), try cookie("suffix", "co.uk")]
         XCTAssertEqual(Previews.speculative(jar, for: URL(string: "https://www.example.com/story")!).map(\.name),
-                       ["site", "apex", "www"])
+                       ["apex", "www"], "Not a sibling subdomain's")
         XCTAssertEqual(Previews.speculative(jar, for: URL(string: "http://bank.test/")!).map(\.name), ["bank"])
         XCTAssertEqual(Previews.speculative([try cookie("uk", ".bbc.co.uk"), try cookie("other", "shop.co.uk")],
                                             for: URL(string: "https://www.bbc.co.uk/news")!).map(\.name), ["uk"])
+        XCTAssertEqual(Previews.speculative([try cookie("shared", ".github.io"), try cookie("victim", "victim.github.io")],
+                                            for: URL(string: "https://evil.github.io/")!).map(\.name), ["shared"],
+                       "Another github.io site's cookies stay home")
     }
 
     func testAPreviewFollowsOnlyGetLoads() {

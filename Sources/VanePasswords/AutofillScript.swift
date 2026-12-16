@@ -1019,12 +1019,19 @@ import vane
           for (var el = frame; el; el = el.parentElement || (el.getRootNode() && el.getRootNode().host) || null) {
             var s = view.getComputedStyle(el);
             opacity *= parseFloat(s.opacity);
-            if (s.filter && s.filter !== 'none') return false;
+            // Only a filter that can hide or wash out the frame: a dark-mode invert() on
+            // <html> or a drop-shadow on a wrapper is ordinary.
+            if (s.filter && /opacity\\(|blur\\(|brightness\\(\\s*0*(\\.\\d+)?\\)|contrast\\(\\s*0*(\\.\\d+)?\\)/.test(s.filter)) return false;
           }
           if (!(opacity >= 0.9)) return false;
-          var root = frame.getRootNode();
-          var hit = (root.elementFromPoint ? root : frame.ownerDocument).elementFromPoint((left + right) / 2, (top + bottom) / 2);
-          return hit === frame;
+          // Most of it must be on top: a banner over one part is ordinary, a cover over the
+          // whole frame is not.
+          var root = frame.getRootNode(), at = root.elementFromPoint ? root : frame.ownerDocument, hits = 0;
+          var w = right - left, h = bottom - top;
+          [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].forEach(function (p) {
+            if (at.elementFromPoint(left + w * p[0], top + h * p[1]) === frame) hits++;
+          });
+          return hits >= 3;
         };
         var placement = function (source) {
           var chain = [], w = source;

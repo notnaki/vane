@@ -286,17 +286,18 @@ import SQLite3
         }
     }
 
-    func testAccessIsKeptOnlyForTheBrowsersFolderOrOneInsideHomeThatContainsIt() {
+    func testAccessIsKeptOnlyForExactlyTheBrowsersFolder() {
         let home = URL(fileURLWithPath: "/Users/import-access-test")
         let expected = home.appendingPathComponent("Library/Application Support/Google/Chrome")
         func accepts(_ path: String) -> Bool {
             ImportAccess.accepts(URL(fileURLWithPath: path), expected: expected, home: home)
         }
-        for path in ["Library/Application Support/Google/Chrome", "Library/Application Support/Google/Chrome/",
-                     "Library/Application Support/Google", "Library/Application Support", "Library"] {
+        for path in ["Library/Application Support/Google/Chrome", "Library/Application Support/Google/Chrome/"] {
             XCTAssertTrue(accepts(home.path + "/" + path), path)
         }
         for path in [home.path, "/Users", "/", home.path + "/Library/Application Support/Google/Chrome/Default",
+                     home.path + "/Library/Application Support/Google", home.path + "/Library/Application Support",
+                     home.path + "/Library",
                      home.path + "/Library/Application Support/Google/Chrome Beta",
                      home.path + "/Library/Application Support/Microsoft Edge",
                      "/Volumes/Backup/Library/Application Support/Google/Chrome"] {

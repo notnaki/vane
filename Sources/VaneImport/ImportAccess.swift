@@ -36,14 +36,13 @@ import vane
         return BrowserImport.chromiumVendors.first { $0.0 == browser }.map { support + $0.1 }
     }
 
-    /// The pick has to be the browser's folder or a folder that contains it, inside the home
-    /// folder. Anything else would not reach the data, and a pick of the whole home folder or
-    /// above would put back the broad standing access this replaces.
+    /// The pick has to be exactly the browser's folder (the panel opens on it). A folder inside
+    /// would not reach all the data, and one above (~/Library, Application Support) would keep
+    /// a standing grant to every other browser's data, which is what this replaces.
     nonisolated static func accepts(_ picked: URL, expected: URL, home: URL) -> Bool {
         func parts(_ url: URL) -> [String] { url.resolvingSymlinksInPath().standardizedFileURL.pathComponents }
-        let pick = parts(picked), want = parts(expected), base = parts(home)
-        return pick.count > base.count && pick.count <= want.count
-            && Array(want.prefix(pick.count)) == pick
+        let pick = parts(picked), base = parts(home)
+        return pick.count > base.count && Array(pick.prefix(base.count)) == base && pick == parts(expected)
     }
 
     nonisolated static func key(_ browser: String) -> String { "importAccess." + browser }

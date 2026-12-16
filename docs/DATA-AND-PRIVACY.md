@@ -158,7 +158,7 @@ which browsers are installed from their apps in /Applications and ~/Applications
 opening their data, and lists each one it may not read yet with **Allow Access…**. That
 opens the folder picker already showing the browser's data folder (for example
 `~/Library/Application Support/Google/Chrome`); choose **Allow** to let Vane read it. Vane
-accepts only that folder or one inside your home folder that contains it, and remembers the
+accepts only that exact folder, never a wider one, and remembers the
 choice, so later imports from that browser don't ask again. Safari's data also needs Full
 Disk Access. Vane then shows what it found before you confirm.
 If macOS blocks a location, Vane says so rather than importing nothing. Importing again

@@ -928,15 +928,17 @@ import WebKit
     // object here, so this holds Previews weakly — the same reason WeakHandler exists.
 
     /// A hover is not a visit: the page pointing here may be any site, so SameSite=Strict
-    /// cookies stay home, as they do for Chrome's prerendering from another site. Only the
-    /// destination's own site's cookies go at all: a preview is never a credentialed
-    /// request to a third site (a redirect, a frame, a script) the user did not point at.
+    /// cookies stay home, as they do for Chrome's prerendering from another site. Only cookies
+    /// the destination host itself would be sent go at all (RFC 6265 domain-match, not a
+    /// guessed registrable domain, so `evil.github.io` gets no `*.github.io` cookie): a
+    /// preview is never a credentialed request to a third site the user did not point at.
     nonisolated static func speculative(_ cookies: [HTTPCookie], for destination: URL) -> [HTTPCookie] {
-        cookies.filter { cookie in
+        guard let host = destination.host()?.lowercased() else { return [] }
+        return cookies.filter { cookie in
             guard cookie.sameSitePolicy != .sameSiteStrict else { return false }
-            var domain = cookie.domain
+            var domain = cookie.domain.lowercased()
             if domain.hasPrefix(".") { domain.removeFirst() }
-            return HTTPSOnly.sameSite(domain, destination)
+            return !domain.isEmpty && (host == domain || host.hasSuffix("." + domain))
         }
     }
 

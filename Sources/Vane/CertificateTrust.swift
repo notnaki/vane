@@ -345,17 +345,28 @@ extension CertificateTrust {
 
     /// `Strict-Transport-Security` from an https response whose certificate needed no
     /// exception (a header over a clicked-through certificate is ignored, per RFC 6797).
-    package static func noteHSTS(_ response: URLResponse, profileID: UUID, servedWithException: Bool) {
-        guard !servedWithException, let http = response as? HTTPURLResponse, let url = http.url, url.scheme?.lowercased() == "https",
+    package static func noteHSTS(_ response: URLResponse, profileID: UUID, servedWithException: @autoclosure () -> Bool) {
+        guard let http = response as? HTTPURLResponse, let url = http.url, url.scheme?.lowercased() == "https",
               let host = url.host()?.lowercased(), !host.isEmpty, !HTTPSOnly.isLocal(host),
               host.contains(where: \.isLetter),                                  // no IP literals
               let header = http.value(forHTTPHeaderField: "Strict-Transport-Security"),
               let policy = parseHSTS(header) else { return }
         let key = ProfileManager.defaultsKey(hstsKey, profileID)
         var stored = defaults.dictionary(forKey: key) ?? [:]
+        // Most responses only repeat what is stored: skip the exception scan and the write
+        // unless the entry appears, goes, changes scope or would last a day longer.
+        let old = stored[host] as? [String: Any], oldUntil = old?["until"] as? Double
+        if policy.maxAge > 0, let oldUntil, old?["subdomains"] as? Bool == policy.subdomains,
+           now().timeIntervalSince1970 + policy.maxAge - oldUntil < 86_400 { return }
+        if policy.maxAge <= 0, old == nil { return }
+        guard !servedWithException() else { return }
         let entry: [String: Any] = ["until": now().timeIntervalSince1970 + policy.maxAge, "subdomains": policy.subdomains]
         stored[host] = policy.maxAge > 0 ? entry : nil
         defaults.set(stored, forKey: key)
+    }
+
+    package static func forgetHSTS(profileID: UUID) {
+        defaults.removeObject(forKey: ProfileManager.defaultsKey(hstsKey, profileID))
     }
 
     nonisolated static func parseHSTS(_ header: String) -> (maxAge: TimeInterval, subdomains: Bool)? {

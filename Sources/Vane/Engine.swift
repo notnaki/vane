@@ -2839,9 +2839,8 @@ package struct TitleReveal: Equatable, Sendable {
         if navigationResponse.isForMainFrame { navigationState.receivedResponse = true }
         let http = navigationResponse.response as? HTTPURLResponse
         // Private browsing leaves no trace, HSTS included. The exception scan runs only
-        // for a response that carries the header.
-        if !isPrivate, let http, http.value(forHTTPHeaderField: "Strict-Transport-Security") != nil,
-           let url = http.url, let host = url.host() {
+        // when the stored entry would change (see `noteHSTS`).
+        if !isPrivate, let http, let url = http.url, let host = url.host() {
             CertificateTrust.noteHSTS(http, profileID: profileID,
                                       servedWithException: CertificateTrust.servedWithException(host: host, port: url.port ?? 443, in: self))
         }

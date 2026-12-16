@@ -70,9 +70,10 @@ package struct BackupLibrary: @unchecked Sendable {
     private static func isLocalExtensionState(_ key: String) -> Bool {
         localExtensionStateKeys.contains { isProfileKey(key, base: $0) }
     }
-    /// Which sites and usernames have saved logins. Passwords stay out of backups, so the
-    /// list of them does too; a restore keeps this Mac's (GHSA-3q55-53j5-c8rx).
-    static let savedLoginIndexKeys = ["passwordsLastUsed", "passwordsNeverSaved"]
+    /// Which sites and usernames have saved logins: passwords stay out of backups, so the
+    /// list of them does too. And which sites sent HSTS, a list of sites visited. A restore
+    /// keeps this Mac's (GHSA-3q55-53j5-c8rx).
+    static let savedLoginIndexKeys = ["passwordsLastUsed", "passwordsNeverSaved", CertificateTrust.hstsKey]
     static func isSavedLoginIndex(_ key: String) -> Bool {
         savedLoginIndexKeys.contains { isProfileKey(key, base: $0) }
     }
