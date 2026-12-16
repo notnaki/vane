@@ -1213,7 +1213,14 @@ private struct PaletteSuggestionWatch: View, Equatable {
         .onDisappear {
             acceptingInput = false
             spaceCatalog.cancel()
-            if store.palette == nil { store.clearSuggestions() }
+            guard store.palette == nil else { return }
+            store.clearSuggestions()
+            // Row actions capture this view, which holds these same @State boxes: a cycle that
+            // kept every closed bar's state, and its subscription to each open tab, alive.
+            rows = []
+            heldSuggestions = []
+            layout = Feel03PaletteLayout()
+            tabs.watch([Tab]())
         }
         .onExitCommand { close() }
         .onReceive(store.palettePublisher) { presented in

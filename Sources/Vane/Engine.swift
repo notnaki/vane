@@ -1537,29 +1537,14 @@ package struct TitleReveal: Equatable, Sendable {
             linkView.canOpenSplit = nil
             linkView.saveLink = nil
         }
-        old.configuration.userContentController.removeScriptMessageHandler(
-            forName: LinkContextWebView.messageName, contentWorld: LinkContextWebView.world)
-        old.configuration.userContentController.removeScriptMessageHandler(forName: SiteBoostScripts.messageName, contentWorld: SiteBoostScripts.world)
-        old.configuration.userContentController.removeScriptMessageHandler(forName: ChromeWebStorePage.messageName, contentWorld: ChromeWebStorePage.world)
         DevicesHooks.detach(old)
-        old.configuration.userContentController.removeScriptMessageHandler(
-            forName: DraftProtection.messageName, contentWorld: DraftProtection.world)
         old.uiDelegate = nil
         old.navigationDelegate = nil
-        old.configuration.userContentController.removeScriptMessageHandler(
-            forName: "vanepw", contentWorld: Autofill.world)
-        old.configuration.userContentController.removeScriptMessageHandler(
-            forName: Previews.messageName, contentWorld: Previews.world)
-        old.configuration.userContentController.removeScriptMessageHandler(
-            forName: PictureInPicture.messageName, contentWorld: PictureInPicture.world)
-        old.configuration.userContentController.removeScriptMessageHandler(forName: MeetCall.messageName, contentWorld: MeetCall.world)
-        old.configuration.userContentController.removeScriptMessageHandler(forName: TabAudio.messageName, contentWorld: TabAudio.world)
-        old.configuration.userContentController.removeScriptMessageHandler(forName: MediaTray.messageName)
-        old.configuration.userContentController.removeScriptMessageHandler(forName: StatusBar.messageName, contentWorld: StatusBar.world)
-        old.configuration.userContentController.removeScriptMessageHandler(forName: LiveFavicon.messageName, contentWorld: LiveFavicon.world)
+        // Every handler, not a list of names: WebKit's handler delegate retains its controller,
+        // so one left registered (Notifications' bridge was) kept the controller, its ~30
+        // scripts and their source alive after every close and every suspension.
+        old.configuration.userContentController.removeAllScriptMessageHandlers()
         LiveFavicon.forget(self)
-        old.configuration.userContentController.removeScriptMessageHandler(
-            forName: PageFocus.messageName, contentWorld: PageFocus.world)
         if let host = old.superview as? WebHost { host.remove(old) }
         else { old.removeFromSuperview() }
         // Explicitly stop the WebKit page before dropping our final ownership edge.
