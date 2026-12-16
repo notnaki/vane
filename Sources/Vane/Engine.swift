@@ -489,8 +489,12 @@ package struct TitleReveal: Equatable, Sendable {
     /// would carry it (`HTTPSOnly.request(upgrading:)`), or dropped. Other schemes are dropped too.
     private func leaveExtensionPage(sending request: URLRequest, from source: String?) {
         guard let url = request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              var handoff = HTTPSOnly.request(upgrading: request, to: url, from: source),
               leaveExtensionPage(for: url) else { return }
+        // A body to another site is not sent again: say so, as an HTTPS-Only upgrade does.
+        guard var handoff = HTTPSOnly.request(upgrading: request, to: url, from: source) else {
+            show(HTTPSOnly.refuseUnsendable(url, profileID: profileID), in: web)
+            return
+        }
         handoff.timeoutInterval = request.timeoutInterval
         expectNavigation(web.load(handoff))
     }
@@ -3372,6 +3376,13 @@ package struct TitleReveal: Equatable, Sendable {
         if !gesture {
             guard scriptPopupAllowed(action.request.url, from: action.sourceFrame, in: w) else { return nil }
             gesture = true
+        }
+        // An extension tab's pop-up would be built from the extension's configuration and
+        // never leave it, so past the blocker one to another site opens as an ordinary tab beside this one.
+        if let context = extensionPageContext,
+           let url = action.request.url, !ExtensionHost.ownsPage(url, context: context) {
+            if ["http", "https"].contains(url.scheme?.lowercased() ?? "") { onOpenBeside?(url, true) }
+            return nil
         }
         // A site's Allow lets it open without a click, not take the keyboard: one that opens
         // while you type in the address bar or a sheet must not catch the rest of it.
