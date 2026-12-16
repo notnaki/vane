@@ -116,21 +116,17 @@ import WebKit
     /// The preview delegate's whole navigation decision, including the transport policy
     /// it hands WebKit, so the applied preferences are testable without a private bridge.
     ///
-    /// A hover is not a click: only plain GET loads are followed, never a form, and the main
-    /// frame never leaves `site` (the previewed destination). A page that tries to go
-    /// somewhere else is simply not followed; the card keeps whatever it already painted.
+    /// A hover is not a click: only plain GET loads are followed, never a form or a POST.
+    /// Other sites may load (a `t.co` hop, a frame), but the preview's store holds only the
+    /// previewed destination's cookies, so they load signed out (`speculative`).
     static func navigationPolicy(_ url: URL?, profileID: UUID?,
                                  preferences: WKWebpagePreferences,
-                                 method: String? = "GET", type: WKNavigationType = .other,
-                                 mainFrame: Bool = true, site: URL? = nil) -> WKNavigationActionPolicy {
+                                 method: String? = "GET", type: WKNavigationType = .other) -> WKNavigationActionPolicy {
         // Internal cancellation unloads the document while keeping the reusable view.
         if url?.absoluteString == "about:blank" { return .allow }
         guard let url, let profileID else { return .cancel }
         guard (method ?? "GET").uppercased() == "GET",
               type != .formSubmitted, type != .formResubmitted else { return .cancel }
-        if mainFrame {
-            guard let site, HTTPSOnly.sameSite(site.host(), url) else { return .cancel }
-        }
         // WebKit also enforces upgrades through server redirects, without silently
         // retrying plaintext if TLS fails. No preview can grant an HTTP exception.
         preferences.preferredHTTPSNavigationPolicy = httpsPolicy(url, profileID: profileID)
@@ -209,8 +205,6 @@ import WebKit
     /// What `current` is about, so re-entering the same link mid-load is a no-op instead of
     /// a restart.
     private var showing: String?
-    /// The url actually loaded for `showing`: the site its main frame may not leave.
-    private var site: URL?
     private weak var source: Tab?
 
     private let snapshotCapture: @MainActor (WKWebView) async -> NSImage?
@@ -383,7 +377,6 @@ import WebKit
             guard !Task.isCancelled, self.latest == id, Previews.enabled,
                   !BatterySaver.shared.isActive else { return }
             web.customUserAgent = ActAsChrome.userAgent(for: url, profileID: tab.profileID, isPrivate: tab.isPrivate)
-            self.site = target
             self.navigation = web.load(URLRequest(url: target))
             if !tab.isPrivate { self.monitorSession(id) }
             self.paintTask = Task(priority: .background) { [weak self] in await self?.paint(id: id, web: web) }
@@ -429,7 +422,6 @@ import WebKit
     private func stop() {
         latest += 1
         showing = nil
-        site = nil
         source = nil
         settled = false
         domReady = false
@@ -978,16 +970,14 @@ import WebKit
         func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!,
                      withError e: Error) { owner?.failed(w, navigation: n) }
 
-        /// A preview follows same-site GET loads and redirects and nothing else. No mailto:, no custom scheme
+        /// A preview follows GET loads and redirects and nothing else. No mailto:, no custom scheme
         /// handing the click to another app, no popup.
         func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
                      preferences: WKWebpagePreferences,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
             let policy = Previews.navigationPolicy(action.request.url, profileID: owner?.source?.profileID,
                                                    preferences: preferences, method: action.request.httpMethod,
-                                                   type: action.navigationType,
-                                                   mainFrame: action.targetFrame?.isMainFrame ?? true,
-                                                   site: owner?.site)
+                                                   type: action.navigationType)
             decisionHandler(policy, preferences)
         }
 

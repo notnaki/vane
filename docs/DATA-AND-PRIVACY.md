@@ -299,7 +299,7 @@ connections are below; the [privacy policy](../PRIVACY.md) lists them all.
 | [Filter subscriptions](INTEGRATIONS.md#content-blocking-and-filter-subscriptions) | A request for each list URL you add, without cookies | Built-in list only |
 | [GitHub Live Folders](INTEGRATIONS.md#github-live-folders) | Requests to GitHub with your token | Off until you create one |
 | Chrome Web Store extensions | The extension ID to Google, without cookies, at install and in a daily update check | Only for store extensions you install |
-| Link and favourite previews | Hovering loads the linked page, or the GitHub, Gmail or Calendar page, with your cookies. A link preview sends only that site's own cookies (never SameSite=Strict ones), submits no forms and does not follow the page to another site. Favourite previews also refresh in the background. | On |
+| Link and favourite previews | Hovering loads the linked page, or the GitHub, Gmail or Calendar page, with your cookies. A link preview sends only that site's own cookies (never SameSite=Strict ones), sends no forms or POSTs, and any other site it reaches loads signed out. Favourite previews also refresh in the background. | On |
 | iCloud sync | The categories you choose | Off |
 | [Translate Page](FEATURES.md#translate-page) | Nothing: translation runs on device | Offered for pages in other languages |
 

@@ -34,29 +34,21 @@ import XCTest
                                             for: URL(string: "https://www.bbc.co.uk/news")!).map(\.name), ["uk"])
     }
 
-    func testAPreviewFollowsOnlySameSiteGetLoads() {
-        let profile = UUID(), site = URL(string: "https://example.com/story")!
-        func policy(_ raw: String, method: String? = "GET", type: WKNavigationType = .other,
-                    mainFrame: Bool = true, site: URL? = site) -> WKNavigationActionPolicy {
+    func testAPreviewFollowsOnlyGetLoads() {
+        let profile = UUID()
+        func policy(_ raw: String, method: String? = "GET", type: WKNavigationType = .other) -> WKNavigationActionPolicy {
             Previews.navigationPolicy(URL(string: raw), profileID: profile, preferences: WKWebpagePreferences(),
-                                      method: method, type: type, mainFrame: mainFrame, site: site)
+                                      method: method, type: type)
         }
         XCTAssertEqual(policy("https://example.com/story"), .allow, "The previewed load itself")
-        XCTAssertEqual(policy("https://www.example.com/story?amp=1"), .allow, "A same-site redirect to www")
-        XCTAssertEqual(policy("https://m.example.com/"), .allow)
+        XCTAssertEqual(policy("https://www.example.com/story?amp=1"), .allow, "A redirect")
         XCTAssertEqual(policy("https://example.com/next", type: .linkActivated), .allow)
-        XCTAssertEqual(policy("https://bank.test/transfer?to=attacker"), .cancel,
-                       "A redirect or script navigation to another site is not followed")
-        XCTAssertEqual(policy("https://example.com.evil.test/"), .cancel)
-        XCTAssertEqual(policy("https://example.com/next", site: nil), .cancel, "No previewed site, no main-frame load")
+        XCTAssertEqual(policy("https://news.example/article"), .allow,
+                       "Another site loads, signed out: the store holds only the destination's cookies")
         XCTAssertEqual(policy("https://example.com/post", method: "POST"), .cancel, "A POST is never sent from a hover")
         XCTAssertEqual(policy("https://example.com/form", type: .formSubmitted), .cancel)
         XCTAssertEqual(policy("https://example.com/form", type: .formResubmitted), .cancel)
-        XCTAssertEqual(policy("https://bank.test/post", method: "POST", mainFrame: false), .cancel,
-                       "A frame may not submit either")
-        XCTAssertEqual(policy("https://ads.test/frame", mainFrame: false), .allow,
-                       "Third-party frames load, without the user's cookies for them")
-        XCTAssertEqual(policy("about:blank", method: "POST", site: nil), .allow, "Internal unloads stay allowed")
+        XCTAssertEqual(policy("about:blank", method: "POST"), .allow, "Internal unloads stay allowed")
     }
 
     func testChangedAISettingsRejectCachedSummaryOnRehover() {
