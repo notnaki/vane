@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import WebKit
 import VaneCore
 
@@ -46,9 +47,25 @@ import VaneCore
         ProfileManager.defaultsKey(exceptionsKey, profileID)
     }
 
+    /// Stored as host → "expiry|HMAC", sealed like certificate exceptions with a key only this
+    /// app's keychain holds, and lasting as long (a week). Anything else writing Vane's
+    /// preferences cannot add one, and an old unsealed list is simply not read
+    /// (GHSA-3q55-53j5-c8rx).
+    private static func seal(_ host: String, profileID: UUID, until expiry: Int) -> String {
+        "\(expiry)|" + Data(HMAC<SHA256>.authenticationCode(for: Data("\(key(profileID))|\(host)|\(expiry)".utf8),
+                                                           using: LocalSecret.key("https-only-exceptions"))).base64EncodedString()
+    }
+
+    private static func stored(_ profileID: UUID) -> [String: String] {
+        let now = CertificateTrust.now().timeIntervalSince1970
+        return ((defaults.dictionary(forKey: key(profileID)) as? [String: String]) ?? [:]).filter { host, value in
+            guard let bar = value.firstIndex(of: "|"), let expiry = Int(value[..<bar]), Double(expiry) > now else { return false }
+            return seal(host, profileID: profileID, until: expiry) == value
+        }
+    }
+
     package static func exceptions(profileID: UUID = ProfileManager.activeProfileID) -> [String] {
-        profileID == Profile.incognito.id ? incognitoExceptions
-            : (defaults.array(forKey: key(profileID)) as? [String]) ?? []
+        profileID == Profile.incognito.id ? incognitoExceptions : stored(profileID).keys.sorted()
     }
 
     package static func isExcepted(host: String, profileID: UUID = ProfileManager.activeProfileID) -> Bool {
@@ -62,20 +79,24 @@ import VaneCore
     package static func allow(host: String, profileID: UUID = ProfileManager.activeProfileID) {
         let h = canonical(host)
         guard !h.isEmpty else { return }
-        var list = exceptions(profileID: profileID)
-        guard !list.contains(h) else { return }
-        list.append(h)
-        if profileID == Profile.incognito.id { incognitoExceptions = list }
-        else { defaults.set(list, forKey: key(profileID)) }
+        if profileID == Profile.incognito.id {
+            if !incognitoExceptions.contains(h) { incognitoExceptions.append(h) }
+            return
+        }
+        var all = stored(profileID)
+        all[h] = seal(h, profileID: profileID,
+                      until: Int(CertificateTrust.now().timeIntervalSince1970 + CertificateTrust.lifetime))
+        defaults.set(all, forKey: key(profileID))
     }
 
     /// Exact host, never a suffix match: an exception for `example.com` must not cover
     /// `evil.example.com`, and forgetting one must not take the other down with it.
     package static func forget(host: String, profileID: UUID = ProfileManager.activeProfileID) {
         let h = canonical(host)
-        let list = exceptions(profileID: profileID).filter { $0 != h }
-        if profileID == Profile.incognito.id { incognitoExceptions = list }
-        else { defaults.set(list, forKey: key(profileID)) }
+        if profileID == Profile.incognito.id { incognitoExceptions.removeAll { $0 == h }; return }
+        var all = stored(profileID)
+        all[h] = nil
+        defaults.set(all, forKey: key(profileID))
     }
 
     /// nil profile means every profile — what the "forget everything" menu item wants.
