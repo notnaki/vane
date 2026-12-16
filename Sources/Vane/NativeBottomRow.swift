@@ -177,7 +177,9 @@ struct NativeFooterEnvironment: Equatable {
     }
 
     // The row's bare ground drags the window, as the SwiftUI row's empty stack let it.
+    // Hidden, the sidebar keeps its native frame over the page (see `NativeAddressPillView`).
     override func hitTest(_ point: NSPoint) -> NSView? {
+        if environment.inSidebar && LibrarySidebarCover.hidesSidebar(in: window) { return nil }
         let hit = super.hitTest(point)
         return hit === self ? nil : hit
     }
