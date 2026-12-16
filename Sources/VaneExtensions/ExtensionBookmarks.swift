@@ -6,8 +6,8 @@ import vane
 @MainActor enum ExtensionBookmarksAPI {
     nonisolated static let script = #"""
         if (declared.has('bookmarks') && typeof api.bookmarks?.getTree !== 'function') {
-          const call = (op, args = {}) => ask('bookmarks.' + op, args);
           const on = feed('bookmarks.watch');
+          const call = (op, args = {}) => on.settled().then(() => ask('bookmarks.' + op, args));
           const plain = value => JSON.parse(JSON.stringify(value ?? {}));
           Object.defineProperty(api, 'bookmarks', {configurable: true, value: {
             get(ids, callback) { return answer(call('get', {ids: [ids].flat().map(String)}), callback); },
