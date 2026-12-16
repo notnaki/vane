@@ -29,20 +29,54 @@ package actor LocalSuggestionReader {
         return Self.read(db, query: query, limit: limit, scopedTo: engine)
     }
 
+    // This connection is read-only. SQLite changes its data_version when another
+    // connection commits, including sync, imports, retitles and history removals.
+    private var frequentCache: (version: Int64, limit: Int, sites: [Suggestion])?
+
+    private func dataVersion(_ db: OpaquePointer) -> Int64? {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA data_version", -1, &statement, nil) == SQLITE_OK,
+              let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return sqlite3_column_int64(statement, 0)
+    }
+
     func frequentSites(limit: Int) -> [Suggestion] {
-        guard connect(), let db else { return [] }
+        guard limit > 0, connect(), let db else { return [] }
         defer { sqlite3_progress_handler(db, 0, nil, nil) }
-        var sites: [Suggestion] = []
-        Self.rows(db, sql: """
-            -- Bound work before grouping. visits_at supplies the latest rows in order.
-            SELECT url, title, MAX(at) FROM (
-                SELECT url, title, at FROM visits ORDER BY at DESC LIMIT 2048
-            )
-            WHERE url LIKE 'https://%' OR url LIKE 'http://%'
-            GROUP BY url ORDER BY COUNT(*) DESC, MAX(at) DESC LIMIT ?2
-            """, pattern: "", limit: limit) {
-            sites.append(Suggestion(url: Self.text($0, 0), title: Self.text($0, 1), bookmarked: false))
+        guard let version = dataVersion(db) else { return [] }
+        if let cached = frequentCache, cached.version == version, cached.limit >= limit {
+            return Array(cached.sites.prefix(limit))
         }
+        frequentCache = nil
+        // Aggregate on the covering (url, at) index. Fetch titles only for winners.
+        let sql = """
+            SELECT ranked.url, (
+                SELECT title FROM visits WHERE url = ranked.url
+                ORDER BY at DESC, id DESC LIMIT 1
+            )
+            FROM (
+                SELECT url, COUNT(*) AS hits, MAX(at) AS latest FROM visits
+                WHERE url LIKE 'https://%' OR url LIKE 'http://%'
+                GROUP BY url ORDER BY hits DESC, latest DESC, url LIMIT ?1
+            ) AS ranked
+            ORDER BY ranked.hits DESC, ranked.latest DESC, ranked.url
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, Int64(limit))
+        var sites: [Suggestion] = []
+        var result = sqlite3_step(statement)
+        while result == SQLITE_ROW {
+            guard !Task.isCancelled else { return [] }
+            sites.append(Suggestion(url: Self.text(statement, 0), title: Self.text(statement, 1), bookmarked: false))
+            result = sqlite3_step(statement)
+        }
+        guard result == SQLITE_DONE, !Task.isCancelled, dataVersion(db) == version else { return [] }
+        frequentCache = (version, limit, sites)
         return sites
     }
 

@@ -24,7 +24,7 @@ import SQLite3
         XCTAssertEqual(sites.map(\.title), ["Recent"])
     }
 
-    func testToolbarSitesBoundHistoryBeforeCounting() async throws {
+    func testToolbarSitesRankAllHistoryAndInvalidateOnWrites() async throws {
         let (store, db) = try fixture()
         let sql = """
             WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 5000)
@@ -34,7 +34,19 @@ import SQLite3
             """
         XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
         let sites = await store.frequentSites(limit: 24)
-        XCTAssertEqual(sites.map(\.url), ["https://recent.example/"])
+        XCTAssertEqual(sites.map(\.url), ["https://old.example/", "https://recent.example/"])
+        let first = await store.frequentSites(limit: 1)
+        XCTAssertEqual(first.map(\.url), ["https://old.example/"])
+        XCTAssertTrue(store.forget(url: "https://old.example/"))
+        let remaining = await store.frequentSites(limit: 24)
+        XCTAssertEqual(remaining.map(\.url), ["https://recent.example/"])
+        XCTAssertTrue(store.clearHistory())
+        let cleared = await store.frequentSites(limit: 24)
+        XCTAssertTrue(cleared.isEmpty)
+        let url = try XCTUnwrap(URL(string: "https://new.example/"))
+        XCTAssertEqual(store.record([(url, "New", Date())]), 1)
+        let added = await store.frequentSites(limit: 24)
+        XCTAssertEqual(added.map(\.title), ["New"])
     }
 
     func testTitleUsesBestScoreThenNewestMatchingTimestampThenVisitIdentity() throws {

@@ -203,6 +203,8 @@ package struct BookmarkImportResult: Equatable, Sendable {
     private let connection: StoreConnection
     private let writer: StoreBulkWriter
     private let suggestionReader: LocalSuggestionReader
+    // Never queue keystroke suggestions behind a cold history aggregation.
+    private let frequentReader: LocalSuggestionReader
     private let historyReader: LocalSuggestionReader
     private let bookmarkReader: LocalSuggestionReader?
     private var imports = 0
@@ -242,6 +244,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         connection = StoreConnection(path: path)
         writer = StoreBulkWriter(path: path)
         suggestionReader = LocalSuggestionReader(path: path)
+        frequentReader = LocalSuggestionReader(path: path)
         historyReader = LocalSuggestionReader(path: path)
         bookmarkReader = requested == ":memory:" ? nil : LocalSuggestionReader(path: path)
         if retired {
@@ -717,7 +720,8 @@ package struct BookmarkImportResult: Equatable, Sendable {
     func frequentSites(limit: Int) async -> [Suggestion] {
         // A queued history deletion may not be visible on the reader connection yet.
         guard !hasPendingWrites else { return [] }
-        return await suggestionReader.frequentSites(limit: limit)
+        let sites = await frequentReader.frequentSites(limit: limit)
+        return hasPendingWrites ? [] : sites
     }
 
     func suggestAsync(_ query: String, limit: Int = 8, scopedTo engine: SearchEngine? = nil) async -> [Suggestion] {
