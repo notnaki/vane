@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import WebKit
 import XCTest
 @testable import vane
 
@@ -25,6 +26,30 @@ import XCTest
             SharedTabs.release(tabs)
         }
         return (store, tabs)
+    }
+
+    /// A script message handler left registered retains its controller inside WebKit, and
+    /// with it every script the tab ran: one per closed or suspended tab, for good.
+    func testTearDownReleasesTheContentController() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        var tab: Tab? = Tab(isPrivate: true, profileID: Profile.incognito.id)
+        weak var web: WKWebView?
+        weak var controller: WKUserContentController?
+        autoreleasepool {
+            web = tab?.web
+            controller = web?.configuration.userContentController
+            tab?.tearDown()
+            tab = nil
+            // The shared process pool holds its last page's controller until the next page
+            // is made; only a controller held past that is leaked.
+            let next = Tab(isPrivate: true, profileID: Profile.incognito.id)
+            _ = next.web
+            next.tearDown()
+        }
+        XCTAssertNil(tab)
+        try await compatibilityWait { web == nil }
+        try await compatibilityWait { controller == nil }
     }
 
     func testRetiredParkedTabCannotResumeFromALateCallback() {
