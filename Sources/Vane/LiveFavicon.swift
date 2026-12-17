@@ -50,6 +50,10 @@ enum LiveFavicon {
     @MainActor static func receive(_ message: WKScriptMessage, tab: Tab) {
         guard message.frameInfo.isMainFrame, let href = message.body as? String,
               let url = URL(string: href), let page = tab.currentURL else { return }
+        // A page that swaps its icon while it loads (GitHub's colour-scheme icon) would
+        // show that icon until didFinish's `Favicons.load` puts the row's own back: a
+        // visible blink. Before load is `Favicons.load`'s job; this one follows after.
+        guard !tab.loading else { return }
         latest[tab.id] = href
         let key = "\(tab.id.uuidString)|\(href)" as NSString
         if let image = decoded.object(forKey: key) {
