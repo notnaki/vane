@@ -130,34 +130,6 @@ import XCTest
         }
     }
 
-    func testToolbarReportsFullAddressSlotInWindowCoordinates() {
-        let store = fixture()
-        store.current = store.tabs[0].id
-        let host = NSHostingView(rootView:
-            MainToolbarRow(spacing: 8) {
-                Color.clear.frame(width: 92, height: 24)
-                AddressPill(store: store, tab: store.active, plain: true, actions: false)
-            }
-            .frame(width: 900, height: 36)
-            .padding(.leading, 200)
-        )
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 36),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        store.window = window
-        window.contentView = host
-        defer { window.contentView = nil; store.window = nil }
-        host.layoutSubtreeIfNeeded()
-        let deadline = Date().addingTimeInterval(1)
-        while store.toolbarAddress.frame.isEmpty && Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-        }
-        let frame = store.toolbarAddress.frame
-        XCTAssertEqual(frame.midX, 650, accuracy: 1)
-        XCTAssertEqual(frame.midY, 18, accuracy: 1)
-        XCTAssertEqual(frame.width, 700, accuracy: 1)
-    }
-
     /// Follows the selected tab by itself: the prompt with no page, the host with one, and
     /// what the keyboard endpoint says and does about it.
     func testFollowsTheSelectedTabAndOpensTheCommandBar() {

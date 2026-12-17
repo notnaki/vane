@@ -30,6 +30,15 @@ final class SpaceStripLayoutTests: XCTestCase {
         XCTAssertEqual(ToolbarSpacePlacement(leads: false, docked: false, peeking: false, library: false), .absent)
     }
 
+    @MainActor func testAddressSlotCentersBetweenUnequalGroups() {
+        let row = MainToolbarRow(spacing: 8)
+        for (lead, trail) in [(92, 48), (48, 92)] {
+            let frame = row.addressSlot(width: 900, lead: CGFloat(lead), trail: CGFloat(trail))
+            XCTAssertEqual(frame.midX, 450)
+            XCTAssertEqual(frame.width, 700)
+        }
+    }
+
     @MainActor func testSpaceChipDoesNotCrowdOutTheAddress() {
         let row = MainToolbarRow(spacing: 8)
         let slot = row.addressSlot(width: 764, lead: 380, trail: 210)

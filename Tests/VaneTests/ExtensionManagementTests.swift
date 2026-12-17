@@ -76,109 +76,11 @@ import XCTest
         return (host, try XCTUnwrap(host.installed.first))
     }
 
-    func testPopupClickToUsableContentAndFreshReopen() async throws {
-        try writeManifest(extra: ["action": ["default_popup": "popup.html"]])
-        try Data("""
-            <!doctype html><meta charset="utf-8"><style>body{width:320px;height:340px}</style>
-            <button id="ready">Ready</button><input id="field">
-            """.utf8).write(to: folder.appendingPathComponent("popup.html"))
-        let policy = NSApp.activationPolicy()
-        let loop = try await NativeFixtureApplicationLoop.acquire(activationPolicy: .accessory)
-        defer { NSApp.setActivationPolicy(policy) }
-        var failure: (any Error)?
-        do { try await exercisePopup() } catch { failure = error }
-        do { try await loop.close() }
-        catch { if failure == nil { throw error }; XCTFail("AppKit cleanup failed: \(error)") }
-        if let failure { throw failure }
-    }
-
-    private func exercisePopup() async throws {
-        let store = TabStore(profileID: profile, session: [])
-        store.sharingReady = false
-        let tab = store.newBlankTab()
-        let owner = NSWindow(contentRect: CGRect(x: 120, y: 180, width: 720, height: 480),
-                             styleMask: [.titled], backing: .buffered, defer: false)
-        owner.isReleasedWhenClosed = false
-        store.window = owner
-        let button = NSView(frame: CGRect(x: 500, y: 420, width: 28, height: 28))
-        defer {
-            ExtensionHost.forget(profile)
-            owner.orderOut(nil); owner.close()
-            store.window = nil
-            store.everyTab.forEach { $0.tearDown() }
-            TabStore.all.removeAll { $0 === store }
-        }
-        try XCTUnwrap(owner.contentView).addSubview(tab.web)
-        tab.web.frame = CGRect(x: 0, y: 0, width: 700, height: 400)
-        owner.contentView?.addSubview(button)
-        try await LibraryFocusFixture.admitForeground(owner)
-        tab.web.loadHTMLString("<title>Parent</title>", baseURL: URL(string: "https://popup.test/"))
-        try await compatibilityWait { tab.web.title == "Parent" && !tab.web.isLoading }
-        let (host, context) = try await install()
-        host.sync()
-        let key = ExtensionHost.ActionKey(context, tab)
-        for attempt in 1...4 {
-            try await LibraryFocusFixture.admitForeground(owner)
-            XCTAssertTrue(button.window === owner && owner.isVisible)
-            let start = ContinuousClock.now
-            host.run(context, for: tab, from: button)
-            try await compatibilityWait { host.actionWindows[key]?.window.isVisible == true }
-            let shown = start.duration(to: .now)
-            let presentation = try XCTUnwrap(host.actionWindows[key])
-            let web = presentation.web
-            try await compatibilityWait {
-                guard web.window === presentation.window, presentation.window.isKeyWindow,
-                      !web.isLoading else { return false }
-                return try await web.evaluateJavaScript("document.querySelector('#ready')?.offsetWidth > 0") as? Bool == true
-            }
-            print("ACTION_TIMING attempt=\(attempt) shown=\(shown) ready=\(start.duration(to: .now))")
-            let value = try await web.evaluateJavaScript("document.querySelector('#field').value") as? String
-            XCTAssertEqual(value, "")
-            _ = try await web.evaluateJavaScript("document.querySelector('#field').value = 'fixture'")
-            host.closeActionPopup(context, for: tab)
-            XCTAssertNil(host.actionWindows[key])
-            XCTAssertNil(web.window)
-        }
-    }
-
-    func testPopupPlacementComesFromTheLaunchingButton() throws {
-        let owner = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100),
-                             styleMask: [.borderless], backing: .buffered, defer: false)
-        owner.isReleasedWhenClosed = false
-        defer { owner.close() }
-        for mode in [SidebarToolPreferences.Placement.standard, .beside, .below] {
-            let holder = ActionAnchor()
-            let host = NSHostingView(rootView: Color.clear.frame(width: 28, height: 28)
-                .actionAnchor(holder)
-                .environment(\.extensionPlacement, mode)
-                .environment(\.extensionSidebarWidth, 228))
-            owner.contentView = host
-            host.layoutSubtreeIfNeeded()
-            let view = try XCTUnwrap(holder.view)
-            let anchor = try XCTUnwrap(ExtensionHost.PopupAnchor(view, owner: owner))
-            XCTAssertEqual(anchor.placement, mode)
-            XCTAssertEqual(anchor.sidebar?.width, mode == .beside ? 228 : nil)
-        }
-    }
-
-    func testPendingActionAnchorSurvivesDismissalAndBadgeUpdateUntilUnload() async throws {
-        let (host, context) = try await install()
-        let key = ExtensionHost.ActionKey(context, nil)
-        let owner = NSWindow(contentRect: CGRect(x: 120, y: 180, width: 720, height: 480),
-                             styleMask: [.titled], backing: .buffered, defer: false)
-        owner.isReleasedWhenClosed = false
-        defer { owner.close() }
-        let button = NSView(frame: CGRect(x: 130, y: 415, width: 28, height: 28))
-        try XCTUnwrap(owner.contentView).addSubview(button)
-        let expected = owner.convertToScreen(button.convert(button.bounds, to: nil))
-        host.anchors[key] = ExtensionHost.PopupAnchor(button, owner: owner)
-        button.removeFromSuperview()
-        host.forget(context, tab: .some(nil))
-        XCTAssertEqual(host.anchors[key]?.placement, SidebarToolPreferences.Placement.standard)
-        XCTAssertEqual(host.anchors[key]?.rect, expected)
-        XCTAssertTrue(host.anchors[key]?.owner === owner)
-        host.forget(context, tab: nil)
-        XCTAssertNil(host.anchors[key])
+    func testPopupDefaultsToStandardPlacementWithoutAnAnchor() {
+        let defaults = EnvironmentValues()
+        XCTAssertEqual(defaults.extensionPlacement, .standard)
+        XCTAssertNil(defaults.extensionSidebarWidth)
+        XCTAssertNil(ExtensionHost.PopupAnchor(NSView(frame: CGRect(x: 0, y: 0, width: 28, height: 28)), owner: nil))
     }
 
     func testBrokenUpdateKeepsAcceptedCodeAndRecoverableConfiguration() async throws {

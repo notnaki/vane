@@ -71,8 +71,6 @@ import XCTest
         let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 760, height: 480),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        // Match the SwiftUI fixture's forced light scheme on dark macOS desktops.
-        window.appearance = NSAppearance(named: .aqua)
         window.contentView = content
         defer { window.close() }
         window.orderBack(nil)
