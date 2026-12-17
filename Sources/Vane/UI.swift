@@ -2473,7 +2473,7 @@ private struct PillBody: View {
         CleanLink.copy(u)
         store.feedback.copied(u)
         axAnnounce("Link copied.")
-        Toasts.show("Copied URL", in: store)
+        Toasts.show("Copied URL", icon: .symbol("link"), in: store)
     }
 }
 

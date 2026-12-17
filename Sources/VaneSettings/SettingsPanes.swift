@@ -438,7 +438,7 @@ struct ProfilesPane: View {
                 _ = Windows.switchTo(profile: manager.active)
                 rebuild()
             } else {
-                Toasts.show("Couldn’t delete profile. Its data was kept.")
+                Toasts.show("Couldn’t delete profile", kind: .error, detail: "Its data was kept.")
             }
         }
     }

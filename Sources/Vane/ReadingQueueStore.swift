@@ -54,7 +54,7 @@ private struct ReadingQueueScan: Sendable {
         }
         cleanupTasks.append(cleanupTask)
         Task { @MainActor in
-            if let failure = await cleanupTask.value { Toasts.show("Could not remove offline articles: \(failure)") }
+            if let failure = await cleanupTask.value { Toasts.show("Couldn’t remove offline articles", kind: .error, detail: failure) }
         }
     }
     private static var cleanupTasks: [Task<String?, Never>] = []

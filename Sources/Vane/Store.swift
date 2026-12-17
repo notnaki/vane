@@ -309,7 +309,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
                     + (rejected.isEmpty ? "" : " " + rejected.joined(separator: " "))
                 NSLog("Vane queued history write failed: %@", lastHistoryError!)
                 if let owner = historyFeedbackOwner {
-                    Toasts.show("Browsing changes are waiting to be saved", action: ("Retry", { [weak self] in
+                    Toasts.show("Changes not saved yet", kind: .error, action: ("Retry", { [weak self] in
                         Task { _ = await self?.flushPendingWrites() }
                     }), in: owner)
                 }
@@ -327,7 +327,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         if !rejected.isEmpty {
             NotificationCenter.default.post(name: Self.historyChanged, object: self)
             if let owner = historyFeedbackOwner {
-                Toasts.show("A bookmark change could not be applied: " + rejected[0], in: owner)
+                Toasts.show("Bookmark change not applied", kind: .error, detail: rejected[0], in: owner)
             }
         }
         return true
@@ -422,7 +422,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         NotificationCenter.default.post(name: Self.historySaveStateChanged, object: self)
         if !navigationSaveNoticeShown, let owner = historyFeedbackOwner {
             navigationSaveNoticeShown = true
-            Toasts.show("Browsing history is waiting to be saved", action: ("Retry Save", { [weak self] in
+            Toasts.show("History not saved yet", kind: .error, action: ("Retry", { [weak self] in
                 Task { _ = await self?.flushPendingWrites() }
             }), in: owner)
         }

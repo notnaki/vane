@@ -7,7 +7,7 @@ extension SiteBoostEditor {
     /// The rest of `SiteBoostEditor.open(tab:)`, once vane found no panel already open for the tab.
     static func openNew(tab: Tab) {
         guard let url = tab.currentURL, let origin = SiteBoosts.origin(url),
-              let window = tab.existingWeb?.window else { Toasts.show("Load a website before creating a Boost."); return }
+              let window = tab.existingWeb?.window else { Toasts.show("Load a page first", kind: .info); return }
         let session = BoostEditorSession(tab: tab, origin: origin, parent: window)
         sessions[tab.id] = session
         session.show()

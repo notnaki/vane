@@ -413,7 +413,7 @@ import vane
         Task { @MainActor [downloads] in
             guard await rename(item, in: downloads) else { return }
             // The toast's arrow, as promised above `undoLog`: the only way back, and only now.
-            Toasts.show("Renamed to \(item.name)",
+            Toasts.show("Download renamed", icon: .symbol("pencil"), spoken: "Renamed to \(item.name)",
                         action: ("Undo", { [weak downloads] in undo(item, in: downloads) }))
         }
     }

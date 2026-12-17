@@ -16,7 +16,7 @@ extension PageCapture {
         session?.cancel()
         result?.close()
         guard let tab, available(tab), let window = tab.web.window, window.attachedSheet == nil else {
-            Toasts.show("Load a page before capturing it.")
+            Toasts.show("Load a page first", kind: .info)
             return
         }
         let capture = CaptureSession(tab: tab, window: window)

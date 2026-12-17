@@ -1095,13 +1095,13 @@ extension ArcImport {
 
             // Said before the work rather than only after it: the sessions go in one cookie
             // at a time and a big Arc is a few seconds of nothing happening otherwise.
-            Toasts.show("Importing from Arc…")
+            Toasts.show("Importing from Arc…", icon: .spinner)
             do {
                 let counts = try await apply(scan)
-                Toasts.show(report(counts))
+                Toasts.show(report(counts), icon: .symbol("square.and.arrow.down"))
             } catch is CancellationError {
-                Toasts.show("Arc import cancelled. Completed changes were kept.")
-            } catch { Toasts.show("Could not import from Arc: \(error.localizedDescription)") }
+                Toasts.show("Import cancelled", kind: .info, detail: "Completed changes were kept.")
+            } catch { Toasts.show("Couldn’t import from Arc", kind: .error, detail: error.localizedDescription) }
             rebuild()                       // the History and Bookmarks menus are snapshots
             BookmarkManager.refresh(profileID: ProfileManager.activeProfileID)
         }

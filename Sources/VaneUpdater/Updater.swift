@@ -881,11 +881,11 @@ extension Release {
         guard Release.answer(newer: nil, manual: !silent, reachable: false) == .unreachable
         else { return }
         if let issue = error.flatMap(ConnectionIssue.init) {
-            Toasts.show(issue.checkMessage, action: ("Retry", { [weak self] in
+            Toasts.show(issue.checkMessage, kind: .error, action: ("Retry", { [weak self] in
                 self?.check(silent: false)
-            }), wraps: true)
+            }))
         } else {
-            Toasts.show("Couldn't check for updates",
+            Toasts.show("Couldn't check for updates", kind: .error,
                         action: ("Open Releases", { NSWorkspace.shared.open(Self.releasesPage) }))
         }
     }
@@ -907,11 +907,12 @@ extension Release {
         case .upToDate:
             // "Nothing to offer" is not always "you are current": see `Release.behind`.
             if let tag, Release.behind(tag: tag, running: Self.currentVersion) {
-                Toasts.show("Vane \(tag) is out, but this copy can't install it",
+                Toasts.show("Can't install Vane \(tag)", kind: .error, detail: "This copy can't install updates.",
                             action: ("Open Releases",
                                      { NSWorkspace.shared.open(Self.releasesPage) }))
             } else {
-                Toasts.show("Vane \(Self.currentVersion) is up to date")
+                Toasts.show("Vane is up to date", icon: .symbol("checkmark.circle"),
+                            spoken: "Vane \(Self.currentVersion) is up to date")
             }
             return
         case .nothing:
@@ -934,7 +935,7 @@ extension Release {
         // followed by "Update failed".
         guard Self.isOfficialBuild else {
             if !silent {
-                Toasts.show("This copy isn't signed for updates",
+                Toasts.show("Updates unavailable", kind: .error, detail: "This copy isn't signed for updates.",
                             action: ("Releases", { NSWorkspace.shared.open(Self.releasesPage) }))
             }
             return
@@ -1380,7 +1381,7 @@ extension Release {
             await MainActor.run {
                 guard ok else {
                     // Left where it is and still usable — just not updatable from there.
-                    Toasts.show("Couldn't move Vane to Applications")
+                    Toasts.show("Couldn't move Vane to Applications", kind: .error)
                     Updater.shared.begin()      // carry on as an ordinary launch
                     return
                 }

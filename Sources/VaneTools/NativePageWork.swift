@@ -67,7 +67,7 @@ extension Tab {
                   self.readingDocumentGeneration == document, self.viewSourceRequest == request,
                   store.profileID == profile else { return }
             guard let html = html as? String else {
-                Toasts.show(ViewSourcePage.TooLarge().localizedDescription, in: store)
+                Toasts.show("Page too large to show", kind: .info, detail: ViewSourcePage.TooLarge().localizedDescription, in: store)
                 return
             }
             self.viewSourceTask = Task { [weak self, weak store, weak page] in
@@ -85,7 +85,7 @@ extension Tab {
                           self.existingWeb === page, page.url == pageURL,
                           self.readingDocumentGeneration == document, self.viewSourceRequest == request,
                           !Task.isCancelled else { return }
-                    Toasts.show(error.localizedDescription, in: store)
+                    Toasts.show("Couldn’t show page source", kind: .error, detail: error.localizedDescription, in: store)
                 }
             }
         }
