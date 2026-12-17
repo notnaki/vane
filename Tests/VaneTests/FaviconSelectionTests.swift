@@ -11,6 +11,15 @@ import XCTest
         XCTAssertEqual(urls.map(\.lastPathComponent), ["brand.png", "touch.png", "small.png"])
     }
 
+    func testGitHubStyleSVGTabIconWinsOverTouchTile() {
+        let urls = Favicons.declared([
+            ["href": "https://icons.example/favicon.png", "rel": "alternate icon", "type": "image/png"],
+            ["href": "https://icons.example/favicon-dark.svg", "rel": "icon", "type": "image/svg+xml"],
+            ["href": "https://icons.example/apple-touch-icon-180x180.png", "rel": "apple-touch-icon", "sizes": "180x180"]
+        ])
+        XCTAssertEqual(urls.first?.lastPathComponent, "favicon-dark.svg")
+    }
+
     func testManageBacStylePreloadedTouchIconWinsOverLegacyICO() {
         let urls = Favicons.declared([
             ["href": "https://icons.example/old.ico", "rel": "icon"],
