@@ -21,13 +21,12 @@ final class SpaceStripLayoutTests: XCTestCase {
         XCTAssertEqual(SpaceTabCount([.today, .today, .pinned, .favourite]).label, "3 Tabs")
     }
 
-    func testSpaceIdentityHasOneVisibleOwner() {
-        XCTAssertEqual(ToolbarSpacePlacement(leads: true, docked: true, peeking: false, library: false), .absent)
-        XCTAssertEqual(ToolbarSpacePlacement(leads: true, docked: false, peeking: false, library: false), .visible)
-        XCTAssertEqual(ToolbarSpacePlacement(leads: true, docked: false, peeking: true, library: false), .reserved)
-        // The Library replaces the tab list, even when the sidebar preference stays on.
-        XCTAssertEqual(ToolbarSpacePlacement(leads: true, docked: true, peeking: false, library: true), .visible)
-        XCTAssertEqual(ToolbarSpacePlacement(leads: false, docked: false, peeking: false, library: false), .absent)
+    func testLeadingToolbarKeepsSpaceControlRegardlessOfDockedSidebar() {
+        // Docking does not participate in placement. Only an overlapping preview reserves the slot.
+        XCTAssertEqual(ToolbarSpacePlacement(leads: true, peeking: false, library: false), .visible)
+        XCTAssertEqual(ToolbarSpacePlacement(leads: true, peeking: true, library: false), .reserved)
+        XCTAssertEqual(ToolbarSpacePlacement(leads: true, peeking: true, library: true), .visible)
+        XCTAssertEqual(ToolbarSpacePlacement(leads: false, peeking: false, library: false), .absent)
     }
 
     @MainActor func testAddressSlotCentersBetweenUnequalGroups() {
@@ -89,11 +88,18 @@ final class SpaceStripLayoutTests: XCTestCase {
     func testToolbarMakesRoomForWindowControls() {
         for lights in [true, false] {
             let inset: CGFloat = lights ? 120 : 0
-            XCTAssertEqual(ToolbarSpaceSize(width: 459 + inset, lights: lights), .hidden)
-            XCTAssertEqual(ToolbarSpaceSize(width: 460 + inset, lights: lights), .icon)
+            XCTAssertEqual(ToolbarSpaceSize(width: 259 + inset, lights: lights), .hidden)
+            XCTAssertEqual(ToolbarSpaceSize(width: 260 + inset, lights: lights), .icon)
+            XCTAssertEqual(ToolbarSpaceSize(width: 459 + inset, lights: lights), .icon)
             XCTAssertEqual(ToolbarSpaceSize(width: 659 + inset, lights: lights), .icon)
             XCTAssertEqual(ToolbarSpaceSize(width: 660 + inset, lights: lights), .counted)
         }
+    }
+
+    func testDockingSidebarRetainsSpaceControlAsToolbarGetsNarrower() {
+        XCTAssertEqual(ToolbarSpaceSize(width: 940, lights: true), .counted)
+        XCTAssertEqual(ToolbarSpaceSize(width: 700, lights: false), .counted)
+        XCTAssertEqual(ToolbarSpaceSize(width: 400, lights: false), .icon)
     }
 
     @MainActor

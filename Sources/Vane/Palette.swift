@@ -340,7 +340,7 @@ package enum PaletteMode {
     case all, tabs, address, newTab
 
     @MainActor func usesSidebarAddress(in store: TabStore) -> Bool {
-        self == .address && !MainToolbar.shown && store.sidebarShown && !store.libraryOpen && !store.isLittle
+        self == .address && !MainToolbar.expanded && store.sidebarShown && !store.libraryOpen && !store.isLittle
     }
 
     /// What VoiceOver calls the bar. Never drawn — the prompt below is what is drawn.
@@ -1076,7 +1076,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
     private var chromeTheme: SpaceChromeTheme { spaceTheme.floating }
     @Environment(\.colorScheme) private var scheme
 
-    @ScreenPref(SidebarToolPreferences.glassKey) private var glassMenus = false
+    @ScreenPref(SidebarToolPreferences.glassKey) private var glassPreference: Bool? = nil
+    private var glassMenus: Bool { glassPreference ?? Look.mac }
     private var commandFill: Color {
         // Mac style: the system material shows through, as Safari's suggestions do.
         if Look.mac { return MacSurface.fill }
@@ -1160,7 +1161,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         mode.usesSidebarAddress(in: store)
     }
     private var toolbarAddress: Bool {
-        mode == .address && MainToolbar.shown && !store.isLittle && !store.libraryOpen
+        mode == .address && MainToolbar.expanded && !store.isLittle && !store.libraryOpen
     }
     private var fieldHeight: CGFloat {
         if toolbarAddress { return MainToolbar.height }

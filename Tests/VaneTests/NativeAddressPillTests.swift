@@ -84,9 +84,13 @@ import XCTest
         }
     }
 
-    func testSplitPaneRequiresToolbarOptIn() {
-        XCTAssertFalse(MainToolbarBar.enhanced(pane: true, toolbarShown: false))
-        XCTAssertTrue(MainToolbarBar.enhanced(pane: true, toolbarShown: true))
+    func testToolbarUsesStockLayoutUnlessEnhancementsAreEnabled() {
+        XCTAssertFalse(MainToolbar.usesEnhancements(toolbarShown: true, optedIn: false))
+        XCTAssertFalse(MainToolbar.usesEnhancements(toolbarShown: false, optedIn: true))
+        XCTAssertTrue(MainToolbar.usesEnhancements(toolbarShown: true, optedIn: true))
+        XCTAssertEqual(MainToolbar.height(macStyle: true, expanded: false), Look.pillHeight)
+        XCTAssertEqual(MainToolbar.height(macStyle: false, expanded: true), Look.pillHeight)
+        XCTAssertEqual(MainToolbar.height(macStyle: true, expanded: true), 2 * Look.lightsCentre)
         let slot = MainToolbarRow(spacing: 8, stock: true).addressSlot(width: 350, lead: 120, trail: 30)
         XCTAssertEqual(slot.midX, 175)
         XCTAssertEqual(slot.width, 94)

@@ -10,14 +10,13 @@ enum ToolbarDensity: Equatable {
     }
 }
 
-/// The Space heading owns the name and count whenever the tab list is visible.
-/// A hover preview covers the toolbar without resizing the page: keep its slot
-/// so navigation and the address field do not move under the pointer.
+/// The leading toolbar keeps its Space control with the sidebar docked or closed.
+/// An overlay preview covers the toolbar without resizing it, so reserve the slot.
 enum ToolbarSpacePlacement: Equatable {
     case absent, reserved, visible
 
-    init(leads: Bool, docked: Bool, peeking: Bool, library: Bool) {
-        if !leads || (docked && !library) { self = .absent }
+    init(leads: Bool, peeking: Bool, library: Bool) {
+        if !leads { self = .absent }
         else if peeking && !library { self = .reserved }
         else { self = .visible }
     }
@@ -28,7 +27,9 @@ enum ToolbarSpaceSize: Equatable {
 
     init(width: CGFloat, lights: Bool) {
         let room = width - (lights ? 120 : 0)
-        self = room >= 660 ? .counted : room >= 460 ? .icon : .hidden
+        // In compact mode the navigation buttons move into the menu, leaving room for the icon.
+        if room >= 660 { self = .counted }
+        else { self = ToolbarDensity(width: width, lights: lights) == .menuOnly ? .hidden : .icon }
     }
 }
 

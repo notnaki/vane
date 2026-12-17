@@ -1909,9 +1909,21 @@ private struct NavigationTarget: ViewModifier {
 /// Peek keep their own bar.
 @MainActor package enum MainToolbar {
     static let prefKey = "mainWindowShowsToolbar"
+    package static let enhancementsKey = "mainToolbarEnhancements"
+    static var expanded: Bool {
+        usesEnhancements(toolbarShown: shown,
+                         optedIn: ScreenPrefs.shared.value(for: enhancementsKey, in: .vane) as? Bool ?? false)
+    }
+
+    static func usesEnhancements(toolbarShown: Bool, optedIn: Bool) -> Bool { toolbarShown && optedIn }
+
     /// The strip's height, which is also how far the page's top edge moves.
     // Match the sidebar light centre and give the glass room for its edge and shadow.
-    static var height: CGFloat { Look.mac ? 2 * Look.lightsCentre : Look.pillHeight }
+    static var height: CGFloat { height(macStyle: Look.mac, expanded: expanded) }
+
+    static func height(macStyle: Bool, expanded: Bool) -> CGFloat {
+        macStyle && expanded ? 2 * Look.lightsCentre : Look.pillHeight
+    }
     static var groupHeight: CGFloat { Look.mac ? Look.headerControl : 28 }
     /// With the sidebar away the lights step into the strip: in by the card's margin, and
     /// down onto the strip's centre line.
@@ -1982,16 +1994,14 @@ struct MainToolbarBar: View {
     @State private var spaceSize = ToolbarSpaceSize.hidden
 
     var body: some View {
-        if Self.enhanced(pane: pane, toolbarShown: MainToolbar.shown) {
+        if MainToolbar.expanded {
             enhancedRow
         } else {
-            splitRow
+            stockRow
         }
     }
 
-    static func enhanced(pane: Bool, toolbarShown: Bool) -> Bool { !pane || toolbarShown }
-
-    private var splitRow: some View {
+    private var stockRow: some View {
         MainToolbarRow(spacing: Look.inset, stock: true) {
             HStack(spacing: Look.inset) {
                 if leads && !store.sidebarShown && !store.libraryOpen {
@@ -2027,8 +2037,8 @@ struct MainToolbarBar: View {
 
     @ViewBuilder private var enhancedRow: some View {
         let lights = leads && !store.sidebarShown && !store.libraryOpen
-        let placement = ToolbarSpacePlacement(leads: leads, docked: store.sidebarShown,
-                                              peeking: store.sidebarPeeking, library: store.libraryOpen)
+        let placement = ToolbarSpacePlacement(leads: leads, peeking: store.sidebarPeeking,
+                                              library: store.libraryOpen)
         MainToolbarRow(spacing: Look.inset, fillsAddress: Look.mac) {
             HStack(spacing: Look.inset) {
                 if lights {
@@ -2332,16 +2342,16 @@ private struct PillBody: View {
 
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
 
-    private var stockPane: Bool { plain && close != nil && !MainToolbar.shown }
+    private var stockToolbar: Bool { plain && !MainToolbar.expanded }
 
     private var field: some View {
         content
         .buttonStyle(TactileButtonStyle())
         .font(Look.pillGlyph)
-        .foregroundStyle(showsProfile ? Color.white.opacity(0.95) : (plain && !stockPane ? MacSurface.controlInk : Look.inkSecondary))
+        .foregroundStyle(showsProfile ? Color.white.opacity(0.95) : (plain && !stockToolbar ? MacSurface.controlInk : Look.inkSecondary))
         .padding(.horizontal, plain ? Look.inset : Look.pillInset)
-        .frame(height: plain ? (stockPane ? Look.control : Look.headerControl) : Look.pillHeight)
-        .frame(maxWidth: stockPane ? nil : .infinity, alignment: plain && !stockPane ? .center : .leading)
+        .frame(height: plain ? (stockToolbar ? Look.control : Look.headerControl) : Look.pillHeight)
+        .frame(maxWidth: stockToolbar ? nil : .infinity, alignment: plain && !stockToolbar ? .center : .leading)
         // A step up under the pointer, the way a row does: the pill is a button, and a
         // button that does not react reads as a label.
         .background {
@@ -2352,7 +2362,7 @@ private struct PillBody: View {
                         RoundedRectangle(cornerRadius: Look.pillRadius)
                             .fill(.white.opacity(hovering ? 0.08 : 0))
                     }
-            } else if plain && Look.mac && !stockPane {
+            } else if plain && Look.mac && !stockToolbar {
                 // The toolbar wraps the page menu and field in one shared surface.
                 Color.clear
             } else if plain {
@@ -2370,7 +2380,7 @@ private struct PillBody: View {
 
     /// Plain, the field and its actions are two separate parts of the toolbar's row.
     @ViewBuilder var body: some View {
-        if stockPane {
+        if stockToolbar {
             pill
             stockActions
         } else if plain && density == .menuOnly {
@@ -2402,7 +2412,7 @@ private struct PillBody: View {
 
     private var pill: some View {
         return field
-        .onGeometryChange(for: CGRect?.self) { [active = plain && tab === store.active] proxy in
+        .onGeometryChange(for: CGRect?.self) { [active = plain && !stockToolbar && tab === store.active] proxy in
             active ? proxy.frame(in: .global) : nil
         } action: { frame in
             if let frame { store.toolbarAddress.frame = frame }
@@ -2528,7 +2538,7 @@ private struct PillBody: View {
             profileContent
         } else if plain {
             HStack(spacing: Look.pillGlyphGap) {
-                if address.isEmpty || site.insecure || stockPane {
+                if address.isEmpty || site.insecure || stockToolbar {
                     Image(systemName: address.isEmpty ? "magnifyingglass" : site.insecure ? "exclamationmark.triangle" : "link")
                 }
                 Text(address.isEmpty ? "Search or Enter URL…" : host)
@@ -2606,7 +2616,7 @@ private struct PillBody: View {
     private var overflowMenu: some View {
         PillOverflowMenu(store: store, tab: tab, address: address, zoom: zoom, showsProfile: showsProfile,
                          profileVisible: store.profileVisible, showingSiteControls: $showingSiteControls,
-                         copyLink: copyLink, toolbar: plain && !stockPane, editAddress: open, closePane: close)
+                         copyLink: copyLink, toolbar: plain && !stockToolbar, editAddress: open, closePane: close)
     }
 
     private var revealed: Bool { hovering || pillFocused || sidebarPointer?.inside == true }
@@ -2653,7 +2663,7 @@ private struct PillBody: View {
     private func open() {
         // A split pane's own toolbar points the bar at that pane first.
         if let tab, tab !== store.active { store.focusPane(tab.id) }
-        store.palette = tab == nil && !(plain && MainToolbar.shown) ? .newTab : .address
+        store.palette = tab == nil && !(plain && MainToolbar.expanded) ? .newTab : .address
     }
 
     private func copyLink() {
@@ -4291,6 +4301,7 @@ private struct SpaceRow: View {
                 SpaceName(store: store, space: space, fallback: name, count: count)
                     .lineLimit(1)
                     .id(space?.id)
+                if count == nil { Spacer(minLength: 0) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(.rect)

@@ -8,7 +8,8 @@ struct AppearancePane: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var selection: SettingsSelection
     @AppStorage(SidebarToolPreferences.arrowsKey, store: .vane) private var arrows = false
-    @AppStorage(SidebarToolPreferences.glassKey, store: .vane) private var glass = false
+    @AppStorage(SidebarToolPreferences.glassKey, store: .vane) private var glass: Bool?
+    @AppStorage(MainToolbar.enhancementsKey, store: .vane) private var toolbarEnhancements = false
     private let themes = BrowserThemes.shared
     @AppStorage(Look.interfaceStyleKey, store: .vane) private var interfaceStyle = "default"
     @AppStorage(SpaceFooterPreferences.showIconsKey, store: .vane) private var showSpaceIcons = true
@@ -47,7 +48,12 @@ struct AppearancePane: View {
                         .onChange(of: interfaceStyle) { Look.interfaceStyle.update(interfaceStyle) }
                         .help("Streamlined uses smaller sidebar text and tighter spacing in the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, system colours, and a roomier top row.")
                 }
-                SettingsRow("Glass menus and command bar", icon: "square.on.square", tint: .cyan) { Toggle("Glass menus", isOn: $glass).labelsHidden() }
+                SettingsRow("Glass menus and command bar", icon: "square.on.square", tint: .cyan) {
+                    Toggle("Glass menus", isOn: Binding(
+                        get: { glass ?? (interfaceStyle == "mac") },
+                        set: { glass = $0 }
+                    )).labelsHidden()
+                }
                 SettingsRow("Icon-only command bar actions", icon: "arrow.right.square", tint: .gray) { Toggle("Icon-only actions", isOn: $arrows).labelsHidden() }
                 SettingsRow("Window Border", icon: "rectangle.inset.filled", tint: .blue) {
                     WindowBorderSettings(scheme: palette, themes: themes)
@@ -87,6 +93,14 @@ struct AppearancePane: View {
                     SettingsRow("Back to Pinned URL button on favourites", icon: "arrow.uturn.backward", tint: .purple) {
                         Toggle("Show the Back to Pinned URL button on favourites", isOn: $favouriteGoHome).labelsHidden()
                             .help("Show a corner button on a favourite that has left its saved page. Back to Pinned URL stays in its right-click menu.")
+                    }
+                }
+            }
+            SettingsSection("Toolbar") {
+                SettingsCard {
+                    SettingsRow("Toolbar enhancements", icon: "macwindow", tint: .blue) {
+                        Toggle("Toolbar enhancements", isOn: $toolbarEnhancements).labelsHidden()
+                            .help("Add inline address editing, the Space switcher, pinned extensions, and page actions when View → Show Toolbar is on.")
                     }
                 }
             }

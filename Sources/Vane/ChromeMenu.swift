@@ -258,7 +258,8 @@ private struct ChromeMenuSurface: View {
 
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     /// Mac style draws the menu in system material and colours; see `SpaceChromeTheme.floating`.
-    @ScreenPref(SidebarToolPreferences.glassKey) private var glassMenus = false
+    @ScreenPref(SidebarToolPreferences.glassKey) private var glassPreference: Bool? = nil
+    private var glassMenus: Bool { glassPreference ?? Look.mac }
     private var surfaceTheme: SpaceChromeTheme { theme.floating }
 
     var body: some View {

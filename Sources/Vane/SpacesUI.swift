@@ -217,8 +217,10 @@ struct SpaceName: View {
                 // alternative is a field the user has to press Return in to be rid of.
                 .onChange(of: focused) { _, now in if !now { commit(space) } }
                 .accessibilityLabel("Space name")
-        } else {
+        } else if let count {
             SpaceHeadingText(name: space?.name ?? fallback, count: count)
+        } else {
+            Text(space?.name ?? fallback).font(Look.spaceTitle)
         }
     }
 
