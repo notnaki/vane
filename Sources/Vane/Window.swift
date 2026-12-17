@@ -1564,6 +1564,7 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
     private let paletteLayer = BrowserPaletteLayer()
     private var current: ObjectIdentifier?
     private var subscription: AnyCancellable?
+    nonisolated(unsafe) private var styleObserver: (any NSObjectProtocol)?
     private(set) var spaceSlide: ProfileSpaceSlide?
     private var queuedSpaceSelection: (slide: ProfileSpaceSlide, target: Space)?
     private var queueRevision = UUID()
@@ -1638,6 +1639,28 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         paletteLayer.autoresizingMask = [.width, .height]
         addSubview(paletteLayer)
         subscription = shown.$store.sink { [weak self] store in self?.show(store) }
+        styleObserver = NotificationCenter.default.addObserver(forName: Look.macStyleChanged, object: nil,
+                                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rebuildForStyle() }
+        }
+    }
+
+    deinit { styleObserver.map(NotificationCenter.default.removeObserver) }
+
+    /// Mac style bakes its numbers into native chrome (the top row, the footer dock, the
+    /// sidebar's cached row batches), so a switch drops every profile's tree and builds the
+    /// shown one again. Tabs and their pages live in the store, not here, and remount.
+    private func rebuildForStyle() {
+        guard let current, let store = TabStore.all.first(where: { ObjectIdentifier($0) == current }) else { return }
+        cancelSpaceSlide()
+        if let holder = window?.firstResponder as? NSView, holder.isDescendant(of: self) {
+            window?.makeFirstResponder(nil)
+        }
+        hosts.values.forEach { $0.views.forEach { $0.removeFromSuperview() } }
+        hosts = [:]
+        self.current = nil
+        show(store)
+        (window as? VaneWindow)?.centreTrafficLights()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
