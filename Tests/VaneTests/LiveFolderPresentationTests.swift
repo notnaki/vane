@@ -136,7 +136,7 @@ final class LiveFolderPresentationTests: XCTestCase {
         }
     }
 
-    func testRestoringArrivalDoesNotExposeOlderDuplicateURL() throws {
+    func testArrivalAdoptsAManualRowOnTheSameURLAndRefreshClosesTwins() throws {
         try withFixture { store, live, folder in
             let url = URL(string: "https://github.com/fixture/project/pull/1")!
             let manual = store.newBlankTab(focus: false, as: .pinned)
@@ -145,13 +145,17 @@ final class LiveFolderPresentationTests: XCTestCase {
             store.pins.move(manual.id.uuidString, into: folder.id)
             store.pins.toggle(folder: folder.id)
             receive([1], live: live, folder: folder)
-            let saved = store.pins.mapped(store.rowURL)
-            let restored = TabStore.adopted(saved, opened: [
-                (url: url.absoluteString, id: "older-manual"),
-                (url: url.absoluteString, id: "new-arrival")
-            ])
-            XCTAssertEqual(restored.children(of: folder.id), ["older-manual", "new-arrival"])
-            XCTAssertEqual(restored.visible.map(\.id), [folder.id.uuidString, "new-arrival"])
+            XCTAssertEqual(store.pins.children(of: folder.id), [manual.id.uuidString],
+                           "The search's pull request takes over the row already on it, no twin")
+            XCTAssertEqual(store.pins.visible.map(\.id), [folder.id.uuidString, manual.id.uuidString])
+            // A twin from elsewhere (a sync merge, a restore) goes on the next refresh.
+            let twin = store.newBlankTab(focus: false, as: .pinned)
+            twin.park(url: url, Parked(title: "Twin"))
+            store.syncShapes()
+            store.pins.move(twin.id.uuidString, into: folder.id)
+            XCTAssertEqual(store.pins.children(of: folder.id).count, 2)
+            receive([1], live: live, folder: folder)
+            XCTAssertEqual(store.pins.children(of: folder.id), [manual.id.uuidString])
         }
     }
 
