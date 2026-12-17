@@ -20,6 +20,16 @@ import XCTest
         XCTAssertEqual(urls.first?.lastPathComponent, "favicon-dark.svg")
     }
 
+    /// GitHub's light (#24292E) and dark (white) octocats both draw in the sidebar's ink,
+    /// so a page swapping one for the other never changes the row's icon.
+    func testGitHubStyleLightAndDarkMarksAreBothTemplates() throws {
+        for fill in ["#24292E", "white"] {
+            let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><circle cx='16' cy='16' r='12' fill='\(fill)'/></svg>"
+            let image = try XCTUnwrap(Favicons.image(from: Data(svg.utf8)), fill)
+            XCTAssertTrue(image.isTemplate, fill)
+        }
+    }
+
     func testManageBacStylePreloadedTouchIconWinsOverLegacyICO() {
         let urls = Favicons.declared([
             ["href": "https://icons.example/old.ico", "rel": "icon"],

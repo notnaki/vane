@@ -148,9 +148,10 @@ enum FaviconWork {
             // Components are premultiplied: compare against alpha, not 255, so a
             // translucent colored logo is never mistaken for a dark gray mark.
             // Near-black or near-white: GitHub's dark-mode octocat is white, and a white
-            // mark cached in dark mode must not vanish on a light sidebar.
+            // mark cached in dark mode must not vanish on a light sidebar. Its light-mode
+            // one is #24292E, a hint of blue: 5% keeps both variants drawing alike.
             guard high <= alpha * 0.35 || low >= alpha * 0.85,
-                  high - low <= alpha * 0.025 + 1 else { return false }
+                  high - low <= alpha * 0.05 + 1 else { return false }
             // Require one flat ink, not merely a collection of dark gray tones.
             // Allow one byte of rounding at antialiased edges after unpremultiplying.
             let ink = (red + green + blue) / (3 * alpha)
