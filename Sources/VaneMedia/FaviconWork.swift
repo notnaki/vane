@@ -94,7 +94,7 @@ enum FaviconWork {
 
     private nonisolated static func displayImage(_ bitmap: CGImage) -> NSImage {
         let image = NSImage(cgImage: bitmap, size: NSSize(width: 16, height: 16))
-        image.isTemplate = isDarkMark(image)
+        image.isTemplate = isFlatMark(image)
         // Pin the point size regardless of the site's bitmap resolution.
         image.size = NSSize(width: 16, height: 16)
         return image
@@ -122,7 +122,7 @@ enum FaviconWork {
         return context.makeImage()
     }
 
-    private nonisolated static func isDarkMark(_ image: NSImage) -> Bool {
+    private nonisolated static func isFlatMark(_ image: NSImage) -> Bool {
         guard let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let context = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8,
                 bytesPerRow: 32 * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -147,7 +147,10 @@ enum FaviconWork {
             let low = min(red, green, blue)
             // Components are premultiplied: compare against alpha, not 255, so a
             // translucent colored logo is never mistaken for a dark gray mark.
-            guard high <= alpha * 0.35, high - low <= alpha * 0.025 + 1 else { return false }
+            // Near-black or near-white: GitHub's dark-mode octocat is white, and a white
+            // mark cached in dark mode must not vanish on a light sidebar.
+            guard high <= alpha * 0.35 || low >= alpha * 0.85,
+                  high - low <= alpha * 0.025 + 1 else { return false }
             // Require one flat ink, not merely a collection of dark gray tones.
             // Allow one byte of rounding at antialiased edges after unpremultiplying.
             let ink = (red + green + blue) / (3 * alpha)
